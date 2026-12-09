@@ -14,18 +14,23 @@ import type {
   OrchestrationV2TurnItem,
   ServerConfig,
 } from "@t3tools/contracts";
-import { Pressable, View, type ColorValue } from "react-native";
+import { Pressable, StyleSheet, View, type ColorValue } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
+import {
+  ProviderIcon,
+  ProviderInstanceIcon,
+  resolveAgentProductName,
+} from "../../components/ProviderIcon";
 import { cn } from "../../lib/cn";
+import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import type { ThreadFeedActivity } from "../../lib/threadActivity";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
 import { useServerConfigs } from "../../state/entities";
-import { SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { subagentThreadTarget } from "./threadAgentsPresentation";
 import { useLinkedThreadReach } from "../../state/linkedThread";
@@ -107,10 +112,12 @@ export function ThreadSubagentGroup(props: {
   readonly anchorKey: string;
   readonly expandedRows: Readonly<Record<string, boolean>>;
   readonly iconSubtleColor: ColorValue;
+  readonly themeAppearance: MobileThemeAppearance;
   readonly onToggleRow: (rowId: string, anchorKey: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const tokens = getGlimmerDepthTokens(props.themeAppearance);
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const navigation = useNavigation();
   const openInspector = useOpenThreadInspector();
@@ -198,67 +205,153 @@ export function ThreadSubagentGroup(props: {
         </Pressable>
       ) : null}
       {!grouped || expanded ? (
-        <View className="mb-1 gap-px rounded-xl border border-border bg-card/30 p-1">
+        <View style={{ gap: 6, marginVertical: 4 }}>
           {agents.map((agent) => {
-            // A task in a linked environment opens there, if this app is connected to it.
             const target = subagentThreadTarget(
               agent,
               props.environmentId,
               reach.ownConnection,
               reach.isLinked,
             );
+            const agentConfig = configOf(agent.item);
+            const providerObj = agentConfig?.providers.find(
+              (candidate) => candidate.instanceId === agent.item.providerInstanceId,
+            );
+            const driver =
+              providerObj?.driver ??
+              (agent.item.remoteChild === undefined ? agent.item.driver : undefined);
+            const productName = resolveAgentProductName({
+              provider: driver,
+              displayName: providerObj?.displayName,
+            });
+            const isRunning = isActiveSubagentStatus(agent.status);
+            const handleOpen = () => {
+              if (target === null) return;
+              if (target.linked !== undefined) {
+                openLinkedRead(target, target.linked, agent.title, {
+                  source: {
+                    environmentId: props.environmentId,
+                    threadId: members[0]!.threadId,
+                  },
+                });
+                return;
+              }
+              if (
+                openInspector(
+                  { environmentId: props.environmentId, threadId: members[0]!.threadId },
+                  {
+                    type: "thread",
+                    environmentId: target.environmentId,
+                    threadId: target.threadId,
+                  },
+                )
+              )
+                return;
+              navigation.dispatch(
+                StackActions.push("Thread", {
+                  environmentId: String(target.environmentId),
+                  threadId: String(target.threadId),
+                }),
+              );
+            };
+
+            if (isRunning) {
+              return (
+                <Pressable
+                  key={agent.item.id}
+                  testID={`subtask-ref-${agent.item.id}`}
+                  accessible
+                  accessibilityRole={target === null ? undefined : "link"}
+                  disabled={target === null}
+                  onPress={handleOpen}
+                  style={({ pressed }) => ({
+                    borderLeftWidth: 2,
+                    borderLeftColor: tokens.hairlineStrong,
+                    paddingLeft: 10,
+                    paddingVertical: 3,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 7,
+                    opacity: pressed && target !== null ? 0.72 : 1,
+                  })}
+                >
+                  <ProviderIcon provider={driver} iconUrl={providerObj?.iconUrl} size={14} />
+                  <Text
+                    numberOfLines={1}
+                    style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: tokens.t2 }}
+                  >
+                    {gt("Dispatched to {agent}: {detail}", {
+                      agent: productName,
+                      detail: agent.progress?.trim() || agent.title,
+                    })}
+                  </Text>
+                </Pressable>
+              );
+            }
+
+            const resultPreview =
+              agent.result?.trim().split(/\r?\n/)[0]?.trim() ||
+              agent.progress?.trim() ||
+              gt("Completed");
             return (
               <Pressable
                 key={agent.item.id}
+                testID={`subtask-result-card-${agent.item.id}`}
                 accessible
                 accessibilityRole={target === null ? undefined : "link"}
-                accessibilityHint={
-                  target === null
-                    ? gt("Provider-managed agent")
-                    : target.linked === undefined
-                      ? gt("Opens this agent's thread")
-                      : gt("Opens a read-only view of this agent's thread on {label}", {
-                          label: target.linked.label,
-                        })
-                }
                 disabled={target === null}
-                onPress={() => {
-                  if (target === null) return;
-                  if (target.linked !== undefined) {
-                    openLinkedRead(target, target.linked, agent.title, {
-                      source: {
-                        environmentId: props.environmentId,
-                        threadId: members[0]!.threadId,
-                      },
-                    });
-                    return;
-                  }
-                  if (
-                    openInspector(
-                      { environmentId: props.environmentId, threadId: members[0]!.threadId },
-                      {
-                        type: "thread",
-                        environmentId: target.environmentId,
-                        threadId: target.threadId,
-                      },
-                    )
-                  )
-                    return;
-                  navigation.dispatch(
-                    StackActions.push("Thread", {
-                      environmentId: String(target.environmentId),
-                      threadId: String(target.threadId),
-                    }),
-                  );
-                }}
-                className="rounded-lg px-3 py-3 active:bg-subtle"
+                onPress={handleOpen}
+                style={({ pressed }) => ({
+                  borderRadius: 16,
+                  backgroundColor: tokens.sheet,
+                  borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+                  borderColor: tokens.line,
+                  paddingHorizontal: 13,
+                  paddingVertical: 11,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 10,
+                  opacity: pressed && target !== null ? 0.78 : 1,
+                  ...tokens.cardShadow,
+                })}
               >
-                <SubagentRow
-                  environmentId={props.environmentId}
-                  subagent={agent}
-                  canOpenRemote={target !== null}
-                  elapsed={<SubagentElapsed agents={[agent]} />}
-                />
+                <View
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 9999,
+                    backgroundColor: tokens.sheet2,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <ProviderIcon provider={driver} iconUrl={providerObj?.iconUrl} size={17} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{ fontSize: 14, fontWeight: "600", color: tokens.t1 }}
+                  >
+                    {agent.title}
+                  </Text>
+                  <Text numberOfLines={1} style={{ fontSize: 12.5, color: tokens.t2 }}>
+                    {`${productName} · ${resultPreview}`}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}>
+                    {gt("Completed")}
+                  </Text>
+                  <SubagentElapsed agents={[agent]} />
+                  {target !== null ? (
+                    <SymbolView
+                      name="chevron.right"
+                      size={11}
+                      tintColor={tokens.t3}
+                      type="monochrome"
+                    />
+                  ) : null}
+                </View>
               </Pressable>
             );
           })}

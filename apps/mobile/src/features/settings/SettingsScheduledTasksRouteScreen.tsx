@@ -148,7 +148,8 @@ function describeSchedule(
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay, locale);
-  return zone === undefined
+  const hideGenericZone = !zone || zone === "UTC" || zone === "GMT";
+  return hideGenericZone
     ? resolve(msg("{days} at {time}", { days, time }))
     : resolve(msg("{days} at {time} {zone}", { days, time, zone }));
 }
@@ -158,7 +159,7 @@ function formatTime(value: string, locale: string): string {
   if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
   const time = new Date();
   time.setHours(hours ?? 9, minutes ?? 0, 0, 0);
-  return time.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  return time.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 function formatRunAtDate(value: Date, locale: string): string {

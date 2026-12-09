@@ -63,7 +63,7 @@ function statusDotColor(
 ): string {
   switch (status) {
     case "running":
-      return appearance === "dark" ? "#4CC38A" : "#157A42";
+      return getGlimmerDepthTokens(appearance).t2;
     case "needs_user":
       return themeVariables["--color-warning-foreground"];
     case "failed":
@@ -72,6 +72,54 @@ function statusDotColor(
     case "stopped":
       return themeVariables["--color-foreground-muted"];
   }
+}
+
+function formatCompactMmSs(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`;
+  return `${minutes}:${pad(seconds)}`;
+}
+
+function PrimarySessionElapsed(props: {
+  readonly startedAt: string | null | undefined;
+  readonly active: boolean;
+  readonly color: string;
+}) {
+  const nowMs = useVisibleSecondClock(props.active && Boolean(props.startedAt));
+  if (!props.startedAt) return null;
+  const startMs = Date.parse(props.startedAt);
+  if (!Number.isFinite(startMs)) return null;
+  const elapsedMs = Math.max(0, nowMs - startMs);
+  return (
+    <AppText
+      textRole="micro"
+      style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 11.5, color: props.color }]}
+    >
+      {formatCompactMmSs(elapsedMs)}
+    </AppText>
+  );
+}
+
+function CompactSubagentTimer(props: {
+  readonly elapsedAgent: ThreadSubagentRowModel["elapsedAgent"];
+  readonly color: string;
+}) {
+  const active = isOrchestrationV2WorkActive(props.elapsedAgent.status);
+  const nowMs = useVisibleSecondClock(active);
+  const elapsedMs = deriveSubagentElapsedMs(props.elapsedAgent, nowMs);
+  if (elapsedMs === null || elapsedMs === 0) return null;
+  return (
+    <AppText
+      textRole="micro"
+      style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 11.5, color: props.color }]}
+    >
+      {formatCompactMmSs(elapsedMs)}
+    </AppText>
+  );
 }
 
 export const formatMobileSubagentModelLabel: ThreadSubagentModelLabelFormatter = ({
@@ -512,6 +560,8 @@ export interface ThreadSubagentsBarProps {
   readonly primaryProvider?: string | null | undefined;
   readonly primaryIconUrl?: string | null | undefined;
   readonly primaryStatusLabel?: string | null | undefined;
+  readonly primaryElapsedStartedAt?: string | null | undefined;
+  readonly primaryActive?: boolean | undefined;
   readonly rows: ReadonlyArray<ThreadSubagentRowModel>;
   readonly depthBySubagentId?: ReadonlyMap<string, number> | undefined;
   readonly boostSubagentIds?: ReadonlySet<string> | undefined;
@@ -580,7 +630,9 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
 
   const subtaskDetailText =
     props.rows.length === 1 && primarySubtask.activityText
-      ? `${barSummary.statusSummary} · ${primarySubtask.activityText}`
+      ? primarySubtask.statusKind === "running"
+        ? primarySubtask.activityText
+        : `${barSummary.statusSummary} · ${primarySubtask.activityText}`
       : barSummary.statusSummary;
 
   return (
@@ -633,7 +685,15 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
                 {gt("Main session")}
               </AppText>
             </View>
-            <NeutralStatusMark kind="running" appearance={props.appearance} size={12} />
+            {props.primaryElapsedStartedAt ? (
+              <PrimarySessionElapsed
+                startedAt={props.primaryElapsedStartedAt}
+                active={props.primaryActive !== false}
+                color={tokens.t3}
+              />
+            ) : (
+              <NeutralStatusMark kind="running" appearance={props.appearance} size={12} />
+            )}
           </View>
           <AppText numberOfLines={1} style={{ fontSize: 11.5, color: tokens.t2 }}>
             {props.primaryStatusLabel ?? gt("In progress")}
@@ -703,11 +763,11 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
             </View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
               {barSummary.elapsedAgent ? (
-                <MobileSubagentElapsed elapsedAgent={barSummary.elapsedAgent} />
+                <CompactSubagentTimer elapsedAgent={barSummary.elapsedAgent} color={tokens.t3} />
               ) : null}
               <SymbolView
-                name={expanded ? "chevron.up" : "chevron.down"}
-                size={11}
+                name={expanded ? "chevron.up" : "chevron.right"}
+                size={10}
                 tintColor={tokens.t3}
                 type="monochrome"
               />

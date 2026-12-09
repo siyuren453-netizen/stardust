@@ -2,7 +2,7 @@ import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 
 export function resolveRunningStatusRingColor(appearance: MobileThemeAppearance): string {
-  return getGlimmerDepthTokens(appearance).ok;
+  return getGlimmerDepthTokens(appearance).t2;
 }
 
 export function shouldAnimateRunningStatusRing(input: {

@@ -353,6 +353,7 @@ export function DiscussionComposerPill(props: {
           value={props.value}
           onChangeText={props.onChangeText}
           multiline
+          className="min-h-0 border-0 bg-transparent px-0 py-0"
           style={{
             flex: 1,
             maxHeight: 112,
@@ -360,6 +361,8 @@ export function DiscussionComposerPill(props: {
             lineHeight: 20,
             color: tokens.t1,
             paddingVertical: 6,
+            borderWidth: 0,
+            backgroundColor: "transparent",
           }}
         />
 

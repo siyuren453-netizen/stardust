@@ -1,5 +1,11 @@
+import {
+  ProviderInstanceId,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshots,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { buildHttpQuotaSourceUnifiedCard } from "./codexQuotaPoolCards";
 import {
   buildQuotaPaceSummary,
   formatNaturalDuration,
@@ -7,7 +13,7 @@ import {
   formatQuotaResetPhrase,
   inferWindowPacePercent,
 } from "./quotaPaceModel";
-import type { ThreadQuotaOverview } from "./threadQuota";
+import { buildThreadQuotaOverview, type ThreadQuotaOverview } from "./threadQuota";
 
 const EMPTY_OVERVIEW: ThreadQuotaOverview = {
   activeCard: null,
@@ -126,5 +132,134 @@ describe("quotaPaceModel", () => {
     expect(formatNaturalRelativeTime(now - 20_000, now, true)).toBe("刚刚");
     expect(formatNaturalRelativeTime(now - 18 * 60_000, now, true)).toBe("18 分钟前");
     expect(formatNaturalRelativeTime(now - 26 * 3_600_000, now, true)).toBe("昨天");
+  });
+
+  it("infers canonical drivers for HTTP quota sources and prefers live readings over empty cards", () => {
+    const now = Date.parse("2026-12-09T12:00:00Z");
+    const resetIso = new Date(now + 126 * 60_000).toISOString();
+    const sources: UsageLimitSourceSnapshots = [
+      {
+        id: UsageLimitSourceId.make("glimmer-claude"),
+        kind: "http",
+        label: "Claude",
+        checkedAt: new Date(now).toISOString(),
+        accounts: [],
+        quotaAccounts: [
+          {
+            id: "claude-1",
+            label: "Claude",
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+            windows: [
+              { id: "5h", kind: "session", label: "5h", usedPercent: 68, resetsAt: resetIso },
+            ],
+          },
+        ],
+      },
+      {
+        id: UsageLimitSourceId.make("glimmer-codex"),
+        kind: "http",
+        label: "Codex",
+        checkedAt: new Date(now).toISOString(),
+        accounts: [],
+        quotaAccounts: [
+          {
+            id: "codex-1",
+            label: "主号",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            windows: [
+              { id: "5h", kind: "session", label: "5h", usedPercent: 32, resetsAt: resetIso },
+            ],
+          },
+          {
+            id: "codex-2",
+            label: "备用 1",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            windows: [
+              { id: "5h", kind: "session", label: "5h", usedPercent: 44, resetsAt: resetIso },
+            ],
+          },
+        ],
+      },
+      {
+        id: UsageLimitSourceId.make("glimmer-gemini"),
+        kind: "http",
+        label: "Gemini",
+        checkedAt: new Date(now).toISOString(),
+        accounts: [],
+        quotaAccounts: [
+          {
+            id: "gemini-1",
+            label: "Gemini",
+            providerInstanceId: ProviderInstanceId.make("antigravity"),
+            windows: [
+              {
+                id: "gemini-5h",
+                kind: "session",
+                label: "5h",
+                usedPercent: 22,
+                resetsAt: resetIso,
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const overview = buildThreadQuotaOverview({
+      providers: [],
+      usageLimitSources: sources,
+      activeSelection: null,
+      now,
+    });
+    const summary = buildQuotaPaceSummary({
+      ...overview,
+      cards: [
+        {
+          id: "empty-claude",
+          providerKey: "empty-claude",
+          driver: "claudeAgent",
+          instanceIds: [],
+          title: "Claude",
+          shortLabel: "Claude",
+          accountCount: 1,
+          usableCount: 1,
+          isPooled: false,
+          isActive: false,
+          headlinePercent: null,
+          tone: "unavailable",
+          soonestResetMs: null,
+          statusText: null,
+          primaryWindows: [],
+          secondaryWindows: [],
+        },
+        ...overview.cards,
+      ],
+    });
+
+    expect(summary.hasAnyLiveData).toBe(true);
+    expect(summary.items[0]).toMatchObject({
+      productName: "Claude",
+      usedPercent: 68,
+      overPace: true,
+    });
+    expect(summary.items[1]).toMatchObject({
+      productName: "Codex",
+      usedPercent: 38,
+      overPace: false,
+    });
+    expect(summary.items[2]).toMatchObject({
+      productName: "Gemini",
+      usedPercent: 22,
+      overPace: false,
+    });
+
+    const unifiedCodex = buildHttpQuotaSourceUnifiedCard({
+      key: "env:glimmer-codex",
+      label: "Codex",
+      quotaAccounts: sources[1]!.quotaAccounts ?? [],
+      now,
+    });
+    expect(unifiedCodex.driver).toBe("codex");
+    expect(unifiedCodex.accounts).toHaveLength(2);
   });
 });

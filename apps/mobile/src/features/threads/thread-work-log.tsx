@@ -1,6 +1,8 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
+import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
@@ -108,7 +110,6 @@ import Animated, {
   FadeOut,
   LinearTransition,
   ReduceMotion,
-  useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -536,124 +537,22 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     return <ThreadSubagentGroup {...props} />;
   }
 
-  const timelineBorderColor =
-    props.themeAppearance === "dark" ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 36, 0.10)";
-
-  if (
-    props.activities[0]?.groupedToolDetail &&
-    props.activities.every((row) => row.projectedItem.item.type === "reasoning")
-  ) {
-    return (
-      <WorkLogBlock continues={props.continuesWorkLog}>
-        <ThreadReasoningGroup
-          activities={props.activities}
-          edgeFadeColor={props.edgeFadeColor}
-          environmentId={props.environmentId}
-          renderReasoning={props.renderReasoning}
-          timelineBorderColor={timelineBorderColor}
-          onPressSourcePath={props.onPressSourcePath}
-        />
-      </WorkLogBlock>
-    );
-  }
-
   return (
     <WorkLogBlock continues={props.continuesWorkLog}>
-      {props.activities[0]?.groupedToolDetail ? (
-        <View
-          className="ml-2.5 pl-2.5"
-          style={{
-            borderLeftWidth: StyleSheet.hairlineWidth,
-            borderLeftColor: timelineBorderColor,
-          }}
-        >
-          <ThreadWorkGroupList
-            activities={props.activities}
-            edgeFadeColor={props.edgeFadeColor}
-            expandedRows={props.expandedRows}
-            groupId={props.anchorKey}
-            rowSizing={props.rowSizing}
-            scrollPositions={props.scrollPositions}
-            renderRow={renderRow}
-          />
-        </View>
+      {props.activities[0]?.groupedToolDetail && props.activities.length > 8 ? (
+        <ThreadWorkGroupList
+          activities={props.activities}
+          edgeFadeColor={props.edgeFadeColor}
+          expandedRows={props.expandedRows}
+          groupId={props.anchorKey}
+          rowSizing={props.rowSizing}
+          scrollPositions={props.scrollPositions}
+          renderRow={renderRow}
+        />
       ) : (
         <WorkLogRows>{props.activities.map(renderRow)}</WorkLogRows>
       )}
     </WorkLogBlock>
-  );
-}
-
-function ThreadReasoningGroup(props: {
-  readonly activities: ReadonlyArray<ThreadFeedActivity>;
-  readonly edgeFadeColor: string;
-  readonly environmentId: EnvironmentId;
-  readonly renderReasoning: (text: string) => ReactNode;
-  readonly timelineBorderColor: string;
-  readonly onPressSourcePath?: (span: Extract<SourcePathSpan, { readonly kind: "path" }>) => void;
-}) {
-  const scrollOffset = useSharedValue(0);
-  const contentHeight = useSharedValue(0);
-  const viewportHeight = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler((event) => {
-    scrollOffset.set(event.contentOffset.y);
-  });
-  const bottomFadeStyle = useAnimatedStyle(() => ({
-    opacity: Math.min(
-      1,
-      Math.max(0, contentHeight.value - viewportHeight.value - scrollOffset.value) /
-        WORK_GROUP_EDGE_FADE_HEIGHT,
-    ),
-  }));
-
-  return (
-    <View
-      className="ml-2.5 pl-3"
-      style={{
-        borderLeftWidth: StyleSheet.hairlineWidth,
-        borderLeftColor: props.timelineBorderColor,
-      }}
-    >
-      <Animated.ScrollView
-        nestedScrollEnabled
-        className="max-h-96"
-        contentContainerClassName="gap-1.5 py-0.5"
-        scrollEventThrottle={16}
-        onScroll={onScroll}
-        onLayout={(event) => {
-          viewportHeight.set(event.nativeEvent.layout.height);
-        }}
-        onContentSizeChange={(_width, height) => {
-          contentHeight.set(height);
-        }}
-      >
-        {props.activities.map((row) => {
-          const reasoningText =
-            row.projectedItem.item.type === "reasoning"
-              ? row.projectedItem.item.text
-              : (row.workEntry.detail ?? "");
-          const isStreaming = row.live === true || row.lifecycleStatus === "inProgress";
-          return (
-            <View key={row.id}>
-              <ThoughtTranslationBlock
-                text={reasoningText}
-                isStreaming={isStreaming}
-                environmentId={props.environmentId}
-                originalNode={props.renderReasoning(reasoningText)}
-                onPressSourcePath={props.onPressSourcePath}
-              />
-            </View>
-          );
-        })}
-      </Animated.ScrollView>
-      <Animated.View
-        pointerEvents="none"
-        className="absolute inset-x-0 bottom-0"
-        style={[{ height: WORK_GROUP_EDGE_FADE_HEIGHT }, bottomFadeStyle]}
-      >
-        <EdgeFade color={props.edgeFadeColor} direction="up" />
-      </Animated.View>
-    </View>
   );
 }
 
@@ -1144,6 +1043,47 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
   const displayText =
     row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
+  const tokens = getGlimmerDepthTokens(props.themeAppearance);
+  const stepItem = row.projectedItem.item;
+  const flatStepParts = (() => {
+    if (reasoning) {
+      const firstLine = reasoning.text.replace(/\s+/g, " ").trim();
+      return {
+        verb: gt("Thought", { $context: "flat process step verb for reasoning" }),
+        target: firstLine || displayText,
+        mono: false,
+      };
+    }
+    if (stepItem.type === "file_change") {
+      const fileBase =
+        stepItem.fileName.replaceAll("\\", "/").split("/").pop() ?? stepItem.fileName;
+      return {
+        verb: gt("Edit", { $context: "flat process step verb for file change" }),
+        target: fileBase,
+        note: row.workEntry.detail?.trim() || undefined,
+        mono: true,
+      };
+    }
+    if (stepItem.type === "command_execution") {
+      const cmd = stepItem.input.replace(/\s+/g, " ").trim();
+      return {
+        verb: gt("Check", { $context: "flat process step verb for command execution" }),
+        target: cmd || displayText,
+        mono: true,
+      };
+    }
+    if (isRead) {
+      const cleaned = displayText.replace(/^(?:Read|读取|查看)\s+/i, "").trim();
+      const target = cleaned.replaceAll("\\", "/").split("/").pop() || cleaned;
+      return {
+        verb: gt("Read", { $context: "flat process step verb for reading files" }),
+        target,
+        mono: true,
+      };
+    }
+    return null;
+  })();
+  const isStepLive = row.live || row.lifecycleStatus === "inProgress";
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
@@ -1299,7 +1239,63 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         }}
         onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
       >
-        {row.live && !expanded ? (
+        {flatStepParts && !expanded ? (
+          <>
+            <WorkLogIconSlot>
+              {toolIcon ? (
+                <ToolActivityIconView
+                  environmentId={props.environmentId}
+                  icon={toolIcon}
+                  fallback={icon}
+                  fallbackColor={props.iconSubtleColor}
+                  themeAppearance={props.themeAppearance}
+                />
+              ) : (
+                <WorkLogIcon
+                  icon={icon}
+                  color={isStepLive ? tokens.t2 : tokens.t3}
+                  colorClassName={
+                    isUsageLimit
+                      ? "accent-warning-foreground"
+                      : iconIsDestructive
+                        ? "accent-adaptive-rose-600-400"
+                        : failed
+                          ? "accent-danger-foreground/40"
+                          : undefined
+                  }
+                />
+              )}
+            </WorkLogIconSlot>
+            <Text
+              selectable={false}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={{
+                flex: 1,
+                minWidth: 0,
+                fontSize: 13,
+                lineHeight: 19,
+                color: isStepLive ? tokens.t1 : tokens.t2,
+              }}
+            >
+              <Text style={{ fontWeight: "500", color: isStepLive ? tokens.t1 : tokens.t2 }}>
+                {`${flatStepParts.verb} · `}
+              </Text>
+              <Text
+                className={flatStepParts.mono ? "font-mono" : undefined}
+                style={{
+                  fontSize: flatStepParts.mono ? 12.5 : 13,
+                  color: isStepLive ? tokens.t1 : tokens.t2,
+                }}
+              >
+                {flatStepParts.target}
+              </Text>
+              {flatStepParts.note ? (
+                <Text style={{ fontSize: 12.5, color: tokens.t3 }}>{` ${flatStepParts.note}`}</Text>
+              ) : null}
+            </Text>
+          </>
+        ) : row.live && !expanded ? (
           <ShimmeringWorkContent
             compact={row.groupedToolDetail}
             environmentId={props.environmentId}
@@ -1412,7 +1408,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             </View>
           ) : null}
           <View className="h-4 w-4 items-center justify-center">
-            {canExpand ? (
+            {isStepLive ? (
+              <RunningStatusRing appearance={props.themeAppearance} size={13} strokeWidth={1.6} />
+            ) : canExpand ? (
               <ThreadDisclosureChevron
                 expanded={expanded}
                 collapsedDirection="down"

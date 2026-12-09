@@ -69,6 +69,16 @@ export interface OverviewScreenProps {
 
 type BoardFilterKey = "all" | OverviewBucketKind;
 
+function formatCompactRunningTimer(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`;
+  return `${minutes}:${pad(seconds)}`;
+}
+
 function OverviewInlineApprovalCard(props: {
   readonly item: OverviewMainSessionItem;
   readonly projectLabel: string;
@@ -461,7 +471,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
                 style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}
               >
                 {connectedEnvironments.length > 0
-                  ? gt("{count} computers", { count: connectedEnvironments.length })
+                  ? gt("Connected {count} computers", { count: connectedEnvironments.length })
                   : gt("Offline")}
               </Text>
             </View>
@@ -726,9 +736,15 @@ export function OverviewScreen(props: OverviewScreenProps) {
                   const projectLabel = projectLabelFor(item.thread);
                   const startedAt = resolveThreadWorkingStartedAt(item.thread);
                   const startedMs = startedAt ? Date.parse(startedAt) : Number.NaN;
-                  const elapsedLabel = Number.isFinite(startedMs)
-                    ? formatNaturalDuration(Math.max(0, nowMs - startedMs), zh)
+                  const elapsedMs = Number.isFinite(startedMs)
+                    ? Math.max(0, nowMs - startedMs)
                     : null;
+                  const elapsedLabel =
+                    elapsedMs !== null
+                      ? elapsedMs < 3_600_000
+                        ? formatCompactRunningTimer(elapsedMs)
+                        : formatNaturalDuration(elapsedMs, zh)
+                      : null;
                   const subAgentsNote =
                     item.subtasks.length > 0
                       ? gt("{count} subtasks", { count: item.subtasks.length })
@@ -838,24 +854,15 @@ export function OverviewScreen(props: OverviewScreenProps) {
             </Pressable>
           </View>
 
-          {/* 4. Recently Completed */}
-          <View style={{ gap: 8 }}>
+          {/* 4. Recently Completed (flat hairline rows on canvas matching 手机-04) */}
+          <View style={{ gap: 6 }}>
             <Text
               style={{ fontSize: 13.5, fontWeight: "600", color: tokens.t2, paddingHorizontal: 2 }}
             >
               {gt("Recently completed")}
             </Text>
 
-            <View
-              style={{
-                borderRadius: 20,
-                backgroundColor: tokens.sheet,
-                borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-                borderColor: tokens.line,
-                paddingHorizontal: 14,
-                ...tokens.cardShadow,
-              }}
-            >
+            <View style={{ paddingHorizontal: 2 }}>
               {snapshot.completed.length > 0 ? (
                 snapshot.completed.slice(0, 5).map((item, index) => {
                   const { visual } = providerInfoFor(item.thread);
@@ -867,12 +874,12 @@ export function OverviewScreen(props: OverviewScreenProps) {
                       onPress={() => openThread(item.thread)}
                       style={({ pressed }) => ({
                         minHeight: 46,
-                        paddingVertical: 8,
+                        paddingVertical: 10,
                         flexDirection: "row",
                         alignItems: "center",
                         justifyContent: "space-between",
                         gap: 10,
-                        borderTopWidth: index > 0 ? 1 : 0,
+                        borderTopWidth: index > 0 ? StyleSheet.hairlineWidth : 0,
                         borderTopColor: tokens.line,
                         opacity: pressed ? 0.72 : 1,
                       })}
@@ -883,7 +890,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
                           minWidth: 0,
                           flexDirection: "row",
                           alignItems: "center",
-                          gap: 7,
+                          gap: 8,
                         }}
                       >
                         <ProviderIcon

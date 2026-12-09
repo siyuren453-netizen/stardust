@@ -273,8 +273,15 @@ describe("WorkspaceSidebarDrawer", () => {
         "drawer-more-issues",
       ];
       for (const id of moreIds) {
-        expect(container.querySelector(`[data-testid="${id}"]`)).not.toBeNull();
+        const el = container.querySelector(`[data-testid="${id}"]`);
+        expect(el).not.toBeNull();
+        expect(el?.getAttribute("aria-label")).toBeTruthy();
       }
+      expect(
+        container
+          .querySelector('[data-testid="drawer-more-workflows"]')
+          ?.getAttribute("aria-label"),
+      ).toBe("Workflows");
       expect(
         container.querySelector('[data-testid="drawer-more-entries"]')?.querySelectorAll("button")
           .length,

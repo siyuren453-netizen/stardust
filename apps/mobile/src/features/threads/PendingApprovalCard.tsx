@@ -11,18 +11,15 @@ import {
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { T, useGT, useLocale, useMessages } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
-import { isChineseLocale } from "../../custom/codexQuotaPool";
-import { formatNaturalRelativeTime } from "../../custom/quotaPaceModel";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { useNowMinuteMs } from "../../lib/clock";
-import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { PendingApproval } from "../../lib/threadActivity";
 import { orderApprovalOptions } from "./pendingApprovalOrder";
 
@@ -40,8 +37,6 @@ export interface PendingApprovalCardProps {
 
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const formattingLocale = useFormattingLocale();
-  const locale = useLocale();
-  const zh = isChineseLocale(locale);
   const gt = useGT();
   const m = useMessages();
   const { themeAppearance } = useAppearancePreferences();
@@ -59,9 +54,6 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     },
   ];
   const orderedOptions = orderApprovalOptions(rawOptions);
-  const now = useNowMinuteMs(true);
-  const createdMs = Date.parse(props.approval.createdAt);
-  const relativeTimeLabel = formatNaturalRelativeTime(createdMs, now, zh);
   const command = props.approval.requestKind === "command" && !props.approval.pushHooks;
   const warning = orderedOptions.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
@@ -102,10 +94,6 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Text style={{ fontSize: 14, fontWeight: "600", color: tokens.t1 }}>
           {gt("Waiting for approval")}
         </Text>
-        <View style={{ flex: 1 }} />
-        <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}>
-          {relativeTimeLabel}
-        </Text>
       </View>
 
       {!command || props.approval.appName ? (
@@ -113,6 +101,12 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           {pushHooks
             ? m(PUSH_HOOKS_APPROVAL_QUESTION)
             : (props.approval.appName ?? props.approval.requestKind)}
+        </Text>
+      ) : null}
+
+      {props.approval.reason ? (
+        <Text testID="approval-reason" style={{ fontSize: 13.5, lineHeight: 19, color: tokens.t2 }}>
+          {props.approval.reason}
         </Text>
       ) : null}
 
@@ -133,7 +127,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </View>
       ) : detail ? (
         detail.hiddenLength > 0 ? (
-          <View style={{ gap: 6 }}>
+          <View testID="approval-command-box" style={{ gap: 6 }}>
             <ApprovalTextScroll parts={detail.parts} />
             <Text style={{ fontSize: 12, color: tokens.t2 }}>
               {gt(
@@ -148,6 +142,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           </View>
         ) : (
           <View
+            testID="approval-command-box"
             style={{
               borderRadius: 14,
               backgroundColor: tokens.sheet2,
@@ -158,12 +153,6 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             <ApprovalTextParts parts={detail.parts} />
           </View>
         )
-      ) : null}
-
-      {props.approval.reason ? (
-        <Text style={{ fontSize: 12.5, lineHeight: 18, color: tokens.t2 }}>
-          {props.approval.reason}
-        </Text>
       ) : null}
 
       {props.approval.fullAccessOverride ? (

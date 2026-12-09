@@ -10,6 +10,7 @@ const reactTests = [
   "src/features/layout/workspace/WorkspaceSidebarDrawer.test.tsx",
   "src/features/threads/LinkedThreadSheet.test.tsx",
   "src/features/threads/PendingApprovalCard.react.test.tsx",
+  "src/features/threads/ThreadInlineQueuedMessages.react.test.tsx",
   "src/features/workflows/WorkflowStepCard.test.tsx",
   "src/features/threads/ThreadGuestShareSheet.test.tsx",
   "src/features/threads/ThreadSubagentsBar.test.tsx",

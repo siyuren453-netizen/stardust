@@ -1100,7 +1100,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                           size={usesLargeControls ? "large" : "regular"}
                           accessibilityLabel={gt("Stop agent")}
                           icon="stop.fill"
-                          variant="danger"
+                          variant="primary"
                           disabled={!props.canOperateThread}
                           onPress={props.onStopThread}
                         />
@@ -1180,7 +1180,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       size={usesLargeControls ? "large" : "regular"}
                       accessibilityLabel={gt("Stop agent")}
                       icon="stop.fill"
-                      variant="danger"
+                      variant="primary"
                       disabled={!props.canOperateThread}
                       onPress={props.onStopThread}
                     />

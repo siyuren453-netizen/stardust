@@ -13,6 +13,54 @@ import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { DrawerMenuButton } from "../layout/workspace/WorkspaceDrawerContext";
 import { useOptionalAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
+export function formatCompactModelShortName(
+  displayName: string,
+  slug?: string | null | undefined,
+): string {
+  const raw = `${slug ?? ""} ${displayName}`.toLowerCase();
+  if (raw.includes("opus")) return "Opus";
+  if (raw.includes("sonnet")) return "Sonnet";
+  if (raw.includes("haiku")) return "Haiku";
+  if (raw.includes("neon")) return "Neon";
+  if (raw.includes("carbon")) return "Carbon";
+  if (raw.includes("astra")) return "Astra";
+  if (raw.includes("sol")) return "Sol";
+  const gptMatch =
+    displayName.match(/gpt[-\s]?\d+(?:\.\d+)?/i) ?? slug?.match(/gpt[-\s]?\d+(?:\.\d+)?/i);
+  if (gptMatch) return gptMatch[0].toUpperCase().replace(/\s+/g, "-");
+  if (raw.includes("codex")) return "Codex";
+  const stripped = displayName
+    .replace(/^(claude|openai|google|anthropic)\s+/i, "")
+    .replace(/\s+\d+(?:\.\d+)*$/i, "")
+    .trim();
+  return stripped || displayName;
+}
+
+export function formatCompactEffortLabel(
+  effortLabel: string | null | undefined,
+  zh: boolean,
+): string | null {
+  const trimmed = effortLabel?.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower.includes("extra") || lower === "xhigh" || trimmed.includes("极高")) {
+    return zh ? "极高" : "XHigh";
+  }
+  if (lower.includes("max") || trimmed.includes("最大")) {
+    return zh ? "最大" : "Max";
+  }
+  if (lower.includes("high") || trimmed.includes("高")) {
+    return zh ? "高" : "High";
+  }
+  if (lower.includes("med") || trimmed.includes("中")) {
+    return zh ? "中" : "Med";
+  }
+  if (lower.includes("low") || trimmed.includes("低")) {
+    return zh ? "低" : "Low";
+  }
+  return trimmed.length <= 4 ? trimmed : trimmed.slice(0, 4);
+}
+
 export interface ThreadFloatingHeaderProps {
   readonly appearance: MobileThemeAppearance;
   readonly title: string;
@@ -68,10 +116,10 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
           borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
           borderColor: tokens.line,
           paddingLeft: 8,
-          paddingRight: 13,
+          paddingRight: 10,
           flexDirection: "row",
           alignItems: "center",
-          gap: 8,
+          gap: 7,
           opacity: pressed && props.onPressTitle ? 0.8 : 1,
           ...tokens.cardShadow,
         })}
@@ -140,10 +188,10 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
           backgroundColor: tokens.pillBg,
           borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
           borderColor: tokens.line,
-          paddingHorizontal: 11,
+          paddingHorizontal: 10,
           flexDirection: "row",
           alignItems: "center",
-          gap: 5,
+          gap: 4,
           opacity: !props.canOperateThread ? 0.55 : pressed ? 0.78 : 1,
           ...tokens.cardShadow,
         })}
@@ -155,7 +203,7 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
             fontSize: 13,
             fontWeight: "500",
             color: tokens.t1,
-            maxWidth: 96,
+            maxWidth: 82,
           }}
         >
           {props.modelShortLabel}

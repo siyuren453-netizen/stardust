@@ -230,7 +230,7 @@ export function AssistantConversationComposer({
           placeholder={
             runtimeActive
               ? gt("Steer {name}", { name: props.chat.name })
-              : gt("Send a message to {name}", { name: props.chat.name })
+              : gt("Tell {name} what to do next…", { name: props.chat.name })
           }
           {...autoGrowEditor.editorProps}
           textStyle={{

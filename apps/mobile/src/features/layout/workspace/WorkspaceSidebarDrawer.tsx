@@ -397,7 +397,9 @@ export function WorkspaceSidebarContent(props: {
         <Pressable
           testID="drawer-new-thread-btn"
           accessibilityRole="button"
-          accessibilityLabel={gt("New thread")}
+          accessibilityLabel={gt("New chat", {
+            $context: "compact drawer button matching 手机-05",
+          })}
           onPress={() => navigateAndClose(startNewTask)}
           style={({ pressed }) => ({
             minHeight: 44,
@@ -427,7 +429,7 @@ export function WorkspaceSidebarContent(props: {
             />
           </Svg>
           <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.t1 }}>
-            {gt("New thread")}
+            {gt("New chat", { $context: "compact drawer button matching 手机-05" })}
           </Text>
         </Pressable>
       </View>
@@ -513,7 +515,7 @@ export function WorkspaceSidebarContent(props: {
                 height: 20,
                 paddingHorizontal: 6,
                 borderRadius: 9999,
-                backgroundColor: tokens.sheet2,
+                backgroundColor: tokens.chipActiveBg,
                 alignItems: "center",
                 justifyContent: "center",
               }}
@@ -521,7 +523,7 @@ export function WorkspaceSidebarContent(props: {
               <Text
                 style={[
                   GLIMMER_TABULAR_NUM_STYLE,
-                  { fontSize: 12, fontWeight: "600", color: tokens.t1 },
+                  { fontSize: 12, fontWeight: "600", color: tokens.chipActiveFg },
                 ]}
               >
                 {summary.approvalCount}
@@ -616,6 +618,7 @@ export function WorkspaceSidebarContent(props: {
                 key={entry.id}
                 testID={`drawer-more-${entry.id}`}
                 accessibilityRole="button"
+                accessibilityLabel={moreLabelOf(entry.id)}
                 onPress={() => handleOpenMoreEntry(entry.id)}
                 style={({ pressed }) => ({
                   flexGrow: 1,
@@ -687,8 +690,9 @@ export function WorkspaceSidebarContent(props: {
         contentContainerStyle={{
           flexDirection: "row",
           alignItems: "center",
-          gap: 5,
+          gap: 4,
           paddingVertical: 2,
+          paddingRight: 2,
         }}
       >
         {DRAWER_FILTER_ORDER.map((id) => {
@@ -699,6 +703,9 @@ export function WorkspaceSidebarContent(props: {
               key={id}
               testID={`drawer-filter-${id}`}
               accessibilityRole="button"
+              accessibilityLabel={
+                showCount ? `${filterLabelOf(id)} ${summary.approvalCount}` : filterLabelOf(id)
+              }
               accessibilityState={{ selected: active }}
               onPress={() => {
                 void Haptics.selectionAsync();
@@ -711,19 +718,19 @@ export function WorkspaceSidebarContent(props: {
             >
               <View
                 style={{
-                  height: 32,
-                  paddingHorizontal: 10,
+                  height: 30,
+                  paddingHorizontal: 8,
                   borderRadius: 9999,
                   backgroundColor: active ? tokens.chipActiveBg : tokens.sheet2,
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 4,
+                  gap: 3,
                 }}
               >
                 <Text
                   numberOfLines={1}
                   style={{
-                    fontSize: 12.5,
+                    fontSize: 12,
                     fontWeight: "500",
                     color: active ? tokens.chipActiveFg : tokens.t2,
                   }}
@@ -735,7 +742,7 @@ export function WorkspaceSidebarContent(props: {
                     style={[
                       GLIMMER_TABULAR_NUM_STYLE,
                       {
-                        fontSize: 11.5,
+                        fontSize: 11,
                         fontWeight: "600",
                         color: active ? tokens.chipActiveFg : tokens.t1,
                       },

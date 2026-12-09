@@ -297,6 +297,16 @@ import {
   TURN_FOLD_ROW_MIN_HEIGHT,
 } from "./thread-feed-item-size";
 import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
+import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
+import { resolveAgentProductName } from "../../components/ProviderIcon";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import {
+  ThreadChangesSummaryCard,
+  type ThreadChangesSummaryCardProps,
+} from "./ThreadChangesSummaryCard";
+import { ThreadInlineQueuedMessages } from "./ThreadInlineQueuedMessages";
+import { ThreadSubagentGroup } from "./thread-subagent-group";
+import type { ThreadFeedActivity } from "../../lib/threadActivity";
 import { usePacedStreamingText } from "./streamingTextPacer";
 import { hasQuestionAnswer } from "@t3tools/client-runtime/work-log/user-input";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
@@ -387,14 +397,14 @@ const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
 const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
 const RAINY_WINDOW_BUBBLE_PALETTE = {
   light: {
-    userBackground: "#F1F3F6",
-    userBorder: "rgba(15, 23, 36, 0.06)",
-    userFadeColor: "#F1F3F6",
+    userBackground: "#E6EDF6",
+    userBorder: "transparent",
+    userFadeColor: "#E6EDF6",
   },
   dark: {
-    userBackground: "#1E222A",
-    userBorder: "rgba(255, 255, 255, 0.075)",
-    userFadeColor: "#1E222A",
+    userBackground: "#1E283A",
+    userBorder: "transparent",
+    userFadeColor: "#1E283A",
   },
 } as const;
 // Virtualization remounts old rows; only newly created content should replay an entrance.
@@ -474,6 +484,8 @@ export interface ThreadFeedProps {
   readonly retryingAssistantReply?: boolean;
   readonly onResendUserMessage?: ((message: ThreadFeedMessage) => void) | undefined;
   readonly onInteractiveTouch?: (() => void) | undefined;
+  readonly hasPendingApproval?: boolean | undefined;
+  readonly changesSummary?: ThreadChangesSummaryCardProps | null | undefined;
   readonly isRainyWindow?: boolean;
   readonly themeAppearance?: "light" | "dark";
 }
@@ -2113,7 +2125,6 @@ function RunFoldIcon(props: {
   readonly isLive: boolean;
   readonly themeAppearance: "light" | "dark";
 }) {
-  const isDark = props.themeAppearance === "dark";
   if (props.isLive) {
     return (
       <View className="h-[18px] w-[18px] shrink-0 items-center justify-center">
@@ -2122,19 +2133,8 @@ function RunFoldIcon(props: {
     );
   }
   return (
-    <View
-      className="h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px]"
-      style={{
-        backgroundColor: isDark ? "rgba(139, 132, 232, 0.14)" : "rgba(99, 102, 241, 0.08)",
-      }}
-    >
-      <SymbolView
-        name="brain"
-        size={11}
-        weight="medium"
-        tintColor={isDark ? "rgba(178, 174, 236, 0.88)" : "rgba(79, 86, 165, 0.78)"}
-        type="monochrome"
-      />
+    <View className="h-[18px] w-[18px] shrink-0 items-center justify-center">
+      <NeutralStatusMark kind="done" appearance={props.themeAppearance} size={13} />
     </View>
   );
 }
@@ -2147,6 +2147,7 @@ function RunFoldButton({
   rowSizing,
   iconColor,
   themeAppearance,
+  completedSummary,
 }: {
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   environmentId: EnvironmentId;
@@ -2155,8 +2156,10 @@ function RunFoldButton({
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconColor: ColorValue;
   themeAppearance: "light" | "dark";
+  completedSummary?: string | null | undefined;
 }) {
   const gt = useGT();
+  const tokens = getGlimmerDepthTokens(themeAppearance);
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
   const anchorsKey = entry.deferredWorkItemIds?.join("\n") ?? "";
   const [failed, setFailed] = useState(false);
@@ -2185,7 +2188,8 @@ function RunFoldButton({
     else onToggle(entry.runId);
   };
   const isLive = Boolean(entry.workingSince);
-  const settledSummary = error ?? entry.preview ?? entry.durationLabel ?? entry.label;
+  const settledSummary =
+    error ?? completedSummary ?? entry.preview ?? entry.durationLabel ?? entry.label;
   const rowMinHeight = Math.max(TURN_FOLD_ROW_MIN_HEIGHT, rowSizing.estimatedRowHeight);
 
   return (
@@ -2212,12 +2216,11 @@ function RunFoldButton({
               key={rowSizing.textSizeKey}
               numberOfLines={1}
               ellipsizeMode="tail"
-              className="min-w-0 flex-1 text-[13px] tabular-nums text-foreground-muted"
+              style={{ flex: 1, minWidth: 0, fontSize: 13, color: tokens.t2 }}
             >
-              <Text className="font-t3-medium text-[13px] text-foreground-secondary">
-                {gt("Thought", { $context: "settled fold header prefix" })}
-              </Text>
-              {settledSummary ? ` · ${settledSummary}` : ""}
+              {settledSummary
+                ? gt("Done: {summary}", { summary: settledSummary })
+                : gt("Done", { $context: "completed work fold summary" })}
             </Text>
           )}
         </View>
@@ -2301,6 +2304,11 @@ function renderFeedEntry(
     readonly themeAppearance: "light" | "dark";
     readonly reduceMotion: boolean;
     readonly runMetricsByRunId: ReadonlyMap<RunId, RunFooterMetric>;
+    readonly completedRunSummaryByRunId: ReadonlyMap<RunId, string>;
+    readonly completedSubagentsByRunId: ReadonlyMap<RunId, ReadonlyArray<ThreadFeedActivity>>;
+    readonly collapsedCompletedRunIds: ReadonlySet<RunId>;
+    readonly hasPendingApproval: boolean;
+    readonly hasChangesSummaryCard: boolean;
     readonly lastCompletedAssistantMessageId: string | null;
     readonly onOpenRunSteps?: ((runId: RunId) => void) | undefined;
     readonly onRetryAssistantReply?: (() => void) | undefined;
@@ -2366,6 +2374,12 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
+    if (entry.workingSince && entry.expanded) {
+      return null;
+    }
+    if (entry.workingSince && entry.livePlaceholder && props.hasPendingApproval) {
+      return null;
+    }
     const rowMinHeight = Math.max(TURN_FOLD_ROW_MIN_HEIGHT, props.workRowSizing.estimatedRowHeight);
     return (
       <View
@@ -2396,6 +2410,7 @@ function renderFeedEntry(
             rowSizing={props.workRowSizing}
             iconColor={iconSubtleColor}
             themeAppearance={props.themeAppearance}
+            completedSummary={props.completedRunSummaryByRunId.get(entry.runId) ?? null}
           />
         )}
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
@@ -2410,6 +2425,7 @@ function renderFeedEntry(
   }
 
   if (entry.type === "thinking") {
+    if (props.hasPendingApproval) return null;
     return (
       <ThreadThinkingRow
         rowSizing={props.workRowSizing}
@@ -2807,13 +2823,14 @@ function renderFeedEntry(
                       backgroundColor: userBubbleColor,
                       ...(props.isRainyWindow
                         ? {
-                            borderTopLeftRadius: 14,
-                            borderTopRightRadius: 14,
-                            borderBottomLeftRadius: 14,
-                            borderBottomRightRadius: 4,
+                            borderTopLeftRadius: 20,
+                            borderTopRightRadius: 20,
+                            borderBottomLeftRadius: 20,
+                            borderBottomRightRadius: 6,
                           }
                         : null),
-                      ...(props.userBubbleBorderColor !== null
+                      ...(props.userBubbleBorderColor !== null &&
+                      props.userBubbleBorderColor !== "transparent"
                         ? {
                             borderWidth: StyleSheet.hairlineWidth,
                             borderColor: props.userBubbleBorderColor,
@@ -3136,16 +3153,39 @@ function renderFeedEntry(
         />
       </>
     );
+    const completedSubagentActivities =
+      message.runId !== null &&
+      props.firstAssistantMessageIds.has(message.id) &&
+      props.collapsedCompletedRunIds.has(message.runId)
+        ? (props.completedSubagentsByRunId.get(message.runId) ?? null)
+        : null;
+    const hideDuplicateFooterForChangesCard =
+      props.hasChangesSummaryCard && props.lastCompletedAssistantMessageId === message.id;
     return (
       <Animated.View
         className={cn(
-          showAssistantMeta && !(message.runId && props.failedRunIds.has(message.runId))
+          showAssistantMeta &&
+            !hideDuplicateFooterForChangesCard &&
+            !(message.runId && props.failedRunIds.has(message.runId))
             ? "mb-5 px-1"
             : "mb-1 px-1",
           hasWideBlock && "w-full",
         )}
         {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
       >
+        {completedSubagentActivities && completedSubagentActivities.length > 0 ? (
+          <View style={{ marginBottom: 8 }}>
+            <ThreadSubagentGroup
+              activities={completedSubagentActivities}
+              environmentId={props.environmentId}
+              anchorKey={`completed-subagents:${message.runId}`}
+              expandedRows={props.expandedWorkRows}
+              iconSubtleColor={iconSubtleColor}
+              themeAppearance={props.themeAppearance}
+              onToggleRow={props.onToggleWorkRow}
+            />
+          </View>
+        ) : null}
         {identity ? (
           <View className="mb-1.5 flex-row items-center gap-1.5 opacity-75">
             <ProviderIcon provider={identity.provider} iconUrl={identity.iconUrl} size={12} />
@@ -3155,7 +3195,7 @@ function renderFeedEntry(
           </View>
         ) : null}
         {assistantContent}
-        {showAssistantMeta ? (
+        {showAssistantMeta && !hideDuplicateFooterForChangesCard ? (
           <View
             onTouchStart={props.onInteractiveTouch}
             className="mt-2 flex-row items-center justify-between gap-2"
@@ -4293,6 +4333,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     preparingWorktree: props.preparingWorktree,
     dispatchingMessageId: props.dispatchingMessageId,
     unsettledTurnId,
+    hasPendingApproval: props.hasPendingApproval === true,
+    hasChangesSummaryCard: props.changesSummary != null,
     copiedRowId,
     expandedWorkGroups,
     expandedWorkRows,
@@ -4381,12 +4423,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
+  const effectiveExpandedTurnIds = useMemo(() => {
+    if (unsettledTurnId === null || collapsedRunIds.has(unsettledTurnId)) {
+      return expandedTurnIds;
+    }
+    const next = new Set(expandedTurnIds);
+    next.add(unsettledTurnId);
+    return next;
+  }, [collapsedRunIds, expandedTurnIds, unsettledTurnId]);
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const presentedFeed = appendGuestPendingMessages(
     appendPendingTurn(
       useThreadFeedPresentation(
         props,
-        expandedTurnIds,
+        effectiveExpandedTurnIds,
         collapsedRunIds,
         expandedWorkGroups,
         revealedMessageId,
@@ -4585,6 +4635,77 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       });
     }
     return metrics;
+  })();
+  const { completedRunSummaryByRunId, completedSubagentsByRunId } = (() => {
+    const editedFilesByRun = new Map<RunId, Set<string>>();
+    const subagentsByRun = new Map<RunId, ThreadFeedActivity[]>();
+    for (const entry of props.feed) {
+      if (entry.type !== "activity-group" || entry.runId === null) continue;
+      for (const activity of entry.activities) {
+        const item = activity.projectedItem.item;
+        if (item.type === "file_change") {
+          let files = editedFilesByRun.get(entry.runId);
+          if (!files) {
+            files = new Set<string>();
+            editedFilesByRun.set(entry.runId, files);
+          }
+          files.add(item.fileName);
+        } else if (item.type === "subagent" && item.status === "completed") {
+          let list = subagentsByRun.get(entry.runId);
+          if (!list) {
+            list = [];
+            subagentsByRun.set(entry.runId, list);
+          }
+          list.push(activity);
+        }
+      }
+    }
+    const summaries = new Map<RunId, string>();
+    const runIds = new Set<RunId>([...editedFilesByRun.keys(), ...subagentsByRun.keys()]);
+    for (const runId of runIds) {
+      const fileCount = editedFilesByRun.get(runId)?.size ?? 0;
+      const subagents = subagentsByRun.get(runId) ?? [];
+      const parts: string[] = [];
+      if (fileCount > 0) {
+        parts.push(
+          gt("{count, plural, one {edited {count} file} other {edited {count} files}}", {
+            count: fileCount,
+          }),
+        );
+      }
+      if (subagents.length > 0) {
+        const firstSub = subagents[0]!.projectedItem.item;
+        const agentName =
+          firstSub.type === "subagent"
+            ? resolveAgentProductName({ provider: firstSub.driver })
+            : "Codex";
+        parts.push(
+          gt("{agent} checked {count} {count, plural, one {item} other {items}}", {
+            agent: agentName,
+            count: subagents.length,
+          }),
+        );
+      }
+      if (parts.length > 0) {
+        summaries.set(
+          runId,
+          parts.join(gt(", ", { $context: "list separator in completed run summary" })),
+        );
+      }
+    }
+    return {
+      completedRunSummaryByRunId: summaries,
+      completedSubagentsByRunId: subagentsByRun,
+    };
+  })();
+  const collapsedCompletedRunIds = (() => {
+    const set = new Set<RunId>();
+    for (const entry of presentedFeed) {
+      if (entry.type === "run-fold" && !entry.workingSince && !entry.expanded) {
+        set.add(entry.runId);
+      }
+    }
+    return set;
   })();
   // An interrupted run unfolds; a run that is no longer latest folds back.
   const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
@@ -4935,6 +5056,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             themeAppearance,
             reduceMotion,
             runMetricsByRunId,
+            completedRunSummaryByRunId,
+            completedSubagentsByRunId,
+            collapsedCompletedRunIds,
+            hasPendingApproval: props.hasPendingApproval === true,
+            hasChangesSummaryCard: props.changesSummary != null,
             lastCompletedAssistantMessageId,
             onOpenRunSteps: props.onOpenRunSteps,
             onRetryAssistantReply: props.onRetryAssistantReply,
@@ -5055,7 +5181,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               : {})}
             scrollToOverflowEnabled
             estimatedItemSize={180}
-            alignItemsAtEnd
             initialScrollAtEnd
             onReady={() => {
               setLoadedListKey(feedThreadKey);
@@ -5090,22 +5215,30 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               </>
             }
             ListFooterComponent={
-              props.pendingHandoff || props.statusLines?.length ? (
-                <View onTouchStart={props.onInteractiveTouch}>
-                  {props.pendingHandoff ? (
-                    <ThreadHandoffDivider
-                      environmentId={props.environmentId}
-                      endpoints={props.pendingHandoff}
-                      iconColor={iconSubtleColor}
-                      surfaceColor={screenColor}
-                      label={gt("Context handoff pending")}
-                    />
-                  ) : null}
-                  {props.statusLines?.map((line) => (
-                    <ThreadStatusLine key={line.key} line={line} iconColor={iconSubtleColor} />
-                  ))}
-                </View>
-              ) : null
+              <View onTouchStart={props.onInteractiveTouch}>
+                {props.changesSummary ? (
+                  <View style={{ marginTop: 8, marginBottom: 4 }}>
+                    <ThreadChangesSummaryCard {...props.changesSummary} />
+                  </View>
+                ) : null}
+                <ThreadInlineQueuedMessages
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  appearance={themeAppearance}
+                />
+                {props.pendingHandoff ? (
+                  <ThreadHandoffDivider
+                    environmentId={props.environmentId}
+                    endpoints={props.pendingHandoff}
+                    iconColor={iconSubtleColor}
+                    surfaceColor={screenColor}
+                    label={gt("Context handoff pending")}
+                  />
+                ) : null}
+                {props.statusLines?.map((line) => (
+                  <ThreadStatusLine key={line.key} line={line} iconColor={iconSubtleColor} />
+                ))}
+              </View>
             }
             contentContainerStyle={{
               ...(props.fitShortFeedToViewport ? { minHeight: "100%" } : {}),

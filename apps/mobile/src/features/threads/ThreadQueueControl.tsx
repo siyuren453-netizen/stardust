@@ -51,21 +51,12 @@ import {
 
 const REMOVE_ACTION_WIDTH = 76;
 const THUMBNAIL_LIMIT = 3;
-const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
-  Atom.withLabel("mobile-thread-queue-count:empty"),
-);
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type QueueAction = "steer" | "edit" | "remove";
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
-}
-
-export function useThreadQueuedCount(target: QueueTarget | null) {
-  return useAtomValue(
-    target === null ? EMPTY_QUEUED_COUNT_ATOM : environmentThreadDetails.queuedCountAtom(target),
-  );
 }
 
 type QueuedRunMessage = NonNullable<

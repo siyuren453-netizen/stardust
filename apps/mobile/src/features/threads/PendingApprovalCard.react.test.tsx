@@ -93,8 +93,10 @@ describe("PendingApprovalCard", () => {
             approval={
               {
                 requestId: RuntimeRequestId.make("req-1"),
-                requestType: "command_execution_approval",
+                requestKind: "command",
                 detail: "vp run check:changed",
+                reason: "仅校验本次改动的 2 个文件，不改远端也不动线上。",
+                createdAt: "2026-12-09T11:39:00.000Z",
                 responseCapability: "live",
                 options: [
                   { decision: "accept", label: "Run once" },
@@ -109,6 +111,16 @@ describe("PendingApprovalCard", () => {
 
       expect(container.querySelector('[data-testid="status-mark-approval"]')).not.toBeNull();
       expect(container.textContent).toContain("vp run check:changed");
+      // Description must appear before command box, and relative age must not render.
+      const reasonEl = container.querySelector('[data-testid="approval-reason"]');
+      const commandEl = container.querySelector('[data-testid="approval-command-box"]');
+      expect(reasonEl).not.toBeNull();
+      expect(commandEl).not.toBeNull();
+      expect(
+        reasonEl!.compareDocumentPosition(commandEl!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(container.textContent).not.toContain("21");
+      expect(container.textContent).not.toContain("ago");
 
       const buttons = Array.from(container.querySelectorAll("button"));
       expect(buttons.map((b) => b.getAttribute("data-testid"))).toEqual([
@@ -132,14 +144,17 @@ describe("PendingApprovalCard", () => {
     }
   });
 
-  it("mounts the approval card directly above ThreadComposer in ThreadDetailScreen", () => {
+  it("mounts the approval card and subagents dispatch bar directly above ThreadComposer in ThreadDetailScreen", () => {
     const detailSource = NodeFS.readFileSync(
       NodePath.resolve(__dirname, "./ThreadDetailScreen.tsx"),
       "utf8",
     );
+    const subagentsSlotIdx = detailSource.indexOf('testID="thread-subagents-above-composer"');
     const approvalSlotIdx = detailSource.indexOf('testID="thread-approval-above-composer"');
     const composerIdx = detailSource.indexOf("<ThreadComposer");
+    expect(subagentsSlotIdx).toBeGreaterThan(-1);
     expect(approvalSlotIdx).toBeGreaterThan(-1);
+    expect(composerIdx).toBeGreaterThan(subagentsSlotIdx);
     expect(composerIdx).toBeGreaterThan(approvalSlotIdx);
   });
 });

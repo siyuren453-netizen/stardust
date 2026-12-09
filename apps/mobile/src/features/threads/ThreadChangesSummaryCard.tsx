@@ -16,6 +16,13 @@ export interface ThreadChangeFileEntry {
   readonly deletions: number;
 }
 
+export interface ThreadCheckedFileGroup {
+  readonly provider: string | null | undefined;
+  readonly iconUrl?: string | null | undefined;
+  readonly subtitle?: string | null | undefined;
+  readonly items: readonly { readonly path: string; readonly statusLabel: string }[];
+}
+
 export interface ThreadChangesSummaryCardProps {
   readonly appearance: MobileThemeAppearance;
   readonly primaryProvider: string | null | undefined;
@@ -23,11 +30,13 @@ export interface ThreadChangesSummaryCardProps {
   readonly files: readonly ThreadChangeFileEntry[];
   readonly totalInsertions: number;
   readonly totalDeletions: number;
+  readonly checkedGroup?: ThreadCheckedFileGroup | null | undefined;
   readonly subtaskProvider?: string | null | undefined;
   readonly subtaskCount?: number;
   readonly durationMs?: number | null;
   readonly onOpenDiff?: () => void;
   readonly onCopyReply?: () => void;
+  readonly onMoreActions?: () => void;
   readonly onOpenDivisionDetails?: () => void;
 }
 
@@ -222,9 +231,56 @@ export function ThreadChangesSummaryCard(props: ThreadChangesSummaryCardProps) {
             </Text>
           ) : null}
         </View>
+
+        {props.checkedGroup && props.checkedGroup.items.length > 0 ? (
+          <View
+            style={{
+              marginTop: 8,
+              paddingTop: 8,
+              borderTopWidth: 1,
+              borderTopColor: tokens.line,
+              gap: 4,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <ProviderIcon
+                provider={props.checkedGroup.provider}
+                iconUrl={props.checkedGroup.iconUrl}
+                size={15}
+              />
+              <Text style={{ fontSize: 13, fontWeight: "500", color: tokens.t1 }}>
+                {gt("Checked")}
+              </Text>
+              <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, color: tokens.t3 }}>
+                {`· ${props.checkedGroup.subtitle ?? gt("Read-only check")}`}
+              </Text>
+            </View>
+            {props.checkedGroup.items.slice(0, 3).map((item) => (
+              <View
+                key={item.path}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  paddingVertical: 2,
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  className="font-mono"
+                  style={{ flex: 1, fontSize: 13, color: tokens.t2 }}
+                >
+                  {item.path}
+                </Text>
+                <Text style={{ fontSize: 12, color: tokens.t3 }}>{item.statusLabel}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </View>
 
-      {/* Division bar: 主做 · 帮查 N 项 · 1 分 14 秒 + Copy */}
+      {/* Division bar: 主做 · 帮查 N 项 · 1 分 14 秒 + Copy + More */}
       <View
         style={{
           flexDirection: "row",
@@ -263,41 +319,70 @@ export function ThreadChangesSummaryCard(props: ThreadChangesSummaryCardProps) {
           ) : null}
         </Pressable>
 
-        {props.onCopyReply ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Copy reply")}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              props.onCopyReply?.();
-            }}
-            style={({ pressed }) => ({
-              width: 36,
-              height: 36,
-              borderRadius: 9999,
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: pressed ? 0.6 : 1,
-            })}
-          >
-            <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
-              <Path
-                d="M5.5 5.5h6.4a1.6 1.6 0 0 1 1.6 1.6v4.8a1.6 1.6 0 0 1-1.6 1.6H7.1a1.6 1.6 0 0 1-1.6-1.6V5.5Z"
-                stroke={tokens.t2}
-                strokeWidth={1.45}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <Path
-                d="M10.5 5.5V3.9a1.4 1.4 0 0 0-1.4-1.4H3.9a1.4 1.4 0 0 0-1.4 1.4v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6"
-                stroke={tokens.t2}
-                strokeWidth={1.45}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </Svg>
-          </Pressable>
-        ) : null}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+          {props.onCopyReply ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Copy reply")}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                props.onCopyReply?.();
+              }}
+              style={({ pressed }) => ({
+                width: 34,
+                height: 34,
+                borderRadius: 9999,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.6 : 1,
+              })}
+            >
+              <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+                <Path
+                  d="M5.5 5.5h6.4a1.6 1.6 0 0 1 1.6 1.6v4.8a1.6 1.6 0 0 1-1.6 1.6H7.1a1.6 1.6 0 0 1-1.6-1.6V5.5Z"
+                  stroke={tokens.t2}
+                  strokeWidth={1.45}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <Path
+                  d="M10.5 5.5V3.9a1.4 1.4 0 0 0-1.4-1.4H3.9a1.4 1.4 0 0 0-1.4 1.4v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6"
+                  stroke={tokens.t2}
+                  strokeWidth={1.45}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
+            </Pressable>
+          ) : null}
+          {props.onMoreActions ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("More actions")}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                props.onMoreActions?.();
+              }}
+              style={({ pressed }) => ({
+                width: 34,
+                height: 34,
+                borderRadius: 9999,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.6 : 1,
+              })}
+            >
+              <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+                <Path
+                  d="M3.5 8h.01M8 8h.01M12.5 8h.01"
+                  stroke={tokens.t2}
+                  strokeWidth={2.2}
+                  strokeLinecap="round"
+                />
+              </Svg>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     </View>
   );

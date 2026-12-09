@@ -269,15 +269,14 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
           style={{
             height: 30,
             borderRadius: 9999,
-            backgroundColor: tokens.pillBg,
-            borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-            borderColor: tokens.line,
+            backgroundColor: tokens.isDark
+              ? "rgba(255, 255, 255, 0.058)"
+              : "rgba(18, 24, 34, 0.048)",
             paddingHorizontal: 11,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "space-between",
             gap: 8,
-            ...tokens.cardShadow,
           }}
         >
           <View

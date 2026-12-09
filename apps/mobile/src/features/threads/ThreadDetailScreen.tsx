@@ -90,7 +90,6 @@ import {
   presentProviderGoal,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { filterNonSubagentBackgroundTasks } from "@t3tools/client-runtime/state/thread-subagent-rows";
-import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
@@ -138,7 +137,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Menu } from "../../components/ui/Menu";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import {
   AppState,
@@ -234,8 +233,17 @@ import type {
   ThreadFeedMessage,
 } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
-import { ThreadChangesSummaryCard, type ThreadChangeFileEntry } from "./ThreadChangesSummaryCard";
-import { ThreadFloatingHeader } from "./ThreadFloatingHeader";
+import type {
+  ThreadChangeFileEntry,
+  ThreadChangesSummaryCardProps,
+  ThreadCheckedFileGroup,
+} from "./ThreadChangesSummaryCard";
+import {
+  formatCompactEffortLabel,
+  formatCompactModelShortName,
+  ThreadFloatingHeader,
+} from "./ThreadFloatingHeader";
+import { isChineseLocale } from "../../custom/codexQuotaPool";
 import { ThreadQuotaBar } from "../../custom/ThreadQuotaBar";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
@@ -298,10 +306,9 @@ import {
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { resolveThreadFeedOverlayCoverage } from "./thread-feed-item-size";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
-import { useThreadAllSubagents, useThreadTurnSubagents } from "./ThreadAgentsSheet";
+import { useThreadAllSubagents } from "./ThreadAgentsSheet";
 import { ThreadSubagentsBar, useThreadSubagentsController } from "./ThreadSubagentsBar";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
-import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
@@ -491,6 +498,25 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
 
+function resolveLatestCompletedDurationMs(
+  activityRunId: RunId | null,
+  historicalRuns: ReadonlyArray<{ readonly id: RunId }> | undefined,
+  runDurationMsByRunId: ReadonlyMap<RunId, number>,
+): number | null {
+  if (activityRunId !== null) {
+    const fromActivity = runDurationMsByRunId.get(activityRunId);
+    if (fromActivity !== undefined) return fromActivity;
+  }
+  if (!historicalRuns) return null;
+  for (let i = historicalRuns.length - 1; i >= 0; i -= 1) {
+    const run = historicalRuns[i];
+    if (!run) continue;
+    const duration = runDurationMsByRunId.get(run.id);
+    if (duration !== undefined) return duration;
+  }
+  return null;
+}
+
 // Anchors, the submitted message, follow state and pending scrolls belong to
 // one thread, so the body remounts when the thread changes.
 export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
@@ -619,14 +645,11 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
-  const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
-  const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   const allSubagents = useThreadAllSubagents(
     props.draftMode
       ? null
       : { environmentId: props.environmentId, threadId: props.selectedThread.id },
   );
-  const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
@@ -1045,12 +1068,7 @@ function ThreadDetailBody(
     return null;
   })();
   const showWorkingControl = floatingStatus !== null;
-  const showFloatingStatus =
-    showWorkingControl ||
-    queuedCount > 0 ||
-    agentsSegment !== null ||
-    devicePreviewCount > 0 ||
-    browserTabCount > 0;
+  const showFloatingStatus = showWorkingControl || devicePreviewCount > 0 || browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
   const steps = useMemo(
     () =>
@@ -1875,6 +1893,38 @@ function ThreadDetailBody(
     ),
     messages,
   );
+  const locale = useLocale();
+  const zh = isChineseLocale(locale);
+  const compactModelShortLabel = formatCompactModelShortName(
+    activeThreadModelLabel,
+    props.selectedThread.modelSelection.model,
+  );
+  const compactEffortShortLabel = formatCompactEffortLabel(activeThreadEffortLabel, zh);
+  const compactHostLabel =
+    props.environmentLabel &&
+    props.environmentLabel.trim().length > 0 &&
+    props.environmentLabel.trim().length <= 6
+      ? props.environmentLabel.trim()
+      : gt("Computer");
+  const primaryActiveDetail = (() => {
+    if (!props.activeThreadBusy) return gt("Completed");
+    for (let i = selectedThreadFeed.length - 1; i >= 0; i -= 1) {
+      const entry = selectedThreadFeed[i]!;
+      if (entry.type !== "activity-group") continue;
+      for (let j = entry.activities.length - 1; j >= 0; j -= 1) {
+        const item = entry.activities[j]!.projectedItem.item;
+        if (item.type === "command_execution" && item.input.trim().length > 0) {
+          const cmd = item.input.trim().split(/\s+/).slice(-1)[0] ?? item.input.trim();
+          return gt("Running {target}", { target: cmd });
+        }
+        if (item.type === "file_change") {
+          const base = item.fileName.replaceAll("\\", "/").split("/").pop() ?? item.fileName;
+          return gt("Editing {target}", { target: base });
+        }
+      }
+    }
+    return gt("In progress");
+  })();
   const historicalRuns = mobileProjection?.runs;
   const historicalProviders = props.serverConfig?.providers;
   const historicalProviderInstances = props.serverConfig?.settings.providerInstances;
@@ -1901,6 +1951,102 @@ function ThreadDetailBody(
     }
     return map;
   }, [historicalRuns]);
+  const completedChangesSummary: ThreadChangesSummaryCardProps | null = (() => {
+    if (
+      props.draftMode ||
+      props.activeThreadBusy ||
+      props.activePendingApproval ||
+      props.activePendingUserInput
+    ) {
+      return null;
+    }
+    let files: readonly ThreadChangeFileEntry[] = props.gitWorkingTree?.files ?? [];
+    let totalInsertions = props.gitWorkingTree?.insertions ?? 0;
+    let totalDeletions = props.gitWorkingTree?.deletions ?? 0;
+    if (files.length === 0) {
+      const byPath = new Map<string, { insertions: number; deletions: number }>();
+      for (const entry of selectedThreadFeed) {
+        if (entry.type !== "activity-group") continue;
+        for (const activity of entry.activities) {
+          const item = activity.projectedItem.item;
+          if (item.type !== "file_change") continue;
+          const prev = byPath.get(item.fileName) ?? { insertions: 0, deletions: 0 };
+          byPath.set(item.fileName, {
+            insertions: prev.insertions + (item.additions ?? 0),
+            deletions: prev.deletions + (item.deletions ?? 0),
+          });
+        }
+      }
+      if (byPath.size > 0) {
+        files = [...byPath.entries()].map(([path, counts]) => ({
+          path,
+          insertions: counts.insertions,
+          deletions: counts.deletions,
+        }));
+        totalInsertions = files.reduce((sum, item) => sum + item.insertions, 0);
+        totalDeletions = files.reduce((sum, item) => sum + item.deletions, 0);
+      }
+    }
+    if (files.length === 0) return null;
+    const completedSubagents = subagentsController.allRows.filter(
+      (row) => row.statusKind === "completed",
+    );
+    const firstCompletedSubagent = completedSubagents[0] ?? null;
+    const checkedGroup: ThreadCheckedFileGroup | null = firstCompletedSubagent
+      ? {
+          provider: firstCompletedSubagent.driver,
+          iconUrl: firstCompletedSubagent.providerIconUrl,
+          subtitle: gt("Read-only check"),
+          items: [
+            {
+              path: firstCompletedSubagent.title,
+              statusLabel: gt("Confirmed"),
+            },
+          ],
+        }
+      : null;
+    const latestCompletedDurationMs = resolveLatestCompletedDurationMs(
+      props.activityRun?.runId ?? null,
+      historicalRuns,
+      runDurationMsByRunId,
+    );
+    return {
+      appearance: themeAppearance,
+      primaryProvider: activeThreadProvider?.driver,
+      primaryIconUrl: activeThreadProvider?.iconUrl,
+      files,
+      totalInsertions,
+      totalDeletions,
+      checkedGroup,
+      subtaskProvider: firstCompletedSubagent?.driver ?? subagentsController.allRows[0]?.driver,
+      subtaskCount: subagentsController.allRows.length,
+      durationMs: latestCompletedDurationMs,
+      onOpenDiff: props.onOpenGitInspector,
+      onCopyReply: () => {
+        const lastAssistant = [...props.selectedThreadFeed]
+          .reverse()
+          .find((entry) => entry.type === "message" && entry.message.role === "assistant");
+        if (lastAssistant?.type === "message" && lastAssistant.message.text) {
+          void copyTextWithHaptic(lastAssistant.message.text);
+        }
+      },
+      onMoreActions: () => {
+        if (stepCount > 0) {
+          setStepsSheetTarget({ kind: "all" });
+        } else {
+          setOutlineOpen(true);
+        }
+      },
+      onOpenDivisionDetails:
+        subagentsController.allRows.length > 0
+          ? () =>
+              navigation.navigate("ThreadAgents", {
+                environmentId: props.environmentId,
+                threadId: props.selectedThread.id,
+              })
+          : undefined,
+    };
+  })();
   const handleResendUserMessage = async (
     source: Pick<ThreadFeedMessage, "text" | "attachments" | "context">,
   ) => {
@@ -2116,6 +2262,10 @@ function ThreadDetailBody(
                       : undefined
                   }
                   onInteractiveTouch={handleFeedInteractiveTouch}
+                  hasPendingApproval={Boolean(
+                    props.activePendingApproval || props.activePendingUserInput,
+                  )}
+                  changesSummary={completedChangesSummary}
                   isRainyWindow={isRainyWindow}
                   themeAppearance={themeAppearance}
                 />
@@ -2175,7 +2325,7 @@ function ThreadDetailBody(
                           .filter(Boolean)
                           .join(" · ")
                       : [
-                          props.environmentLabel ?? gt("Computer"),
+                          compactHostLabel,
                           props.activePendingApproval || props.activePendingUserInput
                             ? gt("Waiting for approval")
                             : props.activeThreadBusy
@@ -2214,8 +2364,8 @@ function ThreadDetailBody(
                   )}
                   providerDriver={activeThreadProvider?.driver}
                   providerIconUrl={activeThreadProvider?.iconUrl}
-                  modelShortLabel={activeThreadModelLabel}
-                  effortShortLabel={effortTrait ? activeThreadEffortLabel : null}
+                  modelShortLabel={compactModelShortLabel}
+                  effortShortLabel={compactEffortShortLabel}
                   canOperateThread={props.canOperateThread}
                   onPressTitle={() => {
                     if (
@@ -2321,26 +2471,6 @@ function ThreadDetailBody(
                   onOpenModelPicker={
                     props.canOperateThread ? () => handleOpenQuickModelPicker() : undefined
                   }
-                />
-              ) : null}
-
-              {subagentsController.inlineRows.length > 0 ? (
-                <ThreadSubagentsBar
-                  environmentId={props.environmentId}
-                  threadId={props.selectedThread.id}
-                  appearance={themeAppearance}
-                  primaryProvider={activeThreadProvider?.driver}
-                  primaryIconUrl={activeThreadProvider?.iconUrl}
-                  primaryStatusLabel={props.activeThreadBusy ? gt("In progress") : gt("Completed")}
-                  rows={subagentsController.inlineRows}
-                  depthBySubagentId={allSubagents.depthBySubagentId}
-                  boostSubagentIds={allSubagents.boostSubagentIds}
-                  resolveRowTarget={subagentsController.resolveRowTarget}
-                  onOpenRow={subagentsController.openRow}
-                  onStopRow={(row) => {
-                    void subagentsController.stopRow(row);
-                  }}
-                  isRowStopping={subagentsController.isRowStopping}
                 />
               ) : null}
             </View>
@@ -2475,7 +2605,7 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
-                    agents={agentsSegment}
+                    agents={null}
                     onOpenAgents={() => {
                       Keyboard.dismiss();
                       navigation.navigate("ThreadAgents", {
@@ -2483,7 +2613,7 @@ function ThreadDetailBody(
                         threadId: props.selectedThread.id,
                       });
                     }}
-                    queuedCount={queuedCount}
+                    queuedCount={0}
                     onOpenQueue={() => {
                       Keyboard.dismiss();
                       navigation.navigate("ThreadQueue", {
@@ -2662,48 +2792,32 @@ function ThreadDetailBody(
                       </Animated.View>
                     ) : null}
                     {!props.draftMode &&
-                    !props.activeThreadBusy &&
+                    subagentsController.inlineRows.length > 0 &&
                     !props.activePendingApproval &&
-                    !props.activePendingUserInput &&
-                    !isKeyboardVisible &&
-                    props.gitWorkingTree &&
-                    props.gitWorkingTree.files.length > 0 ? (
-                      <View className="shrink-0 px-4 pb-2">
-                        <ThreadChangesSummaryCard
+                    !props.activePendingUserInput ? (
+                      <View
+                        testID="thread-subagents-above-composer"
+                        className="shrink-0"
+                        style={{ paddingHorizontal: 14, paddingBottom: 6 }}
+                      >
+                        <ThreadSubagentsBar
+                          environmentId={props.environmentId}
+                          threadId={props.selectedThread.id}
                           appearance={themeAppearance}
                           primaryProvider={activeThreadProvider?.driver}
                           primaryIconUrl={activeThreadProvider?.iconUrl}
-                          files={props.gitWorkingTree.files}
-                          totalInsertions={props.gitWorkingTree.insertions}
-                          totalDeletions={props.gitWorkingTree.deletions}
-                          subtaskProvider={subagentsController.allRows[0]?.driver}
-                          subtaskCount={subagentsController.allRows.length}
-                          durationMs={
-                            props.activityRun
-                              ? (runDurationMsByRunId.get(props.activityRun.runId) ?? null)
-                              : null
-                          }
-                          onOpenDiff={props.onOpenGitInspector}
-                          onCopyReply={() => {
-                            const lastAssistant = [...props.selectedThreadFeed]
-                              .reverse()
-                              .find(
-                                (entry) =>
-                                  entry.type === "message" && entry.message.role === "assistant",
-                              );
-                            if (lastAssistant?.type === "message" && lastAssistant.message.text) {
-                              void copyTextWithHaptic(lastAssistant.message.text);
-                            }
+                          primaryStatusLabel={primaryActiveDetail}
+                          primaryElapsedStartedAt={props.activeWorkStartedAt}
+                          primaryActive={props.activeThreadBusy}
+                          rows={subagentsController.inlineRows}
+                          depthBySubagentId={allSubagents.depthBySubagentId}
+                          boostSubagentIds={allSubagents.boostSubagentIds}
+                          resolveRowTarget={subagentsController.resolveRowTarget}
+                          onOpenRow={subagentsController.openRow}
+                          onStopRow={(row) => {
+                            void subagentsController.stopRow(row);
                           }}
-                          onOpenDivisionDetails={
-                            subagentsController.allRows.length > 0
-                              ? () =>
-                                  navigation.navigate("ThreadAgents", {
-                                    environmentId: props.environmentId,
-                                    threadId: props.selectedThread.id,
-                                  })
-                              : undefined
-                          }
+                          isRowStopping={subagentsController.isRowStopping}
                         />
                       </View>
                     ) : null}
@@ -2844,10 +2958,10 @@ function ThreadDetailBody(
                       editorRef={composerEditorRef}
                       placeholder={
                         props.activePendingApproval
-                          ? props.activePendingApproval.supportsFeedback
-                            ? gt("Send feedback to decline this request")
-                            : gt("Send a message to decline and redirect the agent")
-                          : gt("Ask anything")
+                          ? gt("Add a note, or send a message directly…")
+                          : props.activeThreadBusy
+                            ? gt("Add more, or interrupt the current step…")
+                            : gt("Continue with the next task…")
                       }
                       contentMaxWidth={contentMaxWidth}
                       draftControls={props.draftMode?.controls(draftViewportHeight, {
@@ -2878,7 +2992,11 @@ function ThreadDetailBody(
                         props.activePendingApprovals.length > 0 &&
                         props.activePendingUserInput === null
                       }
-                      canStopThread={props.canStopThread}
+                      canStopThread={
+                        props.canStopThread &&
+                        !props.activePendingApproval &&
+                        !props.activePendingUserInput
+                      }
                       environmentId={props.environmentId}
                       projectCwd={props.threadCwd ?? props.projectWorkspaceRoot}
                       // Keep follow-ups in the draft until server creation succeeds, or rejection strands them in the outbox.

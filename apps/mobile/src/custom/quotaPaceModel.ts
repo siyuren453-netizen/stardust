@@ -62,7 +62,9 @@ export function inferWindowPacePercent(
 export function buildQuotaPaceSummary(overview: ThreadQuotaOverview): QuotaPaceSummary {
   const cardByDriver = new Map<string, ThreadQuotaProviderCard>();
   for (const card of overview.cards) {
-    if (card.driver && !cardByDriver.has(card.driver)) {
+    if (!card.driver) continue;
+    const existing = cardByDriver.get(card.driver);
+    if (!existing || (existing.headlinePercent === null && card.headlinePercent !== null)) {
       cardByDriver.set(card.driver, card);
     }
   }

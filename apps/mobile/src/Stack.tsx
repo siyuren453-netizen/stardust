@@ -729,7 +729,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     AssistantChat: createNativeStackScreen({
       screen: AssistantChatRouteScreen,
       linking: "assistants/chat/:environmentId/:assistantThreadId/:conversationThreadId",
-      options: pageRoute({ duoMinimize: "onScrollUp" }),
+      options: { ...pageRoute({ duoMinimize: "onScrollUp" }), headerShown: false },
     }),
     FileTransfer: createNativeStackScreen({
       screen: FileTransferRouteScreen,
