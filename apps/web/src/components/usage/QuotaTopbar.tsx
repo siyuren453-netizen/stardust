@@ -2182,7 +2182,25 @@ export function SidebarQuotaSummaryCardView({
     return items;
   })();
 
+  const dockReferenceWindow = (() => {
+    let best: { window: ServerProviderUsageWindow; remainingMs: number } | null = null;
+    for (const item of dockRows) {
+      if (!item.window?.resetsAt) continue;
+      const resetAt = Date.parse(item.window.resetsAt);
+      if (!Number.isFinite(resetAt)) continue;
+      const remainingMs = Math.max(0, resetAt - now);
+      if (best === null || remainingMs < best.remainingMs) {
+        best = { window: item.window, remainingMs };
+      }
+    }
+    return best;
+  })();
+
   const dockElapsedPercent = (() => {
+    if (dockReferenceWindow) {
+      const elapsed = computeWindowElapsedPercent(dockReferenceWindow.window, now);
+      if (elapsed !== null) return elapsed;
+    }
     for (const item of dockRows) {
       if (!item.window) continue;
       const elapsed = computeWindowElapsedPercent(item.window, now);
@@ -2192,18 +2210,8 @@ export function SidebarQuotaSummaryCardView({
   })();
 
   const dockResetLabel = (() => {
-    let earliestRemainingMs = Number.POSITIVE_INFINITY;
-    for (const item of dockRows) {
-      if (!item.window?.resetsAt) continue;
-      const resetAt = Date.parse(item.window.resetsAt);
-      if (!Number.isFinite(resetAt)) continue;
-      const remainingMs = Math.max(0, resetAt - now);
-      if (remainingMs < earliestRemainingMs) {
-        earliestRemainingMs = remainingMs;
-      }
-    }
-    if (!Number.isFinite(earliestRemainingMs)) return null;
-    const totalMinutes = Math.round(earliestRemainingMs / 60_000);
+    if (!dockReferenceWindow) return null;
+    const totalMinutes = Math.round(dockReferenceWindow.remainingMs / 60_000);
     if (totalMinutes <= 1) return gt("Resets soon");
     if (totalMinutes < 60) {
       return gt("Resets in about {count}m", { count: totalMinutes });
@@ -2256,21 +2264,15 @@ export function SidebarQuotaSummaryCardView({
                     const httpCard = httpCards.find(({ id }) => id === row.id);
                     const primaryWindow = card?.windows[0]?.window ?? httpCard?.windows[0] ?? null;
                     const pace = primaryWindow ? computeWindowPace(primaryWindow, now) : null;
+                    const isUnavailable = pace === null && row.remainingPercent === null;
                     const valueText =
                       pace !== null
                         ? `${pace.usedPercent}%`
                         : row.remainingPercent !== null
                           ? `${Math.max(0, 100 - row.remainingPercent)}%`
-                          : row.health === "error"
-                            ? "!"
-                            : "–";
-                    return (
-                      <span
-                        key={row.id}
-                        data-shell-quota-service={row.id}
-                        data-pace-over={pace?.isPaceOver || undefined}
-                        className="a-quota-dock-item"
-                      >
+                          : "–";
+                    const itemContent = (
+                      <>
                         {row.provider === "custom" ? (
                           <GlobeIcon aria-hidden size={14} className="shrink-0" />
                         ) : (
@@ -2282,10 +2284,40 @@ export function SidebarQuotaSummaryCardView({
                             iconClassName="size-3.5"
                           />
                         )}
-                        <span>
+                        <span className={isUnavailable ? "text-(--a-t3)" : undefined}>
                           {valueText}
                           {pace?.isPaceOver ? ` ${gt("Ahead")}` : ""}
                         </span>
+                      </>
+                    );
+                    if (isUnavailable) {
+                      return (
+                        <Tooltip key={row.id}>
+                          <TooltipTrigger
+                            render={
+                              <span
+                                data-shell-quota-service={row.id}
+                                data-quota-unavailable="true"
+                                className="a-quota-dock-item"
+                              />
+                            }
+                          >
+                            {itemContent}
+                          </TooltipTrigger>
+                          <TooltipPopup side="top">
+                            {gt("Quota temporarily unavailable")}
+                          </TooltipPopup>
+                        </Tooltip>
+                      );
+                    }
+                    return (
+                      <span
+                        key={row.id}
+                        data-shell-quota-service={row.id}
+                        data-pace-over={pace?.isPaceOver || undefined}
+                        className="a-quota-dock-item"
+                      >
+                        {itemContent}
                       </span>
                     );
                   })}

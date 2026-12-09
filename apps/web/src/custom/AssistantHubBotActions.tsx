@@ -8,20 +8,17 @@ import type {
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
-  DownloadIcon,
   ExternalLinkIcon,
-  LayoutGridIcon,
   MoreHorizontalIcon,
   PanelRightIcon,
   PencilIcon,
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { useRef } from "react";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { toastManager } from "../components/ui/toast";
 import { cn } from "../lib/utils";
@@ -30,18 +27,6 @@ import { AssistantProfileForm } from "./AssistantSettingsDialog";
 import { botThreadParams, useDeleteBot, type useCreateBotThread } from "./botConversations";
 import { botHomeClient } from "./botHomeClient";
 import { useAssistantText } from "./i18n/assistantText";
-
-const ASSISTANT_SHORTCUT_CLASS =
-  "inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
-
-const BotTemplatesDialog = lazy(() =>
-  import("./BotTemplatesDialog").then(({ BotTemplatesDialog }) => ({
-    default: BotTemplatesDialog,
-  })),
-);
-const BotImportDialog = lazy(() =>
-  import("./BotImportDialog").then(({ BotImportDialog }) => ({ default: BotImportDialog })),
-);
 
 export function AssistantRowActions({
   assistant,
@@ -193,153 +178,6 @@ export function QuickAddPresetRow({
         />
       )}
     </button>
-  );
-}
-
-export function AssistantHubPresetPopover({
-  open,
-  hidden,
-  onOpenChange,
-  hasAvailablePresets,
-  children,
-}: {
-  open: boolean;
-  hidden: boolean;
-  onOpenChange: (open: boolean) => void;
-  hasAvailablePresets: boolean;
-  children: ReactNode;
-}) {
-  const t = useAssistantText();
-  return (
-    <Popover open={open && !hidden} onOpenChange={onOpenChange}>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            aria-label={t("Add specialist")}
-            className={cn(
-              ASSISTANT_SHORTCUT_CLASS,
-              "cursor-pointer",
-              open && "bg-(--glimmer-pick-desk) text-foreground",
-            )}
-          />
-        }
-      >
-        <PlusIcon className="size-3.5 shrink-0" aria-hidden />
-        <span className="truncate">{t("Add specialist")}</span>
-      </PopoverTrigger>
-      <PopoverPopup side="top" align="start" width="sm" padding="compact" sideOffset={8}>
-        <div className="space-y-1">
-          <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
-            {hasAvailablePresets ? t("Add specialist") : t("All specialists added")}
-          </div>
-          <div className="flex flex-col gap-0.5">{children}</div>
-        </div>
-      </PopoverPopup>
-    </Popover>
-  );
-}
-
-export function AssistantHubBotLibrary({
-  environmentId,
-  hidden,
-  canCreate,
-  layout = "topbar",
-}: {
-  environmentId: EnvironmentId;
-  hidden: boolean;
-  canCreate: boolean;
-  layout?: "topbar" | "sidebar" | "inline";
-}) {
-  const t = useAssistantText();
-  const [botDialog, setBotDialog] = useState<"templates" | "import" | null>(null);
-  if (hidden) return null;
-  const close = () => setBotDialog(null);
-  return (
-    <>
-      {layout === "sidebar" ? (
-        <>
-          <button
-            type="button"
-            disabled={!canCreate}
-            onClick={() => setBotDialog("templates")}
-            className={cn(
-              ASSISTANT_SHORTCUT_CLASS,
-              canCreate ? "cursor-pointer" : "cursor-default opacity-50",
-            )}
-          >
-            <LayoutGridIcon className="size-3.5 shrink-0" aria-hidden />
-            <span className="truncate">{t("24 Bot templates")}</span>
-          </button>
-          <button
-            type="button"
-            disabled={!canCreate}
-            onClick={() => setBotDialog("import")}
-            className={cn(
-              ASSISTANT_SHORTCUT_CLASS,
-              canCreate ? "cursor-pointer" : "cursor-default opacity-50",
-            )}
-          >
-            <DownloadIcon className="size-3.5 shrink-0" aria-hidden />
-            <span className="truncate">{t("Import from another app")}</span>
-          </button>
-        </>
-      ) : layout === "inline" ? (
-        <div className="flex flex-wrap items-center justify-center gap-2 sm:hidden">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canCreate}
-            onClick={() => setBotDialog("templates")}
-          >
-            <LayoutGridIcon />
-            <span>{t("24 Bot templates")}</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canCreate}
-            onClick={() => setBotDialog("import")}
-          >
-            <DownloadIcon />
-            <span>{t("Import from another app")}</span>
-          </Button>
-        </div>
-      ) : (
-        <>
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={!canCreate}
-            className="hidden sm:inline-flex"
-            onClick={() => setBotDialog("templates")}
-          >
-            <LayoutGridIcon />
-            <span>{t("24 Bot templates")}</span>
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={!canCreate}
-            className="hidden sm:inline-flex"
-            onClick={() => setBotDialog("import")}
-          >
-            <DownloadIcon />
-            <span>{t("Import from another app")}</span>
-          </Button>
-        </>
-      )}
-      {botDialog === "templates" && (
-        <Suspense fallback={null}>
-          <BotTemplatesDialog environmentId={environmentId} onClose={close} />
-        </Suspense>
-      )}
-      {botDialog === "import" && (
-        <Suspense fallback={null}>
-          <BotImportDialog environmentId={environmentId} onClose={close} />
-        </Suspense>
-      )}
-    </>
   );
 }
 

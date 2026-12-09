@@ -1,6 +1,9 @@
 import { BotGroupMemberAvatar } from "./BotGroupFaceCluster";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import { type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { ProviderDriverKind, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
+import { inferDirectionADriverKind, shortProviderDisplayName } from "./directionAFormat";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
   ArrowUpRightIcon,
@@ -53,6 +56,7 @@ export function GroupRoomTimeline({
   handleRetryMessage,
   openThreadPrimary,
   openThreadSplit,
+  onSelectTemplate,
 }: {
   readonly discussionMeta: ReturnType<typeof buildDiscussionMetaMap>;
   readonly latestDiscussion: GroupRoomMessage | undefined;
@@ -79,21 +83,91 @@ export function GroupRoomTimeline({
     threadId: ThreadId,
     title: string,
   ) => void;
+  readonly onSelectTemplate?: (prompt: string) => void;
 }) {
+  const gt = useGT();
   const { t, locale } = useOrchestratorRoomsText();
+  const castIcons =
+    activeRoom.participants.length > 0
+      ? activeRoom.participants.slice(0, 4).map((member) => {
+          const driverKind = inferDirectionADriverKind(
+            `${member.providerInstanceId} ${member.model} ${member.name}`,
+          );
+          return {
+            key: member.id,
+            driverKind,
+            name: member.name || shortProviderDisplayName(driverKind),
+          };
+        })
+      : [
+          { key: "claude", driverKind: ProviderDriverKind.make("claudeAgent"), name: "Claude" },
+          { key: "codex", driverKind: ProviderDriverKind.make("codex"), name: "Codex" },
+          { key: "gemini", driverKind: ProviderDriverKind.make("antigravity"), name: "Gemini" },
+        ];
+  const templates = [
+    {
+      title: gt("Cross-model architecture review"),
+      desc: gt("Critique architecture, edge cases, and risk from different angles"),
+      prompt: gt(
+        "Please review this plan from architecture complexity, edge cases, and change risk, then synthesize consensus.",
+      ),
+    },
+    {
+      title: gt("Parallel root-cause debugging"),
+      desc: gt("Inspect code and logs together to converge on the real cause"),
+      prompt: gt(
+        "Please inspect recent changes and error logs to find the most likely root cause and verification steps.",
+      ),
+    },
+    {
+      title: gt("Paper logic & consistency check"),
+      desc: gt("Check arguments, numbers, and section transitions together"),
+      prompt: gt(
+        "Please review this chapter for argument logic, data consistency, and alignment between charts and conclusions.",
+      ),
+    },
+  ];
   return (
     <div
       ref={timelineScrollRef}
       onScroll={handleTimelineScroll}
-      className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5.5 py-4 scrollbar-gutter-both"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-5.5 py-4 scrollbar-gutter-both"
     >
       {activeRoom.messages.length === 0 ? (
-        <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-12 text-center">
-          <h3 className="text-sm font-semibold text-foreground">{t("Timeline empty title")}</h3>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {t("Timeline empty hint")}
-          </p>
-        </div>
+        <section className="a-room-empty" aria-label={gt("Quick start discussion")}>
+          <div className="a-room-empty-inner">
+            <div className="a-room-cast" aria-hidden="true">
+              {castIcons.map((item) => (
+                <ProviderInstanceIcon
+                  key={item.key}
+                  driverKind={item.driverKind}
+                  displayName={item.name}
+                  showBadge={false}
+                  iconClassName="size-6"
+                  className="size-6 shrink-0"
+                />
+              ))}
+            </div>
+
+            <h2 className="a-room-empty-title">
+              {gt("Pick a template to start, or post your topic directly")}
+            </h2>
+
+            <div className="a-room-templates" role="group" aria-label={gt("Discussion templates")}>
+              {templates.map((tpl) => (
+                <button
+                  key={tpl.title}
+                  type="button"
+                  className="a-room-tpl"
+                  onClick={() => onSelectTemplate?.(tpl.prompt)}
+                >
+                  <span className="a-room-tpl-title">{tpl.title}</span>
+                  <span className="a-room-tpl-desc">{tpl.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
       ) : (
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-3.5">
           {activeRoom.messages.map((message, messageIndex) => {

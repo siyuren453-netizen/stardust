@@ -4463,10 +4463,7 @@ export default function ChatView(props: ChatViewProps) {
             <div
               {...conversationArea}
               data-chat-conversation-area="true"
-              className={cn(
-                "relative flex min-h-0 flex-1 flex-col",
-                assistantConversation ? "bg-card" : "bg-background",
-              )}
+              className={cn("relative flex min-h-0 flex-1 flex-col", "bg-background")}
             >
               {timelineEmpty && !threadDetailLoading ? assistantConversation?.greeting : null}
               <WorkspaceMutationIdContext value={workspaceMutationId}>
@@ -4638,7 +4635,7 @@ export default function ChatView(props: ChatViewProps) {
                     isDraftHeroState ? "a-new-inner" : "max-w-(--chat-content-max-width)",
                   )}
                 >
-                  {assistantConversation?.commands}
+                  {timelineEmpty && !threadDetailLoading ? assistantConversation?.commands : null}
                   {isDraftHeroState && !assistantConversation ? (
                     <div
                       style={
@@ -4771,6 +4768,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 hideFooterControls={isDraftHeroState && !assistantConversation}
                                 draftHeroMode={isDraftHeroState && !assistantConversation}
+                                assistantComposerMode={Boolean(assistantConversation)}
                                 draftBranchSlot={draftBranchControl}
                                 projectShortName={
                                   activeProject && !activeProject.isScratch

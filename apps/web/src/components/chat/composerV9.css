@@ -934,10 +934,10 @@ html:root[data-theme-id="stardust"].dark
 
 html:root[data-theme-id="stardust"]
   [data-chat-composer-form]
-  button[type="submit"]:not(.a-btn-primary):disabled,
+  button[type="submit"]:not(.a-btn-primary):not([data-a-composer-send="primary"]):disabled,
 html:root[data-theme-id="stardust"].dark
   [data-chat-composer-form]
-  button[type="submit"]:not(.a-btn-primary):disabled {
+  button[type="submit"]:not(.a-btn-primary):not([data-a-composer-send="primary"]):disabled {
   background: var(--v9-fill);
   color: var(--v9-fg-3);
   opacity: 0.7;

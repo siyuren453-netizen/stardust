@@ -164,7 +164,7 @@ function StopGenerationButton({
         <button
           type="button"
           className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-center rounded-lg bg-(--a-accent,var(--primary)) text-primary-foreground transition-colors duration-120 hover:bg-(--a-accent-hover,var(--primary)) disabled:cursor-default disabled:opacity-55 [&_svg]:pointer-events-none",
+            "flex shrink-0 cursor-pointer items-center justify-center rounded-lg bg-primary text-primary-foreground transition-colors duration-120 hover:bg-primary/90 disabled:cursor-default disabled:opacity-55 [&_svg]:pointer-events-none",
             insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
@@ -464,11 +464,17 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ) : (
       <button
         type={showResume ? "button" : "submit"}
+        data-a-composer-send={preferSendOverStop ? "muted" : "primary"}
         className={cn(
           "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full transition-opacity duration-120 enabled:cursor-pointer disabled:pointer-events-none sm:size-[30px] sm:rounded-lg [&_svg]:pointer-events-none",
           stageBackdropVariant
             ? "bg-transparent text-white enabled:hover:brightness-110 disabled:opacity-55"
-            : "bg-message-action text-message-action-foreground enabled:hover:opacity-90 disabled:bg-foreground/8 disabled:text-muted-foreground",
+            : preferSendOverStop
+              ? "bg-message-action text-message-action-foreground enabled:hover:opacity-90 disabled:bg-foreground/8 disabled:text-muted-foreground"
+              : cn(
+                  "bg-primary text-primary-foreground enabled:hover:bg-primary/90 disabled:bg-primary disabled:text-primary-foreground",
+                  (isBusyOrHeld || isEnvironmentUnavailable) && "disabled:opacity-55",
+                ),
         )}
         {...pointerFocusProps}
         onClick={(event) => {

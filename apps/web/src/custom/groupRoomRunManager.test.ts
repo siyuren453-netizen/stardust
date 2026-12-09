@@ -816,12 +816,12 @@ describe("groupRoomRunManager", () => {
     const reply = persistedRoom.messages.find((m) => m.role === "assistant")!;
     expect(reply.status).toBe("error");
     expect(reply.text).toBe("卡住前已输出的片段");
-    expect(reply.error).toContain("3m 空闲");
+    expect(reply.error).toContain("3 分钟 空闲");
 
     const systemNotice = persistedRoom.messages.find((m) => m.role === "system")!;
     expect(systemNotice.status).toBe("error");
     expect(systemNotice.text).toContain("Codex");
-    expect(systemNotice.text).toContain("3m 空闲");
+    expect(systemNotice.text).toContain("3 分钟 空闲");
   });
 
   it("enforces the overall 20-minute max duration ceiling even with continuous activity", async () => {
@@ -883,7 +883,7 @@ describe("groupRoomRunManager", () => {
     const reply = persistedRoom.messages.find((m) => m.role === "assistant")!;
     expect(reply.status).toBe("error");
     expect(reply.text).toBe("持续输出阶段 9");
-    expect(reply.error).toContain("20m max");
+    expect(reply.error).toContain("超过 20 分钟 上限");
   });
 
   it("pauses idle timeout while a participant waits on an inline approval and exposes pendingRequestsByMessageId", async () => {

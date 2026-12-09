@@ -251,7 +251,7 @@ function SettingsContentLayout() {
   return (
     <SidebarInset {...contentArea} className="min-h-0 overflow-hidden">
       <SettingsTopBarContext value={topBarOverride}>
-        {pathname === "/settings/accounts" ? null : (
+        {pathname === "/settings/accounts" || pathname === "/settings/appearance" ? null : (
           <PageTopBar
             title={sectionTitle}
             actions={

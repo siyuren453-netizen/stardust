@@ -55,6 +55,7 @@ export function ComposerControlsBar(props: {
   /** The strip under a new thread names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
   desktopConversation?: boolean | undefined;
+  assistantComposerMode?: boolean | undefined;
   compactFooter?: boolean | undefined;
   headerModelHost?: HTMLElement | null | undefined;
   hideFooterControls?: boolean | undefined;
@@ -130,11 +131,13 @@ export function ComposerControlsBar(props: {
     getModelDisabledReason,
     headerModelHost,
     hideFooterControls,
+    assistantComposerMode,
   } = props;
-  const controlSize = headerModelHost || composerControlsCollapsed ? "xs" : "sm";
+  const controlSize =
+    headerModelHost || assistantComposerMode || composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const uiText = useUiText();
-  const isDirectionAModelPill = Boolean(headerModelHost);
+  const isDirectionAModelPill = Boolean(headerModelHost || assistantComposerMode);
   const isNewSessionModelSlot = Boolean(
     headerModelHost?.hasAttribute("data-new-session-model-slot"),
   );
@@ -237,7 +240,13 @@ export function ComposerControlsBar(props: {
       isComposerOwned
       splitComposerTrigger={splitDesktopTrigger}
       popupSide={headerModelHost ? "bottom" : "top"}
-      popupAlign={headerModelHost ? "end" : composerControlsCollapsed ? "start" : "end"}
+      popupAlign={
+        headerModelHost
+          ? "end"
+          : assistantComposerMode || composerControlsCollapsed
+            ? "start"
+            : "end"
+      }
       disabled={providerCatalogPending || isSendBusy}
       multipleModelsEnabled={multipleModelsEnabled}
       multipleModelSelections={multipleModelSelections}
@@ -263,7 +272,9 @@ export function ComposerControlsBar(props: {
       size={controlSize}
       triggerClassName={cn(
         "group/model-trigger",
-        headerModelHost ? "a-model-btn max-w-64" : props.desktopConversation && "max-w-64",
+        headerModelHost || assistantComposerMode
+          ? "a-model-btn max-w-64"
+          : props.desktopConversation && "max-w-64",
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13 shrink",
       )}

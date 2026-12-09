@@ -7,10 +7,10 @@ import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { useGT } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
   ArrowLeftIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   FolderIcon,
   Settings2Icon,
@@ -28,12 +28,12 @@ import { use, useState } from "react";
 
 import { ThreadRouteView, useOpenThreadFamily } from "../components/ThreadRouteView";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
+import { DirectionAStatusMark } from "../components/shell/DirectionAStatusMark";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { PageTopBar } from "../components/shell/PageTopBar";
 import {
   Dialog,
   DialogHeader,
@@ -44,12 +44,14 @@ import {
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
 import { useProjects } from "../state/entities";
+import { useEnvironments } from "../state/environments";
 import { threadFamilies } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
 import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
 import { AssistantMaterialsDialog } from "./AssistantSettingsDialog";
 import { AssistantWorkspaceContext } from "./assistantWorkspaceContext";
+import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { ThreadSwarmBoardDrawer } from "./ThreadSwarmBoardDrawer";
 import { MasterOrchestratorPage } from "./MasterOrchestratorPage";
 import { displayThreadTitle } from "../i18n";
@@ -163,11 +165,13 @@ function ButlerTaskList({ tasks }: { tasks: readonly ActiveButlerTask[] }) {
 }
 
 function ButlerWorkspace({
+  assistantTitle,
   threads,
   threadRef,
   canOperate,
   children,
 }: {
+  assistantTitle: string;
   threads: readonly EnvironmentThreadShell[];
   threadRef: ScopedThreadRef;
   canOperate: boolean;
@@ -316,7 +320,7 @@ function ButlerWorkspace({
   return (
     <AssistantWorkspaceContext
       value={{
-        composerPlaceholder: t("Ask the butler directly, Enter to send"),
+        composerPlaceholder: t("Ask {name} to coordinate or delegate…", { name: assistantTitle }),
         liveContext: includeLive
           ? buildOrchestratorDispatchPrompt({
               templateContent: "",
@@ -325,6 +329,12 @@ function ButlerWorkspace({
               situation,
             })
           : undefined,
+        liveSituation: {
+          enabled: includeLive,
+          disabled: !canOperate,
+          label: t("Include live situation"),
+          onToggle: () => setIncludeLive(!includeLive),
+        },
         liveToggle: (
           <Button
             size="xs"
@@ -371,7 +381,10 @@ export function AssistantConversation({
   onBack?: (() => void) | undefined;
   onSelect: (id: ThreadId) => void;
 }) {
+  const gt = useGT();
   const t = useAssistantText();
+  const { environments } = useEnvironments();
+  const { labelById } = useMultiHostEnvironments();
   const keepAliveHidden = use(KeepAliveHiddenContext);
   const timestampFormat = useEnvironmentSettings(
     assistant.environmentId,
@@ -419,344 +432,366 @@ export function AssistantConversation({
           ? "error"
           : "idle";
 
-  const renderHeader = (situation?: React.ReactNode) => (
-    <PageTopBar
-      title={
-        <span data-assistant-conversation-header="" className="flex min-w-0 items-center gap-2">
-          {onBack ? (
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={t("Back to assistants")}
-              onClick={onBack}
-            >
-              <ArrowLeftIcon />
-            </Button>
-          ) : null}
-          <AssistantAvatar
-            preset={preset}
-            seed={assistant.id}
-            botAvatar={bot?.avatar}
-            avatarUrl={avatarUrl}
-            size="sm"
-            mood={activeMood}
-            statusRing={activeMood === "working" ? "running" : activeMood}
-          />
-          <Popover
-            open={showMenu}
-            onOpenChange={(open) => {
-              if (open) setHistoryLimit(HISTORY_PAGE_SIZE);
-              setMenuOpen(open);
-            }}
-          >
-            <PopoverTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label={t("Assistant options")}
-                  className="inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-md text-sm font-semibold outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
-                />
-              }
-            >
-              <span className="truncate">{assistant.title}</span>
-              <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            </PopoverTrigger>
-            <PopoverPopup align="center" side="bottom" width="sm" padding="compact" sideOffset={8}>
-              <div className="space-y-2">
-                <div className="flex items-center gap-2.5 px-2 pt-0.5 pb-1">
-                  <AssistantAvatar
-                    preset={preset}
-                    seed={assistant.id}
-                    size="sm"
-                    mood={activeMood}
-                    hideStatusDot
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-xs font-semibold text-(--glimmer-t1)">
-                        {assistant.title}
-                      </span>
-                      {isDefault ? (
-                        <span className="shrink-0 rounded-full bg-(--glimmer-seg) px-1.5 py-0.5 text-3xs font-medium leading-none text-(--glimmer-t3)">
-                          {t("Primary")}
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="truncate text-2xs text-(--glimmer-t3)">
-                      {formatModelSlugName(active.modelSelection.model)}
-                    </p>
-                  </div>
-                </div>
+  const env = environments.find((item) => item.environmentId === assistant.environmentId);
+  const hostLabel =
+    !env || env.entry.target._tag === "PrimaryConnectionTarget"
+      ? gt("Local")
+      : (labelById.get(assistant.environmentId) ?? env.label);
 
-                <div className="flex flex-col gap-0.5 border-t border-(--glimmer-line) pt-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setMaterialsOpen(true);
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  >
-                    <BookOpenIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                    <span>{t("Materials and rules")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canOperate || !supported}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      void navigate({
-                        to: "/bots/$assistantId/settings",
-                        params: { assistantId: assistant.id },
-                        search: { host: assistant.environmentId },
-                      });
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                  >
-                    <PencilIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                    <span>{t("Edit settings")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={creating || !canOperate || !supported}
-                    onClick={() => void openNew()}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                  >
-                    <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                    <span>{t("New conversation")}</span>
-                  </button>
-                  {canOperate && active.id !== assistant.id ? (
-                    <button
-                      type="button"
-                      disabled={deletingConversationId === active.id}
-                      onClick={() =>
-                        void deleteConversation(active, {
-                          assistant,
-                          history,
-                          onDeleted: (fallback) => {
-                            setMenuOpen(false);
-                            if (fallback) onSelect(fallback.id);
-                          },
-                        })
-                      }
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-destructive-foreground outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                    >
-                      <Trash2Icon className="size-3.5 shrink-0" aria-hidden />
-                      <span>{t("Delete current conversation")}</span>
-                    </button>
-                  ) : null}
-                  {canOperate ? (
-                    <button
-                      type="button"
-                      disabled={deletingBotId === assistant.id}
-                      onClick={() =>
-                        void deleteBot(assistant, {
-                          history,
-                          botHomeId: bot?.id,
-                          onDeleted: () => {
-                            setMenuOpen(false);
-                            void navigate({
-                              to: "/bots",
-                              search: { host: assistant.environmentId },
-                            });
-                          },
-                        })
-                      }
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-destructive-foreground outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                    >
-                      <Trash2Icon className="size-3.5 shrink-0" aria-hidden />
-                      <span>{t("Delete assistant")}</span>
-                    </button>
-                  ) : null}
-                </div>
-
-                <ThreadSwarmBoardDrawer
-                  environmentId={active.environmentId}
-                  watchActive={activeMood === "working"}
-                  candidateIds={[
-                    active.id,
-                    active.lineage?.rootThreadId,
-                    active.lineage?.parentThreadId,
-                    active.activeProviderThreadId,
-                  ]}
-                />
-                {showMenu &&
-                (history.length > 1 || familyStatus === "pending" || familyStatus === "failed") ? (
-                  <div className="space-y-1 border-t border-(--glimmer-line) pt-1.5">
-                    <div className="flex items-center gap-1.5 px-2 py-0.5 text-2xs font-medium text-(--glimmer-t3)">
-                      <HistoryIcon className="size-3 shrink-0" aria-hidden />
-                      <span>{t("Conversation history")}</span>
-                    </div>
-                    <div
-                      className="max-h-44 space-y-0.5 overflow-y-auto"
-                      onScroll={(event) => {
-                        const list = event.currentTarget;
-                        if (
-                          historyLimit < history.length &&
-                          list.scrollHeight - list.scrollTop - list.clientHeight < 24
-                        ) {
-                          setHistoryLimit(historyLimit + HISTORY_PAGE_SIZE);
-                        }
-                      }}
-                    >
-                      {familyStatus !== "settled" ? (
-                        <p className="px-2 py-1 text-xs text-muted-foreground" role="status">
-                          {t(
-                            familyStatus === "failed"
-                              ? "Could not load conversation history"
-                              : "Loading conversations…",
-                          )}
-                        </p>
-                      ) : null}
-                      {history.length > 1
-                        ? history.slice(0, historyLimit).map((item) => {
-                            const isCurrent = item.id === active.id;
-                            const itemThreadRef = scopeThreadRef(active.environmentId, item.id);
-                            const title =
-                              item.id === assistant.id ? t("First conversation") : item.title;
-                            return (
-                              <div
-                                key={item.id}
-                                className={cn(
-                                  "flex w-full items-center gap-1 rounded-lg transition-colors",
-                                  isCurrent
-                                    ? "bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
-                                    : "hover:bg-(--glimmer-hover)",
-                                )}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setMenuOpen(false);
-                                    onSelect(item.id);
-                                  }}
-                                  className={cn(
-                                    "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                                    isCurrent ? "text-(--glimmer-t1)" : "text-(--glimmer-t2)",
-                                  )}
-                                >
-                                  <span className="min-w-0 flex-1">
-                                    <span className="block truncate text-xs font-medium leading-tight">
-                                      {title}
-                                    </span>
-                                    <span className="glimmer-num block truncate text-3xs tabular-nums text-(--glimmer-t3)">
-                                      {formatDateTimeTimestamp(item.createdAt, timestampFormat)}
-                                    </span>
-                                  </span>
-                                  {isCurrent ? (
-                                    <CheckIcon
-                                      className="size-3.5 shrink-0 text-(--glimmer-lamp-text)"
-                                      aria-hidden
-                                    />
-                                  ) : null}
-                                </button>
-                                <Link
-                                  to="/$environmentId/$threadId"
-                                  params={buildThreadRouteParams(itemThreadRef)}
-                                  onClick={() => setMenuOpen(false)}
-                                  title={t("Open full thread view")}
-                                  aria-label={`${t("Open full thread view")} · ${title}`}
-                                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                >
-                                  <ExternalLinkIcon className="size-3" aria-hidden />
-                                </Link>
-                                {canOperate && item.id !== assistant.id ? (
-                                  <button
-                                    type="button"
-                                    disabled={deletingConversationId === item.id}
-                                    onClick={() =>
-                                      void deleteConversation(item, {
-                                        assistant,
-                                        history,
-                                        onDeleted: (fallback) => {
-                                          if (isCurrent && fallback) onSelect(fallback.id);
-                                        },
-                                      })
-                                    }
-                                    aria-label={t("Delete conversation")}
-                                    className="me-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-destructive-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                                  >
-                                    <Trash2Icon className="size-3" aria-hidden />
-                                  </button>
-                                ) : null}
-                              </div>
-                            );
-                          })
-                        : null}
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            </PopoverPopup>
-          </Popover>
-        </span>
-      }
-      tags={
-        profile.kind === "butler" ? (
-          situation
-        ) : (
-          <span className="whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-            {t("Specialist")}
-          </span>
-        )
-      }
-      actions={
-        <>
+  const renderHeader = (_situation?: React.ReactNode) => (
+    <div data-assistant-conversation-header="" className="a-chat-head">
+      <div className="a-chat-title-wrap">
+        {onBack ? (
           <Button
-            size="xs"
+            size="icon-xs"
             variant="ghost-muted"
-            render={
-              <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(threadRef)} />
-            }
+            aria-label={t("Back to assistants")}
+            onClick={onBack}
           >
-            <ExternalLinkIcon />
-            <span className="max-[480px]:sr-only">{t("Full conversation")}</span>
+            <ArrowLeftIcon />
           </Button>
-          <Button
-            size="xs"
-            variant="ghost-muted"
+        ) : null}
+        <AssistantAvatar
+          preset={preset}
+          seed={assistant.id}
+          botAvatar={bot?.avatar}
+          avatarUrl={avatarUrl}
+          size="sm"
+          mood={activeMood}
+          hideStatusDot
+          className="size-7"
+        />
+        <Popover
+          open={showMenu}
+          onOpenChange={(open) => {
+            if (open) setHistoryLimit(HISTORY_PAGE_SIZE);
+            setMenuOpen(open);
+          }}
+        >
+          <PopoverTrigger
             render={
-              <Link
-                to="/$environmentId/$threadId"
-                params={buildThreadRouteParams(threadRef)}
-                hash="bot-home"
+              <button
+                type="button"
+                aria-label={t("Assistant options")}
+                className="inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-md text-left outline-none hover:text-(--a-t2) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               />
             }
           >
-            <PanelRightIcon />
-            <span className="max-[480px]:sr-only">{t("Bot Home")}</span>
-          </Button>
-          <Button size="xs" variant="ghost-muted" onClick={() => setMaterialsOpen(true)}>
-            <BookOpenIcon />
-            <span className="max-[480px]:sr-only">{t("Materials")}</span>
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={!supported}
-            onClick={() =>
-              void navigate({
-                to: "/bots/$assistantId/settings",
-                params: { assistantId: assistant.id },
-                search: { host: assistant.environmentId },
-              })
-            }
-          >
-            <Settings2Icon />
-            <span className="max-[480px]:sr-only">{t("Settings")}</span>
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={creating || !canOperate || !supported}
-            onClick={() => void openNew()}
-          >
-            <PlusIcon />
-            <span className="max-[480px]:sr-only">{t("New chat")}</span>
-          </Button>
-        </>
-      }
-    />
+            <span className="a-chat-title truncate">{assistant.title}</span>
+          </PopoverTrigger>
+          <PopoverPopup align="start" side="bottom" width="sm" padding="compact" sideOffset={8}>
+            <div className="space-y-2">
+              <div className="flex items-center gap-2.5 px-2 pt-0.5 pb-1">
+                <AssistantAvatar
+                  preset={preset}
+                  seed={assistant.id}
+                  size="sm"
+                  mood={activeMood}
+                  hideStatusDot
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-semibold text-(--glimmer-t1)">
+                      {assistant.title}
+                    </span>
+                    {isDefault ? (
+                      <span className="shrink-0 rounded-full bg-(--glimmer-seg) px-1.5 py-0.5 text-3xs font-medium leading-none text-(--glimmer-t3)">
+                        {t("Primary")}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="truncate text-2xs text-(--glimmer-t3)">
+                    {formatModelSlugName(active.modelSelection.model)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-0.5 border-t border-(--glimmer-line) pt-1.5">
+                <Link
+                  to="/$environmentId/$threadId"
+                  params={buildThreadRouteParams(threadRef)}
+                  onClick={() => setMenuOpen(false)}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover)"
+                >
+                  <ExternalLinkIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                  <span>{t("Full conversation")}</span>
+                </Link>
+                <Link
+                  to="/$environmentId/$threadId"
+                  params={buildThreadRouteParams(threadRef)}
+                  hash="bot-home"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover)"
+                >
+                  <PanelRightIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                  <span>{t("Bot Home")}</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setMaterialsOpen(true);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <BookOpenIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                  <span>{t("Materials and rules")}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canOperate || !supported}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void navigate({
+                      to: "/bots/$assistantId/settings",
+                      params: { assistantId: assistant.id },
+                      search: { host: assistant.environmentId },
+                    });
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <PencilIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                  <span>{t("Edit settings")}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={creating || !canOperate || !supported}
+                  onClick={() => void openNew()}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                  <span>{t("New conversation")}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canOperate || !supported}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void navigate({
+                      to: "/bots",
+                      search: { host: assistant.environmentId, create: true },
+                    });
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
+                  <span>{t("New assistant")}</span>
+                </button>
+                {canOperate && active.id !== assistant.id ? (
+                  <button
+                    type="button"
+                    disabled={deletingConversationId === active.id}
+                    onClick={() =>
+                      void deleteConversation(active, {
+                        assistant,
+                        history,
+                        onDeleted: (fallback) => {
+                          setMenuOpen(false);
+                          if (fallback) onSelect(fallback.id);
+                        },
+                      })
+                    }
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-destructive-foreground outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                  >
+                    <Trash2Icon className="size-3.5 shrink-0" aria-hidden />
+                    <span>{t("Delete current conversation")}</span>
+                  </button>
+                ) : null}
+                {canOperate ? (
+                  <button
+                    type="button"
+                    disabled={deletingBotId === assistant.id}
+                    onClick={() =>
+                      void deleteBot(assistant, {
+                        history,
+                        botHomeId: bot?.id,
+                        onDeleted: () => {
+                          setMenuOpen(false);
+                          void navigate({
+                            to: "/bots",
+                            search: { host: assistant.environmentId },
+                          });
+                        },
+                      })
+                    }
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-destructive-foreground outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                  >
+                    <Trash2Icon className="size-3.5 shrink-0" aria-hidden />
+                    <span>{t("Delete assistant")}</span>
+                  </button>
+                ) : null}
+              </div>
+
+              <ThreadSwarmBoardDrawer
+                environmentId={active.environmentId}
+                watchActive={activeMood === "working"}
+                candidateIds={[
+                  active.id,
+                  active.lineage?.rootThreadId,
+                  active.lineage?.parentThreadId,
+                  active.activeProviderThreadId,
+                ]}
+              />
+              {showMenu &&
+              (history.length > 1 || familyStatus === "pending" || familyStatus === "failed") ? (
+                <div className="space-y-1 border-t border-(--glimmer-line) pt-1.5">
+                  <div className="flex items-center gap-1.5 px-2 py-0.5 text-2xs font-medium text-(--glimmer-t3)">
+                    <HistoryIcon className="size-3 shrink-0" aria-hidden />
+                    <span>{t("Conversation history")}</span>
+                  </div>
+                  <div
+                    className="max-h-44 space-y-0.5 overflow-y-auto"
+                    onScroll={(event) => {
+                      const list = event.currentTarget;
+                      if (
+                        historyLimit < history.length &&
+                        list.scrollHeight - list.scrollTop - list.clientHeight < 24
+                      ) {
+                        setHistoryLimit(historyLimit + HISTORY_PAGE_SIZE);
+                      }
+                    }}
+                  >
+                    {familyStatus !== "settled" ? (
+                      <p className="px-2 py-1 text-xs text-muted-foreground" role="status">
+                        {t(
+                          familyStatus === "failed"
+                            ? "Could not load conversation history"
+                            : "Loading conversations…",
+                        )}
+                      </p>
+                    ) : null}
+                    {history.length > 1
+                      ? history.slice(0, historyLimit).map((item) => {
+                          const isCurrent = item.id === active.id;
+                          const itemThreadRef = scopeThreadRef(active.environmentId, item.id);
+                          const title =
+                            item.id === assistant.id ? t("First conversation") : item.title;
+                          return (
+                            <div
+                              key={item.id}
+                              className={cn(
+                                "flex w-full items-center gap-1 rounded-lg transition-colors",
+                                isCurrent
+                                  ? "bg-(--glimmer-pick) text-(--glimmer-t1) shadow-glimmer-pick"
+                                  : "hover:bg-(--glimmer-hover)",
+                              )}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMenuOpen(false);
+                                  onSelect(item.id);
+                                }}
+                                className={cn(
+                                  "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                  isCurrent ? "text-(--glimmer-t1)" : "text-(--glimmer-t2)",
+                                )}
+                              >
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-xs font-medium leading-tight">
+                                    {title}
+                                  </span>
+                                  <span className="glimmer-num block truncate text-3xs tabular-nums text-(--glimmer-t3)">
+                                    {formatDateTimeTimestamp(item.createdAt, timestampFormat)}
+                                  </span>
+                                </span>
+                                {isCurrent ? (
+                                  <CheckIcon
+                                    className="size-3.5 shrink-0 text-(--glimmer-lamp-text)"
+                                    aria-hidden
+                                  />
+                                ) : null}
+                              </button>
+                              <Link
+                                to="/$environmentId/$threadId"
+                                params={buildThreadRouteParams(itemThreadRef)}
+                                onClick={() => setMenuOpen(false)}
+                                title={t("Open full thread view")}
+                                aria-label={`${t("Open full thread view")} · ${title}`}
+                                className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              >
+                                <ExternalLinkIcon className="size-3" aria-hidden />
+                              </Link>
+                              {canOperate && item.id !== assistant.id ? (
+                                <button
+                                  type="button"
+                                  disabled={deletingConversationId === item.id}
+                                  onClick={() =>
+                                    void deleteConversation(item, {
+                                      assistant,
+                                      history,
+                                      onDeleted: (fallback) => {
+                                        if (isCurrent && fallback) onSelect(fallback.id);
+                                      },
+                                    })
+                                  }
+                                  aria-label={t("Delete conversation")}
+                                  className="me-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-lg text-(--glimmer-t3) outline-none transition-colors hover:bg-(--glimmer-hover) hover:text-destructive-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                                >
+                                  <Trash2Icon className="size-3" aria-hidden />
+                                </button>
+                              ) : null}
+                            </div>
+                          );
+                        })
+                      : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </PopoverPopup>
+        </Popover>
+        <span className="a-chat-meta">
+          <span>{hostLabel}</span>
+          <span className="a-chat-meta-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="a-chat-state">
+            {activeMood === "working" ? (
+              <>
+                <DirectionAStatusMark status="running" size={13} />
+                <span>{t("Working")}</span>
+              </>
+            ) : activeMood === "waiting" ? (
+              <>
+                <DirectionAStatusMark status="approval" size={13} />
+                <span>{t("Waiting on you")}</span>
+              </>
+            ) : (
+              <span>{gt("Standby")}</span>
+            )}
+          </span>
+        </span>
+      </div>
+
+      <div className="a-bot-head-actions">
+        <button type="button" className="a-head-tool-btn" onClick={() => setMaterialsOpen(true)}>
+          {t("Materials and rules")}
+        </button>
+        <button
+          type="button"
+          className="a-head-tool-btn"
+          disabled={!supported}
+          onClick={() =>
+            void navigate({
+              to: "/bots/$assistantId/settings",
+              params: { assistantId: assistant.id },
+              search: { host: assistant.environmentId },
+            })
+          }
+        >
+          {t("Edit settings")}
+        </button>
+        <button
+          type="button"
+          className="a-head-tool-btn"
+          disabled={creating || !canOperate || !supported}
+          onClick={() => void openNew()}
+        >
+          {t("New conversation")}
+        </button>
+      </div>
+    </div>
   );
   const workspaceHeader = (situation?: React.ReactNode) => (
     <>
@@ -837,10 +872,11 @@ export function AssistantConversation({
   return (
     <div
       data-assistant-workspace=""
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-card [&_.chat-composer-lane]:px-5.5 [&_.messages-timeline-scroll]:px-5.5 [&_[data-slot=composer-host]]:rounded-lg [&_[data-slot=composer-host]]:bg-background [&_[data-slot=composer-host]]:focus-within:after:border-border [&_[data-user-message-bubble]]:bg-muted"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-(--a-bg-surface) [&_.chat-composer-lane]:px-5.5 [&_.messages-timeline-scroll]:px-5.5 [&_[data-user-message-bubble]]:bg-muted"
     >
       {profile.kind === "butler" && situationThreads ? (
         <ButlerWorkspace
+          assistantTitle={assistant.title}
           threads={situationThreads}
           threadRef={threadRef}
           canOperate={canOperate && supported}
@@ -848,7 +884,17 @@ export function AssistantConversation({
           {conversation}
         </ButlerWorkspace>
       ) : (
-        conversation()
+        <AssistantWorkspaceContext
+          value={{
+            composerPlaceholder: t("Ask {name} to coordinate or delegate…", {
+              name: assistant.title,
+            }),
+            liveContext: undefined,
+            liveToggle: null,
+          }}
+        >
+          {conversation()}
+        </AssistantWorkspaceContext>
       )}
       {!keepAliveHidden && materialsOpen ? (
         <AssistantMaterialsDialog

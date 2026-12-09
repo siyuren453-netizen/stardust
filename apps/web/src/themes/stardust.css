@@ -834,7 +834,8 @@ html:root[data-theme-id="stardust"] {
     opacity: 0.92;
   }
 
-  [data-chat-composer-form] button[type="submit"]:not(.a-btn-primary):disabled {
+  [data-chat-composer-form]
+    button[type="submit"]:not(.a-btn-primary):not([data-a-composer-send="primary"]):disabled {
     background: var(--glimmer-seg);
     color: var(--glimmer-t3);
     opacity: 0.7;
