@@ -6,6 +6,9 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+vi.mock("expo-haptics", () => ({
+  selectionAsync: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("react-native", () => ({
   Pressable: () => null,
   StyleSheet: { hairlineWidth: 0.5 },

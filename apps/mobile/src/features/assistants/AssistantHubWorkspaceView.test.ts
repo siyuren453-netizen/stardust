@@ -93,6 +93,7 @@ vi.mock("../../components/ComposerAttachmentStrip", () => ({
 }));
 vi.mock("../../components/ComposerEditor", () => ({ ComposerEditor: () => null }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
+vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 vi.mock("../../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
 vi.mock("../threads/ComposerAttachmentButton", () => ({ ComposerAttachmentButton: () => null }));
 vi.mock("../../state/composer-attachment-uploads", () => ({

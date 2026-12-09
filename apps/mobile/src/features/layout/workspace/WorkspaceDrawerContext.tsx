@@ -9,6 +9,8 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
+import { useWorkspaceTabs } from "./WorkspaceTabsContext";
+import { workspaceUsesColumns } from "./workspace-tabs-state";
 import type { OverviewViewMode } from "./workspace-drawer-model";
 
 export interface WorkspaceDrawerController {
@@ -72,17 +74,35 @@ export function DrawerMenuButton(props: {
 }) {
   const gt = useGT();
   const drawer = useWorkspaceDrawer();
+  const workspace = useWorkspaceTabs();
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { sidebarToggleable } = useWorkspacePaneState();
   const { themeAppearance } = useAppearancePreferences();
   const tokens = getGlimmerDepthTokens(themeAppearance);
 
-  if (!props.onPress && layout.usesSplitView && !sidebarToggleable) {
+  // Only hide the drawer trigger when the unified v3 thread sidebar is permanently pinned alongside.
+  const hasPinnedThreadSidebar =
+    layout.usesSplitView &&
+    !sidebarToggleable &&
+    workspace !== null &&
+    !workspace.settingsOpen &&
+    workspace.state.selectedTab === "threads" &&
+    workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen);
+
+  if (!props.onPress && hasPinnedThreadSidebar) {
     return null;
   }
 
+  const canToggleSplitSidebar =
+    layout.usesSplitView &&
+    sidebarToggleable &&
+    workspace !== null &&
+    !workspace.settingsOpen &&
+    workspace.state.selectedTab === "threads" &&
+    workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen);
+
   const handlePress =
-    props.onPress ?? (layout.usesSplitView ? togglePrimarySidebar : drawer?.openDrawer);
+    props.onPress ?? (canToggleSplitSidebar ? togglePrimarySidebar : drawer?.openDrawer);
 
   return (
     <Pressable

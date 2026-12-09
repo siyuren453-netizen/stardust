@@ -44,6 +44,8 @@ import {
 } from "@t3tools/shared/projectScripts";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useConnectionsReady } from "../../state/workspace";
+import { useEnvironments } from "../../state/environments";
+import { buildMobileMachineContext, resolveSingleMachineLabel } from "../../lib/machineLabels";
 import { useEnvironmentShellReadiness } from "../../state/shell";
 import { restoredNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { clearPendingThreadCreationOutcome } from "../../state/pending-thread-creation";
@@ -582,7 +584,21 @@ function ThreadRouteContent(
     selectedThreadProject?.isScratch || selectedThreadProject?.title === "No project"
       ? gt("No project")
       : (selectedThreadProject?.title ?? null);
-  const hostLabel = selectedEnvironmentConnection?.environmentLabel ?? null;
+  const { environments: allEnvironments } = useEnvironments();
+  const machineContext = buildMobileMachineContext(
+    allEnvironments,
+    selectedThread ? [selectedThread.environmentId] : undefined,
+  );
+  const hostLabel = selectedThread
+    ? resolveSingleMachineLabel(
+        {
+          environmentId: selectedThread.environmentId,
+          environmentLabel: selectedEnvironmentConnection?.environmentLabel,
+          context: machineContext,
+        },
+        m,
+      )
+    : null;
   const headerSubtitle = [
     selectedProjectTitle,
     selectedThread?.branch,

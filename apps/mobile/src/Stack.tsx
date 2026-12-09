@@ -257,7 +257,7 @@ const SETTINGS_SCREENS = {
     screen: SettingsRouteScreen,
     linking: "settings",
     options: {
-      ...pageRoute({ itemStyle: "standard", root: true }),
+      ...pageRoute({ itemStyle: "standard" }),
       ...(Platform.OS === "android" ? { animation: "none" as const } : {}),
     },
   }),

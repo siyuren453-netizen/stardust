@@ -259,15 +259,17 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
         accessibilityState={{ expanded: sheetOpen }}
         accessibilityLabel={gt("Subscription quota, tap to view details")}
         onPress={handleOpen}
+        hitSlop={{ top: 2, bottom: 2 }}
         style={({ pressed }) => ({
-          minHeight: 40,
+          minHeight: 44,
           justifyContent: "center",
           opacity: pressed ? 0.78 : 1,
         })}
       >
         <View
           style={{
-            height: 30,
+            minHeight: 30,
+            paddingVertical: 4,
             borderRadius: 9999,
             backgroundColor: tokens.isDark
               ? "rgba(255, 255, 255, 0.058)"
@@ -282,7 +284,10 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
           <View
             style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 9 }}
           >
-            <Text style={{ fontSize: 12.5, fontWeight: "500", color: tokens.t3 }}>
+            <Text
+              maxFontSizeMultiplier={1.25}
+              style={{ fontSize: 12.5, fontWeight: "500", color: tokens.t3 }}
+            >
               {gt("Quota")}
             </Text>
             <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 11 }}>
@@ -290,11 +295,12 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
                 <View
                   key={item.key}
                   testID={`thread-quota-item-${item.key}`}
-                  style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}
                 >
                   <ProviderIcon provider={item.driver} size={14} />
                   <Text
                     numberOfLines={1}
+                    maxFontSizeMultiplier={1.25}
                     style={[
                       GLIMMER_TABULAR_NUM_STYLE,
                       {
@@ -437,9 +443,11 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
                     ? gt("Syncing limits…")
                     : gt("Live from host")}
               </Text>
-              <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}>
-                {formatQuotaResetPhrase(summary.soonestResetMs, zh)}
-              </Text>
+              {formatQuotaResetPhrase(summary.soonestResetMs, zh) ? (
+                <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}>
+                  {formatQuotaResetPhrase(summary.soonestResetMs, zh)}
+                </Text>
+              ) : null}
             </View>
           </View>
         </View>

@@ -465,6 +465,7 @@ export interface ThreadFeedProps {
   readonly sendingWithKeyboard?: boolean;
   readonly fitShortFeedToViewport?: boolean;
   readonly topOverlayInset?: number;
+  readonly topOverlayCoversTop?: boolean;
   readonly contentBottomInset?: number;
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly contentMaxWidth?: number;
@@ -3792,10 +3793,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const usesNativeAutomaticInsets =
     props.usesAutomaticContentInsets === true && Platform.OS === "ios";
   const extraTopOverlayInset = Math.max(0, props.topOverlayInset ?? 0);
+  const baseTopInset = props.topOverlayCoversTop
+    ? 0
+    : usesNativeAutomaticInsets
+      ? barInset
+      : columnTopInset;
+  const anchorTopInset = baseTopInset + extraTopOverlayInset;
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
-  const topContentInset = (usesNativeAutomaticInsets ? 0 : columnTopInset) + extraTopOverlayInset;
-  const anchorTopInset =
-    (usesNativeAutomaticInsets ? barInset : columnTopInset) + extraTopOverlayInset;
+  const topContentInset = usesNativeAutomaticInsets ? 0 : anchorTopInset;
 
   const theme = useUniwindTheme();
   const iconSubtleColor = theme["--color-icon-subtle"];

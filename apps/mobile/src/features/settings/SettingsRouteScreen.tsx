@@ -97,7 +97,7 @@ export function SettingsListScreen(props: {
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
       <View className="flex-1 bg-screen">
         <SettingsScreen
-          title={workspace && !props.sidebar ? gt("More") : gt("Settings")}
+          title={gt("Settings")}
           workspaceRoot={props.sidebar}
           menus={showEnvironmentFilter ? [environmentMenu] : undefined}
           search={

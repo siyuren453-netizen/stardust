@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type ScheduledTask,
 } from "@t3tools/contracts";
+import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -101,11 +102,16 @@ export function ScheduledTaskNewPillButton(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={gt("New task")}
+      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
       disabled={props.disabled}
-      onPress={props.onPress}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        props.onPress();
+      }}
       style={({ pressed }) => ({
-        height: 36,
+        minHeight: 38,
         paddingHorizontal: 14,
+        paddingVertical: 7,
         borderRadius: 9999,
         backgroundColor: tokens.accent,
         flexDirection: "row",
@@ -123,6 +129,7 @@ export function ScheduledTaskNewPillButton(props: {
         />
       </Svg>
       <Text
+        maxFontSizeMultiplier={1.25}
         style={{
           fontSize: 14,
           fontWeight: "500",
@@ -231,19 +238,26 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
               key={option.value}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
-              onPress={() => setFilter(option.value)}
-              style={{
+              hitSlop={{ top: 4, bottom: 4 }}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setFilter(option.value);
+              }}
+              style={({ pressed }) => ({
                 flex: 1,
-                minHeight: 36,
+                minHeight: 40,
+                paddingVertical: 7,
                 borderRadius: 11,
                 alignItems: "center",
                 justifyContent: "center",
                 paddingHorizontal: 6,
+                opacity: pressed ? 0.78 : 1,
                 ...(active ? activePillStyle : {}),
-              }}
+              })}
             >
               <Text
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.25}
                 style={[
                   GLIMMER_TABULAR_NUM_STYLE,
                   {

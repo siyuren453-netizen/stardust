@@ -712,7 +712,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   return (
     <View
       className={isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}
-      style={{ paddingTop: props.mode === "workspace" ? insets.top : 0 }}
+      style={{ paddingTop: Math.max(insets.top, 8) }}
     >
       {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
       <View
@@ -731,7 +731,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt("Back")}
-              onPress={props.onBack}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                props.onBack?.();
+              }}
               style={({ pressed }) => ({
                 width: 44,
                 height: 44,

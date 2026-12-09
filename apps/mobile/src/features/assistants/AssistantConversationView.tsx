@@ -19,6 +19,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FilePreviewModal } from "../../components/ui/FilePreviewModal";
+import { Menu } from "../../components/ui/Menu";
 import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { VideoPreviewModal } from "../../components/ui/VideoPreviewModal";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
@@ -143,7 +144,10 @@ export function AssistantConversationView({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt("Back to assistants")}
-            onPress={props.onBack}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              props.onBack();
+            }}
             style={({ pressed }) => ({
               width: 44,
               height: 44,
@@ -162,11 +166,15 @@ export function AssistantConversationView({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt("Switch conversation")}
-            onPress={openConversationSheet}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              openConversationSheet();
+            }}
             style={({ pressed }) => ({
               flex: 1,
               minWidth: 0,
-              height: 44,
+              minHeight: 44,
+              paddingVertical: 4,
               borderRadius: 999,
               paddingLeft: 10,
               paddingRight: 13,
@@ -190,12 +198,14 @@ export function AssistantConversationView({
             <View style={{ flex: 1, minWidth: 0 }}>
               <AppText
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.3}
                 style={{ fontSize: 14, lineHeight: 17, fontWeight: "600", color: depthTokens.t1 }}
               >
                 {props.chat.name}
               </AppText>
               <AppText
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.25}
                 style={{ fontSize: 11.5, lineHeight: 14, color: depthTokens.t3, marginTop: 1 }}
               >
                 {conversationCountBadge
@@ -206,32 +216,88 @@ export function AssistantConversationView({
             <SymbolView name="chevron.down" size={12} tintColor={depthTokens.t3} />
           </Pressable>
 
-          <Pressable
+          <Menu
             accessibilityRole="button"
-            accessibilityLabel={gt("Delete assistant")}
-            disabled={operateDenied || deletingAssistant}
-            onPress={confirmDeleteAssistant}
-            style={({ pressed }) => ({
-              width: 44,
-              height: 44,
-              borderRadius: 22,
-              backgroundColor: depthTokens.surfacePill,
-              borderWidth: 1,
-              borderColor: depthTokens.pillEdge,
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: pressed ? 0.72 : 1,
-            })}
+            accessibilityLabel={gt("More actions")}
+            actions={[
+              {
+                id: "conversations",
+                title: gt("Switch conversation"),
+                image: Platform.select({ ios: "bubble.left.and.bubble.right" }),
+              },
+              {
+                id: "files",
+                title: gt("Files & rules"),
+                image: Platform.select({ ios: "doc.text" }),
+              },
+              {
+                id: "settings",
+                title: gt("Edit settings"),
+                image: Platform.select({ ios: "pencil" }),
+              },
+              {
+                id: "new",
+                title: gt("New conversation"),
+                image: Platform.select({ ios: "plus.bubble" }),
+                attributes: operateDenied || startingConversation ? { disabled: true } : undefined,
+              },
+              {
+                id: "delete",
+                title: gt("Delete assistant"),
+                image: Platform.select({ ios: "trash" }),
+                attributes: {
+                  destructive: true,
+                  ...(operateDenied || deletingAssistant ? { disabled: true } : undefined),
+                },
+              },
+            ]}
+            onPressAction={({ nativeEvent }) => {
+              void Haptics.selectionAsync();
+              switch (nativeEvent.event) {
+                case "conversations":
+                  openConversationSheet();
+                  return;
+                case "files":
+                  props.onOpenFullThread();
+                  return;
+                case "settings":
+                  Keyboard.dismiss();
+                  navigation.navigate("AssistantSettings", {
+                    environmentId,
+                    threadId: props.chat.assistantThreadId,
+                  });
+                  return;
+                case "new":
+                  void handleStartNewConversation();
+                  return;
+                case "delete":
+                  confirmDeleteAssistant();
+                  return;
+              }
+            }}
           >
-            <SymbolView name="ellipsis" size={16} tintColor={depthTokens.t1} />
-          </Pressable>
+            <View
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: depthTokens.surfacePill,
+                borderWidth: 1,
+                borderColor: depthTokens.pillEdge,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <SymbolView name="ellipsis" size={16} tintColor={depthTokens.t1} />
+            </View>
+          </Menu>
         </View>
 
         {/* 手机-08: 顶部 3 键动作栏（资料与规矩 / 编辑设定 / 新开对话） */}
         <View
           style={{
             paddingHorizontal: 16,
-            height: 44,
+            minHeight: 44,
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
@@ -253,7 +319,8 @@ export function AssistantConversationView({
           >
             <View
               style={{
-                height: 32,
+                minHeight: 32,
+                paddingVertical: 5,
                 borderRadius: 999,
                 paddingHorizontal: 8,
                 backgroundColor: depthTokens.surfaceSubtle,
@@ -266,6 +333,7 @@ export function AssistantConversationView({
               <SymbolView name="doc.text" size={13} tintColor={depthTokens.t1} />
               <AppText
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.25}
                 style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: depthTokens.t1 }}
               >
                 {gt("Files & rules")}
@@ -293,7 +361,8 @@ export function AssistantConversationView({
           >
             <View
               style={{
-                height: 32,
+                minHeight: 32,
+                paddingVertical: 5,
                 borderRadius: 999,
                 paddingHorizontal: 8,
                 backgroundColor: depthTokens.surfaceSubtle,
@@ -306,6 +375,7 @@ export function AssistantConversationView({
               <SymbolView name="pencil" size={13} tintColor={depthTokens.t1} />
               <AppText
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.25}
                 style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: depthTokens.t1 }}
               >
                 {gt("Edit settings")}
@@ -330,7 +400,8 @@ export function AssistantConversationView({
           >
             <View
               style={{
-                height: 32,
+                minHeight: 32,
+                paddingVertical: 5,
                 borderRadius: 999,
                 paddingHorizontal: 8,
                 backgroundColor: depthTokens.surfaceSubtle,
@@ -343,6 +414,7 @@ export function AssistantConversationView({
               <SymbolView name="plus" size={13} tintColor={depthTokens.t1} />
               <AppText
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.25}
                 style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: depthTokens.t1 }}
               >
                 {gt("New conversation")}

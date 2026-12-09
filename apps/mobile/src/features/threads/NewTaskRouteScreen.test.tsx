@@ -101,6 +101,18 @@ vi.mock("../../state/entities", () => ({
   useProjects: () => [regular, scratch],
   useServerConfigs: () => new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
 }));
+vi.mock("../../state/environments", () => ({
+  useEnvironments: () => ({
+    environments: [
+      {
+        environmentId,
+        label: "Mac",
+        connection: { phase: "connected" },
+        entry: { enabled: true },
+      },
+    ],
+  }),
+}));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { openScratch: {} } }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.openScratch }));
 vi.mock("../../state/use-composer-drafts", () => ({ retargetSavedNewTaskDraft: vi.fn() }));

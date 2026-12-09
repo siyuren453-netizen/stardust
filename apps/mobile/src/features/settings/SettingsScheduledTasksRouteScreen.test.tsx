@@ -15,6 +15,9 @@ const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: { upsert: vi.fn(), alert: vi.fn(), tasks: [] as ScheduledTask[] },
 }));
+vi.mock("expo-haptics", () => ({
+  selectionAsync: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   StyleSheet: { hairlineWidth: 0.5 },

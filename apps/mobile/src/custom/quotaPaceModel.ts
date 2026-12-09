@@ -152,7 +152,10 @@ export function formatNaturalDuration(durationMs: number, zh: boolean): string {
 
 /** Formats reset countdown matching 手机-04 & 手机-额度详情 (e.g. "约 2 小时后重置"). */
 export function formatQuotaResetPhrase(resetsInMs: number | null, zh: boolean): string {
-  if (resetsInMs === null || !Number.isFinite(resetsInMs) || resetsInMs <= 0) {
+  if (resetsInMs === null || !Number.isFinite(resetsInMs)) {
+    return "";
+  }
+  if (resetsInMs <= 0) {
     return zh ? "即将重置" : "Resets soon";
   }
   const totalMinutes = Math.max(1, Math.round(resetsInMs / 60_000));

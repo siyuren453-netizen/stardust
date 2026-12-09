@@ -1,3 +1,4 @@
+import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
@@ -25,7 +26,6 @@ import {
   type TemperatureSeverity,
 } from "./systemMetrics";
 import type { SystemMetricsScreenProps } from "./SystemMetricsScreen";
-import { SYSTEM_METRICS_COPY } from "./systemMetricsCopy";
 import type { ChartColors } from "./systemMetricsPresentation";
 import { DiskItemRow, ProcessItemRow } from "./SystemMetricsCards";
 import {
@@ -182,7 +182,10 @@ export function RainySystemMetricsView({
       accessibilityRole="button"
       accessibilityLabel={gt("Refresh performance data")}
       disabled={!isConnected || manualRefreshing}
-      onPress={() => void handleManualRefresh()}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        void handleManualRefresh();
+      }}
       style={({ pressed }) => ({
         width: 44,
         height: 44,
@@ -251,19 +254,26 @@ export function RainySystemMetricsView({
                       key={env.environmentId}
                       accessibilityRole="tab"
                       accessibilityState={{ selected }}
-                      onPress={() => props.onSelectEnvironment?.(env.environmentId)}
-                      style={{
+                      hitSlop={{ top: 4, bottom: 4 }}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        props.onSelectEnvironment?.(env.environmentId);
+                      }}
+                      style={({ pressed }) => ({
                         flex: 1,
-                        minHeight: 36,
+                        minHeight: 40,
+                        paddingVertical: 7,
                         borderRadius: 10,
                         alignItems: "center",
                         justifyContent: "center",
                         paddingHorizontal: 8,
+                        opacity: pressed ? 0.78 : 1,
                         ...(selected ? activePillStyle : {}),
-                      }}
+                      })}
                     >
                       <AppText
                         numberOfLines={1}
+                        maxFontSizeMultiplier={1.25}
                         style={{
                           fontSize: 14,
                           fontWeight: selected ? "500" : "400",
@@ -295,18 +305,25 @@ export function RainySystemMetricsView({
                       key={env.environmentId}
                       accessibilityRole="tab"
                       accessibilityState={{ selected }}
-                      onPress={() => props.onSelectEnvironment?.(env.environmentId)}
-                      style={{
-                        minHeight: 36,
+                      hitSlop={{ top: 4, bottom: 4 }}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        props.onSelectEnvironment?.(env.environmentId);
+                      }}
+                      style={({ pressed }) => ({
+                        minHeight: 40,
+                        paddingVertical: 7,
                         paddingHorizontal: 14,
                         borderRadius: 10,
                         alignItems: "center",
                         justifyContent: "center",
+                        opacity: pressed ? 0.78 : 1,
                         ...(selected ? activePillStyle : {}),
-                      }}
+                      })}
                     >
                       <AppText
                         numberOfLines={1}
+                        maxFontSizeMultiplier={1.25}
                         style={{
                           fontSize: 14,
                           fontWeight: selected ? "500" : "400",
@@ -725,18 +742,19 @@ export function RainySystemMetricsView({
                     }}
                   >
                     <AppText style={{ fontSize: 13, fontWeight: "500", color: rainyTokens.t2 }}>
-                      {SYSTEM_METRICS_COPY.localDisks}
+                      {gt("Local disks")}
                     </AppText>
                     <AppText
                       style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: rainyTokens.t3 }]}
                     >
-                      {snapshot.disks.length}
-                      {SYSTEM_METRICS_COPY.volumeSuffix}
+                      {gt("{count, plural, one {{count} volume} other {{count} volumes}}", {
+                        count: snapshot.disks.length,
+                      })}
                     </AppText>
                   </View>
                   {snapshot.disks.length === 0 ? (
                     <AppText style={{ paddingVertical: 12, fontSize: 13, color: rainyTokens.t3 }}>
-                      {SYSTEM_METRICS_COPY.noDiskPartitions}
+                      {gt("No local disk partitions detected")}
                     </AppText>
                   ) : (
                     snapshot.disks.map((disk, index) => (
@@ -768,18 +786,19 @@ export function RainySystemMetricsView({
                     }}
                   >
                     <AppText style={{ fontSize: 13, fontWeight: "500", color: rainyTokens.t2 }}>
-                      {SYSTEM_METRICS_COPY.topProcesses}
+                      {gt("Top 8 processes")}
                     </AppText>
                     <AppText
                       style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: rainyTokens.t3 }]}
                     >
-                      {SYSTEM_METRICS_COPY.glimmerPrefix}
-                      {formatMetricBytes(snapshot.memory.glimmerBytes)}
+                      {gt("Glimmer {size}", {
+                        size: formatMetricBytes(snapshot.memory.glimmerBytes),
+                      })}
                     </AppText>
                   </View>
                   {snapshot.topProcesses.length === 0 ? (
                     <AppText style={{ paddingVertical: 12, fontSize: 13, color: rainyTokens.t3 }}>
-                      {SYSTEM_METRICS_COPY.noProcesses}
+                      {gt("No process data yet")}
                     </AppText>
                   ) : (
                     snapshot.topProcesses.map((proc, index) => (

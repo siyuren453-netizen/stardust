@@ -45,6 +45,7 @@ import {
   usageSourceMessages,
 } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
+import * as Haptics from "expo-haptics";
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -331,6 +332,7 @@ function UsageScreen(props: {
       accessibilityLabel={showingLimits ? gt("Refresh limits") : gt("Refresh usage")}
       disabled={!canRefreshCurrentView || isRefreshingCurrentView}
       onPress={() => {
+        void Haptics.selectionAsync();
         if (showingLimits) void limits.refresh();
         else refreshWindow();
       }}
@@ -404,13 +406,20 @@ function UsageScreen(props: {
                     testID={`usage-tab-${option.value}`}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
-                    onPress={() => setView(option.value)}
-                    style={{
+                    hitSlop={{ top: 4, bottom: 4 }}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setView(option.value);
+                    }}
+                    style={({ pressed }) => ({
                       flex: 1,
-                      minHeight: 36,
+                      minHeight: 40,
+                      paddingVertical: 7,
+                      paddingHorizontal: 6,
                       borderRadius: 11,
                       alignItems: "center",
                       justifyContent: "center",
+                      opacity: pressed ? 0.78 : 1,
                       backgroundColor: active
                         ? tokens.isDark
                           ? "#232C3B"
@@ -425,10 +434,11 @@ function UsageScreen(props: {
                             elevation: 1,
                           }
                         : null),
-                    }}
+                    })}
                   >
                     <Text
                       numberOfLines={1}
+                      maxFontSizeMultiplier={1.25}
                       style={{
                         fontSize: 14,
                         fontWeight: active ? "500" : "400",
@@ -462,17 +472,24 @@ function UsageScreen(props: {
                 >
                   <Pressable
                     accessibilityRole="button"
-                    style={{
-                      height: 32,
+                    hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
+                    style={({ pressed }) => ({
+                      minHeight: 34,
                       paddingHorizontal: 10,
+                      paddingVertical: 6,
                       borderRadius: 9999,
                       backgroundColor: tokens.surfaceCard,
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 4,
-                    }}
+                      opacity: pressed ? 0.78 : 1,
+                    })}
                   >
-                    <Text numberOfLines={1} style={{ fontSize: 13, color: tokens.t1 }}>
+                    <Text
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.25}
+                      style={{ fontSize: 13, color: tokens.t1 }}
+                    >
                       {selectedEnvLabel}
                     </Text>
                     <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
@@ -494,21 +511,31 @@ function UsageScreen(props: {
                       title: option.label,
                       state: providerFilter === option.id ? "on" : "off",
                     }))}
-                    onPressAction={({ nativeEvent }) => setProviderFilter(nativeEvent.event)}
+                    onPressAction={({ nativeEvent }) => {
+                      void Haptics.selectionAsync();
+                      setProviderFilter(nativeEvent.event);
+                    }}
                   >
                     <Pressable
                       accessibilityRole="button"
-                      style={{
-                        height: 32,
+                      hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
+                      style={({ pressed }) => ({
+                        minHeight: 34,
                         paddingHorizontal: 10,
+                        paddingVertical: 6,
                         borderRadius: 9999,
                         backgroundColor: tokens.surfaceCard,
                         flexDirection: "row",
                         alignItems: "center",
                         gap: 4,
-                      }}
+                        opacity: pressed ? 0.78 : 1,
+                      })}
                     >
-                      <Text numberOfLines={1} style={{ fontSize: 13, color: tokens.t1 }}>
+                      <Text
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={1.25}
+                        style={{ fontSize: 13, color: tokens.t1 }}
+                      >
                         {selectedProviderLabel}
                       </Text>
                       <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
@@ -528,15 +555,21 @@ function UsageScreen(props: {
               <Pressable
                 testID="usage-manage-accounts-button"
                 accessibilityRole="button"
-                onPress={() => openSettings(navigation, "SettingsProviderAccounts")}
+                hitSlop={{ top: 5, bottom: 5, left: 6, right: 6 }}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  openSettings(navigation, "SettingsProviderAccounts");
+                }}
                 style={({ pressed }) => ({
-                  height: 32,
+                  minHeight: 34,
                   paddingHorizontal: 6,
                   justifyContent: "center",
                   opacity: pressed ? 0.65 : 1,
                 })}
               >
-                <Text style={{ fontSize: 13, color: tokens.t2 }}>{gt("Manage accounts")}</Text>
+                <Text maxFontSizeMultiplier={1.25} style={{ fontSize: 13, color: tokens.t2 }}>
+                  {gt("Manage accounts")}
+                </Text>
               </Pressable>
             </View>
 
