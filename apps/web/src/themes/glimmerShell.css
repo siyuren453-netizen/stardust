@@ -114,6 +114,17 @@ html:root:is(
     "Microsoft YaHei", sans-serif;
   color: var(--glimmer-t1);
 }
+/* A Mac with Segoe UI installed (Office, font packs) must still render SF and PingFang. */
+html[data-platform="mac"]
+  :is(
+    .shell-brand,
+    .shell-primary-nav,
+    .shell-list-heading,
+    .shell-secondary-heading,
+    .shell-status-bar
+  ) {
+  font-family: -apple-system, "PingFang SC", sans-serif;
+}
 .shell-brand {
   position: relative;
   height: 46px;
