@@ -107,16 +107,26 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
       return yield* new ContextHandoffBudgetError();
     }
-    const selectedOmittedItemIds = new Set(selected.omittedItemIds);
+    const selectedItemIds = new Set(selected.messages.map((message) => message.itemId));
+    const deliverableItemIds = new Set(messages.map((message) => message.itemId));
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(
         pending,
         (handoff) => {
           const handoffOmittedRanges = omittedItemRanges(
-            (handoff.history?.messages ?? []).filter((message) =>
-              selectedOmittedItemIds.has(message.itemId),
+            (handoff.history?.messages ?? []).filter(
+              (message) =>
+                deliverableItemIds.has(message.itemId) && !selectedItemIds.has(message.itemId),
             ),
           );
+          const handoffOmittedIds = (handoff.history?.messages ?? [])
+            .filter(
+              (message) =>
+                deliverableItemIds.has(message.itemId) &&
+                !selectedItemIds.has(message.itemId) &&
+                message.position === undefined,
+            )
+            .map((message) => message.itemId);
           return input.persist({
             ...handoff,
             ...(nativeThreadId === undefined
@@ -134,9 +144,15 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                           ],
                         }
                       : {}),
-                    ...(handoff.history?.omittedItemIds === undefined
+                    ...(handoff.history?.omittedItemIds === undefined &&
+                    handoffOmittedIds.length === 0
                       ? {}
-                      : { omittedItemIds: handoff.history.omittedItemIds }),
+                      : {
+                          omittedItemIds: [
+                            ...(handoff.history?.omittedItemIds ?? []),
+                            ...handoffOmittedIds,
+                          ],
+                        }),
                     itemIds: selected.messages
                       .filter((message) =>
                         handoff.history?.messages.some(

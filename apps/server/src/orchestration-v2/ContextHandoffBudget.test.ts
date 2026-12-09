@@ -22,6 +22,7 @@ import {
   handoffCoverage,
   historyCost,
   historyResponseItems,
+  omittedItemRanges,
   selectHistory,
   historicalMessage,
 } from "@t3tools/provider-core/server/handoffBudget";
@@ -72,6 +73,38 @@ const messages = [
   message("item:one", "user", "Preserve every line.\n\n  And this indentation.\n"),
   message("item:two", "assistant", "Partial work: 日本語 🧪 مرحبا\n" + "x".repeat(600)),
 ];
+
+it("keeps unpositioned omitted items as IDs and scopes ranges to their source thread", () => {
+  const positioned = {
+    ...messages[0]!,
+    threadId: ThreadId.make("thread:positioned"),
+    position: 42,
+  };
+  const unpositioned = { ...messages[1]!, position: undefined };
+  assert.deepStrictEqual(omittedItemRanges([positioned, unpositioned]), [
+    {
+      threadId: ThreadId.make("thread:positioned"),
+      count: 1,
+      fromPosition: 42,
+      toPosition: 42,
+    },
+  ]);
+  const selected = selectHistory({
+    messages: [positioned, unpositioned],
+    coverage: "coverage",
+    budget: 1,
+  });
+  assert.deepStrictEqual(selected.omittedItemIds, [unpositioned.itemId]);
+  assert.deepStrictEqual(selected.omittedItemRanges, [
+    {
+      threadId: ThreadId.make("thread:positioned"),
+      count: 1,
+      fromPosition: 42,
+      toPosition: 42,
+    },
+  ]);
+});
+
 const handoff: OrchestrationV2ContextHandoff = {
   id: ContextHandoffId.make("handoff:one"),
   threadId,
@@ -511,7 +544,10 @@ describe("handoff delivery", () => {
   ])("records omitted recovery coverage separately from $label text", ({ native }) =>
     Effect.gen(function* () {
       const omittedBeforeDelivery = TurnItemId.make("item:omitted-during-preparation");
-      const oversized = message("item:oversized", "user", "x".repeat(20_000));
+      const oversized = {
+        ...message("item:oversized", "user", "x".repeat(20_000)),
+        position: 2,
+      };
       let durable: OrchestrationV2ContextHandoff = {
         ...handoff,
         history: {
@@ -548,7 +584,7 @@ describe("handoff delivery", () => {
       );
       assert.deepEqual(durable.delivery?.omittedItemIds, [omittedBeforeDelivery]);
       assert.deepEqual(durable.delivery?.omittedItemRanges, [
-        { count: 1, fromPosition: 0, toPosition: 0 },
+        { threadId, count: 1, fromPosition: 2, toPosition: 2 },
       ]);
       assert.deepEqual(decodeHandoff(durable).delivery, durable.delivery);
     }),

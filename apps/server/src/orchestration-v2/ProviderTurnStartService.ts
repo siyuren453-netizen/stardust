@@ -1390,21 +1390,19 @@ export const layer: Layer.Layer<
           ...deliveredItemIds,
           ...settledHandoffs.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []),
         ]);
-        for (const handoff of settledHandoffs) {
-          const ranges = handoff.delivery?.omittedItemRanges ?? [];
-          if (ranges.length === 0) continue;
-          for (const item of projection.turnItems) {
-            if (
-              item.threadId === handoff.threadId &&
-              item.ordinal !== undefined &&
-              ranges.some(
-                (range) => item.ordinal! >= range.fromPosition && item.ordinal! <= range.toPosition,
-              )
-            ) {
-              coveredItemIds.add(item.id);
-            }
-          }
-        }
+        const coveredRanges = settledHandoffs.flatMap(
+          (handoff) => handoff.delivery?.omittedItemRanges ?? [],
+        );
+        const isCoveredItem = (
+          item: Pick<OrchestrationV2TurnItem, "id" | "threadId" | "ordinal">,
+        ) =>
+          coveredItemIds.has(item.id) ||
+          coveredRanges.some(
+            (range) =>
+              item.threadId === range.threadId &&
+              item.ordinal >= range.fromPosition &&
+              item.ordinal <= range.toPosition,
+          );
         const deliveredAttemptIds = new Set(
           projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
         );
@@ -1455,7 +1453,7 @@ export const layer: Layer.Layer<
                   item.runId !== null &&
                   (nativeInputRunIds.has(item.runId) ||
                     (legacyInputRunIds.has(item.runId) &&
-                      !coveredItemIds.has(item.id) &&
+                      !isCoveredItem(item) &&
                       !legacyRecoveredRunIds.has(item.runId)));
                 if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
                   return sum;
@@ -1493,7 +1491,7 @@ export const layer: Layer.Layer<
           sameNativeThread,
           handoffUsage,
           deliveredItemIds,
-          coveredItemIds,
+          isCoveredItem,
           acceptedAttempts,
           nativeInputRunIds,
           legacyInputRunIds,
@@ -1516,7 +1514,7 @@ export const layer: Layer.Layer<
       };
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
-          const { missedRunIds, coveredItemIds, missedRuns, acceptedAttempts } = context;
+          const { missedRunIds, isCoveredItem, missedRuns, acceptedAttempts } = context;
           const missedHistory =
             missedRunIds.size === 0
               ? []
@@ -1524,7 +1522,7 @@ export const layer: Layer.Layer<
                   ...missedRunIds,
                 ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
           const missedItems = missedHistory.filter(
-            (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
+            (item) => !isCoveredItem(item) && historicalMessage(item) !== null,
           );
           // The resume fallback summary already covers every earlier run in order. A
           // retry copy after it would rank older missed requests as the newest history.

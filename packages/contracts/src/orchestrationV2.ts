@@ -1366,6 +1366,7 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
 export type OrchestrationV2HistoricalMessage = typeof OrchestrationV2HistoricalMessage.Type;
 
 export const OrchestrationV2OmittedItemRange = Schema.Struct({
+  threadId: ThreadId,
   count: NonNegativeInt,
   fromPosition: NonNegativeInt,
   toPosition: NonNegativeInt,

@@ -150,7 +150,12 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
       });
 
       assert.deepStrictEqual(handoff.history?.omittedItemRanges, [
-        { count: 1, fromPosition: 2, toPosition: 2 },
+        {
+          threadId: ThreadId.make("thread:legacy-context"),
+          count: 1,
+          fromPosition: 2,
+          toPosition: 2,
+        },
       ]);
       assert.isUndefined(handoff.history?.omittedItemIds);
       assert.isAtMost(handoff.summaryText.length, 32_000);

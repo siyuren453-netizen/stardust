@@ -238,19 +238,29 @@ export function omittedItemRanges(
   messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
 ): ReadonlyArray<OrchestrationV2OmittedItemRange> {
   const positions = messages
-    .map((message, index) => message.position ?? index)
-    .toSorted((a, b) => a - b);
+    .flatMap((message) =>
+      message.position === undefined
+        ? []
+        : [{ threadId: message.threadId, position: message.position }],
+    )
+    .toSorted((a, b) =>
+      a.threadId === b.threadId ? a.position - b.position : a.threadId.localeCompare(b.threadId),
+    );
   const ranges: OrchestrationV2OmittedItemRange[] = [];
-  for (const position of positions) {
+  for (const { threadId, position } of positions) {
     const previous = ranges.at(-1);
-    if (previous !== undefined && position <= previous.toPosition + 1) {
+    if (
+      previous !== undefined &&
+      previous.threadId === threadId &&
+      position <= previous.toPosition + 1
+    ) {
       ranges[ranges.length - 1] = {
         ...previous,
         count: previous.count + 1,
         toPosition: Math.max(previous.toPosition, position),
       };
     } else {
-      ranges.push({ count: 1, fromPosition: position, toPosition: position });
+      ranges.push({ threadId, count: 1, fromPosition: position, toPosition: position });
     }
   }
   return ranges;
@@ -275,7 +285,7 @@ export function selectHistory(input: {
   const rangeList = (ranges: ReadonlyArray<OrchestrationV2OmittedItemRange>) =>
     ranges.length === 0
       ? ""
-      : ` Omitted item ranges: ${ranges.map((range) => `${range.fromPosition}-${range.toPosition} (${range.count})`).join(", ")}.`;
+      : ` Omitted item ranges: ${ranges.map((range) => `${range.threadId}:${range.fromPosition}-${range.toPosition} (${range.count})`).join(", ")}.`;
   const maxOmitted = (input.omittedItems ?? 0) + messages.length;
   // Reserve room for the widest IDs so the final list cannot exceed it; cap it at an eighth of the budget.
   const widestIds = [...priorOmittedIds, ...messages.map((message) => message.itemId)]
@@ -314,6 +324,7 @@ export function selectHistory(input: {
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
+    .filter((message) => message.position === undefined)
     .map((message) => message.itemId);
   const omittedItems = maxOmitted - selected.size;
   const compactOmittedItemRanges = [
