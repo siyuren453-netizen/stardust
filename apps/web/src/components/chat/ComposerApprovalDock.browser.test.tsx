@@ -22,7 +22,7 @@ it("selects an approval by number and waits for Enter", async () => {
   await screen.getByRole("region", { name: "Command approval" }).click();
   await userEvent.keyboard("3");
   await expect
-    .element(screen.getByRole("button", { name: /Don't run/ }))
+    .element(screen.getByRole("button", { name: "Decline" }))
     .toHaveAttribute("aria-pressed", "true");
   expect(onConfirm).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
