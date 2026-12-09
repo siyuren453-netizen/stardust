@@ -1820,6 +1820,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
   );
 
+  it.effect("defaults macOS DMG productName to 微光 so the menu bar shows 微光", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "3.1.26",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.propertyVal(config, "productName", "微光");
+      assert.nestedPropertyVal(config, "dmg.title", "微光 3.1.26 Installer");
+    }),
+  );
+
   it.effect("honors T3CODE_DESKTOP_PRODUCT_NAME for macOS DMG builds", () =>
     Effect.gen(function* () {
       const config = yield* createBuildConfig(

@@ -3067,7 +3067,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const resolvedProductName =
     platform === "win"
       ? STARDUST_WINDOWS_BRAND.displayName
-      : productNameOverride || resolveDesktopProductName(version);
+      : productNameOverride ||
+        (platform === "mac"
+          ? STARDUST_WINDOWS_BRAND.displayName
+          : resolveDesktopProductName(version));
   const buildConfig: Record<string, unknown> = {
     // Keep Windows within the NSIS loose-file budget. It can compile the cache at runtime.
     ...(platform === "win"

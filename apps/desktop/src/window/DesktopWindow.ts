@@ -383,17 +383,13 @@ function concealPendingQuitWindow(
 }
 
 function hideMacosWindowOnClose(
-  window: Pick<
-    Electron.BrowserWindow,
-    "hide" | "isDestroyed" | "isFullScreen" | "once" | "setFullScreen"
-  >,
+  window: Electron.BrowserWindow,
+  pendingFullscreenHides: WeakSet<Electron.BrowserWindow>,
 ): void {
   if (window.isDestroyed()) return;
   // Hiding a full-screen window leaves its empty Space behind; leave full screen first.
   if (window.isFullScreen()) {
-    window.once("leave-full-screen", () => {
-      if (!window.isDestroyed()) window.hide();
-    });
+    pendingFullscreenHides.add(window);
     window.setFullScreen(false);
     return;
   }
@@ -497,8 +493,12 @@ export const make = Effect.gen(function* () {
   const runSync = Effect.runSyncWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
+  const pendingMacosFullscreenHides = new WeakSet<Electron.BrowserWindow>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
-    Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
+    Effect.suspend(() => {
+      pendingMacosFullscreenHides.delete(window);
+      return pendingMainReveals.get(window) ?? electronWindow.reveal(window);
+    }),
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
@@ -1013,7 +1013,7 @@ export const make = Effect.gen(function* () {
         // notifications and the Dock badge, and the Dock icon brings it back instantly.
         event?.preventDefault?.();
         runFork(flushBoundsPersist);
-        hideMacosWindowOnClose(window);
+        hideMacosWindowOnClose(window, pendingMacosFullscreenHides);
         return;
       }
       if (
@@ -1047,6 +1047,11 @@ export const make = Effect.gen(function* () {
     });
     window.on("leave-full-screen", () => {
       if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      if (pendingMacosFullscreenHides.delete(window)) {
+        if (!window.isDestroyed() && !runSync(Ref.get(desktopState.quitting))) {
+          window.hide();
+        }
+      }
       if (!window.isDestroyed()) {
         window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
       }

@@ -2159,6 +2159,19 @@ describe("DesktopWindow", () => {
         assert.equal(fakeWindow.hide.mock.calls.length, input.hides);
         assert.equal(fakeWindow.setFullScreen.mock.calls.length, input.fullScreen ? 1 : 0);
 
+        if (input.fullScreen) {
+          const leaveFullscreen = fakeWindow.windowListeners.get("leave-full-screen");
+          assert.isDefined(leaveFullscreen);
+          leaveFullscreen?.();
+          assert.equal(fakeWindow.hide.mock.calls.length, 1);
+
+          // Re-activating during the exit-fullscreen animation cancels the deferred hide.
+          close({ preventDefault });
+          yield* desktopWindow.activate;
+          leaveFullscreen?.();
+          assert.equal(fakeWindow.hide.mock.calls.length, 1);
+        }
+
         yield* Ref.set(state.quitting, true);
         const preventQuitting = vi.fn();
         close({ preventDefault: preventQuitting });
