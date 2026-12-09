@@ -117,7 +117,3 @@ export function scrollSidebarRowNearest(row: Element | null) {
   if (rect.top < top || rect.bottom > bottom)
     row.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
 }
-
-export function markSidebarOverviewNavigation(reveal: SidebarRouteReveal, key: string) {
-  reveal.overviewKey = key;
-}

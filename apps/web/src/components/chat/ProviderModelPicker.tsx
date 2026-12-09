@@ -93,7 +93,7 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
 }
 
 /** What a docked effort column needs from its picker: the model it serves. */
-export const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
+const DockedPickerContext = createContext<{ modelLabel: string }>({ modelLabel: "" });
 
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
@@ -118,6 +118,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   terminalOpen?: boolean;
   open?: boolean;
   popupAlign?: "start" | "end";
+  popupSide?: "top" | "bottom";
   triggerClassName?: string;
   triggerLabel?: string;
   triggerAriaLabel?: string;
@@ -611,11 +612,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
         {...(docked
           ? {
-              side: "top" as const,
+              side: (props.popupSide ?? "top") as "top" | "bottom",
               sideOffset: 10,
               collisionAvoidance: { side: "shift", align: "shift" } as const,
             }
-          : {})}
+          : props.popupSide
+            ? {
+                side: props.popupSide,
+                sideOffset: 8,
+              }
+            : {})}
         className="before:hidden"
         padding="none"
         touchBackdrop

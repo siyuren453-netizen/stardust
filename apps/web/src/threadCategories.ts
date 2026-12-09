@@ -89,12 +89,6 @@ export function categoryLabel(category: ThreadCategory, text = uiText) {
   if (!isPresetLabel) return stardustDisplayText(category.label);
   return text(category.label);
 }
-export function threadCategoryById(
-  id: string,
-  categories: readonly ThreadCategory[],
-): ThreadCategory {
-  return categories.find((category) => category.id === id) ?? UNSORTED;
-}
 
 type Rule = NonNullable<SidebarCategorySettings["legacyRules"]>["title"][number];
 const compiledPatterns = new WeakMap<Rule, RegExp | null>();
@@ -216,11 +210,6 @@ export function resolveThreadCategory(
     : classifyThread(input, settings);
 }
 
-export const CATEGORY_PROJECT_KEY_PREFIX = "thread-category:";
-export function isCategoryProjectKey(projectKey: string): boolean {
-  return projectKey.startsWith(CATEGORY_PROJECT_KEY_PREFIX);
-}
-
 /** The category picker is opened from the thread context menu. */
 let pickerTarget: { threadKey: string; title: string } | null = null;
 const pickerListeners = new Set<() => void>();
@@ -237,17 +226,4 @@ export function useThreadCategoryPicker() {
     () => pickerTarget,
     () => null,
   );
-}
-
-/** A category picked on an empty draft follows it once to the chosen folder's own draft. */
-let carriedDraftCategory: { readonly projectKey: string; readonly categoryId: string } | null =
-  null;
-export function carryDraftCategory(projectKey: string, categoryId: string) {
-  carriedDraftCategory = { projectKey, categoryId };
-}
-export function takeCarriedDraftCategory(projectKey: string): string | null {
-  if (carriedDraftCategory?.projectKey !== projectKey) return null;
-  const { categoryId } = carriedDraftCategory;
-  carriedDraftCategory = null;
-  return categoryId;
 }

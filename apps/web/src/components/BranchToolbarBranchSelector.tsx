@@ -901,17 +901,14 @@ export function BranchToolbarBranchSelector({
           <ComboboxTrigger
             render={
               isDraftHome ? (
-                <button type="button" />
+                <button type="button" className="a-btn-ghost" />
               ) : displayMode === "panel" ? (
                 <ThreadDetailsControl part="select" />
               ) : (
                 <ComposerControl size="xs" />
               )
             }
-            className={cn(
-              "min-w-0 max-w-full",
-              isDraftHome ? "inline-flex items-center" : "active:scale-100",
-            )}
+            className={cn("min-w-0 max-w-full", !isDraftHome && "active:scale-100")}
             disabled={isInitialBranchesLoadPending || isBranchActionPending}
             data-draft-worktree-base={isDraftHome ? "" : undefined}
             // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.

@@ -54,7 +54,7 @@ function matchesDriverPrefix(instanceId: string, prefix: string): boolean {
  * `claudeAgent-<uuid>` or `acpRegistry_<agent>`) into a known iconable entry,
  * returning null for unrecognized IDs so the sidebar never shows raw initials.
  */
-function resolveThreadProviderEntry(
+export function resolveThreadProviderEntry(
   instanceId: string | null | undefined,
   providerEntryByInstanceId?: ReadonlyMap<string, ThreadListProviderEntry> | null,
 ): ThreadListProviderEntry | null {

@@ -8,11 +8,14 @@ export function DirectionAStatusMark({
   status,
   className,
   label,
+  size,
 }: {
   readonly status: DirectionAStatus;
   readonly className?: string;
   readonly label?: string;
+  readonly size?: number;
 }) {
+  const sizeStyle = size ? { width: size, height: size } : undefined;
   const ariaProps = label
     ? { role: "img" as const, "aria-label": label }
     : { "aria-hidden": true as const };
@@ -22,6 +25,7 @@ export function DirectionAStatusMark({
       <svg
         ref={observeVisibleAnimation}
         {...ariaProps}
+        style={sizeStyle}
         viewBox="0 0 14 14"
         fill="none"
         className={cn(
@@ -44,6 +48,7 @@ export function DirectionAStatusMark({
     return (
       <svg
         {...ariaProps}
+        style={sizeStyle}
         viewBox="0 0 14 14"
         fill="none"
         className={cn("size-3.5 shrink-0 text-(--a-t1,var(--foreground))", className)}
@@ -64,6 +69,7 @@ export function DirectionAStatusMark({
     return (
       <svg
         {...ariaProps}
+        style={sizeStyle}
         viewBox="0 0 14 14"
         fill="none"
         className={cn("size-3.5 shrink-0 text-(--a-t3,var(--muted-foreground))", className)}
@@ -83,6 +89,7 @@ export function DirectionAStatusMark({
     return (
       <svg
         {...ariaProps}
+        style={sizeStyle}
         viewBox="0 0 14 14"
         fill="none"
         className={cn("size-3.5 shrink-0 text-(--a-del-text,var(--destructive))", className)}
@@ -101,6 +108,7 @@ export function DirectionAStatusMark({
     return (
       <svg
         {...ariaProps}
+        style={sizeStyle}
         viewBox="0 0 14 14"
         fill="none"
         className={cn("size-3.5 shrink-0 text-(--a-t3,var(--muted-foreground))", className)}
@@ -113,6 +121,7 @@ export function DirectionAStatusMark({
   return (
     <svg
       {...ariaProps}
+      style={sizeStyle}
       viewBox="0 0 14 14"
       fill="none"
       className={cn("size-3.5 shrink-0 text-(--a-t3,var(--muted-foreground))", className)}

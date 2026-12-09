@@ -22,8 +22,8 @@ import type {
 } from "@t3tools/contracts";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { useGT, useLocale, useMessages } from "gt-react";
-import { ChevronDownIcon, ChevronRightIcon, FolderIcon } from "lucide-react";
-import { use, useState } from "react";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { use, useState, type ReactNode } from "react";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import {
@@ -34,11 +34,12 @@ import {
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import type { TaskProgressSnapshot } from "../../taskProgress";
 import type { TurnDiffSummary } from "../../types";
-import { cn } from "~/lib/utils";
 import { uiText } from "~/i18n";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { DirectionAStatusMark, type DirectionAStatus } from "../shell/DirectionAStatusMark";
+import { formatShortRepoName } from "../sidebar/SidebarArchivedView";
 import { AgentElapsed } from "./AgentElapsed";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
@@ -93,7 +94,54 @@ export function summarizeTurnDiffStats(turnDiffSummaries: ReadonlyArray<TurnDiff
   return { files: latest.files.length, additions, deletions, latest };
 }
 
-function SubagentLiveCard({
+interface DerivedCheckItem {
+  readonly id: string;
+  readonly label: string;
+  readonly passed: boolean;
+}
+
+function deriveCompletedCheckItems(
+  turnItems: ThreadStructure["turnItems"] | undefined,
+  gt: ReturnType<typeof useGT>,
+): ReadonlyArray<DerivedCheckItem> {
+  if (!turnItems || turnItems.length === 0) return [];
+  const seen = new Map<string, DerivedCheckItem>();
+  for (const item of turnItems) {
+    if (item.type !== "command_execution") continue;
+    if (item.status !== "completed" && item.status !== "failed") continue;
+    const rawCommand = item.input.trim();
+    if (!rawCommand) continue;
+    let label: string | null = null;
+    if (/\b(?:typecheck|tsc|tsgo)\b/i.test(rawCommand)) {
+      label = gt("Type check");
+    } else if (/\bcheck:changed\b/i.test(rawCommand)) {
+      label = gt("Changed check");
+    } else if (/\bi18n:check\b/i.test(rawCommand)) {
+      label = gt("Translation check");
+    } else if (
+      /\b(?:vitest|jest|pytest|cargo test|go test|vp test|npm test|pnpm test)\b/i.test(rawCommand)
+    ) {
+      label = gt("Tests");
+    } else if (/\b(?:lint|oxlint|eslint|oxfmt|knip)\b/i.test(rawCommand)) {
+      label = gt("Lint check");
+    } else if (/\b(?:build|vite build)\b/i.test(rawCommand)) {
+      label = gt("Build verification");
+    }
+    if (!label) continue;
+    const passed =
+      item.status === "completed" &&
+      item.outputIndicatesFailure !== true &&
+      (item.exitCode === undefined || item.exitCode === 0);
+    seen.set(label, {
+      id: `${label}:${item.id}`,
+      label,
+      passed,
+    });
+  }
+  return [...seen.values()].slice(0, 4);
+}
+
+function SubagentAgentCard({
   parentRef,
   row,
   onOpenThread,
@@ -120,38 +168,37 @@ function SubagentLiveCard({
         : null;
   const panel = row.childThreadId !== null || remoteOpener?.mode === "linked";
   const markStatus = mapSubagentStatus(row.statusKind);
+  const isDone = row.statusKind === "completed" || row.statusKind === "stopped";
+  const stepText = stardustDisplayText(row.activityText || row.statusLabel);
 
   const inner = (
     <>
-      <div className="a-live-card-head">
-        <ProviderInstanceIcon
-          driverKind={row.driver}
-          displayName={row.providerDisplayName}
-          accentColor={row.accentColor}
-          acpRegistryAgentId={row.acpRegistryAgentId}
-          acpRegistryIconUrl={row.providerIconUrl}
-          showBadge={row.showInstanceBadge}
-          size="compact"
-          iconClassName="size-3.5"
-        />
-        <span className="truncate font-medium text-foreground">{row.providerDisplayName}</span>
-        <span className="a-live-card-role">{gt("Subtask")}</span>
-      </div>
-      <div className="a-live-card-detail">{stardustDisplayText(row.activityText || row.title)}</div>
-      <div className="a-live-card-foot">
-        <span className="inline-flex min-w-0 items-center gap-1.5">
-          <DirectionAStatusMark status={markStatus} />
-          <span
-            className={cn(
-              "truncate",
-              row.statusKind === "failed" ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {row.statusLabel}
-          </span>
+      <div className="a-agent-top">
+        <span className="a-agent-who">
+          <ProviderInstanceIcon
+            driverKind={row.driver}
+            displayName={row.providerDisplayName}
+            accentColor={row.accentColor}
+            acpRegistryAgentId={row.acpRegistryAgentId}
+            acpRegistryIconUrl={row.providerIconUrl}
+            showBadge={row.showInstanceBadge}
+            size="compact"
+            iconClassName="size-4"
+          />
+          <span className="a-agent-name truncate">{stardustDisplayText(row.title)}</span>
         </span>
-        <span className="shrink-0 tabular-nums text-muted-foreground">
+        <span className="a-agent-time tabular-nums">
+          {isDone ? <DirectionAStatusMark status="done" size={12} /> : null}
           <AgentElapsed agent={row.elapsedAgent} />
+        </span>
+      </div>
+      <div className="a-agent-step">
+        {!isDone ? <DirectionAStatusMark status={markStatus} size={12} /> : null}
+        <span className="truncate font-mono text-xs">{stepText}</span>
+      </div>
+      <div className="a-agent-foot">
+        <span className="truncate">
+          {row.providerDisplayName} · {row.statusLabel}
         </span>
       </div>
     </>
@@ -161,7 +208,7 @@ function SubagentLiveCard({
     return (
       <button
         type="button"
-        className="a-live-card w-full cursor-pointer text-left transition-colors hover:border-ring/60"
+        className="a-agent-item"
         aria-label={gt("Open {title}", { title: row.title })}
         {...trigger(open, { panel })}
       >
@@ -170,7 +217,7 @@ function SubagentLiveCard({
     );
   }
 
-  return <div className="a-live-card">{inner}</div>;
+  return <div className="a-agent-item">{inner}</div>;
 }
 
 export interface SessionContextInspectorProps {
@@ -178,6 +225,7 @@ export interface SessionContextInspectorProps {
   readonly threadId: ThreadId;
   readonly isWorking: boolean;
   readonly hasPendingApproval: boolean;
+  readonly pendingApprovalCount?: number | undefined;
   readonly pendingApprovalDetail?: string | null | undefined;
   readonly mainProvider: ServerProvider | null;
   readonly mainModelLabel?: string | null | undefined;
@@ -191,6 +239,7 @@ export interface SessionContextInspectorProps {
   readonly runIsLive?: boolean | undefined;
   readonly canOperateThread?: boolean | undefined;
   readonly turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
+  readonly taskProgress?: TaskProgressSnapshot | null | undefined;
   readonly onOpenThread: (
     threadId: ThreadId,
     environmentId?: EnvironmentId,
@@ -233,10 +282,12 @@ function SessionInspectorBody({
   props,
   parentRef,
   rows,
+  includeHeader = true,
 }: {
   readonly props: SessionContextInspectorProps;
   readonly parentRef: ScopedThreadRef;
   readonly rows: ReadonlyArray<ThreadSubagentRowModel>;
+  readonly includeHeader?: boolean;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -245,68 +296,94 @@ function SessionInspectorBody({
     (row) => row.statusKind === "running" || row.statusKind === "needs_user",
   );
   const isLive = props.isWorking || props.hasPendingApproval || runningSubagents.length > 0;
+  const activeAgentCount = (props.isWorking ? 1 : 0) + runningSubagents.length;
+  const approvalCount = Math.max(
+    1,
+    props.pendingApprovalCount ?? (props.hasPendingApproval ? 1 : 0),
+  );
   const mainStatus: DirectionAStatus = props.hasPendingApproval
     ? "approval"
     : props.isWorking
       ? "running"
       : "done";
-  const mainStatusLabel = props.hasPendingApproval
-    ? gt("Waiting for approval")
-    : props.isWorking
-      ? gt("In progress")
-      : gt("Completed");
   const mainDuration = formatDirectionADuration(props.latestRunElapsedMs ?? null, locale);
+  const mainProviderName = props.mainProvider?.displayName ?? props.mainProvider?.driver ?? "Agent";
+  const checkItems =
+    !props.isWorking && !props.hasPendingApproval
+      ? deriveCompletedCheckItems(props.turnItems, gt)
+      : [];
+
+  const mainStepText = props.hasPendingApproval
+    ? props.pendingApprovalDetail
+      ? gt("Waiting to run · {command}", {
+          command: stardustDisplayText(props.pendingApprovalDetail),
+        })
+      : gt("Waiting for your confirmation")
+    : props.mainActivityText
+      ? stardustDisplayText(props.mainActivityText)
+      : props.isWorking
+        ? gt("Working on this step")
+        : checkItems.length > 0 && checkItems.every((item) => item.passed)
+          ? gt("All checks passed")
+          : gt("Turn finished");
+
+  const visibleTaskSteps =
+    props.taskProgress && props.taskProgress.steps.length > 0
+      ? props.taskProgress.steps.slice(0, 5)
+      : [];
 
   return (
     <>
-      <section className="a-inspector-sec">
-        <div className="a-inspector-label">
-          {isLive ? gt("Active in this conversation") : gt("Collaboration & verification")}
+      {includeHeader ? (
+        <div className="a-insp-head">
+          {props.hasPendingApproval ? (
+            <>
+              <span className="a-insp-title">{gt("Waiting for approval")}</span>
+              <span className="a-insp-meta tabular-nums">
+                {gt("{count} pending confirmation", { count: approvalCount })}
+              </span>
+            </>
+          ) : isLive ? (
+            <span className="a-insp-title tabular-nums">
+              {gt("{count} in progress", { count: Math.max(1, activeAgentCount) })}
+            </span>
+          ) : (
+            <>
+              <span className="a-insp-title">{gt("This turn")}</span>
+              {mainDuration ? (
+                <span className="a-insp-meta tabular-nums">{mainDuration}</span>
+              ) : null}
+            </>
+          )}
         </div>
-        <div className="flex flex-col gap-2">
+      ) : null}
+
+      <div className="a-insp-scroll">
+        <div className="a-agent-list" role="list">
           {props.mainProvider ? (
             <div
-              className="a-live-card"
+              className="a-agent-item a-agent-item--active"
               data-a-live-card="main"
               data-live-active={isLive ? "true" : undefined}
+              aria-current="true"
             >
-              <div className="a-live-card-head">
-                <ProviderInstanceIcon
-                  driverKind={props.mainProvider.driver}
-                  displayName={props.mainProvider.displayName ?? props.mainProvider.driver}
-                  accentColor={props.mainProvider.accentColor}
-                  acpRegistryIconUrl={props.mainProvider.iconUrl}
-                  showBadge={false}
-                  size="compact"
-                  iconClassName="size-3.5"
-                />
-                <span className="truncate font-medium text-foreground">
-                  {props.mainProvider.displayName ?? props.mainProvider.driver}
+              <div className="a-agent-top">
+                <span className="a-agent-who">
+                  <ProviderInstanceIcon
+                    driverKind={props.mainProvider.driver}
+                    displayName={mainProviderName}
+                    accentColor={props.mainProvider.accentColor}
+                    acpRegistryIconUrl={props.mainProvider.iconUrl}
+                    showBadge={false}
+                    size="compact"
+                    iconClassName="size-4"
+                  />
+                  <span className="a-agent-name truncate">
+                    {gt("Main session · {agent}", { agent: mainProviderName })}
+                  </span>
                 </span>
-                <span className="a-live-card-role">
-                  {props.hasPendingApproval
-                    ? gt("Waiting for approval")
-                    : isLive
-                      ? gt("Main session")
-                      : gt("Lead")}
-                </span>
-              </div>
-              {props.pendingApprovalDetail || props.mainActivityText || props.mainModelLabel ? (
-                <div className="a-live-card-detail">
-                  {stardustDisplayText(
-                    props.pendingApprovalDetail ||
-                      props.mainActivityText ||
-                      props.mainModelLabel ||
-                      "",
-                  )}
-                </div>
-              ) : null}
-              <div className="a-live-card-foot">
-                <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                  <DirectionAStatusMark status={mainStatus} />
-                  <span className="truncate">{mainStatusLabel}</span>
-                </span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">
+                <span className="a-agent-time tabular-nums">
+                  {mainStatus === "done" ? <DirectionAStatusMark status="done" size={12} /> : null}
                   {props.isWorking && props.activeTurnStartedAt ? (
                     <AgentElapsed
                       agent={{
@@ -316,15 +393,40 @@ function SessionInspectorBody({
                       }}
                     />
                   ) : (
-                    (mainDuration ?? "")
+                    <span>{mainDuration ?? ""}</span>
                   )}
                 </span>
+              </div>
+
+              <div className="a-agent-step">
+                {mainStatus !== "done" ? (
+                  <DirectionAStatusMark status={mainStatus} size={12} />
+                ) : null}
+                <span className="truncate font-mono text-xs">{mainStepText}</span>
+              </div>
+
+              <div className="a-agent-foot tabular-nums">
+                <span>
+                  {diffStats.files > 0
+                    ? gt("Edited {count} files", { count: diffStats.files })
+                    : props.mainModelLabel
+                      ? props.mainModelLabel
+                      : mainStatus === "done"
+                        ? gt("No files edited")
+                        : gt("Preparing changes")}
+                </span>
+                {diffStats.files > 0 && (diffStats.additions > 0 || diffStats.deletions > 0) ? (
+                  <span className="a-step-diff font-mono">
+                    {diffStats.additions > 0 ? <span>+{diffStats.additions}</span> : null}
+                    {diffStats.deletions > 0 ? <span>−{diffStats.deletions}</span> : null}
+                  </span>
+                ) : null}
               </div>
             </div>
           ) : null}
 
           {rows.map((row) => (
-            <SubagentLiveCard
+            <SubagentAgentCard
               key={row.id}
               parentRef={parentRef}
               row={row}
@@ -332,32 +434,78 @@ function SessionInspectorBody({
             />
           ))}
         </div>
-      </section>
 
-      {diffStats.files > 0 ? (
-        <section className="a-inspector-sec">
+        {visibleTaskSteps.length > 0 ? (
+          <div className="a-insp-summary-box" aria-label={gt("Task steps")}>
+            <div className="a-insp-sec-label">
+              <span>{gt("Task steps")}</span>
+              <span className="tabular-nums">
+                {props.taskProgress?.completed ?? 0}/
+                {props.taskProgress?.total ?? visibleTaskSteps.length}
+              </span>
+            </div>
+            {visibleTaskSteps.map((step) => {
+              const stepStatus: DirectionAStatus =
+                step.status === "completed"
+                  ? "done"
+                  : step.status === "running"
+                    ? "running"
+                    : "idle";
+              return (
+                <div key={step.id} className="a-insp-summary-row">
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <DirectionAStatusMark status={stepStatus} size={12} />
+                    <span className="truncate">{stardustDisplayText(step.text)}</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {diffStats.files > 0 ? (
           <button
             type="button"
             className="a-changes-trigger"
             onClick={props.onOpenChanges}
             disabled={!props.onOpenChanges}
+            aria-label={gt("What changed this turn")}
           >
-            <span className="min-w-0 truncate font-medium text-foreground">
-              {gt("What changed this turn")}
-              {diffStats.files > 0 ? ` · ${gt("{count} files", { count: diffStats.files })}` : ""}
+            <span className="a-changes-left">
+              <span className="a-changes-title">{gt("What changed this turn")}</span>
+              <span className="a-changes-sub tabular-nums">
+                <span>{gt("{count} files", { count: diffStats.files })}</span>
+                <span className="a-diff-counts font-mono">
+                  {diffStats.additions > 0 ? (
+                    <span className="a-diff-add">+{diffStats.additions}</span>
+                  ) : null}
+                  {diffStats.deletions > 0 ? (
+                    <span className="a-diff-del">−{diffStats.deletions}</span>
+                  ) : null}
+                </span>
+              </span>
             </span>
-            <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
-              {diffStats.additions > 0 ? (
-                <span className="text-muted-foreground">+{diffStats.additions}</span>
-              ) : null}
-              {diffStats.deletions > 0 ? (
-                <span className="text-destructive">−{diffStats.deletions}</span>
-              ) : null}
-              <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            <span className="a-changes-more">
+              <span>{gt("View details")}</span>
+              <ChevronRightIcon aria-hidden className="size-3" />
             </span>
           </button>
-        </section>
-      ) : null}
+        ) : null}
+
+        {checkItems.length > 0 ? (
+          <div className="a-insp-summary-box" aria-label={gt("Check results")}>
+            {checkItems.map((item) => (
+              <div key={item.id} className="a-insp-summary-row">
+                <span className="truncate">{item.label}</span>
+                <span className="a-agent-time">
+                  <DirectionAStatusMark status={item.passed ? "done" : "error"} size={12} />
+                  <span>{item.passed ? gt("Passed") : gt("Failed")}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
     </>
   );
 }
@@ -398,18 +546,9 @@ export function NarrowSessionLiveBar(props: SessionContextInspectorProps) {
   if (props.hasPendingApproval) {
     summaryParts.push(gt("Waiting for approval"));
   } else if (props.isWorking) {
-    summaryParts.push(
-      props.mainProvider
-        ? `${props.mainProvider.displayName} ${gt("In progress")}`
-        : gt("In progress"),
-    );
+    summaryParts.push(gt("{count} in progress", { count: Math.max(1, 1 + runningSubagents) }));
   } else {
-    summaryParts.push(gt("Completed"));
-  }
-  if (runningSubagents > 0) {
-    summaryParts.push(gt("{count} subtasks running", { count: runningSubagents }));
-  } else if (rows.length > 0) {
-    summaryParts.push(gt("{count} subtasks", { count: rows.length }));
+    summaryParts.push(gt("This turn"));
   }
   if (diffStats.files > 0) {
     summaryParts.push(gt("{count} files changed", { count: diffStats.files }));
@@ -438,10 +577,101 @@ export function NarrowSessionLiveBar(props: SessionContextInspectorProps) {
       </button>
       {expanded ? (
         <div className="a-narrow-live-drawer">
-          <SessionInspectorBody props={props} parentRef={parentRef} rows={rows} />
+          <SessionInspectorBody
+            props={props}
+            parentRef={parentRef}
+            rows={rows}
+            includeHeader={false}
+          />
         </div>
       ) : null}
     </div>
+  );
+}
+
+export interface DeduplicatedRecentProject {
+  readonly key: string;
+  readonly project: EnvironmentProject;
+  readonly shortName: string;
+  readonly latestUpdatedAt: number;
+  readonly runningCount: number;
+  readonly approvalCount: number;
+}
+
+export function buildDeduplicatedRecentProjects(
+  projects: ReadonlyArray<EnvironmentProject>,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  scratchRootFor: (environmentId: string) => string | undefined,
+  activeProject: EnvironmentProject | null,
+): ReadonlyArray<DeduplicatedRecentProject> {
+  const statsByProjectId = new Map<
+    string,
+    { latestUpdatedAt: number; runningCount: number; approvalCount: number }
+  >();
+  for (const thread of threads) {
+    if (thread.deletedAt || thread.archivedAt) continue;
+    const key = `${thread.environmentId}:${thread.projectId}`;
+    const current = statsByProjectId.get(key) ?? {
+      latestUpdatedAt: 0,
+      runningCount: 0,
+      approvalCount: 0,
+    };
+    const ts = Date.parse(thread.updatedAt);
+    if (Number.isFinite(ts) && ts > current.latestUpdatedAt) {
+      current.latestUpdatedAt = ts;
+    }
+    if (thread.hasPendingApprovals || thread.hasPendingUserInput) {
+      current.approvalCount += 1;
+    } else if (thread.runtime?.status === "running" || thread.latestRun?.status === "running") {
+      current.runningCount += 1;
+    }
+    statsByProjectId.set(key, current);
+  }
+
+  const deduped = new Map<string, DeduplicatedRecentProject>();
+  for (const project of projects) {
+    if (isScratchProject(project, scratchRootFor(project.environmentId))) continue;
+    const shortName = stardustDisplayText(
+      formatShortRepoName(project.title, project.workspaceRoot),
+    );
+    const normalizedRoot = project.workspaceRoot
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "")
+      .toLowerCase();
+    // Deduplicate identical repos or identically named workspaces across environments.
+    const dedupKey = `${shortName.toLowerCase()}::${normalizedRoot.split("/").at(-1) ?? ""}`;
+    const stats = statsByProjectId.get(`${project.environmentId}:${project.id}`) ?? {
+      latestUpdatedAt: 0,
+      runningCount: 0,
+      approvalCount: 0,
+    };
+    const isActive =
+      activeProject?.id === project.id && activeProject?.environmentId === project.environmentId;
+    const existing = deduped.get(dedupKey);
+    if (!existing) {
+      deduped.set(dedupKey, {
+        key: dedupKey,
+        project,
+        shortName,
+        latestUpdatedAt: stats.latestUpdatedAt,
+        runningCount: stats.runningCount,
+        approvalCount: stats.approvalCount,
+      });
+    } else {
+      const preferNew = isActive || stats.latestUpdatedAt > existing.latestUpdatedAt;
+      deduped.set(dedupKey, {
+        key: dedupKey,
+        project: preferNew ? project : existing.project,
+        shortName: preferNew ? shortName : existing.shortName,
+        latestUpdatedAt: Math.max(existing.latestUpdatedAt, stats.latestUpdatedAt),
+        runningCount: existing.runningCount + stats.runningCount,
+        approvalCount: existing.approvalCount + stats.approvalCount,
+      });
+    }
+  }
+
+  return [...deduped.values()].toSorted(
+    (a, b) => b.latestUpdatedAt - a.latestUpdatedAt || a.shortName.localeCompare(b.shortName),
   );
 }
 
@@ -449,10 +679,12 @@ export function NewSessionContextInspector({
   activeProject,
   branch,
   machineLabel,
+  environmentControl,
 }: {
   readonly activeProject: EnvironmentProject | null;
   readonly branch: string | null;
   readonly machineLabel: string | null;
+  readonly environmentControl?: ReactNode;
 }) {
   const gt = useGT();
   const projects = useProjects();
@@ -463,24 +695,16 @@ export function NewSessionContextInspector({
   const scratchRootFor = (environmentId: string) =>
     environments.find((e) => e.environmentId === environmentId)?.serverConfig?.scratchWorkspaceRoot;
 
-  const latestThreadAtByProjectKey = new Map<string, number>();
-  for (const thread of threads as ReadonlyArray<EnvironmentThreadShell>) {
-    if (thread.deletedAt || thread.archivedAt) continue;
-    const key = `${thread.environmentId}:${thread.projectId}`;
-    const ts = Date.parse(thread.updatedAt);
-    if (Number.isFinite(ts) && ts > (latestThreadAtByProjectKey.get(key) ?? 0)) {
-      latestThreadAtByProjectKey.set(key, ts);
-    }
-  }
+  const recentProjects = buildDeduplicatedRecentProjects(
+    projects,
+    threads,
+    scratchRootFor,
+    activeProject,
+  ).slice(0, 6);
 
-  const recentProjects = projects
-    .filter((project) => !isScratchProject(project, scratchRootFor(project.environmentId)))
-    .toSorted((a, b) => {
-      const aTs = latestThreadAtByProjectKey.get(`${a.environmentId}:${a.id}`) ?? 0;
-      const bTs = latestThreadAtByProjectKey.get(`${b.environmentId}:${b.id}`) ?? 0;
-      return bTs - aTs || a.title.localeCompare(b.title);
-    })
-    .slice(0, 5);
+  const activeShortName = activeProject
+    ? formatShortRepoName(activeProject.title, activeProject.workspaceRoot)
+    : null;
 
   return (
     <aside
@@ -488,68 +712,89 @@ export function NewSessionContextInspector({
       data-a-context-inspector="new-session"
       aria-label={gt("Project context")}
     >
-      {activeProject ? (
-        <section className="a-inspector-sec">
-          <div className="a-inspector-label">{gt("Current project")}</div>
-          <div className="a-live-card flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="shrink-0 text-muted-foreground">{gt("Directory")}</span>
+      <div className="a-insp-head">
+        <span className="a-insp-title truncate">
+          {activeShortName
+            ? gt("Current project · {name}", { name: activeShortName })
+            : gt("Current project")}
+        </span>
+      </div>
+
+      <div className="a-insp-scroll">
+        {activeProject ? (
+          <div className="a-proj-kv">
+            <div className="a-proj-kv-row">
+              <span className="a-proj-k">{gt("Directory")}</span>
               <SharedTooltipTrigger
                 label={activeProject.workspaceRoot}
-                render={<span className="min-w-0 truncate font-mono text-foreground" />}
+                render={<span className="a-proj-v truncate font-mono" />}
               >
                 {compactPath(activeProject.workspaceRoot)}
               </SharedTooltipTrigger>
             </div>
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="shrink-0 text-muted-foreground">{gt("Branch")}</span>
-              <span className="min-w-0 truncate font-mono text-foreground">
-                {branch ?? gt("Default")}
-              </span>
+            <div className="a-proj-kv-row">
+              <span className="a-proj-k">{gt("Branch")}</span>
+              <span className="a-proj-v truncate font-mono">{branch ?? gt("Default")}</span>
             </div>
-            {machineLabel ? (
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="shrink-0 text-muted-foreground">{gt("Computer")}</span>
-                <span className="min-w-0 truncate text-foreground">{machineLabel}</span>
-              </div>
-            ) : null}
+            <div className="a-proj-kv-row">
+              <span className="a-proj-k">{gt("Computer")}</span>
+              {environmentControl ? (
+                <div className="min-w-0 truncate">{environmentControl}</div>
+              ) : (
+                <span className="a-proj-v truncate">{machineLabel ?? gt("Local machine")}</span>
+              )}
+            </div>
           </div>
-        </section>
-      ) : null}
+        ) : null}
 
-      {recentProjects.length > 0 ? (
-        <section className="a-inspector-sec">
-          <div className="a-inspector-label">{gt("Recent projects")}</div>
-          <div className="flex flex-col gap-1">
-            {recentProjects.map((project) => {
-              const selected =
-                activeProject?.id === project.id &&
-                activeProject?.environmentId === project.environmentId;
-              return (
-                <button
-                  key={`${project.environmentId}:${project.id}`}
-                  type="button"
-                  aria-current={selected ? "true" : undefined}
-                  onClick={() =>
-                    void openProjectDraft(scopeProjectRef(project.environmentId, project.id))
-                  }
-                  className={cn(
-                    "flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors",
-                    selected
-                      ? "bg-accent font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                  )}
-                >
-                  <FolderIcon aria-hidden className="size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate">
-                    {stardustDisplayText(project.title)}
-                  </span>
-                </button>
-              );
-            })}
+        {recentProjects.length > 0 ? (
+          <div>
+            <div className="a-insp-sec-label">
+              <span>{gt("Recent projects")}</span>
+              <span className="tabular-nums">{recentProjects.length}</span>
+            </div>
+            <div className="a-insp-task-list">
+              {recentProjects.map((entry) => {
+                const selected =
+                  activeProject?.id === entry.project.id &&
+                  activeProject?.environmentId === entry.project.environmentId;
+                const statusParts: string[] = [];
+                if (entry.runningCount > 0) {
+                  statusParts.push(gt("{count} in progress", { count: entry.runningCount }));
+                }
+                if (entry.approvalCount > 0) {
+                  statusParts.push(gt("{count} pending", { count: entry.approvalCount }));
+                }
+                const statusSummary = statusParts.length > 0 ? statusParts.join(" · ") : gt("Idle");
+                return (
+                  <button
+                    key={entry.key}
+                    type="button"
+                    aria-current={selected ? "true" : undefined}
+                    onClick={() =>
+                      void openProjectDraft(
+                        scopeProjectRef(entry.project.environmentId, entry.project.id),
+                      )
+                    }
+                    className="a-insp-task-row"
+                    data-active={selected ? "true" : undefined}
+                  >
+                    <div className="a-insp-task-top">
+                      <span className="a-insp-task-who truncate">{entry.shortName}</span>
+                      <span className="a-agent-time tabular-nums">{statusSummary}</span>
+                    </div>
+                    <div className="a-insp-task-meta">
+                      <span className="truncate font-mono">
+                        {compactPath(entry.project.workspaceRoot)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </section>
-      ) : null}
+        ) : null}
+      </div>
     </aside>
   );
 }

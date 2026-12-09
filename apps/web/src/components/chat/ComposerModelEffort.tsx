@@ -10,7 +10,7 @@ import {
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
-import { CheckIcon, GaugeIcon, ChevronRightIcon, WorkflowIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, WorkflowIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent,
@@ -35,17 +35,11 @@ import {
 } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { useComposerMenuState } from "./useComposerMenuState";
+import type { ComposerControlSize } from "./ComposerControl";
 import { PrismEffortSlider } from "./PrismEffortSlider";
 import { galaxyEffortStops } from "./galaxyEffortLevels";
 import { prismColorAtRatio } from "./prismEffortScene";
-import {
-  composerFloatingLayerProps,
-  takeOpenTarget,
-  useComposerMenuProps,
-} from "./composerEventScope";
+import { composerFloatingLayerProps } from "./composerEventScope";
 import type { RuntimeModeOption } from "./ComposerFooterControls";
 import { use } from "react";
 import {
@@ -53,7 +47,6 @@ import {
   useProviderRuntimeModeLimits,
 } from "../../state/runtimeModeLimits";
 import { EffortGlyph, FastBolt, resolveEffortGlyph } from "./EffortGlyph";
-import { DockedPickerContext } from "./ProviderModelPicker";
 import {
   getTraitsSectionVisibility,
   type TraitsSelectionInput,
@@ -985,98 +978,5 @@ export function ComposerPickerFooter(props: {
         onChange={props.onRuntimeModeChange}
       />
     </div>
-  );
-}
-
-/** Keep model selection small; parameter controls have their own keyboard-accessible popup. */
-export function ComposerEffortMenu(props: {
-  traits: TraitsSelectionInput | null;
-  modelLabel: string;
-  suffix: ReactNode;
-  detail: string | null;
-  size: ComposerControlSize;
-  hidden: boolean;
-  disabled: boolean;
-  ownsModeShortcut: boolean;
-  runtimeMode: RuntimeMode;
-  runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
-  onRuntimeModeChange: (mode: RuntimeMode) => void;
-}) {
-  const uiText = useUiText();
-  const [open, setOpen] = useComposerMenuState(props.hidden || props.disabled);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const popup = useRef<HTMLDivElement>(null);
-  const floatingProps = useComposerMenuProps();
-  const focusTarget = (target: "effort" | "permissions" | null) => {
-    if (target === "permissions") {
-      popup.current
-        ?.querySelector<HTMLButtonElement>('[data-composer-permission-option][aria-checked="true"]')
-        ?.focus({ preventScroll: true });
-      return;
-    }
-    const selected = popup.current?.querySelector<HTMLElement>(
-      '[data-effort-slider]:not([aria-disabled="true"]), [data-effort-level][aria-checked="true"]:not(:disabled)',
-    );
-    const first = popup.current?.querySelector<HTMLElement>(
-      "[data-effort-row]:not(:disabled), [data-composer-permission-option]:not(:disabled)",
-    );
-    (selected ?? first)?.focus({ preventScroll: true });
-  };
-  return (
-    <Popover
-      open={open}
-      onOpenChange={setOpen}
-      onOpenChangeComplete={(isOpen) => {
-        if (!isOpen) return;
-        focusTarget(takeOpenTarget(trigger.current));
-      }}
-    >
-      <PopoverTrigger
-        render={
-          <ComposerControl
-            ref={trigger}
-            size={props.size}
-            disabled={props.disabled}
-            aria-label={uiText("Model options")}
-            title={props.detail ?? uiText("Model options")}
-            className="shrink-0 gap-1 px-1.5"
-            onClick={(event) => {
-              if (!open) return;
-              const target = takeOpenTarget(trigger.current);
-              if (!target) return;
-              (
-                event as typeof event & { preventBaseUIHandler?: () => void }
-              ).preventBaseUIHandler?.();
-              focusTarget(target);
-            }}
-            data-composer-shortcut={
-              props.ownsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
-            }
-          />
-        }
-      >
-        {props.suffix ?? <GaugeIcon className="size-3.5" />}
-      </PopoverTrigger>
-      <PopoverPopup
-        {...floatingProps}
-        ref={popup}
-        padding="none"
-        align="end"
-        className="w-88 max-w-[calc(100vw-2rem)]"
-        data-model-parameters-menu
-      >
-        <DockedPickerContext value={{ modelLabel: props.modelLabel }}>
-          <div className="flex max-h-86.5 flex-col">
-            <ComposerEffortColumn traits={props.traits} />
-            <ComposerPickerFooter
-              traits={props.traits}
-              runtimeMode={props.runtimeMode}
-              runtimeModeOptions={props.runtimeModeOptions}
-              onRuntimeModeChange={props.onRuntimeModeChange}
-            />
-          </div>
-        </DockedPickerContext>
-      </PopoverPopup>
-    </Popover>
   );
 }

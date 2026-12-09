@@ -5,9 +5,10 @@ import {
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, HandIcon, ShieldIcon } from "lucide-react";
+import { ChevronDownIcon, ShieldIcon } from "lucide-react";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
+import { DirectionAStatusMark } from "../shell/DirectionAStatusMark";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
@@ -61,7 +62,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       <button
         type="button"
         data-v2-item-type="approval_request"
-        className="flex min-h-[30px] items-center gap-2 rounded-sm text-start text-stardust-body text-warning-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        className="flex min-h-[30px] cursor-pointer items-center gap-2 rounded-sm text-start text-stardust-body text-(--a-t1,var(--foreground)) focus-visible:outline-2 focus-visible:outline-ring"
         onClick={(event) => {
           event.currentTarget
             .closest("[data-chat-column]")
@@ -69,9 +70,13 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
             ?.focus();
         }}
       >
-        <HandIcon aria-hidden className="size-4 text-warning" />
-        {approval.requestKind === "command" ? gt("Waiting for you to approve a command") : m(label)}
-        <ChevronDownIcon aria-hidden className="size-3 text-warning" />
+        <DirectionAStatusMark status="approval" />
+        <span>
+          {approval.requestKind === "command"
+            ? gt("Waiting for you to approve a command")
+            : m(label)}
+        </span>
+        <ChevronDownIcon aria-hidden className="size-3 text-(--a-t3,var(--muted-foreground))" />
       </button>
     );
   }

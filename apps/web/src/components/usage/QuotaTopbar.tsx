@@ -2132,14 +2132,84 @@ export function SidebarQuotaSummaryCardView({
   };
 
   const isDock = variant === "dock";
-  const dockElapsedPercent = (() => {
+  const dockRows = (() => {
+    if (!isDock) return [];
+    const items: Array<{
+      readonly id: string;
+      readonly driver: SidebarQuotaCardItem["driver"] | "custom";
+      readonly name: string;
+      readonly window: ServerProviderUsageWindow | null;
+      readonly errorLabel: string | null;
+    }> = [];
     for (const card of overviewCards) {
-      const firstWindow = card.windows[0]?.window;
-      if (!firstWindow) continue;
-      const elapsed = computeWindowElapsedPercent(firstWindow, now);
+      const row = rows.find(({ id }) => id === card.id);
+      const sessionEntry =
+        card.windows.find((entry) => entry.window.kind === "session") ?? card.windows[0];
+      const shortName =
+        card.driver === "claudeAgent"
+          ? "Claude"
+          : card.driver === "codex"
+            ? "Codex"
+            : card.driver === "antigravity"
+              ? "Gemini"
+              : card.title;
+      const errorLabel = card.authIssue
+        ? t(card.authIssue)
+        : card.blocked
+          ? t(card.blocked as Parameters<typeof t>[0])
+          : row?.probeFailed
+            ? text("Quota read failed")
+            : null;
+      items.push({
+        id: card.id,
+        driver: card.driver,
+        name: shortName,
+        window: sessionEntry?.window ?? null,
+        errorLabel,
+      });
+    }
+    for (const source of httpCards) {
+      const sessionWin =
+        source.windows.find((w) => w.kind === "session") ?? source.windows[0] ?? null;
+      items.push({
+        id: source.id,
+        driver: "custom",
+        name: source.label,
+        window: sessionWin,
+        errorLabel: source.error ? formatUsageErrorForClient(source.error, messages) : null,
+      });
+    }
+    return items;
+  })();
+
+  const dockElapsedPercent = (() => {
+    for (const item of dockRows) {
+      if (!item.window) continue;
+      const elapsed = computeWindowElapsedPercent(item.window, now);
       if (elapsed !== null) return elapsed;
     }
     return null;
+  })();
+
+  const dockResetLabel = (() => {
+    let earliestRemainingMs = Number.POSITIVE_INFINITY;
+    for (const item of dockRows) {
+      if (!item.window?.resetsAt) continue;
+      const resetAt = Date.parse(item.window.resetsAt);
+      if (!Number.isFinite(resetAt)) continue;
+      const remainingMs = Math.max(0, resetAt - now);
+      if (remainingMs < earliestRemainingMs) {
+        earliestRemainingMs = remainingMs;
+      }
+    }
+    if (!Number.isFinite(earliestRemainingMs)) return null;
+    const totalMinutes = Math.round(earliestRemainingMs / 60_000);
+    if (totalMinutes <= 1) return gt("Resets soon");
+    if (totalMinutes < 60) {
+      return gt("Resets in about {count}m", { count: totalMinutes });
+    }
+    const hours = Math.max(1, Math.round(totalMinutes / 60));
+    return gt("Resets in about {count}h", { count: hours });
   })();
 
   return (
@@ -2347,323 +2417,459 @@ export function SidebarQuotaSummaryCardView({
           side={side}
           align={align}
           sideOffset={8}
-          width="md"
-          className="w-[348px] max-w-[calc(100vw-24px)]"
-          padding="compact"
+          width={isDock ? "auto" : "md"}
+          className={
+            isDock ? "w-[270px] max-w-[calc(100vw-24px)]" : "w-[348px] max-w-[calc(100vw-24px)]"
+          }
+          padding={isDock ? "none" : "compact"}
           data-usage-portal
           data-sidebar-quota-popup=""
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              {view !== "overview" ? (
-                <Button
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  aria-label={copy("Back to quotas")}
-                  onClick={() => {
-                    setView("overview");
-                    setFeedback("");
-                  }}
-                >
-                  <ArrowLeftIcon />
-                </Button>
-              ) : null}
-              <PopoverTitle>
-                {view === "settings"
-                  ? copy("Pinned quotas")
-                  : view === "all"
-                    ? copy("All quotas")
-                    : gt("Live quota & reset countdown")}
-              </PopoverTitle>
-            </div>
-            {view === "settings" ? (
-              <span className={styles["quota-counter"]}>{pins.length} / 4</span>
-            ) : (
-              <div className="flex shrink-0 items-center gap-1.5">
-                {updatedLabel ? (
-                  <span className="truncate text-2xs text-muted-foreground tabular-nums">
-                    {updatedLabel}
-                  </span>
+          {isDock ? (
+            <div className="a-quota-pop-inner" role="region" aria-label={gt("Subscription quota")}>
+              <div className="a-quota-pop-head">
+                <PopoverTitle>
+                  <span className="a-quota-pop-title">{gt("Subscription quota")}</span>
+                </PopoverTitle>
+                {dockResetLabel ? (
+                  <span className="a-quota-pop-reset tabular-nums">{dockResetLabel}</span>
                 ) : null}
-                <Button
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  disabled={refreshing || customBalances.checking}
-                  aria-label={copy("Refresh quotas")}
-                  title={copy("Refresh quotas")}
-                  onClick={() => {
-                    onRefresh(false);
-                    customBalances.refresh();
-                  }}
-                >
-                  <RefreshCwIcon />
-                </Button>
               </div>
-            )}
-          </div>
 
-          {view === "settings" && preferences ? (
-            <div className={cn(styles["quota-panel"], "mt-2")}>
-              <QuotaSettingsPanel
-                accounts={settingsAccounts}
-                selected={selectedForSettings}
-                pins={pins}
-                preferences={preferences}
-                onChoose={choosePin}
-                onMove={movePin}
-                onUpdate={updatePreferences}
-                onDone={() => setView("overview")}
-              />
-              {feedback ? (
-                <p className={styles["quota-feedback"]} role="status">
-                  {feedback}
-                </p>
-              ) : null}
-            </div>
-          ) : (
-            <>
-              {refreshFailed ? (
-                <p role="status" className="mt-2 text-xs text-muted-foreground">
-                  {text("Quota refresh failed; keeping previous data.")}
-                </p>
-              ) : null}
-              <div className="mt-2 flex max-h-80 flex-col divide-y divide-border overflow-x-hidden overflow-y-auto pr-0.5">
-                {hasPopoverCards ? (
-                  <>
-                    {overviewCards.map((card, cardIndex) => {
-                      const row = rows.find(({ id }) => id === card.id);
-                      const isMultiCodex = card.isCodexPool && (card.totalCount ?? 0) >= 2;
-                      const displayTitle =
-                        isMultiCodex && card.codexPoolEnabled
-                          ? t("Codex smart account pool")
-                          : card.title;
-                      const codexThresholdLabel =
-                        isMultiCodex && card.codexPoolEnabled
-                          ? card.codexPoolThreshold === 100
-                            ? t("When quota runs out")
-                            : `${t("Switch threshold")} ${card.codexPoolThreshold ?? 90}%`
-                          : null;
-                      return (
-                        <div
-                          key={card.id}
-                          data-sidebar-quota-card={card.id}
-                          data-sidebar-quota-layout="compact"
-                          className="flex flex-col gap-1.5 py-2.5 first:pt-1 last:pb-1"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <ProviderInstanceIcon
-                              driverKind={card.driver}
-                              displayName={displayTitle}
-                              className="size-4 shrink-0"
-                              iconClassName="size-3.5"
-                            />
-                            <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                              {displayTitle}
-                            </span>
-                            <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                              {codexThresholdLabel ? (
-                                <span className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground tabular-nums">
-                                  <ArrowLeftRightIcon aria-hidden className="size-2.5" />
-                                  <span>{codexThresholdLabel}</span>
-                                </span>
-                              ) : null}
-                              {isMultiCodex ? (
-                                <span
-                                  className={cn(
-                                    QUOTA_ROUNDED_NUM_CLASS,
-                                    "text-xs font-medium text-muted-foreground",
-                                  )}
-                                >
-                                  {card.usableCount ?? 0}/{card.totalCount ?? 0}
-                                </span>
-                              ) : null}
-                            </span>
-                          </div>
-
-                          {card.authIssue ? (
-                            <p className="text-xs font-medium text-destructive-foreground">
-                              {t(card.authIssue)}
-                            </p>
-                          ) : card.blocked ? (
-                            <p className="text-xs font-medium text-destructive-foreground">
-                              {t(card.blocked as Parameters<typeof t>[0])}
-                            </p>
-                          ) : row?.probeFailed ? (
-                            <p className="text-xs text-muted-foreground">
-                              {text("Quota read failed")} ·{" "}
-                              {formatUsageErrorForClient(row.statusMessage ?? "", messages)}
-                            </p>
-                          ) : card.windows.length > 0 ? (
-                            <div className="flex flex-col gap-1.5">
-                              {card.windows.map((entry, windowIndex) => (
-                                <SidebarQuotaWindowRow
-                                  key={`${entry.kind}:${entry.id}`}
-                                  window={entry.window}
-                                  driver={card.driver}
-                                  now={now}
-                                  delayMs={30 + (cardIndex * 2 + windowIndex) * 20}
-                                  dockMode={isDock}
-                                />
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-xs text-muted-foreground">{t("No quota data")}</p>
-                          )}
-
-                          {card.codexPool && (isMultiCodex || row?.probeFailed) ? (
-                            <div className="pt-0.5">
-                              <CodexPoolDetails
-                                pool={card.codexPool}
-                                now={now}
-                                expanded={codexAccountsExpanded}
-                                onExpandedChange={setCodexAccountsExpanded}
-                                showSummary={false}
+              {dockRows.length > 0 ? (
+                <div className="a-quota-stack">
+                  {dockRows.map((item) => {
+                    const pace = item.window ? computeWindowPace(item.window, now) : null;
+                    const usedPercent = pace?.usedPercent ?? 0;
+                    const elapsedPercent = pace?.elapsedPercent ?? null;
+                    const isPaceOver = pace?.isPaceOver ?? false;
+                    const showOverSegment =
+                      isPaceOver && elapsedPercent !== null && usedPercent > elapsedPercent;
+                    return (
+                      <div key={item.id} className="a-quota-item" data-sidebar-quota-card={item.id}>
+                        <div className="a-quota-item-head">
+                          <span className="a-quota-item-label">
+                            {item.driver === "custom" ? (
+                              <GlobeIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                            ) : (
+                              <ProviderInstanceIcon
+                                driverKind={item.driver}
+                                displayName={item.name}
+                                showBadge={false}
+                                size="compact"
+                                iconClassName="size-3.5"
                               />
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                    {overviewMissingRows.map((row) => (
-                      <div key={row.id} className="flex flex-col gap-1 py-2">
-                        <span className="text-xs font-medium">{row.shortLabel}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {row.statusMessage
-                            ? formatUsageErrorForClient(row.statusMessage, messages)
-                            : text("No quota data")}
-                        </span>
-                      </div>
-                    ))}
-                    {extraAllAccounts.map((account) => (
-                      <div
-                        key={account.id}
-                        data-sidebar-quota-card={account.id}
-                        className="flex flex-col gap-1 py-2.5 first:pt-1 last:pb-1"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <ProviderInstanceIcon
-                            driverKind={account.driver}
-                            displayName={account.title}
-                            className="size-4 shrink-0"
-                            iconClassName="size-3.5"
-                          />
-                          <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                            {shortQuotaAccountLabel(account)}
+                            )}
+                            <span className="truncate">{item.name}</span>
                           </span>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {account.failed ? copy("Quota read failed") : copy("Quota unavailable")}
-                        </p>
-                      </div>
-                    ))}
-                    {httpCards.map((source, sourceIndex) => (
-                      <div
-                        key={source.id}
-                        data-sidebar-quota-card={source.id}
-                        data-sidebar-quota-layout="compact"
-                        className="flex flex-col gap-1.5 py-2.5 first:pt-1 last:pb-1"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-                            <GlobeIcon aria-hidden className="size-3.5" />
-                          </span>
-                          <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                            {source.label}
-                          </span>
-                          {source.accountCount > 1 ? (
+                          {item.errorLabel ? (
+                            <span className="text-2xs text-muted-foreground">
+                              {item.errorLabel}
+                            </span>
+                          ) : pace !== null ? (
                             <span
-                              data-sidebar-quota-account-count=""
                               className={cn(
-                                QUOTA_ROUNDED_NUM_CLASS,
-                                "ml-auto shrink-0 text-2xs font-medium text-muted-foreground",
+                                "a-quota-item-val tabular-nums",
+                                isPaceOver && "a-quota-item-val--over",
                               )}
                             >
-                              {text("{count} accounts", { count: source.accountCount })}
+                              <span>{usedPercent}%</span>
+                              {isPaceOver ? <span>{gt("Ahead")}</span> : null}
                             </span>
-                          ) : null}
+                          ) : (
+                            <span className="text-2xs text-muted-foreground">
+                              {t("No quota data")}
+                            </span>
+                          )}
                         </div>
-                        {source.error ? (
-                          <p className="text-xs font-medium text-destructive-foreground">
-                            {formatUsageErrorForClient(source.error, messages)}
-                          </p>
-                        ) : source.windows.length > 0 ? (
-                          <div className="flex flex-col gap-1.5">
-                            {source.windows.map((window, windowIndex) => (
-                              <SidebarQuotaWindowRow
-                                key={`${window.kind}:${window.id}`}
-                                window={window}
-                                driver="custom"
-                                now={now}
-                                delayMs={
-                                  30 + ((overviewCards.length + sourceIndex) * 2 + windowIndex) * 20
-                                }
-                                dockMode={isDock}
+                        {pace !== null ? (
+                          <div
+                            className="a-quota-track"
+                            role="progressbar"
+                            aria-label={`${item.name} ${usedPercent}%`}
+                            aria-valuenow={usedPercent}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                          >
+                            {showOverSegment ? (
+                              <>
+                                <div
+                                  className="a-quota-fill a-quota-fill--capped"
+                                  style={{ width: `${elapsedPercent}%` }}
+                                />
+                                <div
+                                  className="a-quota-fill-over"
+                                  style={{
+                                    left: `${elapsedPercent}%`,
+                                    width: `${Math.max(0, usedPercent - elapsedPercent)}%`,
+                                  }}
+                                />
+                              </>
+                            ) : (
+                              <div
+                                className={cn("a-quota-fill", isPaceOver && "a-quota-fill--danger")}
+                                style={{ width: `${usedPercent}%` }}
                               />
-                            ))}
+                            )}
+                            {elapsedPercent !== null ? (
+                              <div
+                                className="a-quota-pace"
+                                style={{ left: `${elapsedPercent}%` }}
+                                aria-hidden="true"
+                              />
+                            ) : null}
                           </div>
-                        ) : (
-                          <p className="text-xs text-muted-foreground">{t("No quota data")}</p>
-                        )}
+                        ) : null}
                       </div>
-                    ))}
-                    {customApiBalanceProviders.length > 0 ? (
-                      <div className="py-2.5 first:pt-1 last:pb-1">
-                        <CustomApiBalanceList
-                          providers={customApiBalanceProviders}
-                          bordered={false}
-                        />
-                      </div>
-                    ) : null}
-                  </>
-                ) : (
-                  <p className="px-1 py-4 text-center text-xs text-muted-foreground">
-                    {settingsAccounts.length > 0
-                      ? copy("Choose pinned accounts in settings.")
-                      : copy("No quota sources yet. Connect or refresh to check.")}
-                  </p>
-                )}
-              </div>
-
-              {isDock && dockElapsedPercent !== null ? (
-                <p className="mt-2 border-t border-(--a-divider-soft) pt-2 text-2xs text-(--a-t3) tabular-nums">
-                  {gt("{percent}% of this window elapsed", { percent: dockElapsedPercent })}
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="py-3 text-center text-xs text-muted-foreground">
+                  {copy("No quota sources yet. Connect or refresh to check.")}
                 </p>
-              ) : null}
+              )}
 
-              <div className={cn(styles["quota-panel-footer"], "mt-2.5")}>
-                {canCustomize ? (
-                  <div className="flex min-w-0 flex-wrap items-center gap-1">
-                    <Button variant="ghost-muted" size="xs" onClick={() => setView("settings")}>
-                      <SlidersHorizontalIcon />
-                      {copy("Customize")}
-                    </Button>
-                    {hasHiddenSources || view === "all" ? (
-                      <Button
-                        variant="ghost-muted"
-                        size="xs"
-                        onClick={() => setView(view === "all" ? "overview" : "all")}
-                      >
-                        {view === "all"
-                          ? copy("Pinned.")
-                          : copy("All {count} sources", { count: settingsAccounts.length })}
-                      </Button>
-                    ) : null}
-                  </div>
-                ) : null}
-                <Button
-                  variant="ghost-muted"
-                  size="xs"
-                  className="ms-auto"
+              <div className="a-quota-pop-foot tabular-nums">
+                <span>
+                  {dockElapsedPercent !== null
+                    ? gt("{percent}% of this window elapsed", { percent: dockElapsedPercent })
+                    : ""}
+                </span>
+                <button
+                  type="button"
+                  className="a-quota-pop-link"
                   onClick={() => {
                     onOpenChange(false);
                     setCodexAccountsExpanded(false);
                     onOpenUsage();
                   }}
                 >
-                  <span>{copy("Full usage and costs")}</span>
-                  <ArrowUpRightIcon aria-hidden />
-                </Button>
+                  <span>{gt("View usage")}</span>
+                  <ChevronRightIcon aria-hidden="true" className="size-3" />
+                </button>
               </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  {view !== "overview" ? (
+                    <Button
+                      variant="ghost-muted"
+                      size="icon-xs"
+                      aria-label={copy("Back to quotas")}
+                      onClick={() => {
+                        setView("overview");
+                        setFeedback("");
+                      }}
+                    >
+                      <ArrowLeftIcon />
+                    </Button>
+                  ) : null}
+                  <PopoverTitle>
+                    {view === "settings"
+                      ? copy("Pinned quotas")
+                      : view === "all"
+                        ? copy("All quotas")
+                        : gt("Live quota & reset countdown")}
+                  </PopoverTitle>
+                </div>
+                {view === "settings" ? (
+                  <span className={styles["quota-counter"]}>{pins.length} / 4</span>
+                ) : (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {updatedLabel ? (
+                      <span className="truncate text-2xs text-muted-foreground tabular-nums">
+                        {updatedLabel}
+                      </span>
+                    ) : null}
+                    <Button
+                      variant="ghost-muted"
+                      size="icon-xs"
+                      disabled={refreshing || customBalances.checking}
+                      aria-label={copy("Refresh quotas")}
+                      title={copy("Refresh quotas")}
+                      onClick={() => {
+                        onRefresh(false);
+                        customBalances.refresh();
+                      }}
+                    >
+                      <RefreshCwIcon />
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {view === "settings" && preferences ? (
+                <div className={cn(styles["quota-panel"], "mt-2")}>
+                  <QuotaSettingsPanel
+                    accounts={settingsAccounts}
+                    selected={selectedForSettings}
+                    pins={pins}
+                    preferences={preferences}
+                    onChoose={choosePin}
+                    onMove={movePin}
+                    onUpdate={updatePreferences}
+                    onDone={() => setView("overview")}
+                  />
+                  {feedback ? (
+                    <p className={styles["quota-feedback"]} role="status">
+                      {feedback}
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  {refreshFailed ? (
+                    <p role="status" className="mt-2 text-xs text-muted-foreground">
+                      {text("Quota refresh failed; keeping previous data.")}
+                    </p>
+                  ) : null}
+                  <div className="mt-2 flex max-h-80 flex-col divide-y divide-border overflow-x-hidden overflow-y-auto pr-0.5">
+                    {hasPopoverCards ? (
+                      <>
+                        {overviewCards.map((card, cardIndex) => {
+                          const row = rows.find(({ id }) => id === card.id);
+                          const isMultiCodex = card.isCodexPool && (card.totalCount ?? 0) >= 2;
+                          const displayTitle =
+                            isMultiCodex && card.codexPoolEnabled
+                              ? t("Codex smart account pool")
+                              : card.title;
+                          const codexThresholdLabel =
+                            isMultiCodex && card.codexPoolEnabled
+                              ? card.codexPoolThreshold === 100
+                                ? t("When quota runs out")
+                                : `${t("Switch threshold")} ${card.codexPoolThreshold ?? 90}%`
+                              : null;
+                          return (
+                            <div
+                              key={card.id}
+                              data-sidebar-quota-card={card.id}
+                              data-sidebar-quota-layout="compact"
+                              className="flex flex-col gap-1.5 py-2.5 first:pt-1 last:pb-1"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <ProviderInstanceIcon
+                                  driverKind={card.driver}
+                                  displayName={displayTitle}
+                                  className="size-4 shrink-0"
+                                  iconClassName="size-3.5"
+                                />
+                                <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                                  {displayTitle}
+                                </span>
+                                <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                                  {codexThresholdLabel ? (
+                                    <span className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground tabular-nums">
+                                      <ArrowLeftRightIcon aria-hidden className="size-2.5" />
+                                      <span>{codexThresholdLabel}</span>
+                                    </span>
+                                  ) : null}
+                                  {isMultiCodex ? (
+                                    <span
+                                      className={cn(
+                                        QUOTA_ROUNDED_NUM_CLASS,
+                                        "text-xs font-medium text-muted-foreground",
+                                      )}
+                                    >
+                                      {card.usableCount ?? 0}/{card.totalCount ?? 0}
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </div>
+
+                              {card.authIssue ? (
+                                <p className="text-xs font-medium text-destructive-foreground">
+                                  {t(card.authIssue)}
+                                </p>
+                              ) : card.blocked ? (
+                                <p className="text-xs font-medium text-destructive-foreground">
+                                  {t(card.blocked as Parameters<typeof t>[0])}
+                                </p>
+                              ) : row?.probeFailed ? (
+                                <p className="text-xs text-muted-foreground">
+                                  {text("Quota read failed")} ·{" "}
+                                  {formatUsageErrorForClient(row.statusMessage ?? "", messages)}
+                                </p>
+                              ) : card.windows.length > 0 ? (
+                                <div className="flex flex-col gap-1.5">
+                                  {card.windows.map((entry, windowIndex) => (
+                                    <SidebarQuotaWindowRow
+                                      key={`${entry.kind}:${entry.id}`}
+                                      window={entry.window}
+                                      driver={card.driver}
+                                      now={now}
+                                      delayMs={30 + (cardIndex * 2 + windowIndex) * 20}
+                                      dockMode={isDock}
+                                    />
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-xs text-muted-foreground">
+                                  {t("No quota data")}
+                                </p>
+                              )}
+
+                              {card.codexPool && (isMultiCodex || row?.probeFailed) ? (
+                                <div className="pt-0.5">
+                                  <CodexPoolDetails
+                                    pool={card.codexPool}
+                                    now={now}
+                                    expanded={codexAccountsExpanded}
+                                    onExpandedChange={setCodexAccountsExpanded}
+                                    showSummary={false}
+                                  />
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                        {overviewMissingRows.map((row) => (
+                          <div key={row.id} className="flex flex-col gap-1 py-2">
+                            <span className="text-xs font-medium">{row.shortLabel}</span>
+                            <span className="text-xs text-muted-foreground">
+                              {row.statusMessage
+                                ? formatUsageErrorForClient(row.statusMessage, messages)
+                                : text("No quota data")}
+                            </span>
+                          </div>
+                        ))}
+                        {extraAllAccounts.map((account) => (
+                          <div
+                            key={account.id}
+                            data-sidebar-quota-card={account.id}
+                            className="flex flex-col gap-1 py-2.5 first:pt-1 last:pb-1"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <ProviderInstanceIcon
+                                driverKind={account.driver}
+                                displayName={account.title}
+                                className="size-4 shrink-0"
+                                iconClassName="size-3.5"
+                              />
+                              <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                                {shortQuotaAccountLabel(account)}
+                              </span>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              {account.failed
+                                ? copy("Quota read failed")
+                                : copy("Quota unavailable")}
+                            </p>
+                          </div>
+                        ))}
+                        {httpCards.map((source, sourceIndex) => (
+                          <div
+                            key={source.id}
+                            data-sidebar-quota-card={source.id}
+                            data-sidebar-quota-layout="compact"
+                            className="flex flex-col gap-1.5 py-2.5 first:pt-1 last:pb-1"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                                <GlobeIcon aria-hidden className="size-3.5" />
+                              </span>
+                              <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                                {source.label}
+                              </span>
+                              {source.accountCount > 1 ? (
+                                <span
+                                  data-sidebar-quota-account-count=""
+                                  className={cn(
+                                    QUOTA_ROUNDED_NUM_CLASS,
+                                    "ml-auto shrink-0 text-2xs font-medium text-muted-foreground",
+                                  )}
+                                >
+                                  {text("{count} accounts", { count: source.accountCount })}
+                                </span>
+                              ) : null}
+                            </div>
+                            {source.error ? (
+                              <p className="text-xs font-medium text-destructive-foreground">
+                                {formatUsageErrorForClient(source.error, messages)}
+                              </p>
+                            ) : source.windows.length > 0 ? (
+                              <div className="flex flex-col gap-1.5">
+                                {source.windows.map((window, windowIndex) => (
+                                  <SidebarQuotaWindowRow
+                                    key={`${window.kind}:${window.id}`}
+                                    window={window}
+                                    driver="custom"
+                                    now={now}
+                                    delayMs={
+                                      30 +
+                                      ((overviewCards.length + sourceIndex) * 2 + windowIndex) * 20
+                                    }
+                                    dockMode={isDock}
+                                  />
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">{t("No quota data")}</p>
+                            )}
+                          </div>
+                        ))}
+                        {customApiBalanceProviders.length > 0 ? (
+                          <div className="py-2.5 first:pt-1 last:pb-1">
+                            <CustomApiBalanceList
+                              providers={customApiBalanceProviders}
+                              bordered={false}
+                            />
+                          </div>
+                        ) : null}
+                      </>
+                    ) : (
+                      <p className="px-1 py-4 text-center text-xs text-muted-foreground">
+                        {settingsAccounts.length > 0
+                          ? copy("Choose pinned accounts in settings.")
+                          : copy("No quota sources yet. Connect or refresh to check.")}
+                      </p>
+                    )}
+                  </div>
+
+                  {isDock && dockElapsedPercent !== null ? (
+                    <p className="mt-2 border-t border-(--a-divider-soft) pt-2 text-2xs text-(--a-t3) tabular-nums">
+                      {gt("{percent}% of this window elapsed", { percent: dockElapsedPercent })}
+                    </p>
+                  ) : null}
+
+                  <div className={cn(styles["quota-panel-footer"], "mt-2.5")}>
+                    {canCustomize ? (
+                      <div className="flex min-w-0 flex-wrap items-center gap-1">
+                        <Button variant="ghost-muted" size="xs" onClick={() => setView("settings")}>
+                          <SlidersHorizontalIcon />
+                          {copy("Customize")}
+                        </Button>
+                        {hasHiddenSources || view === "all" ? (
+                          <Button
+                            variant="ghost-muted"
+                            size="xs"
+                            onClick={() => setView(view === "all" ? "overview" : "all")}
+                          >
+                            {view === "all"
+                              ? copy("Pinned.")
+                              : copy("All {count} sources", { count: settingsAccounts.length })}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    <Button
+                      variant="ghost-muted"
+                      size="xs"
+                      className="ms-auto"
+                      onClick={() => {
+                        onOpenChange(false);
+                        setCodexAccountsExpanded(false);
+                        onOpenUsage();
+                      }}
+                    >
+                      <span>{copy("Full usage and costs")}</span>
+                      <ArrowUpRightIcon aria-hidden />
+                    </Button>
+                  </div>
+                </>
+              )}
             </>
           )}
         </PopoverPopup>

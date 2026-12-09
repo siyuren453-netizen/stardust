@@ -17,10 +17,12 @@ import { APPROVAL_PRESENTATION } from "./TimelinePendingApprovalRow";
 
 export function ComposerApprovalDock({
   approval,
+  projectName,
   disabled,
   onConfirm,
 }: {
   approval: PendingApproval;
+  projectName?: string | null | undefined;
   disabled: boolean;
   onConfirm: (decision: ProviderApprovalDecision) => void;
 }) {
@@ -33,19 +35,12 @@ export function ComposerApprovalDock({
     "acceptForSession",
     "decline",
     "acceptAlways",
-    "cancel",
   ];
   const sourceOptions = approval.options ?? DEFAULT_APPROVAL_OPTIONS;
-  const orderedOptions = order.flatMap((decision) =>
+  // Direction A omits the extra "Cancel" button and keeps the 3 core approval decisions.
+  const options = order.flatMap((decision) =>
     sourceOptions.filter((option) => option.decision === decision),
   );
-  const cancelOption =
-    isCommand && orderedOptions.length > 3
-      ? orderedOptions.find((option) => option.decision === "cancel")
-      : undefined;
-  const options = cancelOption
-    ? orderedOptions.filter((option) => option !== cancelOption)
-    : orderedOptions;
   const [selected, setSelected] = useState<ProviderApprovalDecision | null>(
     options.find((option) => option.decision === "accept")?.decision ?? null,
   );
@@ -54,7 +49,7 @@ export function ComposerApprovalDock({
   const labels = {
     accept: gt("Run once"),
     acceptForSession: gt("Allow for this conversation"),
-    decline: gt("Don't run"),
+    decline: gt("Decline"),
   };
   const optionLabel = (option: (typeof options)[number]) =>
     isCommand &&
@@ -65,11 +60,9 @@ export function ComposerApprovalDock({
       : sourceOptions === DEFAULT_APPROVAL_OPTIONS
         ? m(option.label)
         : option.label;
-  // Visually arrange Direction A buttons: Reject (left, gray-bg red-text) -> Session allow -> Run once (right, sole blue primary),
-  // while keeping numeric shortcut indices 1/2/3 mapped to `options` order (accept / acceptForSession / decline).
+  // Visually arrange Direction A buttons: Reject (gray bg red text) -> Allow for session -> Run once (Glimmer blue).
   const displayOrder: ProviderApprovalDecision[] = [
     "decline",
-    "cancel",
     "acceptForSession",
     "acceptAlways",
     "accept",
@@ -118,102 +111,90 @@ export function ComposerApprovalDock({
     if (decision === "accept") return "a-btn-primary";
     return "a-btn-secondary-soft";
   };
+
+  const explanationText = [approval.appName, approval.reason].filter(Boolean).join(" · ");
+
   return (
     <section
       onKeyDown={onKeyDown}
       data-composer-approval-dock=""
+      data-composer-banner-surface="attached"
       tabIndex={0}
       aria-label={m(presentation.label)}
-      className="a-approval-card grid max-h-[45dvh] gap-2.5 overflow-auto focus-visible:outline-2 focus-visible:outline-ring"
+      className="a-chat-approval-card max-h-[45dvh] overflow-auto focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <DirectionAStatusMark status="approval" />
-        <strong className="text-sm font-semibold text-foreground">
-          {approval.pushHooks
-            ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-            : isCommand
-              ? gt("Run this command?")
-              : m(presentation.label)}
-        </strong>
-        {approval.appName || approval.reason ? (
-          <span className="ms-auto min-w-0 text-xs text-muted-foreground wrap-anywhere">
-            {[approval.appName, approval.reason].filter(Boolean).join(" · ")}
+      <div className="a-chat-approval-head">
+        <div className="a-chat-approval-title">
+          <DirectionAStatusMark status="approval" />
+          <span>
+            {approval.pushHooks ? m(PUSH_HOOKS_APPROVAL_QUESTION) : gt("Waiting for approval")}
           </span>
-        ) : null}
+        </div>
       </div>
+
+      {explanationText ? (
+        <p className="a-chat-approval-reason">{explanationText}</p>
+      ) : (
+        <p className="a-chat-approval-reason">
+          {isCommand ? gt("Review the command before running it.") : m(presentation.label)}
+        </p>
+      )}
+
       {approval.pushHooks ? (
-        <div className="rounded-lg bg-(--chat-fill) px-2.5 py-2">
+        <div className="a-chat-approval-cmd-bar">
           <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
         </div>
       ) : approval.detail ? (
-        <ApprovalText
-          text={approval.detail}
-          label={m(presentation.detailLabel)}
-          className={cn(
-            "rounded-lg bg-(--chat-fill) px-2.5 py-2 font-mono text-xs",
-            isCommand && "before:me-2 before:text-muted-foreground before:content-['$']",
-          )}
-        />
+        <div className="a-chat-approval-cmd-bar">
+          <ApprovalText
+            text={approval.detail}
+            label={m(presentation.detailLabel)}
+            className="min-w-0 flex-1 bg-transparent p-0 font-mono text-xs text-(--a-t1)"
+          />
+          {projectName ? (
+            <span className="a-chat-approval-dir font-mono">{projectName}</span>
+          ) : null}
+        </div>
       ) : null}
+
       {approval.fullAccessOverride ? (
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer">{m(FULL_ACCESS_OVERRIDE_QUESTION)}</summary>
           <p className="pt-1">{fullAccessOverrideExplanation(approval.fullAccessOverride, m)}</p>
         </details>
       ) : null}
+
       {approval.responseCapability === "live" ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <span className="text-xs text-muted-foreground">
-            <T>Press 1–3 to select, Enter to confirm</T>
-          </span>
-          <div
-            className="ms-auto flex flex-wrap items-center gap-2"
-            role="group"
-            aria-label={gt("Approval options")}
-          >
-            {cancelOption ? (
+        <div className="a-chat-approval-foot" role="group" aria-label={gt("Approval options")}>
+          {visualOptions.map((option) => {
+            const shortcutIndex = options.indexOf(option) + 1;
+            const checked = option.decision === selected;
+            return (
               <button
+                key={option.decision}
                 type="button"
+                data-approval-option={shortcutIndex}
+                aria-keyshortcuts={String(shortcutIndex)}
+                aria-pressed={checked}
                 disabled={!canRespond}
-                onClick={() => onConfirm(cancelOption.decision)}
-                className="a-btn-secondary-soft inline-flex h-8 cursor-pointer items-center px-3 text-xs disabled:opacity-50"
+                onClick={() => {
+                  setSelected(option.decision);
+                  onConfirm(option.decision);
+                }}
+                className={cn(
+                  "inline-flex h-8.5 cursor-pointer items-center gap-1.5 px-3.5 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50",
+                  buttonToneClass(option.decision),
+                )}
               >
-                {sourceOptions === DEFAULT_APPROVAL_OPTIONS
-                  ? m(cancelOption.label)
-                  : cancelOption.label}
+                <span>{optionLabel(option)}</span>
+                {option.warning ? (
+                  <span className="inline-flex items-center gap-1 text-2xs opacity-80">
+                    <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />
+                  </span>
+                ) : null}
               </button>
-            ) : null}
-            {visualOptions.map((option) => {
-              const shortcutIndex = options.indexOf(option) + 1;
-              const checked = option.decision === selected;
-              return (
-                <button
-                  key={option.decision}
-                  type="button"
-                  data-approval-option={shortcutIndex}
-                  aria-keyshortcuts={String(shortcutIndex)}
-                  aria-pressed={checked}
-                  disabled={!canRespond}
-                  onClick={() => {
-                    setSelected(option.decision);
-                    onConfirm(option.decision);
-                  }}
-                  className={cn(
-                    "inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 text-xs focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50",
-                    buttonToneClass(option.decision),
-                    checked && "ring-2 ring-ring/65 ring-offset-1 ring-offset-background",
-                  )}
-                >
-                  <span>{optionLabel(option)}</span>
-                  {option.warning ? (
-                    <span className="inline-flex items-center gap-1 text-2xs opacity-80">
-                      <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+            );
+          })}
         </div>
       ) : (
         <p className="text-xs text-destructive">

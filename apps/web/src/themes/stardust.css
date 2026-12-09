@@ -822,19 +822,19 @@ html:root[data-theme-id="stardust"] {
     background-color: var(--glimmer-elev);
   }
 
-  [data-chat-composer-form] button[type="submit"] {
+  [data-chat-composer-form] button[type="submit"]:not(.a-btn-primary) {
     background: var(--glimmer-accent);
     color: var(--glimmer-accent-fg);
-    border-radius: 999px;
+    border-radius: var(--a-radius-btn, 8px);
     box-shadow: none;
   }
 
-  [data-chat-composer-form] button[type="submit"]:hover:not(:disabled) {
+  [data-chat-composer-form] button[type="submit"]:not(.a-btn-primary):hover:not(:disabled) {
     filter: none;
     opacity: 0.92;
   }
 
-  [data-chat-composer-form] button[type="submit"]:disabled {
+  [data-chat-composer-form] button[type="submit"]:not(.a-btn-primary):disabled {
     background: var(--glimmer-seg);
     color: var(--glimmer-t3);
     opacity: 0.7;

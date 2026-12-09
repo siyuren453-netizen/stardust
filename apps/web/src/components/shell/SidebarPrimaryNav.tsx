@@ -132,7 +132,7 @@ export const SidebarPrimaryNav = memo(function SidebarPrimaryNav({
       >
         <span className="a-nav-left">
           <PlusIcon aria-hidden="true" className="size-4 shrink-0" />
-          <span className="truncate">{gt("New thread")}</span>
+          <span className="truncate">{gt("New session")}</span>
         </span>
       </button>
 
