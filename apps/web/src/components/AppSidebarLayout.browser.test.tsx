@@ -66,11 +66,21 @@ describe("sidebar toggle shortcut", () => {
 
 describe("native fullscreen layout", () => {
   it.each([
-    { platform: "MacIntel", fullscreenTop: 32, controlsLeft: "90px" },
-    { platform: "Win32", fullscreenTop: 0, controlsLeft: "calc(0px + 0.75rem)" },
+    {
+      platform: "MacIntel",
+      fullscreenTop: 32,
+      windowedControlsLeft: "90px",
+      fullscreenControlsLeft: "calc(0px + 0.75rem)",
+    },
+    {
+      platform: "Win32",
+      fullscreenTop: 0,
+      windowedControlsLeft: "calc(0px + 0.75rem)",
+      fullscreenControlsLeft: "calc(0px + 0.75rem)",
+    },
   ])(
     "keeps the top controls clear on $platform",
-    async ({ platform, fullscreenTop, controlsLeft }) => {
+    async ({ platform, fullscreenTop, windowedControlsLeft, fullscreenControlsLeft }) => {
       await page.viewport(1280, 800);
       using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
       let notifyFullscreen: ((fullscreen: boolean) => void) | undefined;
@@ -117,19 +127,26 @@ describe("native fullscreen layout", () => {
         ).toBe(top);
       };
       assertLayout(0);
+      expect(getComputedStyle(wrapper).getPropertyValue("--workspace-controls-left")).toBe(
+        windowedControlsLeft,
+      );
       expect(notifyFullscreen !== undefined).toBe(true);
       await act(() => notifyFullscreen?.(true));
       assertLayout(fullscreenTop);
       expect(getComputedStyle(wrapper).getPropertyValue("--workspace-controls-left")).toBe(
-        controlsLeft,
+        fullscreenControlsLeft,
       );
       await act(() => notifyFullscreen?.(false));
       assertLayout(0);
+      expect(getComputedStyle(wrapper).getPropertyValue("--workspace-controls-left")).toBe(
+        windowedControlsLeft,
+      );
     },
   );
 
-  it("applies rounded window frame corners when unmaximized and clears them when maximized or fullscreen", async () => {
+  it("applies rounded window frame corners when unmaximized on Windows and stays flat on macOS", async () => {
     await page.viewport(1280, 800);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     let notifyMaximized: ((maximized: boolean) => void) | undefined;
     let notifyFullscreen: ((fullscreen: boolean) => void) | undefined;
     using _bridge = stubGlobal("desktopBridge", {
@@ -172,6 +189,29 @@ describe("native fullscreen layout", () => {
     expect(getComputedStyle(wrapper).borderRadius).toBe("10px");
 
     await act(() => notifyFullscreen?.(true));
+    expect(wrapper.getAttribute("data-window-frame")).toBe("flat");
+    expect(getComputedStyle(wrapper).borderRadius).toBe("0px");
+  });
+
+  it("keeps the web shell flat on macOS so native window corners are not double-bordered", async () => {
+    await page.viewport(1280, 800);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    using _bridge = stubGlobal("desktopBridge", {
+      getWindowFullscreenState: () => false,
+      getWindowMaximizedState: () => false,
+      onMenuAction: () => () => {},
+      onTrackpadScrollBegin: () => () => {},
+      onTrackpadScrollEnd: () => () => {},
+      onWindowFullscreenStateChange: () => () => {},
+      onWindowMaximizedStateChange: () => () => {},
+    });
+    await using screen = await render(
+      <AppSidebarLayout>
+        <SidebarInset className="h-dvh" />
+      </AppSidebarLayout>,
+    );
+    const wrapper = screen.container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]')!;
+
     expect(wrapper.getAttribute("data-window-frame")).toBe("flat");
     expect(getComputedStyle(wrapper).borderRadius).toBe("0px");
   });

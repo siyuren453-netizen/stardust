@@ -104,6 +104,10 @@ html:root:is(
   height: auto;
   bottom: var(--shell-footer-height);
 }
+/* Keep the sidebar resize rail below the 46px header so it never intercepts the collapse button. */
+[data-glimmer-shell] [data-slot="sidebar-rail"] {
+  top: var(--workspace-topbar-height);
+}
 .shell-brand,
 .shell-primary-nav,
 .shell-list-heading,
@@ -133,6 +137,11 @@ html[data-platform="mac"]
   align-items: center;
   gap: 8px;
   padding-inline: var(--sidebar-header-left-inset, 12px) var(--sidebar-header-right-inset, 12px);
+}
+/* Tighter spacing when macOS traffic lights share the 236px sidebar header so every button fits. */
+[data-glimmer-shell][data-macos-window-controls-inset] .shell-brand {
+  gap: 4px;
+  padding-inline-end: var(--sidebar-header-right-inset, 8px);
 }
 .shell-brand > button,
 .shell-brand-extras {
@@ -209,6 +218,20 @@ html[data-platform="mac"]
   width: 48px;
   background: var(--glimmer-bg);
   border-inline-end: 1px solid var(--glimmer-line);
+}
+/* Keep the rail divider below the titlebar on macOS so it does not slice between the traffic lights. */
+[data-glimmer-shell][data-macos-window-controls-inset] .shell-primary-rail {
+  border-inline-end: 0;
+}
+[data-glimmer-shell][data-macos-window-controls-inset] .shell-primary-rail::after {
+  content: "";
+  position: absolute;
+  top: var(--workspace-topbar-height);
+  bottom: 0;
+  inset-inline-end: 0;
+  width: 1px;
+  background: var(--glimmer-line);
+  pointer-events: none;
 }
 .shell-primary-nav {
   display: flex;
