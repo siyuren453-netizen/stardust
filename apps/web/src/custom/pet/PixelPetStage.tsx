@@ -51,6 +51,7 @@ import {
   MICRO_EFFECT_SPRITES,
   PET_SPRITE_HEIGHT,
   PET_SPRITE_WIDTH,
+  resolvePixelArtDpr,
   type MicroEffectKind,
 } from "./petSprites";
 
@@ -406,11 +407,6 @@ class PixelPetStageController {
     if (!actor) return null;
     return { x: actor.x, y: actor.y };
   }
-}
-
-function resolvePixelArtDpr(): number {
-  if (typeof window === "undefined") return 1;
-  return Math.max(1, Math.min(3, Math.ceil(window.devicePixelRatio || 1)));
 }
 
 function PetSpriteIcon({ petId }: { readonly petId: PetId }) {

@@ -174,15 +174,20 @@ describe.each(["repository", "folder", "destination"] as const)("add-project %s"
 });
 
 it.each([
-  { step: "folder", source: "Local folder", keys: "", description: /^(?!.*(Ctrl|⌘)).*Add.*Enter/ },
+  {
+    step: "folder",
+    source: "Local folder",
+    keys: "",
+    description: /^(?!.*(Ctrl|⌘)).*Add.*(Enter|↩)/,
+  },
   {
     step: "highlighted folder",
     source: "Local folder",
     keys: "{ArrowDown}",
-    description: /Add.*(Ctrl|⌘) Enter/,
+    description: /Add.*(Ctrl Enter|⌘↩)/,
   },
-  { step: "repository", source: "Git URL", keys: "", description: /Continue.*Enter/ },
-  { step: "new project", source: "New project", keys: "", description: /Create.*Enter/ },
+  { step: "repository", source: "Git URL", keys: "", description: /Continue.*(Enter|↩)/ },
+  { step: "new project", source: "New project", keys: "", description: /Create.*(Enter|↩)/ },
   {
     step: "permission-blocked folder",
     source: "Local folder",
