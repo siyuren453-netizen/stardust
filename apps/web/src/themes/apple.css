@@ -198,7 +198,7 @@ html:root[data-theme-id="apple"] {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
-  [data-chat-composer-form] button[type="submit"] {
+  [data-chat-composer-form] button[type="submit"]:not(.a-btn-primary) {
     width: 30px;
     height: 30px;
     min-width: 30px;
@@ -208,7 +208,7 @@ html:root[data-theme-id="apple"] {
     border-radius: 999px;
     box-shadow: 0 2px 6px color-mix(in srgb, var(--primary) 40%, transparent);
   }
-  [data-chat-composer-form] button[type="submit"]:disabled {
+  [data-chat-composer-form] button[type="submit"]:not(.a-btn-primary):disabled {
     background: var(--apple-fill);
     color: var(--muted-foreground);
     opacity: 0.7;

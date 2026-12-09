@@ -1743,7 +1743,7 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetUsageSummary,
       staleTimeMs: 60_000,
       refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
-      execute: (input, emit, previous) => {
+      execute: (input, emit) => {
         const settled = (summary: UsageSummary) =>
           !summary.sources.some((source) => source.refreshing === true);
         const read = request(WS_METHODS.serverGetUsageSummary, input).pipe(
@@ -1761,16 +1761,12 @@ export function createServerEnvironmentAtoms<R, E>(
             ),
           ),
         );
-        if (Option.isSome(previous)) return read;
-        return request(WS_METHODS.serverGetUsageSummary, { ...input, provisional: true }).pipe(
-          Effect.matchEffect({
-            // The saved answer only speeds things up; without it the plain read still answers.
-            onFailure: () => read,
-            onSuccess: (saved) =>
-              settled(saved) ? Effect.succeed(saved) : emit(saved).pipe(Effect.andThen(read)),
-          }),
-        );
+        return read;
       },
+    }),
+    refreshUsageLimits: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:refresh-usage-limits",
+      tag: WS_METHODS.serverRefreshUsageLimits,
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",

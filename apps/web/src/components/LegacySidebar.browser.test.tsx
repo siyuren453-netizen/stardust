@@ -1,17 +1,14 @@
 import "../index.css";
 
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
-import { uiText } from "../i18n";
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { setSidebarGrouping } from "../sidebarProjectFirst";
-import { useThreadPlacementStore } from "../sidebarThreadPlacement";
 import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { makeThreadFixture } from "../test-fixtures";
@@ -46,23 +43,6 @@ vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
   isCommandPaletteOpen: () => false,
 }));
-vi.mock("./sidebar/SidebarChrome", () => ({
-  SidebarChromeHeader: () => null,
-  SidebarChromeFooter: () => null,
-}));
-vi.mock("./sidebar/WorkbenchInbox", () => ({
-  WorkbenchInbox: () => null,
-}));
-vi.mock("../custom/SidebarBotsSection", () => ({
-  SidebarBotsSection: () => null,
-}));
-vi.mock("../custom/SidebarPersonalDeck", () => ({
-  SidebarPersonalDeck: () => null,
-}));
-vi.mock("../custom/WorkspaceSpaceSwitcher", () => ({
-  WorkspaceSpaceSegmentedBar: () => null,
-  WorkspaceChatSpaceView: () => null,
-}));
 
 function makeProject(id: string, title: string): Project {
   return {
@@ -78,14 +58,14 @@ function makeProject(id: string, title: string): Project {
   };
 }
 
-describe("LegacySidebar empty project row alignment", () => {
+describe("LegacySidebar Direction A project-grouped thread list", () => {
   it.each([
     { theme: "light", width: 236 },
     { theme: "light", width: 208 },
     { theme: "dark", width: 236 },
     { theme: "dark", width: 208 },
   ] as const)(
-    "aligns the empty state text with thread titles and omits the guide line ($theme, $width px)",
+    "renders flat project group headers with short repo names and omits legacy folder chrome ($theme, $width px)",
     async ({ theme, width }) => {
       await page.viewport(1280, 800);
 
@@ -109,13 +89,13 @@ describe("LegacySidebar empty project row alignment", () => {
       };
 
       const envId = EnvironmentId.make("local");
-      const filledProject = makeProject("stardust", "stardust");
+      const filledProject = makeProject("stardust", "siyuren453-netizen/stardust");
       const emptyProject = makeProject("thesis", "thesis");
       const activeThread = makeThreadFixture({
         environmentId: envId,
         id: ThreadId.make("thread-1"),
         projectId: filledProject.id,
-        title: "Align sidebar empty state",
+        title: "Align sidebar thread row",
         createdAt: "2026-12-04T00:00:00.000Z",
         updatedAt: "2026-12-04T00:00:00.000Z",
       });
@@ -156,118 +136,42 @@ describe("LegacySidebar empty project row alignment", () => {
         </CommandDialog>,
       );
 
-      const filledProjectButton = screen.getByRole("button", { name: /^stardust/ });
-      const emptyProjectButton = screen.getByRole("button", { name: /^thesis/ });
-      await expect.element(filledProjectButton).toBeVisible();
-      await expect.element(emptyProjectButton).toBeVisible();
+      const list = screen.container.querySelector<HTMLElement>("[data-a-thread-list]");
+      expect(list).not.toBeNull();
+      // Empty projects and owner prefixes are omitted; only short repo name + count is rendered.
+      const groupHeads = [...list!.querySelectorAll<HTMLElement>(".a-group-head")];
+      expect(groupHeads).toHaveLength(1);
+      expect(groupHeads[0]!.textContent).toContain("stardust");
+      expect(groupHeads[0]!.textContent).not.toContain("siyuren453");
+      expect(groupHeads[0]!.querySelector("[data-a-filter-trigger]")).not.toBeNull();
 
-      if (filledProjectButton.element().getAttribute("aria-expanded") !== "true") {
-        await userEvent.click(filledProjectButton);
-      }
-      if (emptyProjectButton.element().getAttribute("aria-expanded") !== "true") {
-        await userEvent.click(emptyProjectButton);
-      }
-
+      // Legacy folder guide lines and collapsible folder buttons are removed.
+      expect(list!.querySelector("[data-shell-folder-list]")).toBeNull();
       const threadTitle = screen.getByTestId("thread-title-thread-1");
-      const emptyLabel = screen.getByText(uiText("No conversations yet"));
       await expect.element(threadTitle).toBeVisible();
-      await expect.element(emptyLabel).toBeVisible();
-
-      const threadTitleRect = threadTitle.element().getBoundingClientRect();
-      const emptyLabelRect = emptyLabel.element().getBoundingClientRect();
-      const sidebarRect = screen.container
-        .querySelector<HTMLElement>("[data-app-sidebar]")!
-        .getBoundingClientRect();
-
-      expect(Math.abs(emptyLabelRect.left - threadTitleRect.left)).toBeLessThanOrEqual(2);
-      expect(emptyLabelRect.right).toBeLessThanOrEqual(sidebarRect.right);
-      expect(emptyLabelRect.height).toBeLessThanOrEqual(24);
-
-      const emptyFolderList = emptyLabel.element().closest<HTMLElement>("[data-shell-folder-list]");
-      const filledFolderList = threadTitle
-        .element()
-        .closest<HTMLElement>("[data-shell-folder-list]");
-      expect(emptyFolderList).not.toBeNull();
-      expect(filledFolderList).not.toBeNull();
-
-      expect(getComputedStyle(emptyFolderList!, "::before").content).toBe("none");
-      expect(getComputedStyle(filledFolderList!, "::before").content).toBe('""');
+      const row = screen.getByTestId("thread-row-thread-1").element();
+      expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(
+        screen.container.querySelector<HTMLElement>("[data-app-sidebar]")!.getBoundingClientRect()
+          .right + 1,
+      );
     },
   );
 
-  it("keeps the folder guide line 1px wide even when a custom theme styles :has(>li[data-thread-item])::before", async () => {
-    const style = document.createElement("style");
-    style.textContent =
-      ':has(>li[data-thread-item])::before { content: "Recents"; display: block; padding: 12px 14px 4px; }';
-    document.head.append(style);
-    try {
-      await using screen = await render(
-        <CommandDialog open={false}>
-          <SidebarProvider
-            data-glimmer-shell=""
-            style={{ "--sidebar-width": "260px" } as React.CSSProperties}
-          >
-            <Sidebar side="left" collapsible="none" data-app-sidebar="">
-              <LegacySidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-            </Sidebar>
-          </SidebarProvider>
-        </CommandDialog>,
-      );
-
-      const filledProjectButton = screen.getByRole("button", { name: /^stardust/ });
-      await expect.element(filledProjectButton).toBeVisible();
-      if (filledProjectButton.element().getAttribute("aria-expanded") !== "true") {
-        await userEvent.click(filledProjectButton);
-      }
-
-      const threadTitle = screen.getByTestId("thread-title-thread-1");
-      await expect.element(threadTitle).toBeVisible();
-      const filledFolderList = threadTitle
-        .element()
-        .closest<HTMLElement>("[data-shell-folder-list]")!;
-      const beforeStyle = getComputedStyle(filledFolderList, "::before");
-      expect(beforeStyle.content).toBe('""');
-      expect(Number.parseFloat(beforeStyle.width)).toBeLessThanOrEqual(1.5);
-      expect(Number.parseFloat(beforeStyle.paddingLeft)).toBe(0);
-      expect(Number.parseFloat(beforeStyle.paddingRight)).toBe(0);
-    } finally {
-      style.remove();
-    }
-  });
-
-  it("shows real project names in category grouping and for manually moved threads instead of literal 'Original folder'", async () => {
-    const previousUiState = useUiStateStore.getState();
-    const previousPlacements = useThreadPlacementStore.getState().placements;
-    using _cleanup = {
-      [Symbol.dispose]: () => {
-        setSidebarGrouping("project");
-        useUiStateStore.setState(previousUiState, true);
-        useThreadPlacementStore.setState({ placements: previousPlacements });
-      },
-    };
-
+  it("opens the compact filter popover from the first project header and switches to archived mode", async () => {
+    await page.viewport(1280, 800);
     const envId = EnvironmentId.make("local");
-    const alphaProject = makeProject("alpha", "Project Alpha");
-    const betaProject = makeProject("beta", "Project Beta");
-    const movedThread = makeThreadFixture({
+    const project = makeProject("stardust", "stardust");
+    const activeThread = makeThreadFixture({
       environmentId: envId,
-      id: ThreadId.make("moved-thread"),
-      projectId: alphaProject.id,
-      title: "Release migration plan",
-      createdAt: "2026-12-04T00:00:00.000Z",
-      updatedAt: "2026-12-04T00:00:00.000Z",
-    });
-    const betaThread = makeThreadFixture({
-      environmentId: envId,
-      id: ThreadId.make("beta-thread"),
-      projectId: betaProject.id,
-      title: "Fix styling bug",
+      id: ThreadId.make("thread-live"),
+      projectId: project.id,
+      title: "Live thread",
       createdAt: "2026-12-04T00:00:00.000Z",
       updatedAt: "2026-12-04T00:00:00.000Z",
     });
 
-    vi.mocked(useProjects).mockReturnValue([alphaProject, betaProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([movedThread, betaThread]);
+    vi.mocked(useProjects).mockReturnValue([project]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([activeThread]);
     vi.mocked(usePrimaryEnvironmentId).mockReturnValue(envId);
     vi.mocked(useEnvironments).mockReturnValue({
       isReady: true,
@@ -289,19 +193,11 @@ describe("LegacySidebar empty project row alignment", () => {
       markThreadUnread: vi.fn(),
     } as never);
 
-    // 1. Project grouping with a manually moved thread displays the original project's real name.
-    const movedKey = scopedThreadKey(scopeThreadRef(envId, movedThread.id));
-    setSidebarGrouping("project");
-    useThreadPlacementStore.setState({
-      placements: { [movedKey]: `${envId}:/projects/beta` },
-    });
-    useUiStateStore.setState({ projectExpandedById: {} });
-
     await using screen = await render(
       <CommandDialog open={false}>
         <SidebarProvider
           data-glimmer-shell=""
-          style={{ "--sidebar-width": "260px" } as React.CSSProperties}
+          style={{ "--sidebar-width": "252px" } as React.CSSProperties}
         >
           <Sidebar side="left" collapsible="none" data-app-sidebar="">
             <LegacySidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -310,45 +206,13 @@ describe("LegacySidebar empty project row alignment", () => {
       </CommandDialog>,
     );
 
-    const betaButton = screen.getByRole("button", { name: /^Project Beta/ });
-    if (betaButton.element().getAttribute("aria-expanded") !== "true") {
-      await userEvent.click(betaButton);
-    }
-    const movedRow = screen.getByTestId("thread-row-moved-thread");
-    await expect.element(movedRow).toBeVisible();
-    expect(movedRow.element().querySelector("[data-moved-origin-project]")?.textContent).toBe(
-      "Project Alpha",
-    );
-    expect(movedRow.element().textContent).not.toContain(uiText("Original folder"));
-    expect(movedRow.element().querySelector("[data-sidebar-project-name]")).toBeNull();
-
-    // 2. Category grouping shows each thread's real project name in the detail row.
-    useThreadPlacementStore.setState({ placements: {} });
-    setSidebarGrouping("category");
-    await screen.rerender(
-      <CommandDialog open={false}>
-        <SidebarProvider
-          data-glimmer-shell=""
-          style={{ "--sidebar-width": "260px" } as React.CSSProperties}
-        >
-          <Sidebar side="left" collapsible="none" data-app-sidebar="">
-            <LegacySidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-          </Sidebar>
-        </SidebarProvider>
-      </CommandDialog>,
-    );
-
-    for (const name of [/^Development/, /^Unsorted/]) {
-      const categoryButton = screen.getByRole("button", { name });
-      await expect.element(categoryButton).toBeVisible();
-      if (categoryButton.element().getAttribute("aria-expanded") !== "true") {
-        await userEvent.click(categoryButton);
-      }
-    }
-    const categorizedRow = screen.getByTestId("thread-row-beta-thread");
-    await expect.element(categorizedRow).toBeVisible();
-    expect(categorizedRow.element().querySelector("[data-sidebar-project-name]")?.textContent).toBe(
-      "Project Beta",
-    );
+    const filterTrigger =
+      screen.container.querySelector<HTMLButtonElement>("[data-a-filter-trigger]")!;
+    expect(filterTrigger).not.toBeNull();
+    await userEvent.click(filterTrigger);
+    const archivedOption = page.getByRole("menuitemradio", { name: /Archived|已归档/i });
+    await expect.element(archivedOption).toBeVisible();
+    await userEvent.click(archivedOption);
+    await expect.element(page.getByText(/No archived threads|暂无已归档/i)).toBeVisible();
   });
 });

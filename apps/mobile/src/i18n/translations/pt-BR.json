@@ -5380,7 +5380,7 @@
   "ea745611e41bb8b5": "Vincular {targetName}",
   "7fc043db70cdbe3f": "Máquina",
   "4474db19bf5700c9": "Outro endereço…",
-  "5f94f772730a004b": "Vincule uma máquina que este app não conhece pelo endereço https ou Tailscale dela.",
+  "b69f7cc8e92ca301": "Vincule uma máquina que este app não conhece pelo endereço https, LAN ou Tailscale dela.",
   "57a631f659db8c6b": "Cole o código",
   "8b61f3e4b14d099b": "Usar este vínculo",
   "b2a0c42daed47c36": "Vincular",
@@ -5389,14 +5389,14 @@
   "a5df4321e1820773": "Os agentes daqui poderão então iniciar threads lá, enviar mensagens e aguardá-las. Ele aparece em Clientes autorizados em Compartilhamento e acesso daquela máquina, onde pode ser revogado.",
   "9cab5bd6475291cf": "Verifique este endereço",
   "03ce9bea5f88ddbd": "Este app não pode confirmar que esta é uma das suas máquinas. O código de pareamento que você colar será enviado para lá.",
-  "71a4002c45077fe2": [
+  "a62007a486c94de2": [
     "Este app não tem um endereço de ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " que outra máquina consiga acessar. Informe o endereço https ou do Tailscale."
+    " que outra máquina consiga acessar. Informe o endereço https, LAN ou do Tailscale."
   ],
   "c205277bd4ab61d2": [
     "Este ambiente já está vinculado a ",

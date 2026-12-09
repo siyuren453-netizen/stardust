@@ -31,7 +31,6 @@ import {
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
   resolveShortcutCommand,
-  shortcutLabelForCommand,
 } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -44,9 +43,8 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import { cn, isMacPlatform } from "../lib/utils";
+import { isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
   PanelAnimationSuppressionProvider,
   usePanelAnimationSettings,
@@ -54,55 +52,33 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
-import { SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { DirectionATopBar } from "./shell/DirectionATopBar";
 
 const LegacyThreadSidebar = lazy(() => import("./LegacySidebar"));
 const ThreadSidebar = lazy(() => import("./Sidebar"));
-import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { ShellSecondaryNav, showsThreadList } from "./shell/ShellSecondaryNav";
-import { ShellStatusBar } from "./shell/ShellStatusBar";
-import { PrimaryActivityRail } from "../custom/PrimaryActivityRail";
+import { SidebarBottomDock } from "./shell/SidebarBottomDock";
+import { SidebarPrimaryNav } from "./shell/SidebarPrimaryNav";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
-import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
   clampThreadSidebarWidth,
+  resolveDefaultThreadSidebarWidth,
   resolveInitialThreadSidebarWidth,
   resolveThreadSidebarMaximumWidth,
   resolveThreadSidebarMinimumWidth,
   THREAD_MAIN_CONTENT_MIN_WIDTH,
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
 } from "./threadSidebarWidth";
-import {
-  Sidebar,
-  SidebarProvider,
-  SidebarRail,
-  SidebarTrigger,
-  useMobileSidebarSheetMounted,
-  useSidebar,
-  useSidebarVisibility,
-} from "./ui/sidebar";
+import { Sidebar, SidebarProvider, SidebarRail, useSidebar } from "./ui/sidebar";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
-import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 const NARROW_SPLIT_COLLAPSE_MAX_WIDTH = 1180;
-const PRIMARY_ACTIVITY_RAIL_WIDTH = 48;
-const MOBILE_VIEWPORT_MAX_WIDTH = 906;
 
-function isUtilitySidebarHiddenPath(pathname: string): boolean {
-  if (
-    pathname === "/bots" ||
-    pathname.startsWith("/bots/") ||
-    pathname === "/rooms" ||
-    pathname === "/schedule" ||
-    pathname === "/settings" ||
-    pathname.startsWith("/settings/")
-  ) {
-    return false;
-  }
-  return isSidebarUtilityPage(pathname);
+function isUtilitySidebarHiddenPath(_pathname: string): boolean {
+  return false;
 }
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
@@ -197,14 +173,13 @@ function readWindowFocused(): boolean {
   return document.hasFocus();
 }
 
-function readInitialThreadSidebarWidth(): number {
+function readStoredThreadSidebarWidth(): number | null {
   try {
-    return resolveInitialThreadSidebarWidth(
-      getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite),
-    );
+    const stored = getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite);
+    return stored === null ? null : resolveInitialThreadSidebarWidth(stored);
   } catch (error) {
     console.error("Could not read persisted thread sidebar width.", error);
-    return resolveInitialThreadSidebarWidth(null);
+    return null;
   }
 }
 
@@ -463,18 +438,10 @@ function SidebarControl({
   readonly showSidebar: boolean;
   readonly isUtilitySidebarHidden: boolean;
 }) {
-  const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { isMobile, toggleSidebar } = useSidebar();
-  const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
-  const isSidebarVisible = useSidebarVisibility();
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
-  const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
-  const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
-    context: { usagePageOpen },
-  });
+  const { toggleSidebar } = useSidebar();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener that toggles the sidebar on its shortcut
   useEffect(() => {
@@ -538,36 +505,9 @@ function SidebarControl({
   return (
     <div
       ref={appShellCommandsRef}
-      className={cn(
-        "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-fixed-controls-top,var(--workspace-controls-top))] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center",
-        mobileSidebarSheetMounted && "hidden",
-      )}
+      className="pointer-events-none fixed left-0 top-0 z-0 h-0 w-0 overflow-hidden"
       data-sidebar-control=""
-    >
-      {showSidebar ? (
-        <SharedTooltipTrigger
-          render={
-            <SidebarTrigger
-              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-              className={cn(
-                "pointer-events-auto min-[906px]:hidden",
-                isMobile &&
-                  isSidebarVisible &&
-                  stageBackdropVariant &&
-                  "relative top-auto translate-y-0",
-              )}
-              aria-label={gt("Toggle main sidebar")}
-            />
-          }
-          label={
-            shortcutLabel
-              ? gt("Toggle main sidebar ({shortcut})", { shortcut: shortcutLabel })
-              : gt("Toggle main sidebar")
-          }
-          side="bottom"
-        />
-      ) : null}
-    </div>
+    />
   );
 }
 
@@ -610,23 +550,19 @@ export function AppSidebarLayout({
   const panelAnimationsSuppressed = usePanelNavigationSuppression(lastPanelNavKey);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(platformProfile.platform);
-  const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
+  const [sidebarWidth, setSidebarWidth] = useState<number | null>(readStoredThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
-  const isMobileViewport = viewportWidth < MOBILE_VIEWPORT_MAX_WIDTH;
-  const activityRailWidth = showSidebar && !isMobileViewport ? PRIMARY_ACTIVITY_RAIL_WIDTH : 0;
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(0);
-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(
-    viewportWidth - activityRailWidth,
-    sidebarMinimumWidth,
-  );
+  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
+  const effectiveSidebarWidth = sidebarWidth ?? resolveDefaultThreadSidebarWidth(viewportWidth);
   const resetSidebarWidth = () => {
     try {
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
     } catch (error) {
       console.error("Could not clear persisted thread sidebar width.", error);
     }
-    setSidebarWidth(resolveInitialThreadSidebarWidth(null));
+    setSidebarWidth(null);
   };
   const isWindowFullscreen = useSyncExternalStore(
     subscribeToWindowFullscreen,
@@ -641,13 +577,11 @@ export function AppSidebarLayout({
   ) as CSSProperties;
   const sidebarHeaderInsetStyle = {
     "--sidebar-header-left-inset": showMacosTrafficLightsInset
-      ? showSidebar && !isMobileViewport
-        ? "calc(var(--desktop-window-controls-inset, 90px) - 3rem)"
-        : MACOS_TRAFFIC_LIGHTS_LEFT_INSET
+      ? MACOS_TRAFFIC_LIGHTS_LEFT_INSET
       : "0.75rem",
   } as CSSProperties;
   const sidebarProviderStyle = {
-    "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
+    "--sidebar-width": `${clampThreadSidebarWidth(effectiveSidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
     ...sidebarHeaderInsetStyle,
@@ -665,11 +599,10 @@ export function AppSidebarLayout({
             useWorkbenchMode.getState().setMode(useWorkbenchMode.getState().resumeMode);
           }
         }}
-        className="relative h-dvh! min-h-0!"
+        className="relative flex h-dvh! min-h-0! flex-col! overflow-hidden"
         data-glimmer-shell={showSidebar || undefined}
         data-window-frame={isElectron ? (isWindowFrameRounded ? "rounded" : "flat") : undefined}
         data-window-focused={isWindowFocused ? "true" : "false"}
-        data-has-activity-rail={showSidebar && !isMobileViewport ? "true" : undefined}
         data-utility-sidebar-hidden={isUtilitySidebarHidden ? "true" : undefined}
         data-macos-window-controls-inset={showMacosTrafficLightsInset ? "" : undefined}
         data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
@@ -678,70 +611,63 @@ export function AppSidebarLayout({
         style={sidebarProviderStyle}
       >
         {showSidebar ? (
-          <>
-            <PrimaryActivityRail
-              isElectron={isElectron}
-              isMacosDesktop={isMacosDesktop}
-              isWindowFullscreen={isWindowFullscreen}
-              isUtilitySidebarHidden={isUtilitySidebarHidden}
-            />
-            <NarrowViewportRightPanelSidebarGuard viewportWidth={viewportWidth} />
-            <Sidebar
-              side="left"
-              collapsible="offcanvas"
-              data-app-sidebar=""
-              {...sidebarArea}
-              role="navigation"
-              aria-label={gt("Threads")}
-              resizable={{
-                collapseOnResize: true,
-                maxWidth: sidebarMaximumWidth,
-                minWidth: sidebarMinimumWidth,
-                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                  nextWidth <= currentWidth ||
-                  wrapper.clientWidth - activityRailWidth - nextWidth >=
-                    THREAD_MAIN_CONTENT_MIN_WIDTH,
-                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                onResize: setSidebarWidth,
-              }}
-              style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
-            >
-              <SidebarChromeHeader
-                isElectron={isElectron}
-                showQuickPrompts={isMobileViewport}
-                showBrandMark={isMobileViewport}
-              />
-              {isMobileViewport ? <PrimaryActivityRail mobileDrawer /> : null}
-              <div className="shell-sidebar-body">
-                <div className="shell-sidebar-column">
-                  <ShellSecondaryNav pathname={pathname}>
-                    <Suspense fallback={null}>
-                      {customSidebar && workbenchMode !== "full" ? (
-                        <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
-                      ) : (
-                        <ThreadSidebar routeReveal={sidebarRouteReveal} />
-                      )}
-                    </Suspense>
-                  </ShellSecondaryNav>
-                </div>
-              </div>
-              <SidebarRail onDoubleClick={resetSidebarWidth} />
-            </Sidebar>
-          </>
+          <DirectionATopBar showSidebar={showSidebar} macLeftInset={showMacosTrafficLightsInset} />
         ) : null}
-        {/* Keep the wrapper around children invariant across utility/session switches so React never unmounts the chat/workbench subtree. */}
-        <div
-          data-slot="workspace-main-shell"
-          className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-        >
+        <div data-a-workspace="" className="flex min-h-0 w-full flex-1 overflow-hidden">
+          {showSidebar ? (
+            <>
+              <NarrowViewportRightPanelSidebarGuard viewportWidth={viewportWidth} />
+              <Sidebar
+                side="left"
+                collapsible="offcanvas"
+                data-app-sidebar=""
+                {...sidebarArea}
+                role="navigation"
+                aria-label={gt("Threads")}
+                resizable={{
+                  collapseOnResize: true,
+                  maxWidth: sidebarMaximumWidth,
+                  minWidth: sidebarMinimumWidth,
+                  shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                    nextWidth <= currentWidth ||
+                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                  onResize: setSidebarWidth,
+                }}
+                style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
+              >
+                <SidebarPrimaryNav pathname={pathname} />
+                <div className="shell-sidebar-body">
+                  <div className="shell-sidebar-column">
+                    <ShellSecondaryNav pathname={pathname}>
+                      <Suspense fallback={null}>
+                        {customSidebar && workbenchMode !== "full" ? (
+                          <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
+                        ) : (
+                          <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                        )}
+                      </Suspense>
+                    </ShellSecondaryNav>
+                  </div>
+                </div>
+                <SidebarBottomDock />
+                <SidebarRail onDoubleClick={resetSidebarWidth} />
+              </Sidebar>
+            </>
+          ) : null}
+          {/* Keep the wrapper around children invariant across utility/session switches so React never unmounts the chat/workbench subtree. */}
           <div
-            data-slot="workspace-content-slot"
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            data-slot="workspace-main-shell"
+            className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           >
-            {children}
+            <div
+              data-slot="workspace-content-slot"
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            >
+              {children}
+            </div>
           </div>
         </div>
-        {showSidebar ? <ShellStatusBar /> : null}
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} isUtilitySidebarHidden={isUtilitySidebarHidden} />
         {isElectron ? <HistorySwipeNavigation /> : null}

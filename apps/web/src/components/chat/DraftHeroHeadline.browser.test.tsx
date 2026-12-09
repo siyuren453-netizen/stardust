@@ -4,7 +4,7 @@ import { ProjectId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The draft route loads ChatView lazily; importing it here keeps its first transform out of the test's timeout.
@@ -39,7 +39,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("the new-thread project picker follows the manual sidebar project order", async () => {
+it("the Direction A new-session project chips follow the manual sidebar project order and appear only once", async () => {
   using _environment = installFakeEnvironment([], {
     extraProjects: [
       { id: ProjectId.make("project-alpha"), title: "T3 源码" },
@@ -70,21 +70,20 @@ it("the new-thread project picker follows the manual sidebar project order", asy
     // AppRoot brings its own router.
     router: false,
   });
-  // The shell snapshot has arrived once the sidebar lists the project.
-  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
-  const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
-  if (!trigger) throw new Error("The draft project picker did not render.");
-  await userEvent.click(page.elementLocator(trigger));
-  await expect.element(page.getByRole("option", { name: "beta" })).toBeVisible();
+  await expect.element(page.getByRole("heading", { level: 1 })).toBeVisible();
+  // Project chips live only once inside the Direction A new-session hero.
+  expect(document.querySelector("[data-draft-project-trigger]")).toBeNull();
+  expect(document.querySelector('button[aria-label^="Location:"]')).toBeNull();
 
-  // The draft's own project leads; the rest keep the sidebar's order.
   await vi.waitFor(() => {
-    expect(
-      page
-        .getByRole("listbox")
-        .getByRole("option")
-        .elements()
-        .map((option) => option.textContent),
-    ).toEqual(["render", "beta", "微光 源码", "Add project"]);
+    const hero = document.querySelector<HTMLElement>("[data-a-new-session-hero]");
+    expect(hero).not.toBeNull();
+    const chipLabels = [...hero!.querySelectorAll<HTMLButtonElement>("button.a-proj-chip")].map(
+      (btn) => btn.textContent?.trim(),
+    );
+    expect(chipLabels).toEqual(["beta", "render", "微光 源码"]);
   });
+  await expect
+    .element(page.getByRole("button", { name: /Choose another folder…|选择其他目录…/ }))
+    .toBeVisible();
 });

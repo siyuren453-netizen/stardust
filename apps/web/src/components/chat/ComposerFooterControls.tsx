@@ -234,6 +234,8 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
   hideCompactToggle: boolean;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
+  draftHeroMode?: boolean | undefined;
+  preferSendOverStop?: boolean | undefined;
 }) {
   return (
     <>
@@ -265,6 +267,8 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         hideCompactToggle={props.hideCompactToggle}
         keepFullHistory={props.keepFullHistory}
         onToggleKeepFullHistory={props.onToggleKeepFullHistory}
+        draftHeroMode={props.draftHeroMode ?? false}
+        preferSendOverStop={props.preferSendOverStop ?? false}
       >
         {props.children}
       </ComposerPrimaryActions>

@@ -298,11 +298,10 @@ it.effect("keeps the cached usage summary when the awaited refresh fails", () =>
       cursorSource(true),
     ]);
     expect(AsyncResult.isSuccess(harness.registry.get(summary))).toBe(true);
-    // The saved answer is followed by a plain read before the one that waits for Cursor.
+    // A single plain read can emit the saved scan while it waits for Cursor.
     expect(
       harness.inputs().map(({ provisional, awaitRefresh }) => ({ provisional, awaitRefresh })),
     ).toEqual([
-      { provisional: true, awaitRefresh: undefined },
       { provisional: undefined, awaitRefresh: undefined },
       { provisional: undefined, awaitRefresh: true },
     ]);
@@ -329,7 +328,7 @@ it.effect("reads usage in full when the saved answer cannot be read", () =>
     const summary = harness.summary();
     const unmount = harness.registry.mount(summary);
     yield* settledSummary(harness.registry, summary);
-    expect(harness.inputs().map(({ provisional }) => provisional)).toEqual([true, undefined]);
+    expect(harness.inputs().map(({ provisional }) => provisional)).toEqual([undefined]);
     unmount();
   }),
 );

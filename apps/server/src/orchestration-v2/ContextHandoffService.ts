@@ -430,7 +430,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             messages: selected.messages,
             coverage,
             omittedItems: selected.omittedItems,
-            omittedItemIds: selected.omittedItemIds,
+            omittedItemRanges: selected.omittedItemRanges,
+            ...(selected.omittedItemIds.length === 0
+              ? {}
+              : { omittedItemIds: selected.omittedItemIds }),
           },
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,
@@ -500,7 +503,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             messages: selected.messages,
             coverage,
             omittedItems: selected.omittedItems,
-            omittedItemIds: selected.omittedItemIds,
+            omittedItemRanges: selected.omittedItemRanges,
+            ...(selected.omittedItemIds.length === 0
+              ? {}
+              : { omittedItemIds: selected.omittedItemIds }),
           },
           createdByProviderInstanceId: null,
           createdAt: input.createdAt,
@@ -583,7 +589,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           messages: selected.messages,
           coverage,
           omittedItems: selected.omittedItems,
-          omittedItemIds: selected.omittedItemIds,
+          omittedItemRanges: selected.omittedItemRanges,
+          ...(selected.omittedItemIds.length === 0
+            ? {}
+            : { omittedItemIds: selected.omittedItemIds }),
         },
         createdByProviderInstanceId: null,
         createdAt: input.createdAt,

@@ -3,7 +3,7 @@ import { NodeId, ProviderDriverKind, TurnItemId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { AppRoot } from "~/AppRoot";
@@ -103,45 +103,23 @@ it.each([
   );
   await router.load();
   await using app = await render(<AppRoot router={router} />, { router: false });
-  const subagents = page.getByRole("region", { name: "当前子智能体" });
-  const delegated = subagents.getByText(title, { exact: true });
-  const capsule = page.getByRole("button", { name: `委派 ${title} · 已完成 6 项调用` });
+  const inspector = page.getByRole("complementary", { name: "会话上下文" });
+  const delegated = inspector.getByText(title, { exact: true });
   await expect.element(delegated).toBeVisible();
-  await expect.element(capsule).toBeVisible();
+  // Direction A places delegated subagents and task progress in the right context inspector,
+  // with no floating capsule or subagent bar above the composer.
+  await expect.element(page.getByRole("region", { name: "当前子智能体" })).not.toBeInTheDocument();
+  expect(document.querySelector("[data-plan-capsule]")).toBeNull();
   using _theme = { [Symbol.dispose]: () => refreshTheme() };
-  const bar = subagents.element();
-  const plan = capsule.element().closest("[data-plan-capsule]")!;
   const composer = app.container.querySelector("[data-chat-composer-form]")!;
-  function expectClearance() {
-    const barBox = bar.getBoundingClientRect();
-    const planBox = plan.getBoundingClientRect();
-    const composerTop = composer.getBoundingClientRect().top;
-    expect(planBox.bottom).toBeLessThanOrEqual(barBox.top);
-    expect(barBox.bottom).toBeLessThanOrEqual(composerTop);
-  }
   for (const appearance of ["light", "dark"] as const) {
     document.documentElement.classList.toggle("dark", appearance === "dark");
     applyThemePalette("stardust", appearance);
-    if (width === 1280 && import.meta.env.VITE_CAPSULE_SHOTS) {
-      await page.screenshot({
-        path: `__screenshots__/capsule-${import.meta.env.VITE_CAPSULE_SHOTS}-${appearance}.png`,
-        animations: "disabled",
-      });
-    }
-    await vi.waitFor(expectClearance);
+    await vi.waitFor(() => {
+      const inspectorBox = inspector.element().getBoundingClientRect();
+      const composerBox = composer.getBoundingClientRect();
+      expect(composerBox.right).toBeLessThanOrEqual(inspectorBox.left + 1);
+    });
   }
-  if (width === 1440) {
-    const clipped = capsule.element().querySelector<HTMLElement>(".plan-title-in")!;
-    expect(clipped.scrollWidth).toBeGreaterThan(clipped.clientWidth);
-    const delegatedTitle = delegated.element();
-    expect(delegatedTitle.scrollWidth).toBeGreaterThan(delegatedTitle.clientWidth);
-    await expect.element(subagents.getByRole("button", { name: `进入 ${title}` })).toBeVisible();
-    await userEvent.hover(capsule);
-    await expect
-      .element(page.getByRole("tooltip"), { timeout: 2500 })
-      .toHaveTextContent(clipped.textContent!);
-  }
-  await capsule.click();
-  await expect.element(page.getByRole("region", { name: "实时执行动态" })).toBeVisible();
-  await vi.waitFor(expectClearance);
+  await expect.element(inspector.getByRole("button", { name: /^(?:打开|进入) / })).toBeVisible();
 });

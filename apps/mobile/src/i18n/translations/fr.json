@@ -5380,7 +5380,7 @@
   "ea745611e41bb8b5": "Associer {targetName}",
   "7fc043db70cdbe3f": "Machine",
   "4474db19bf5700c9": "Autre adresse…",
-  "5f94f772730a004b": "Associez une machine que cette app ne connaît pas, par son adresse https ou Tailscale.",
+  "b69f7cc8e92ca301": "Associez une machine que cette app ne connaît pas, par son adresse https, LAN ou Tailscale.",
   "57a631f659db8c6b": "Collez le code",
   "8b61f3e4b14d099b": "Utiliser ce lien",
   "b2a0c42daed47c36": "Associer",
@@ -5389,14 +5389,14 @@
   "a5df4321e1820773": "Les agents d’ici pourront alors lancer des fils là-bas, leur envoyer des messages et les attendre. L’association apparaît sous Clients autorisés dans Partage et accès de cette machine, où elle peut être révoquée.",
   "9cab5bd6475291cf": "Vérifier cette adresse",
   "03ce9bea5f88ddbd": "Cette app ne peut pas confirmer qu’il s’agit de l’une de vos machines. Le code d’appairage que vous collez y est envoyé.",
-  "71a4002c45077fe2": [
+  "a62007a486c94de2": [
     "Cette app n’a pour ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " aucune adresse joignable par une autre machine. Saisissez son adresse https ou Tailscale."
+    " aucune adresse joignable par une autre machine. Saisissez son adresse https, LAN ou Tailscale."
   ],
   "c205277bd4ab61d2": [
     "Cet environnement est déjà associé à ",

@@ -173,7 +173,7 @@ function WorkingTimer({ createdAt }: { createdAt: string }) {
         const value = formatWorkingTimerNow(createdAt, activeThreadEnvironmentId);
         return locale.startsWith("zh") ? chineseDuration(value) : value;
       }, true)}
-      className="fable-lamp-text"
+      className="text-muted-foreground tabular-nums"
     />
   );
 }

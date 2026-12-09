@@ -142,11 +142,13 @@ export function TaskPlanCapsule({
         .filter((milestone) => milestone.status === "done")
         .reduce((sum, milestone) => sum + milestone.operations.length, 0)
     : 0;
+  const currentName =
+    current?.name === "Workspace ready" ? uiText("Workspace ready") : current?.name;
   const title = complete
-    ? completedTitle(milestones.length, details?.durationMs, uiText)
-    : liveFallback && completedFallbackOps > 0 && current
-      ? `${current.name} · ${uiText("{count} calls completed", { count: completedFallbackOps })}`
-      : (current?.name ?? uiText("Task steps"));
+    ? completedTitle(milestones.length, undefined, uiText)
+    : liveFallback && completedFallbackOps > 0 && currentName
+      ? `${currentName} · ${uiText("{count} calls completed", { count: completedFallbackOps })}`
+      : (currentName ?? uiText("Task steps"));
   const pill =
     mode === "need"
       ? uiText("Needs confirmation")

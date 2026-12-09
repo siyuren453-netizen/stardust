@@ -1,6 +1,7 @@
 import { GTProvider } from "gt-react";
 import { useRef, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import "~/index.css";
 import zh from "../../i18n/translations/zh.json";
 import { render } from "../../../test/render";
 import { TooltipProvider } from "../ui/tooltip";
@@ -39,12 +40,12 @@ describe("ComposerAttachButton", () => {
       </GTProvider>,
     );
 
-    const button = screen.getByRole("button", { name: "添加附件" }).element() as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: "添加文件" }).element() as HTMLButtonElement;
     expect(button.hasAttribute("title")).toBe(false);
-    expect(button.getAttribute("data-v9-sf-btn")).toBe("attach");
+    expect(button.getAttribute("data-composer-attach-btn")).toBe("true");
     const rect = button.getBoundingClientRect();
-    expect(Math.round(rect.width)).toBe(30);
-    expect(Math.round(rect.height)).toBe(30);
+    expect(Math.round(rect.height)).toBe(28);
+    expect(rect.width).toBeGreaterThanOrEqual(70);
 
     const svg = button.querySelector("svg");
     expect(svg).not.toBeNull();
@@ -76,7 +77,7 @@ describe("ComposerAttachButton", () => {
     expect(input!.accept).toBe("");
 
     const clickSpy = vi.spyOn(input!, "click").mockImplementation(() => {});
-    await screen.getByRole("button", { name: "添加附件" }).click();
+    await screen.getByRole("button", { name: "添加文件" }).click();
     expect(clickSpy).toHaveBeenCalledOnce();
 
     const image = new File(["png-bytes"], "screenshot.png", { type: "image/png" });
@@ -129,7 +130,7 @@ describe("ComposerAttachButton", () => {
         </TooltipProvider>
       </GTProvider>,
     );
-    const button = screen.getByRole("button", { name: "添加附件" }).element() as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: "添加文件" }).element() as HTMLButtonElement;
     expect(button.disabled).toBe(true);
   });
 });

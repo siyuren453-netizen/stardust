@@ -39,7 +39,7 @@ export function ContinuationHistoryPanel(props: {
 }) {
   const shells = useThreadShells();
   const environmentIds = (() => [props.environmentId])();
-  const archived = useArchivedThreadSnapshots(environmentIds);
+  const archived = useArchivedThreadSnapshots(environmentIds, true);
   const connection = useAtomValue(environmentCatalog.stateAtom(props.environmentId));
   const phase = Option.getOrNull(AsyncResult.value(connection))?.phase;
   const disconnected = phase !== undefined && phase !== "connected";

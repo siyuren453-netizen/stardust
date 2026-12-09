@@ -665,14 +665,14 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect("ignores stale enrichment callbacks after a newer refresh advances generation", () =>
+  it.effect("lets enrichment finish and applies a cooldown before starting it again", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const publishCallbacks: Array<(snapshot: ServerProvider) => Effect.Effect<void>> = [];
         const refreshCount = yield* Ref.make(0);
-        const firstCallbackReady = yield* Deferred.make<void>();
-        const secondCallbackReady = yield* Deferred.make<void>();
-        const allowFirstRefresh = yield* Deferred.make<void>();
+        const enrichmentCalls = yield* Ref.make(0);
+        const enrichmentStarted = yield* Deferred.make<void>();
+        const releaseEnrichment = yield* Deferred.make<void>();
+        const enrichmentCompleted = yield* Deferred.make<void>();
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
@@ -680,48 +680,116 @@ describe("makeManagedServerProvider", () => {
           haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
           initialSnapshot: () => Effect.succeed(initialSnapshot),
           checkProvider: Ref.updateAndGet(refreshCount, (count) => count + 1).pipe(
-            Effect.flatMap((count) =>
-              count === 1
-                ? Deferred.await(allowFirstRefresh).pipe(Effect.as(refreshedSnapshot))
-                : Effect.succeed(refreshedSnapshotSecond),
-            ),
+            Effect.as(refreshedSnapshot),
           ),
           enrichSnapshot: ({ publishSnapshot }) =>
             Effect.gen(function* () {
-              publishCallbacks.push(publishSnapshot);
-              if (publishCallbacks.length === 1) {
-                yield* Deferred.succeed(firstCallbackReady, undefined).pipe(Effect.ignore);
-              } else if (publishCallbacks.length === 2) {
-                yield* Deferred.succeed(secondCallbackReady, undefined).pipe(Effect.ignore);
+              const call = yield* Ref.updateAndGet(enrichmentCalls, (count) => count + 1);
+              if (call === 1) {
+                yield* Deferred.succeed(enrichmentStarted, undefined);
+                yield* Deferred.await(releaseEnrichment);
+              }
+              yield* publishSnapshot(enrichedSnapshot);
+              yield* Deferred.succeed(enrichmentCompleted, undefined).pipe(Effect.ignore);
+            }),
+          refreshInterval: "1 hour",
+        });
+
+        yield* Effect.yieldNow;
+        yield* Deferred.await(enrichmentStarted);
+        yield* provider.refresh;
+        assert.equal(yield* Ref.get(enrichmentCalls), 1);
+        yield* Deferred.succeed(releaseEnrichment, undefined);
+        yield* Deferred.await(enrichmentCompleted);
+        assert.deepStrictEqual((yield* provider.getSnapshot).models, enrichedSnapshot.models);
+        yield* Effect.yieldNow;
+
+        yield* provider.refresh;
+        assert.equal(yield* Ref.get(enrichmentCalls), 1);
+        yield* TestClock.adjust("31 minutes");
+        yield* provider.refresh;
+        yield* Effect.yieldNow;
+        assert.equal(yield* Ref.get(enrichmentCalls), 2);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("restarts enrichment immediately when provider settings change", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const settingsRef = yield* Ref.make<TestSettings>({ enabled: true });
+        const enrichmentCalls = yield* Ref.make(0);
+        const firstStarted = yield* Deferred.make<void>();
+        const secondStarted = yield* Deferred.make<void>();
+        const secondApplied = yield* Deferred.make<void>();
+        const releaseFirst = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Ref.get(settingsRef),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed(refreshedSnapshot),
+          enrichSnapshot: ({ publishSnapshot }) =>
+            Effect.gen(function* () {
+              const call = yield* Ref.updateAndGet(enrichmentCalls, (count) => count + 1);
+              if (call === 1) {
+                yield* Deferred.succeed(firstStarted, undefined);
+                yield* Deferred.await(releaseFirst);
+              } else {
+                yield* Deferred.succeed(secondStarted, undefined);
+                yield* publishSnapshot(enrichedSnapshotSecond);
+                yield* Deferred.succeed(secondApplied, undefined);
               }
             }),
           refreshInterval: "1 hour",
         });
 
-        const updatesFiber = yield* Stream.take(provider.streamChanges, 3).pipe(
-          Stream.runCollect,
-          Effect.forkChild,
-        );
         yield* Effect.yieldNow;
-
-        yield* Deferred.succeed(allowFirstRefresh, undefined);
-        yield* Deferred.await(firstCallbackReady);
-
+        yield* Deferred.await(firstStarted);
+        yield* Ref.set(settingsRef, { enabled: false });
         yield* provider.refresh;
-        yield* Deferred.await(secondCallbackReady);
+        yield* Deferred.await(secondStarted);
+        yield* Deferred.await(secondApplied);
+        assert.equal(yield* Ref.get(enrichmentCalls), 2);
+        assert.deepStrictEqual((yield* provider.getSnapshot).models, enrichedSnapshotSecond.models);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
 
-        yield* publishCallbacks[0]!(enrichedSnapshot);
-        yield* publishCallbacks[1]!(enrichedSnapshotSecond);
+  it.effect("bypasses enrichment cooldown when the authenticated account changes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const probeSnapshot = yield* Ref.make<ServerProvider>(refreshedSnapshot);
+        const enrichmentCalls = yield* Ref.make(0);
+        const enrichmentStarted = yield* Deferred.make<void>();
+        const secondStarted = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(probeSnapshot),
+          enrichSnapshot: ({ publishSnapshot }) =>
+            Effect.gen(function* () {
+              const call = yield* Ref.updateAndGet(enrichmentCalls, (count) => count + 1);
+              yield* publishSnapshot(call === 1 ? enrichedSnapshot : enrichedSnapshotSecond);
+              yield* Deferred.succeed(call === 1 ? enrichmentStarted : secondStarted, undefined);
+            }),
+          refreshInterval: "1 hour",
+        });
 
-        const updates = Array.from(yield* Fiber.join(updatesFiber));
-        const latest = yield* provider.getSnapshot;
-
-        assert.deepStrictEqual(updates, [
-          refreshedSnapshot,
-          refreshedSnapshotSecond,
-          enrichedSnapshotSecond,
-        ]);
-        assert.deepStrictEqual(latest, enrichedSnapshotSecond);
+        yield* Effect.yieldNow;
+        yield* Deferred.await(enrichmentStarted);
+        assert.equal(yield* Ref.get(enrichmentCalls), 1);
+        yield* Ref.set(probeSnapshot, {
+          ...refreshedSnapshot,
+          auth: { status: "authenticated", email: "different@example.com" },
+        });
+        yield* provider.refresh;
+        yield* Deferred.await(secondStarted);
+        assert.equal(yield* Ref.get(enrichmentCalls), 2);
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );

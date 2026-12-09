@@ -23,6 +23,7 @@ const mockState = vi.hoisted(() => ({
     readonly environmentId: EnvironmentId;
     readonly snapshot: { readonly projects: readonly never[]; readonly threads: readonly never[] };
   }[],
+  archivedLoads: [] as boolean[],
   archiveThread: vi.fn(async () => AsyncResult.success(undefined)),
   unarchiveThread: vi.fn(async () => AsyncResult.success(undefined)),
   navigateToMainApp: vi.fn(),
@@ -60,12 +61,15 @@ vi.mock("../state/environments", async (importOriginal) => {
 });
 
 vi.mock("../lib/archivedThreadsState", () => ({
-  useArchivedThreadSnapshots: () => ({
-    snapshots: mockState.archivedSnapshots,
-    error: null,
-    isLoading: false,
-    refresh: () => undefined,
-  }),
+  useArchivedThreadSnapshots: (_environmentIds: unknown, enabled: boolean) => {
+    mockState.archivedLoads.push(enabled);
+    return {
+      snapshots: enabled ? mockState.archivedSnapshots : [],
+      error: null,
+      isLoading: false,
+      refresh: () => undefined,
+    };
+  },
 }));
 
 vi.mock("../hooks/useThreadActions", () => ({
@@ -761,6 +765,11 @@ describe("PanoramicOverviewPage", () => {
       // Opening the compact Filters popover reveals agent and archived controls cleanly.
       await screen.getByRole("button", { name: overviewText("Filters") }).click();
       await expect.element(screen.getByText(overviewText("Include archived"))).toBeVisible();
+
+      // Archived sessions load only after the user opts in.
+      expect(mockState.archivedLoads).not.toContain(true);
+      await screen.getByText(overviewText("Include archived")).click();
+      await vi.waitFor(() => expect(mockState.archivedLoads.at(-1)).toBe(true));
     } finally {
       vi.unstubAllGlobals();
       mockState.threads = [];

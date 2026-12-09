@@ -111,6 +111,7 @@ export const WsRpcGroup = RpcGroup.make(
   server.WsServerPrepareTriageRpc,
   server.WsServerGetUsageSummaryRpc,
   server.WsServerRefreshUsageRatesRpc,
+  server.WsServerRefreshUsageLimitsRpc,
   server.WsServerSignalProcessRpc,
   tasks.WsWorkflowsSubscribeRpc,
   tasks.WsWorkflowsCountsRpc,

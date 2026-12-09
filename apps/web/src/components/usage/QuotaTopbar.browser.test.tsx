@@ -1106,13 +1106,13 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
         function DesktopFooter() {
           const [open, setOpen] = useState(false);
           return (
-            <footer className="shell-status-bar">
+            <div className="a-side-bottom" style={{ width: "var(--test-sidebar-w, 252px)" }}>
               <SidebarQuotaSummaryCardView
                 rows={rows}
                 cards={cards}
                 httpCards={httpCards}
                 now={now}
-                variant="shell"
+                variant="dock"
                 side="top"
                 align="start"
                 open={open}
@@ -1120,23 +1120,27 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
                 onRefresh={noop}
                 onOpenUsage={noop}
               />
-              <span className="shell-host-cpu" style={{ width: 210 }}>
-                CPU 18% · 内存 62%
-              </span>
-            </footer>
+            </div>
           );
         }
 
         await page.viewport(1280, 812);
         await using screen = await render(<DesktopFooter />);
 
+        const dockHost = screen.container.querySelector<HTMLElement>(".a-side-bottom")!;
         const trigger = screen.container.querySelector<HTMLButtonElement>(
           "[data-sidebar-quota-trigger]",
         )!;
-        for (const width of [1280, 1100, 906, 760]) {
-          await page.viewport(width, 812);
+        for (const [viewportWidth, sidebarWidth] of [
+          [1920, 288],
+          [1280, 252],
+          [906, 236],
+        ] as const) {
+          await page.viewport(viewportWidth, 812);
+          dockHost.style.setProperty("--test-sidebar-w", `${sidebarWidth}px`);
           await vi.waitFor(() => {
             expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1);
+            expect(trigger.querySelectorAll("[data-shell-quota-service]")).toHaveLength(3);
           });
         }
 
@@ -1148,50 +1152,27 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
           return node!;
         });
 
-        expect(popup.offsetWidth).toBe(348);
+        expect(popup.offsetWidth).toBe(270);
         expect(popup.querySelector("[data-usage-card]")).toBeNull();
+        expect(popup.textContent).toContain("订阅额度");
+        expect(popup.textContent).toContain("后重置");
+        expect(popup.textContent).toContain("查看用量");
+        expect(popup.textContent).not.toContain("本周");
+        expect(popup.textContent).not.toContain("常显设置");
+        expect(popup.textContent).not.toContain("账号 1");
 
-        const providerCards = [...popup.querySelectorAll<HTMLElement>("[data-sidebar-quota-card]")];
-        expect(providerCards).toHaveLength(3);
-        for (const card of providerCards) {
-          expect(card.getAttribute("data-sidebar-quota-layout")).toBe("compact");
-          const windowRows = [...card.querySelectorAll<HTMLElement>("[data-sidebar-quota-window]")];
-          expect(windowRows).toHaveLength(2);
-          const labels = windowRows.map((row) =>
-            row.querySelector<HTMLElement>("[data-sidebar-quota-window-label]")!,
-          );
-          expect(labels.map((el) => el.textContent?.trim())).toEqual(["5 小时", "本周"]);
-          for (const label of labels) {
-            expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
-          }
+        const providerRows = [...popup.querySelectorAll<HTMLElement>("[data-sidebar-quota-card]")];
+        expect(providerRows).toHaveLength(3);
+        for (const row of providerRows) {
+          expect(row.querySelector(".a-quota-track")).not.toBeNull();
+          expect(row.querySelector(".a-quota-fill")).not.toBeNull();
         }
 
-        const poolCard = popup.querySelector<HTMLElement>(
+        const poolRow = popup.querySelector<HTMLElement>(
           '[data-sidebar-quota-card="custom:env:magpie-codex-pool"]',
         )!;
-        expect(
-          poolCard.querySelector("[data-sidebar-quota-account-count]")?.textContent?.trim(),
-        ).toBe("8 个账号");
-        expect(poolCard.textContent).toContain("92%");
-        expect(poolCard.textContent).toContain("61%");
-        expect(poolCard.textContent).toContain("2 小时 19 分后");
-        expect(poolCard.textContent).not.toContain("7 天");
-        expect(poolCard.textContent).not.toContain("账号 1");
-
-        const claudeHealthyFill = popup.querySelector<HTMLElement>(
-          '[data-sidebar-quota-card="claude-1"] [data-driver="claudeAgent"][data-tone="healthy"]',
-        )!;
-        const poolHealthyFill = popup.querySelector<HTMLElement>(
-          '[data-sidebar-quota-card="custom:env:magpie-codex-pool"] [data-driver="custom"][data-tone="healthy"]',
-        )!;
-        expect(getComputedStyle(poolHealthyFill).backgroundColor).toBe(
-          getComputedStyle(claudeHealthyFill).backgroundColor,
-        );
-
-        const claudeWarningFill = popup.querySelector<HTMLElement>(
-          '[data-sidebar-quota-card="claude-1"] [data-tone="warning"]',
-        );
-        expect(claudeWarningFill).not.toBeNull();
+        expect(poolRow.textContent).toContain("8%");
+        expect(poolRow.textContent).not.toContain("7 天");
       } finally {
         root.classList.toggle("dark", hadDark);
         if (beforeStyle === null) root.removeAttribute("style");

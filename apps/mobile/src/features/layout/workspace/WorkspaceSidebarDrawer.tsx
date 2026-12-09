@@ -189,8 +189,9 @@ export function WorkspaceSidebarContent(props: {
     environmentPresentations.presentationsWithProvidersAtom,
   );
 
-  const archivedEnvIds = filter === "archived" ? environments.map((env) => env.environmentId) : [];
-  const archivedSnapshots = useArchivedThreadSnapshots(archivedEnvIds);
+  const showArchived = filter === "archived";
+  const archivedEnvIds = showArchived ? environments.map((env) => env.environmentId) : [];
+  const archivedSnapshots = useArchivedThreadSnapshots(archivedEnvIds, showArchived);
 
   const projectByKey = new Map<string, OverviewProjectLike>();
   for (const project of projects) {

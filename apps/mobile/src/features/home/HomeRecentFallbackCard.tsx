@@ -97,7 +97,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
   const gt = useGT();
   const m = useMessages();
   const isDark = props.appearance === "dark";
-  const archivedSnapshots = useArchivedThreadSnapshots(props.environmentIds);
+  const archivedSnapshots = useArchivedThreadSnapshots(props.environmentIds, true);
   const archivedThreads = useMemo(
     () =>
       selectHomeFallbackArchivedThreads({
