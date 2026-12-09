@@ -27,6 +27,7 @@ interface ResolvedNotificationBadge {
   readonly image: string | null;
   readonly activeTasks: number;
   readonly progress: number | null;
+  readonly waiting: number | null;
 }
 
 function applyNotificationBadge(
@@ -64,7 +65,11 @@ function applyNotificationBadge(
         attentionCount: count,
         progress: badge.progress,
       });
-    } else if (platform === "darwin" || platform === "linux") {
+    } else if (platform === "darwin") {
+      // Like Mail's unread count, the Dock shows what is waiting for the user until it is
+      // handled, focused or not; older renderers that send no count keep the notification count.
+      Electron.app.setBadgeCount(badge.waiting ?? count);
+    } else if (platform === "linux") {
       Electron.app.setBadgeCount(count);
     }
   } catch (error) {
@@ -80,11 +85,13 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
     const taskbarController = createWindowsTaskbarController();
     let lastProgress: number | null = null;
+    let lastWaiting: number | null = null;
     let disposed = false;
     const clear = (clearTasks = false) => {
       if (clearTasks) {
         setDesktopActiveTaskCount(0);
         lastProgress = null;
+        lastWaiting = null;
       }
       applyNotificationBadge(
         platform,
@@ -93,6 +100,7 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
           image: null,
           activeTasks: getDesktopActiveTaskCount(),
           progress: lastProgress,
+          waiting: lastWaiting,
         },
         taskbarController,
       );
@@ -140,6 +148,9 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
             if (badge.progress !== undefined) {
               lastProgress = badge.progress;
             }
+            if (badge.waiting !== undefined) {
+              lastWaiting = badge.waiting;
+            }
             if (badge.count > 0 && Electron.BrowserWindow.getFocusedWindow()) {
               clear(false);
             } else {
@@ -150,6 +161,7 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
                   image: badge.image,
                   activeTasks: getDesktopActiveTaskCount(),
                   progress: lastProgress,
+                  waiting: lastWaiting,
                 },
                 taskbarController,
               );

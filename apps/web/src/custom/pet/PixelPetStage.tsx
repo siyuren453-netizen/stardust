@@ -51,6 +51,7 @@ import {
   MICRO_EFFECT_SPRITES,
   PET_SPRITE_HEIGHT,
   PET_SPRITE_WIDTH,
+  resolvePixelArtDpr,
   type MicroEffectKind,
 } from "./petSprites";
 
@@ -207,7 +208,7 @@ class PixelPetStageController {
   private paintFrame(now: number): void {
     const canvas = this.canvas;
     if (!canvas) return;
-    const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
+    const dpr = resolvePixelArtDpr();
     const targetWidth = Math.max(160, Math.round(this.stageWidth));
     const pixelW = Math.round(targetWidth * dpr);
     const pixelH = Math.round(PET_STAGE_HEIGHT_PX * dpr);
@@ -415,7 +416,7 @@ function PetSpriteIcon({ petId }: { readonly petId: PetId }) {
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
+    const dpr = resolvePixelArtDpr();
     const width = PET_SPRITE_WIDTH * PET_PIXEL_SIZE;
     const height = PET_SPRITE_HEIGHT * PET_PIXEL_SIZE;
     canvas.width = Math.round(width * dpr);
@@ -434,7 +435,7 @@ function PetSpriteIcon({ petId }: { readonly petId: PetId }) {
       width={PET_SPRITE_WIDTH * PET_PIXEL_SIZE}
       height={PET_SPRITE_HEIGHT * PET_PIXEL_SIZE}
       aria-hidden="true"
-      className="h-5 w-8 shrink-0"
+      className="h-5 w-8 shrink-0 [image-rendering:pixelated]"
     />
   );
 }
@@ -447,7 +448,7 @@ function MicroSpriteIcon({ kind }: { readonly kind: MicroEffectKind }) {
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
+    const dpr = resolvePixelArtDpr();
     const scale = 2;
     const width = sprite.width * scale;
     const height = sprite.height * scale;
@@ -467,7 +468,7 @@ function MicroSpriteIcon({ kind }: { readonly kind: MicroEffectKind }) {
       width={sprite.width * 2}
       height={sprite.height * 2}
       aria-hidden="true"
-      className="size-3.5 shrink-0"
+      className="size-3.5 shrink-0 [image-rendering:pixelated]"
     />
   );
 }
@@ -815,7 +816,7 @@ const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetS
               controllerRef.current?.setCanvas(node);
             }}
             aria-hidden="true"
-            className="pointer-events-none block size-full"
+            className="pointer-events-none block size-full [image-rendering:pixelated]"
           />
 
           {orderedHitboxPets.map((petId) => {

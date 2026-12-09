@@ -339,12 +339,12 @@ function applyTheme(theme: Theme, { suppressTransitions = false, preservePreview
   document.documentElement.classList.toggle("dark", resolvedAppearance === "dark");
   lastAppliedTheme = { theme, systemDark, followSystem, appearanceMode, themeHalves };
   syncDesktopTheme(theme, followSystem, appearanceMode);
+  syncBrowserChromeTheme();
   if (!suppressTransitions) {
-    syncBrowserChromeTheme();
     return;
   }
   if (themePaintFrame !== undefined) cancelAnimationFrame(themePaintFrame);
-  // Read chrome colors after React commits, then let the new palette paint with transitions disabled.
+  // Resync chrome colors after React commits, then let the new palette paint with transitions disabled.
   themePaintFrame = requestAnimationFrame(() => {
     syncBrowserChromeTheme();
     themePaintFrame = requestAnimationFrame(() => {

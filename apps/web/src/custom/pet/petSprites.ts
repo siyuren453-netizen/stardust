@@ -67,6 +67,11 @@ export function drawPetSprite(
   drawPixelMatrix(ctx, sheet.poses[pose], sheet.palette, baseX, baseY, step, flipX);
 }
 
+export function resolvePixelArtDpr(): number {
+  if (typeof window === "undefined") return 1;
+  return Math.max(1, Math.min(3, Math.ceil(window.devicePixelRatio || 1)));
+}
+
 export function drawMicroEffect(
   ctx: CanvasRenderingContext2D,
   kind: MicroEffectKind,

@@ -112,9 +112,9 @@ it.each([
       return document.elementFromPoint(x + width / 2, y + height / 2) === pet;
     };
     expect(stage.dataset.petMode).toBe(reducedMotion ? "quiet" : mode);
-    expect(stage.querySelector("canvas")!.getBoundingClientRect().width).toBe(
-      stage.getBoundingClientRect().width,
-    );
+    const stageCanvas = stage.querySelector("canvas")!;
+    expect(stageCanvas.getBoundingClientRect().width).toBe(stage.getBoundingClientRect().width);
+    expect(getComputedStyle(stageCanvas).imageRendering).toBe("pixelated");
     expect(petIsClickable()).toBe(true);
 
     const restingTop = pet.getBoundingClientRect().top;

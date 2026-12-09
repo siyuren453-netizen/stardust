@@ -2,6 +2,7 @@ import { useLocale } from "gt-react";
 
 import type { UiLocale } from "~/i18n";
 import { isChineseLocale } from "~/i18n/customLocale";
+import { platformShortcutText } from "~/lib/platformShortcutText";
 
 const OUTLINE_ZH_CN = {
   Outline: "大纲",
@@ -46,7 +47,7 @@ function outlineText(
   locale: UiLocale = "en",
 ): string {
   const template = locale === "zh-CN" ? OUTLINE_ZH_CN[key] : (OUTLINE_EN_OVERRIDES[key] ?? key);
-  return interpolate(template, values);
+  return platformShortcutText(interpolate(template, values));
 }
 
 export function useOutlineText() {

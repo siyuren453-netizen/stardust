@@ -239,7 +239,22 @@ export function resolveChatShortcutCommand(
     : null;
 }
 
-export function formatShortcutKeyLabel(key: string): string {
+// macOS menus draw these keys as glyphs rather than names.
+const MAC_KEY_GLYPHS: Readonly<Record<string, string>> = {
+  arrowup: "↑",
+  arrowdown: "↓",
+  arrowleft: "←",
+  arrowright: "→",
+  enter: "↩",
+  backspace: "⌫",
+  delete: "⌦",
+  tab: "⇥",
+};
+
+export function formatShortcutKeyLabel(key: string, platform?: string): string {
+  if (platform !== undefined && isMacPlatform(platform) && MAC_KEY_GLYPHS[key]) {
+    return MAC_KEY_GLYPHS[key];
+  }
   if (key === " ") return "Space";
   if (key.length === 1) return key.toUpperCase();
   if (key === "escape") return "Esc";
@@ -266,7 +281,7 @@ export function formatShortcutKeyParts(
   if (showAlt) parts.push(useMetaForMod ? "\u2325" : "Alt");
   if (showShift) parts.push(useMetaForMod ? "\u21e7" : "Shift");
   if (showMeta) parts.push(useMetaForMod ? "\u2318" : "Meta");
-  parts.push(formatShortcutKeyLabel(shortcut.key));
+  parts.push(formatShortcutKeyLabel(shortcut.key, platform));
   return parts;
 }
 

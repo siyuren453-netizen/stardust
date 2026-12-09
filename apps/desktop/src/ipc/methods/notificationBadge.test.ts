@@ -143,6 +143,47 @@ it.effect("tracks active tasks on macOS while keeping notification focus and qui
   }),
 );
 
+it.effect("keeps the macOS Dock badge on the waiting count while focused", () =>
+  Effect.gen(function* () {
+    const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* installNotificationBadge();
+        const handler = handlers.get("desktop:set-notification-badge")!;
+        const event = { sender: { id: 1 } };
+        yield* Effect.promise(() =>
+          Promise.resolve(handler(event, { count: 0, image: null, waiting: 3 })),
+        );
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(3);
+        native.getFocusedWindow.mockReturnValue({});
+        native.listeners.get("browser-window-focus")!();
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(3);
+        yield* Effect.promise(() => Promise.resolve(handler(event, { ...badge, waiting: 1 })));
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(1);
+        yield* Effect.promise(() =>
+          Promise.resolve(handler(event, { count: 0, image: null, waiting: 0 })),
+        );
+        expect(native.setBadgeCount).toHaveBeenLastCalledWith(0);
+      }),
+    ).pipe(
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.provide([
+        ElectronApp.layer,
+        DesktopIpc.layerTest({
+          handle: (channel, handler) => {
+            handlers.set(channel, handler);
+          },
+          removeHandler: (channel) => {
+            handlers.delete(channel);
+          },
+          on: vi.fn(),
+          removeAllListeners: vi.fn(),
+        }),
+      ]),
+    );
+  }),
+);
+
 it.effect(
   "keeps Windows badge, taskbar progress, and powerSaveBlocker alive on cancelled quit and clears idempotently on will-quit or scope disposal",
   () =>

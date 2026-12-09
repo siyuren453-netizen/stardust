@@ -33,6 +33,7 @@ import {
   parseWslRuntimeArchiveMembers,
   readWorkspaceConfig,
   createBuildConfig,
+  resolveDesktopProductName,
   DESKTOP_FILE_EXCLUSIONS,
   InvalidMacPasskeyRpDomainError,
   InvalidMacPasskeyPublishableKeyError,
@@ -1818,6 +1819,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.nestedPropertyVal(config, "nsis.perMachine", false);
         assert.nestedPropertyVal(config, "nsis.runAfterFinish", false);
       }),
+  );
+
+  it.effect("names the macOS menu bar 微光 without renaming the installed app", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "3.1.26",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.propertyVal(config, "productName", resolveDesktopProductName("3.1.26"));
+      assert.nestedPropertyVal(config, "mac.extendInfo.CFBundleName", "微光");
+      assert.nestedPropertyVal(config, "mac.extendInfo.CFBundleDisplayName", "微光");
+    }),
   );
 
   it.effect("honors T3CODE_DESKTOP_PRODUCT_NAME for macOS DMG builds", () =>

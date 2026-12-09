@@ -2045,7 +2045,7 @@ body {
   overflow-x: hidden;
   overflow-x: clip;
   overflow-y: hidden;
-  overscroll-behavior-y: none;
+  overscroll-behavior: none;
   padding-top: max(env(safe-area-inset-top), 0px);
   padding-right: var(--desktop-window-right-resize-inset);
 }
@@ -2182,21 +2182,54 @@ code {
   transition: none !important;
 }
 
-/* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */
-:where(:not(iframe))::-webkit-scrollbar {
-  width: var(--app-scrollbar-width);
+/* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485.
+   On macOS, render floating pill scrollbars that stay hidden at rest (even with a mouse attached,
+   where macOS would otherwise force a 15px legacy gutter). */
+html[data-platform="mac"] {
+  --app-scrollbar-width: 9px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
 }
 
-:where(:not(iframe))::-webkit-scrollbar-track {
+html[data-platform="mac"] :where(:not(iframe))::-webkit-scrollbar {
+  width: var(--app-scrollbar-width);
+  height: var(--app-scrollbar-width);
+}
+
+html[data-platform="mac"] :where(:not(iframe))::-webkit-scrollbar-track,
+html[data-platform="mac"] :where(:not(iframe))::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-:where(:not(iframe))::-webkit-scrollbar-thumb {
+html[data-platform="mac"] :where(:not(iframe))::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: 9999px;
+}
+
+html[data-platform="mac"] :where(:not(iframe)):hover::-webkit-scrollbar-thumb,
+html[data-platform="mac"] :where(:not(iframe)):focus-within::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--app-scrollbar-thumb) 72%, transparent);
+}
+
+html[data-platform="mac"] :where(:not(iframe))::-webkit-scrollbar-thumb:hover {
+  background-color: var(--app-scrollbar-thumb-hover);
+}
+
+html:not([data-platform="mac"]) :where(:not(iframe))::-webkit-scrollbar {
+  width: var(--app-scrollbar-width);
+}
+
+html:not([data-platform="mac"]) :where(:not(iframe))::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html:not([data-platform="mac"]) :where(:not(iframe))::-webkit-scrollbar-thumb {
   background: var(--app-scrollbar-thumb);
   border-radius: 3px;
 }
 
-:where(:not(iframe))::-webkit-scrollbar-thumb:hover {
+html:not([data-platform="mac"]) :where(:not(iframe))::-webkit-scrollbar-thumb:hover {
   background: var(--app-scrollbar-thumb-hover);
 }
 
@@ -2525,8 +2558,6 @@ code {
   border-radius: 0.5rem;
   background: var(--muted);
   padding: 0.8rem 0.9rem;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--contrast-border) 78%, transparent) transparent;
 }
 
 .chat-markdown pre code {
@@ -2535,11 +2566,16 @@ code {
   padding: 0;
 }
 
-.chat-markdown pre::-webkit-scrollbar {
+html:not([data-platform="mac"]) .chat-markdown pre {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--contrast-border) 78%, transparent) transparent;
+}
+
+html:not([data-platform="mac"]) .chat-markdown pre::-webkit-scrollbar {
   height: var(--app-scrollbar-width);
 }
 
-.chat-markdown pre::-webkit-scrollbar-thumb {
+html:not([data-platform="mac"]) .chat-markdown pre::-webkit-scrollbar-thumb {
   border-radius: 999px;
   background: color-mix(in srgb, var(--contrast-border) 78%, transparent);
 }
@@ -3551,26 +3587,8 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   border-radius: 9999px;
   background: var(--glimmer-accent);
   pointer-events: none;
-  animation: glimmer-lamp-ripple 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-@keyframes glimmer-lamp-ripple {
-  0% {
-    transform: scale(1);
-    opacity: 0.48;
-  }
-  75%,
-  100% {
-    transform: scale(2.45);
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .glimmer-lamp::after,
-  .glimmer-lamp-sm::after {
-    display: none;
-  }
+  transform: scale(1.75);
+  opacity: 0.24;
 }
 
 .glimmer-num {

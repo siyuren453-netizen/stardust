@@ -34,7 +34,7 @@ function glow(size: number, center: string, edge: string, middle?: string) {
 }
 
 function sparkle() {
-  return sprite(16, (ctx, width) => {
+  return sprite(32, (ctx, width) => {
     const half = width / 2;
     ctx.translate(half, half);
     const ray = ctx.createLinearGradient(-half, 0, half, 0);
@@ -42,14 +42,14 @@ function sparkle() {
     ray.addColorStop(0.5, "rgba(214,208,255,.95)");
     ray.addColorStop(1, "rgba(255,255,255,0)");
     ctx.fillStyle = ray;
-    ctx.fillRect(-half, -0.5, width, 1);
+    ctx.fillRect(-half, -1, width, 2);
     ctx.rotate(Math.PI / 2);
-    ctx.fillRect(-half, -0.5, width, 1);
-    const core = ctx.createRadialGradient(0, 0, 0, 0, 0, 2.2);
+    ctx.fillRect(-half, -1, width, 2);
+    const core = ctx.createRadialGradient(0, 0, 0, 0, 0, 4.4);
     core.addColorStop(0, "white");
     core.addColorStop(1, "rgba(255,255,255,0)");
     ctx.fillStyle = core;
-    ctx.fillRect(-3, -3, 6, 6);
+    ctx.fillRect(-6, -6, 12, 12);
   });
 }
 
@@ -58,9 +58,9 @@ export function mountStardustParticles(canvas: HTMLCanvasElement) {
   if (!ctx) return null;
 
   const sprites = {
-    dust: glow(48, "rgba(140,130,240,.14)", "transparent"),
+    dust: glow(64, "rgba(140,130,240,.14)", "transparent"),
     spark: sparkle(),
-    dot: glow(8, "white", "rgba(235,232,255,0)", "rgba(235,232,255,.85)"),
+    dot: glow(16, "white", "rgba(235,232,255,0)", "rgba(235,232,255,.85)"),
   };
   const random = randomFromSeed(7);
   const particles = Array.from({ length: 48 }, (_, index) => {
@@ -91,18 +91,21 @@ export function mountStardustParticles(canvas: HTMLCanvasElement) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let blocked = true;
   let hasArea = false;
+  let cssWidth = 0;
+  let cssHeight = 0;
+  let dpr = 1;
   let focused = document.hasFocus();
   let elapsed = 0;
   let last = 0;
 
   function paint(dt: number) {
-    if (!ctx) return;
-    const { width, height } = canvas;
-    ctx.clearRect(0, 0, width, height);
-    const transcriptHalfWidth = Math.min(0.4, 380 / width);
+    if (!ctx || cssWidth <= 0 || cssHeight <= 0) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+    const transcriptHalfWidth = Math.min(0.4, 380 / cssWidth);
     for (const p of particles) {
-      p.x += (p.vx * dt) / width;
-      p.y += (p.vy * dt) / height;
+      p.x += (p.vx * dt) / cssWidth;
+      p.y += (p.vy * dt) / cssHeight;
       if (p.x < -0.05) p.x = 1.05;
       if (p.x > 1.05) p.x = -0.05;
       if (p.y < -0.05) p.y = 1.05;
@@ -110,7 +113,13 @@ export function mountStardustParticles(canvas: HTMLCanvasElement) {
       const attenuation = Math.abs(p.x - 0.5) < transcriptHalfWidth ? 0.28 : 1;
       ctx.globalAlpha = p.alpha * twinkle * attenuation;
       const offset = p.size / 2;
-      ctx.drawImage(sprites[p.kind], p.x * width - offset, p.y * height - offset, p.size, p.size);
+      ctx.drawImage(
+        sprites[p.kind],
+        p.x * cssWidth - offset,
+        p.y * cssHeight - offset,
+        p.size,
+        p.size,
+      );
     }
     ctx.globalAlpha = 1;
   }
@@ -149,8 +158,11 @@ export function mountStardustParticles(canvas: HTMLCanvasElement) {
     const { width, height } = entry.contentRect;
     hasArea = width > 0 && height > 0;
     if (hasArea) {
-      canvas.width = Math.max(1, Math.round(width));
-      canvas.height = Math.max(1, Math.round(height));
+      dpr = Math.min(2, window.devicePixelRatio || 1);
+      cssWidth = width;
+      cssHeight = height;
+      canvas.width = Math.max(1, Math.round(width * dpr));
+      canvas.height = Math.max(1, Math.round(height * dpr));
       paint(0);
     }
     sync();

@@ -2856,7 +2856,7 @@ export const zhCN: Record<string, string> = {
   "Denying…": "正在拒绝…",
   Deny: "拒绝",
   "Agent sign-in": "智能体登录",
-  Finder: "Finder",
+  Finder: "访达",
   "characters.": "个字符。",
   "Could not open the cited response": "无法打开被引用的回复",
   "Click the citation to try again.": "点击引用重试。",
@@ -6957,7 +6957,7 @@ export const zhCN: Record<string, string> = {
   "Composer unavailable. Your feedback is saved. Try again later.":
     "输入框暂不可用，修改意见已保留，请稍后重试。",
   "Couldn’t add to the draft. Your feedback is saved.": "无法加入草稿，修改意见已保留。",
-  "Couldn’t show the file in Finder": "无法在 Finder 中显示此文件",
+  "Couldn’t show the file in Finder": "无法在访达中显示此文件",
   "Couldn’t attach the file": "无法附加此文件",
   "{label} · {total}. This records a check command. User approval and deployment are separate.":
     "{label} · {total}。此项为检查命令记录，不代表用户验收或已部署。",
@@ -6969,8 +6969,8 @@ export const zhCN: Record<string, string> = {
   "Attach {name} to the composer": "把 {name} 附加到输入框",
   "Attaching…": "正在附加…",
   "Attach to composer": "附加到输入框",
-  "Show {name} in Finder": "在 Finder 中显示 {name}",
-  "Show in Finder": "在 Finder 中显示",
+  "Show {name} in Finder": "在访达中显示 {name}",
+  "Show in Finder": "在访达中显示",
   "A file can exist before checks pass": "文件存在不代表检查通过",
   "{label}. This records a check command. User approval and deployment are separate.":
     "{label}。此项为检查命令记录，不代表用户验收或已部署。",

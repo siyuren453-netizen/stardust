@@ -88,7 +88,7 @@ export function snapShotShortcutKeyLabels(
     ...modifiers
       .filter(([enabled]) => enabled)
       .map(([, modifier]) => modifierKeyLabel(modifier, platform)),
-    formatShortcutKeyLabel(shortcut.key),
+    formatShortcutKeyLabel(shortcut.key, platform),
   ];
 }
 

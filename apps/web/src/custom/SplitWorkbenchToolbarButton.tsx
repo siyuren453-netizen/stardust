@@ -39,6 +39,7 @@ import {
   type SplitPresetLayout,
   type SplitWorkbenchLayout,
 } from "./splitWorkbench";
+import { platformShortcutText } from "../lib/platformShortcutText";
 
 const LAYOUT_OPTIONS: ReadonlyArray<{
   readonly layout: SplitPresetLayout;
@@ -159,7 +160,7 @@ export function SplitWorkbenchToolbarButton({ compact = false }: { compact?: boo
   const activeTargetId = state.activePaneId ?? PRIMARY_PANE_ID;
   const splitButtonLabel = isSplit
     ? `${t("Split workbench")} · ${t("Split pane count ({count})", { count: paneCount })}`
-    : `${t("Split right")} (Alt+Shift+\\)`;
+    : `${t("Split right")} (${platformShortcutText("Alt+Shift+\\")})`;
 
   if (isMobile && !isSplit) {
     return null;
@@ -365,7 +366,7 @@ export function SplitWorkbenchToolbarButton({ compact = false }: { compact?: boo
                   >
                     <span>{t(item.labelKey)}</span>
                     <kbd className="rounded border border-border/70 bg-muted/50 px-1.5 py-0.5 font-mono text-3xs text-foreground">
-                      {item.keys}
+                      {platformShortcutText(item.keys)}
                     </kbd>
                   </div>
                 ))}

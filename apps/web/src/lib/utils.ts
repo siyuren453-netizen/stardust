@@ -44,7 +44,8 @@ export function normalizeSearchText(value: string): string {
 
 export function getLocalFileManagerName(platform: string, resolve: MessageResolver = m): string {
   if (isMacPlatform(platform)) {
-    return "Finder";
+    // Chinese macOS calls Finder 访达; other languages keep the English name.
+    return resolve(msg("Finder"));
   }
   if (isWindowsPlatform(platform)) {
     return resolve(msg("File Explorer", { $context: "the Windows file manager app" }));

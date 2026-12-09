@@ -288,7 +288,12 @@ export const make = Effect.gen(function* () {
           },
           // Cmd/Ctrl+W belongs to the renderer's tab close; it must never close the window.
           environment.platform === "darwin"
-            ? { label: m(msg("Close Window")), click: (_item, window) => window?.close() }
+            ? {
+                label: m(msg("Close Window")),
+                // Safari's chord: Cmd+W closes a tab here, Shift+Cmd+W closes the window.
+                accelerator: "Shift+Command+W",
+                click: (_item, window) => window?.close(),
+              }
             : {
                 role: "quit",
                 label:
@@ -436,14 +441,14 @@ export const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("desktop.menu.configure"));
 
   // Load the saved language before the first build so the menu never starts in English.
+  // A profile that never saved settings follows the system language.
   const applySavedLanguage = Effect.gen(function* () {
-    if (Option.isNone(clientSettings)) return;
-    const saved = yield* clientSettings.value.get.pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isSome(saved)) {
-      yield* applyLanguage(saved.value.language).pipe(
-        Effect.provideService(ElectronApp.ElectronApp, electronApp),
-      );
-    }
+    const saved = Option.isSome(clientSettings)
+      ? yield* clientSettings.value.get.pipe(Effect.orElseSucceed(() => Option.none()))
+      : Option.none();
+    yield* applyLanguage(Option.isSome(saved) ? saved.value.language : "system").pipe(
+      Effect.provideService(ElectronApp.ElectronApp, electronApp),
+    );
   });
 
   let rebuildsOnLocaleChange = false;

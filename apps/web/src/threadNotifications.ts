@@ -5,6 +5,7 @@ import { msg } from "gt-react";
 
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
+import { classifyPersonalActiveThread } from "./custom/activeThreadStatus";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { environmentThreadShells } from "./state/threads";
 
@@ -47,6 +48,7 @@ let lastBuildProgress: number | null = null;
 let lastBuildRunningCount = 0;
 let lastReportedActiveTasks: number | null = null;
 let lastReportedProgress: number | null = null;
+let lastReportedWaiting: number | null = null;
 let stopActiveTasksSubscription: (() => void) | undefined;
 
 function countActiveThreads(
@@ -59,11 +61,22 @@ function countActiveThreads(
   return active;
 }
 
-function readActiveTaskCount(): number {
+function countWaitingThreads(
+  threads: ReadonlyArray<Parameters<typeof classifyPersonalActiveThread>[0]>,
+): number {
+  let waiting = 0;
+  for (const thread of threads) {
+    if (classifyPersonalActiveThread(thread)?.kind === "attention") waiting += 1;
+  }
+  return waiting;
+}
+
+function readThreadCounts(): { readonly active: number; readonly waiting: number } {
   try {
-    return countActiveThreads(appAtomRegistry.get(environmentThreadShells.threadShellsAtom));
+    const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+    return { active: countActiveThreads(threads), waiting: countWaitingThreads(threads) };
   } catch {
-    return 0;
+    return { active: 0, waiting: 0 };
   }
 }
 
@@ -73,29 +86,34 @@ function normalizeTaskbarProgress(progress: number | null): number | null {
 }
 
 function pushDesktopBadgeSnapshot(options?: {
-  readonly activeThreadCount?: number;
+  readonly threadCounts?: { readonly active: number; readonly waiting: number };
   readonly force?: boolean;
 }) {
   const activeBridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
   if (!activeBridge) return;
-  const threadTasks = options?.activeThreadCount ?? readActiveTaskCount();
-  const activeTasks = threadTasks + lastBuildRunningCount;
+  const threadCounts = options?.threadCounts ?? readThreadCounts();
+  const activeTasks = threadCounts.active + lastBuildRunningCount;
   const progress = lastBuildProgress;
+  // Only the macOS Dock badge counts waiting threads; Windows keeps its notification overlay.
+  const waiting = activeBridge.getClientPlatform() === "darwin" ? threadCounts.waiting : null;
   if (
     !options?.force &&
     activeTasks === lastReportedActiveTasks &&
-    progress === lastReportedProgress
+    progress === lastReportedProgress &&
+    waiting === lastReportedWaiting
   ) {
     return;
   }
   lastReportedActiveTasks = activeTasks;
   lastReportedProgress = progress;
+  lastReportedWaiting = waiting;
   void activeBridge
     .setNotificationBadge({
       count: lastBadgeCount,
       image: lastBadgeImage,
       activeTasks,
       progress,
+      ...(waiting === null ? {} : { waiting }),
     })
     .catch(() => undefined);
 }
@@ -106,7 +124,12 @@ function ensureActiveTasksSubscription() {
     stopActiveTasksSubscription = subscribeAtomChanges(
       environmentThreadShells.threadShellsAtom,
       (threads) => {
-        pushDesktopBadgeSnapshot({ activeThreadCount: countActiveThreads(threads) });
+        pushDesktopBadgeSnapshot({
+          threadCounts: {
+            active: countActiveThreads(threads),
+            waiting: countWaitingThreads(threads),
+          },
+        });
       },
     );
   } catch {

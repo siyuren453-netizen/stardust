@@ -634,15 +634,19 @@ export function AppSidebarLayout({
   );
   const isWindowMaximized = useSyncExternalStore(subscribeToWindowMaximized, readWindowMaximized);
   const isWindowFocused = useSyncExternalStore(subscribeToWindowFocused, readWindowFocused);
-  const isWindowFrameRounded = isElectron && !isWindowFullscreen && !isWindowMaximized;
+  // macOS NSWindow owns rounded corners and its native hairline border; CSS rounding causes clipped double corners.
+  const isWindowFrameRounded =
+    isElectron && !isMacosDesktop && !isWindowFullscreen && !isWindowMaximized;
   const showMacosTrafficLightsInset = isMacosDesktop && !isWindowFullscreen;
   const windowControlsInsetStyle = (
-    isMacosDesktop ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET } : {}
+    showMacosTrafficLightsInset
+      ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
+      : {}
   ) as CSSProperties;
   const sidebarHeaderInsetStyle = {
     "--sidebar-header-left-inset": showMacosTrafficLightsInset
       ? showSidebar && !isMobileViewport
-        ? "calc(var(--desktop-window-controls-inset, 90px) - 3rem)"
+        ? "calc(var(--desktop-window-controls-inset, 90px) - 3rem - 0.5rem)"
         : MACOS_TRAFFIC_LIGHTS_LEFT_INSET
       : "0.75rem",
   } as CSSProperties;

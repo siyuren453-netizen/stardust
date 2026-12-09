@@ -37,6 +37,11 @@ describe("HistorySwipeNavigation", () => {
     ["scrolling over a preview panel keeps the thread", "preview-panel", 0, -130, false],
     ["scrolling over a desktop preview keeps the thread", "preview-viewport", 0, 130, false],
     ["scrolling over a streamed preview keeps the thread", "server-browser", 0, -130, false],
+    ["swiping over a terminal surface keeps the thread", "terminal", 0, -130, false],
+    ["swiping over the sidebar keeps the thread", "sidebar", 0, -130, false],
+    ["swiping over the composer keeps the thread", "composer", 0, -130, false],
+    ["swiping over an open menu keeps the thread", "menu", 0, -130, false],
+    ["swiping over a canvas keeps the thread", "canvas", 0, -130, false],
     ["swiping back over a panel without overflow navigates", "none", 0, -130, true],
     ["a swipe that started in a closed dialog keeps the thread", "closed-dialog", 0, -130, false],
     ["swiping back over an open alert dialog keeps the thread", "alertdialog", 0, -130, false],
@@ -46,11 +51,17 @@ describe("HistorySwipeNavigation", () => {
     await using screen = await render(<HistorySwipeNavigation />);
     const panel = screen.container.appendChild(document.createElement("div"));
     const root = scroller.startsWith("shadow") ? panel.attachShadow({ mode: "open" }) : panel;
-    const viewport = root.appendChild(document.createElement("div"));
+    const viewport = root.appendChild(
+      document.createElement(scroller === "canvas" ? "canvas" : "div"),
+    );
     const noOverflow = !scroller.startsWith("shadow") && scroller !== "light";
     if (scroller === "preview-panel") panel.setAttribute("data-preview-panel-mode", "inline");
     if (scroller === "preview-viewport") panel.setAttribute("data-preview-viewport", "tab");
     if (scroller === "server-browser") panel.setAttribute("data-server-browser-surface", "tab");
+    if (scroller === "terminal") panel.setAttribute("data-terminal-owner", "drawer");
+    if (scroller === "sidebar") panel.setAttribute("data-app-sidebar", "");
+    if (scroller === "composer") panel.setAttribute("data-chat-composer-form", "");
+    if (scroller === "menu") panel.setAttribute("role", "menu");
     if (scroller === "alertdialog") panel.setAttribute("role", "alertdialog");
     viewport.style.cssText = `width: 200px; overflow-x: ${noOverflow ? "visible" : "auto"}`;
     const content = viewport.appendChild(document.createElement("div"));
