@@ -1,35 +1,39 @@
+import * as Haptics from "expo-haptics";
 import { msg, useGT, useLocale, useMessages } from "gt-react-native";
-import { memo, useId } from "react";
 import { Pressable, View } from "react-native";
-import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
-import { ScopedTheme, ScopedVariables } from "uniwind";
 
 import { themeDisplayLabel } from "@t3tools/shared/themePalettes";
-import { mixThemePreviewBase, THEME_PREVIEW_RENDER_SPECS } from "@t3tools/shared/themePreview";
 
 import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
+import { GlimmerPixelFox } from "../../../../components/ui/GlimmerPixelFox";
+import { ThemedSwitch } from "../../../../components/ui/ThemedSwitch";
 import {
-  getMobileThemePreviewColors,
+  getGlimmerDepthTokens,
+  GLIMMER_TABULAR_NUM_STYLE,
+} from "../../../../lib/glimmerDepthSurface";
+import {
+  getMobileThemeSwatchColors,
   MOBILE_THEME_OPTIONS,
-  type MobileThemeAppearance,
-  type MobileThemeId,
-  type MobileThemeIds,
   type MobileThemeMode,
 } from "../../../../lib/mobileTheme";
-import { getMobileUniwindThemeName } from "../../../../lib/mobileThemeRuntime";
 import type { MessageResolver } from "../../../../i18n/messages";
-import { cn } from "../../../../lib/cn";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 const THEME_NAMES: Readonly<Record<string, string>> = {
-  stardust: msg("Night Voyage", { $context: "color theme name" }),
-  "glimmer-paper": msg("Paper", { $context: "color theme name" }),
+  "rainy-window": msg("Glimmer", { $context: "color theme name" }),
+  ink: msg("Ink", { $context: "color theme name" }),
   "glimmer-celadon": msg("Celadon", { $context: "color theme name" }),
-  grove: msg("Grove", { $context: "color theme name" }),
-  ocean: msg("Ocean", { $context: "color theme name" }),
+  "glimmer-paper": msg("Paper", { $context: "color theme name" }),
+  stardust: msg("Night Voyage", { $context: "color theme name" }),
+  apple: msg("Mica", { $context: "color theme name" }),
+  graphite: msg("Graphite", { $context: "color theme name" }),
+  mist: msg("Mist", { $context: "color theme name" }),
+  harbor: msg("Harbor", { $context: "color theme name" }),
   ember: msg("Ember", { $context: "color theme name" }),
-  iris: msg("Iris", { $context: "color theme name" }),
+  ocean: msg("Ocean", { $context: "color theme name" }),
+  grove: msg("Grove", { $context: "color theme name" }),
+  "t3-chat": msg("Classic Chat", { $context: "color theme name" }),
 };
 
 function themeName(
@@ -47,275 +51,12 @@ function themeName(
 const APPEARANCE_MODES: ReadonlyArray<{
   readonly id: MobileThemeMode;
   readonly label: string;
+  readonly icon?: "sun.max" | "moon";
 }> = [
+  { id: "light", label: msg("Light", { $context: "light appearance" }), icon: "sun.max" },
+  { id: "dark", label: msg("Dark", { $context: "dark appearance" }), icon: "moon" },
   { id: "system", label: msg("System", { $context: "appearance follows the system" }) },
-  { id: "light", label: msg("Light", { $context: "light appearance" }) },
-  { id: "dark", label: msg("Dark", { $context: "dark appearance" }) },
 ];
-
-const previewPercentage = (value: number) => `${value * 100}%`;
-
-const PreviewOrb = memo(function PreviewOrb(props: {
-  readonly appearance: MobileThemeAppearance;
-  readonly compact?: boolean;
-  readonly themeId: MobileThemeId;
-}) {
-  const idPrefix = useId().replaceAll(":", "");
-  const accentGradientId = `${idPrefix}-accent-glow`;
-  const actionGradientId = `${idPrefix}-action-glow`;
-  const { systemColorPalettes } = useAppearancePreferences();
-  const palette = systemColorPalettes?.[props.appearance];
-  const colors =
-    props.themeId === "material-you" && palette
-      ? { canvas: palette.surface, accent: palette.primary, messageAction: palette.tertiary }
-      : getMobileThemePreviewColors(props.themeId, props.appearance);
-  const spec = THEME_PREVIEW_RENDER_SPECS[props.appearance];
-  const accentRadius = Math.hypot(
-    Math.max(spec.accent.center[0], 1 - spec.accent.center[0]),
-    Math.max(spec.accent.center[1], 1 - spec.accent.center[1]),
-  );
-  const actionRadius = Math.hypot(
-    Math.max(spec.action.center[0], 1 - spec.action.center[0]),
-    Math.max(spec.action.center[1], 1 - spec.action.center[1]),
-  );
-  return (
-    <View
-      className={`${props.compact ? "size-14" : "size-16"} overflow-hidden rounded-full border`}
-      style={{
-        borderColor:
-          props.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.1)",
-      }}
-    >
-      <Svg accessibilityElementsHidden height="100%" viewBox="0 0 64 64" width="100%">
-        <Defs>
-          <RadialGradient
-            cx={previewPercentage(spec.accent.center[0])}
-            cy={previewPercentage(spec.accent.center[1])}
-            fx={previewPercentage(spec.accent.center[0])}
-            fy={previewPercentage(spec.accent.center[1])}
-            id={accentGradientId}
-            r={previewPercentage(accentRadius)}
-          >
-            <Stop offset="0%" stopColor={colors.accent} stopOpacity={1} />
-            <Stop
-              offset={previewPercentage(spec.accent.middleOffset)}
-              stopColor={colors.accent}
-              stopOpacity={spec.accent.middleOpacity}
-            />
-            <Stop
-              offset={previewPercentage(spec.accent.endOffset)}
-              stopColor={colors.accent}
-              stopOpacity={0}
-            />
-            <Stop offset="100%" stopColor={colors.accent} stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient
-            cx={previewPercentage(spec.action.center[0])}
-            cy={previewPercentage(spec.action.center[1])}
-            fx={previewPercentage(spec.action.center[0])}
-            fy={previewPercentage(spec.action.center[1])}
-            id={actionGradientId}
-            r={previewPercentage(actionRadius)}
-          >
-            <Stop
-              offset="0%"
-              stopColor={colors.messageAction}
-              stopOpacity={spec.action.startOpacity}
-            />
-            <Stop
-              offset={previewPercentage(spec.action.endOffset)}
-              stopColor={colors.messageAction}
-              stopOpacity={0}
-            />
-            <Stop offset="100%" stopColor={colors.messageAction} stopOpacity={0} />
-          </RadialGradient>
-        </Defs>
-        <Circle cx="32" cy="32" fill={mixThemePreviewBase(colors, props.appearance)} r="32" />
-        <Circle cx="32" cy="32" fill={`url(#${actionGradientId})`} r="32" />
-        <Circle cx="32" cy="32" fill={`url(#${accentGradientId})`} r="32" />
-      </Svg>
-    </View>
-  );
-});
-
-function ThemeCard(props: {
-  readonly disabled: boolean;
-  readonly darkSelected: boolean;
-  readonly label: string;
-  readonly lightSelected: boolean;
-  readonly onSelectBoth: () => void;
-  readonly onSelect: (appearance: MobileThemeAppearance) => void;
-  readonly themeId: MobileThemeId;
-}) {
-  const gt = useGT();
-  const choice = (appearance: MobileThemeAppearance, selected: boolean) => (
-    <Pressable
-      accessibilityHint={
-        appearance === "light"
-          ? gt("Sets the light appearance only")
-          : gt("Sets the dark appearance only")
-      }
-      accessibilityLabel={
-        appearance === "light"
-          ? gt("{theme} light theme", { theme: props.label })
-          : gt("{theme} dark theme", { theme: props.label })
-      }
-      accessibilityRole="button"
-      accessibilityState={{ disabled: props.disabled, selected }}
-      className={cn(
-        "size-[66px] items-center justify-center rounded-full border-[3px] active:scale-[0.94]",
-        selected ? "border-primary" : "border-transparent",
-      )}
-      disabled={props.disabled}
-      onPress={() => props.onSelect(appearance)}
-    >
-      <PreviewOrb appearance={appearance} compact themeId={props.themeId} />
-      {selected ? (
-        <View className="absolute -bottom-0.5 -right-0.5 size-5 items-center justify-center rounded-full border border-border bg-card">
-          <SymbolView
-            name={appearance === "light" ? "sun.max" : "moon"}
-            size={12}
-            tintColorClassName="accent-icon"
-            type="monochrome"
-            weight="medium"
-          />
-        </View>
-      ) : null}
-    </Pressable>
-  );
-
-  return (
-    <View className="min-w-36 flex-1 basis-[47%] gap-3 rounded-[24px] border border-border bg-grouped-card px-2 py-4">
-      <Pressable
-        accessibilityHint={gt("Sets both light and dark appearances")}
-        accessibilityLabel={gt("{theme} theme", { theme: props.label })}
-        accessibilityRole="button"
-        accessibilityState={{
-          disabled: props.disabled,
-          selected: props.lightSelected && props.darkSelected,
-        }}
-        className="absolute inset-0 rounded-[24px] active:bg-subtle"
-        disabled={props.disabled}
-        onPress={props.onSelectBoth}
-      />
-      <View className="flex-row items-center justify-center gap-2 py-1" pointerEvents="box-none">
-        {choice("light", props.lightSelected)}
-        {choice("dark", props.darkSelected)}
-      </View>
-      <Text
-        className="min-w-0 flex-1 px-1 text-lg font-t3-medium"
-        numberOfLines={1}
-        pointerEvents="none"
-      >
-        {props.label}
-      </Text>
-    </View>
-  );
-}
-
-function PreviewPane(props: { readonly compact?: boolean }) {
-  return (
-    <View className="flex-1 overflow-hidden bg-screen">
-      <View
-        className={cn("bg-card", props.compact ? "h-[18px] gap-0.5 px-1" : "h-[18px] gap-1 px-1.5")}
-      >
-        <View className="mt-2 flex-row items-center gap-1">
-          <View className="size-1.5 rounded-full bg-primary" />
-          <View className="h-1 flex-1 rounded-full bg-foreground-muted" />
-        </View>
-      </View>
-      <View
-        className={
-          props.compact ? "flex-1 justify-between px-1 py-2" : "flex-1 justify-between px-1.5 py-2"
-        }
-      >
-        <View className="gap-1">
-          <View className="h-1.5 w-[72%] rounded-full bg-subtle-strong" />
-          <View className="h-1.5 w-[46%] rounded-full bg-subtle-strong" />
-        </View>
-        <View className="items-end gap-1 pb-2">
-          <View className="h-3 w-[78%] rounded-full bg-user-bubble" />
-          <View className="h-1 w-[38%] rounded-full bg-foreground-muted" />
-        </View>
-      </View>
-    </View>
-  );
-}
-
-function ModePreview(props: { readonly mode: MobileThemeMode; readonly themeIds: MobileThemeIds }) {
-  const { themeVariablesByAppearance } = useAppearancePreferences();
-  if (props.mode === "system") {
-    return (
-      <View className="h-24 w-14 self-center rounded-[16px] border-[1.5px] border-border bg-drawer p-[3px]">
-        <View className="flex-1 flex-row overflow-hidden rounded-[11px]">
-          <ScopedTheme theme={getMobileUniwindThemeName(props.themeIds.light, "light")}>
-            <ScopedVariables variables={themeVariablesByAppearance.light}>
-              <PreviewPane compact />
-            </ScopedVariables>
-          </ScopedTheme>
-          <ScopedTheme theme={getMobileUniwindThemeName(props.themeIds.dark, "dark")}>
-            <ScopedVariables variables={themeVariablesByAppearance.dark}>
-              <PreviewPane compact />
-            </ScopedVariables>
-          </ScopedTheme>
-        </View>
-        <View className="absolute bottom-[6px] left-1/2 h-1 w-4 -translate-x-1/2 rounded-full bg-foreground-muted" />
-      </View>
-    );
-  }
-
-  return (
-    <ScopedTheme theme={getMobileUniwindThemeName(props.themeIds[props.mode], props.mode)}>
-      <View className="h-24 w-14 self-center rounded-[16px] border-[1.5px] border-border bg-drawer p-[3px]">
-        <View className="flex-1 flex-row overflow-hidden rounded-[11px]">
-          <ScopedVariables variables={themeVariablesByAppearance[props.mode]}>
-            <PreviewPane />
-          </ScopedVariables>
-        </View>
-        <View className="absolute bottom-[6px] left-1/2 h-1 w-4 -translate-x-1/2 rounded-full bg-foreground-muted" />
-      </View>
-    </ScopedTheme>
-  );
-}
-
-function ModeCard(props: {
-  readonly disabled: boolean;
-  readonly label: string;
-  readonly mode: MobileThemeMode;
-  readonly onPress: () => void;
-  readonly selected: boolean;
-  readonly themeIds: MobileThemeIds;
-}) {
-  const gt = useGT();
-  return (
-    <Pressable
-      accessibilityLabel={gt("{mode} appearance", { mode: props.label })}
-      accessibilityRole="radio"
-      accessibilityState={{ checked: props.selected, disabled: props.disabled }}
-      className={cn(
-        "min-w-0 flex-1 gap-2 rounded-[20px] border-2 p-2 active:scale-[0.97]",
-        props.selected ? "border-primary bg-subtle" : "border-border bg-grouped-card",
-      )}
-      disabled={props.disabled}
-      onPress={props.onPress}
-    >
-      <ModePreview mode={props.mode} themeIds={props.themeIds} />
-      <Text
-        className={
-          props.selected
-            ? "text-center text-base font-t3-bold text-foreground"
-            : "text-center text-base text-foreground-muted"
-        }
-      >
-        {props.label}
-      </Text>
-    </Pressable>
-  );
-}
-
-function SectionLabel({ children }: { readonly children: string }) {
-  return <Text className="px-2 text-sm font-t3-medium text-foreground-muted">{children}</Text>;
-}
 
 export function ThemeAppearanceSection() {
   const gt = useGT();
@@ -323,53 +64,320 @@ export function ThemeAppearanceSection() {
   const m = useMessages();
   const {
     isReady,
-    setThemeIdForAppearance,
     setThemeIdForBothAppearances,
     setThemeMode,
-    themeIds,
+    themeAppearance,
+    themeId,
     themeMode,
-    systemColorsAvailable,
+    keepScreenAwake,
+    setKeepScreenAwake,
+    statusFoxEnabled,
+    setStatusFoxEnabled,
+    reduceMotionMode,
+    setReduceMotionMode,
   } = useAppearancePreferences();
-  const themes = MOBILE_THEME_OPTIONS.filter(
-    (theme) => theme.id !== "material-you" || systemColorsAvailable,
-  );
+
+  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const themes = MOBILE_THEME_OPTIONS;
+  const swatchBorderColor =
+    themeAppearance === "dark" ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 36, 0.14)";
+  const swatchDividerColor =
+    themeAppearance === "dark" ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 36, 0.08)";
+
+  const cycleReduceMotion = () => {
+    void Haptics.selectionAsync();
+    const next =
+      reduceMotionMode === "system" ? "on" : reduceMotionMode === "on" ? "off" : "system";
+    setReduceMotionMode(next);
+  };
+
+  const reduceMotionLabel =
+    reduceMotionMode === "on"
+      ? gt("On")
+      : reduceMotionMode === "off"
+        ? gt("Off")
+        : gt("Follow system");
 
   return (
-    <View className="gap-6">
-      <View className="gap-2">
-        <SectionLabel>{gt("Color scheme")}</SectionLabel>
-        <View accessibilityRole="radiogroup" className="flex-row gap-2">
-          {APPEARANCE_MODES.map((mode) => (
-            <ModeCard
-              disabled={!isReady}
+    <View style={{ gap: 14 }}>
+      {/* 手机-06: 明暗模式分段条（浅色 / 深色 / 跟随系统） */}
+      <View
+        accessibilityRole="radiogroup"
+        testID="appearance-mode-segment"
+        style={{
+          flexDirection: "row",
+          gap: 4,
+          padding: 4,
+          borderRadius: 16,
+          backgroundColor: tokens.surfaceSubtle,
+        }}
+      >
+        {APPEARANCE_MODES.map((mode) => {
+          const selected = mode.id === themeMode;
+          return (
+            <Pressable
               key={mode.id}
-              label={m(mode.label)}
-              mode={mode.id}
-              onPress={() => setThemeMode(mode.id)}
-              selected={mode.id === themeMode}
-              themeIds={themeIds}
-            />
-          ))}
+              accessibilityRole="radio"
+              accessibilityLabel={m(mode.label)}
+              accessibilityState={{ checked: selected, disabled: !isReady }}
+              disabled={!isReady}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setThemeMode(mode.id);
+              }}
+              style={({ pressed }) => ({
+                flex: 1,
+                minHeight: 44,
+                borderRadius: 12,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+                backgroundColor: selected
+                  ? themeAppearance === "dark"
+                    ? "#232C3B"
+                    : tokens.sheet
+                  : "transparent",
+                opacity: pressed ? 0.78 : 1,
+                ...(selected && themeAppearance === "light" ? tokens.cardShadow : {}),
+              })}
+            >
+              {mode.icon ? (
+                <SymbolView
+                  name={mode.icon}
+                  size={14}
+                  tintColor={selected ? tokens.t1 : tokens.t2}
+                />
+              ) : null}
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontSize: 14,
+                  lineHeight: 18,
+                  fontWeight: "500",
+                  color: selected ? tokens.t1 : tokens.t2,
+                }}
+              >
+                {m(mode.label)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* 手机-06: 13 套主题两列三段色卡网格 */}
+      <View style={{ gap: 6 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingHorizontal: 2,
+          }}
+        >
+          <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: "500", color: tokens.t3 }}>
+            {gt("Themes")}
+          </Text>
+          <Text
+            style={[
+              GLIMMER_TABULAR_NUM_STYLE,
+              { fontSize: 13, lineHeight: 18, fontWeight: "500", color: tokens.t3 },
+            ]}
+          >
+            {gt("{count} themes", { count: themes.length })}
+          </Text>
+        </View>
+
+        <View
+          testID="appearance-theme-grid"
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            gap: 7,
+          }}
+        >
+          {themes.map((theme) => {
+            const selected = theme.id === themeId;
+            const swatch = getMobileThemeSwatchColors(theme.id, themeAppearance);
+            const label = themeName(theme, m, locale);
+            return (
+              <Pressable
+                key={theme.id}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityState={{ selected, disabled: !isReady }}
+                disabled={!isReady}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setThemeIdForBothAppearances(theme.id);
+                }}
+                style={({ pressed }) => ({
+                  flexGrow: 1,
+                  flexBasis: "47%",
+                  minHeight: 46,
+                  paddingVertical: 5,
+                  paddingLeft: 6,
+                  paddingRight: 8,
+                  borderRadius: 14,
+                  backgroundColor: selected ? tokens.accentSoft : tokens.sheet,
+                  borderWidth: 1.5,
+                  borderColor: selected ? tokens.accent : "transparent",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 9,
+                  opacity: pressed ? 0.76 : 1,
+                })}
+              >
+                <View
+                  style={{
+                    width: 52,
+                    height: 30,
+                    borderRadius: 8,
+                    overflow: "hidden",
+                    flexDirection: "row",
+                    borderWidth: 1,
+                    borderColor: swatchBorderColor,
+                    flexShrink: 0,
+                  }}
+                >
+                  <View style={{ flex: 1.5, height: "100%", backgroundColor: swatch[0] }} />
+                  <View
+                    style={{
+                      flex: 1.25,
+                      height: "100%",
+                      backgroundColor: swatch[1],
+                      borderLeftWidth: 1,
+                      borderLeftColor: swatchDividerColor,
+                    }}
+                  />
+                  <View style={{ flex: 0.85, height: "100%", backgroundColor: swatch[2] }} />
+                </View>
+
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    flex: 1,
+                    fontSize: 14,
+                    lineHeight: 18,
+                    fontWeight: "500",
+                    color: selected ? tokens.accentText : tokens.t1,
+                  }}
+                >
+                  {label}
+                </Text>
+
+                {selected ? (
+                  <SymbolView name="checkmark" size={14} tintColor={tokens.accentText} />
+                ) : null}
+              </Pressable>
+            );
+          })}
+          {themes.length % 2 === 1 ? <View style={{ flexGrow: 1, flexBasis: "47%" }} /> : null}
         </View>
       </View>
 
-      <View className="gap-3">
-        <SectionLabel>{gt("Themes")}</SectionLabel>
-        <View className="flex-row flex-wrap gap-3">
-          {themes.map((theme) => (
-            <ThemeCard
-              disabled={!isReady}
-              key={theme.id}
-              label={themeName(theme, m, locale)}
-              darkSelected={theme.id === themeIds.dark}
-              lightSelected={theme.id === themeIds.light}
-              onSelect={(appearance) => setThemeIdForAppearance(appearance, theme.id)}
-              onSelectBoth={() => setThemeIdForBothAppearances(theme.id)}
-              themeId={theme.id}
+      {/* 手机-06: 显示与陪伴单层分组卡（无解释性小字，微光蓝开关） */}
+      <View style={{ gap: 6 }}>
+        <Text
+          style={{
+            paddingHorizontal: 2,
+            fontSize: 13,
+            lineHeight: 18,
+            fontWeight: "500",
+            color: tokens.t3,
+          }}
+        >
+          {gt("Display & companion")}
+        </Text>
+        <View
+          testID="appearance-display-card"
+          style={{
+            backgroundColor: tokens.sheet,
+            borderRadius: 20,
+            paddingHorizontal: 14,
+            paddingVertical: 2,
+          }}
+        >
+          <View
+            style={{
+              minHeight: 46,
+              paddingVertical: 6,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+            }}
+          >
+            <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "500", color: tokens.t1 }}>
+              {gt("Keep screen awake")}
+            </Text>
+            <ThemedSwitch
+              accessibilityLabel={gt("Keep screen awake")}
+              value={keepScreenAwake}
+              onValueChange={(next) => {
+                void Haptics.selectionAsync();
+                setKeepScreenAwake(next);
+              }}
             />
-          ))}
-          {/* Keeps an odd last card at half width instead of stretching across the row. */}
-          {themes.length % 2 === 1 ? <View className="min-w-36 flex-1 basis-[47%]" /> : null}
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Status fox")}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setStatusFoxEnabled(!statusFoxEnabled);
+            }}
+            style={({ pressed }) => ({
+              minHeight: 46,
+              paddingVertical: 6,
+              borderTopWidth: 1,
+              borderTopColor: tokens.line,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "500", color: tokens.t1 }}>
+              {gt("Status fox")}
+            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <GlimmerPixelFox pose="idle" scale={2} />
+              <Text style={{ fontSize: 13.5, lineHeight: 18, color: tokens.t2 }}>
+                {statusFoxEnabled ? gt("Enabled") : gt("Off")}
+              </Text>
+              <SymbolView name="chevron.right" size={14} tintColor={tokens.t3} />
+            </View>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Reduce motion")}
+            onPress={cycleReduceMotion}
+            style={({ pressed }) => ({
+              minHeight: 46,
+              paddingVertical: 6,
+              borderTopWidth: 1,
+              borderTopColor: tokens.line,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "500", color: tokens.t1 }}>
+              {gt("Reduce motion")}
+            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text style={{ fontSize: 13.5, lineHeight: 18, color: tokens.t2 }}>
+                {reduceMotionLabel}
+              </Text>
+              <SymbolView name="chevron.right" size={14} tintColor={tokens.t3} />
+            </View>
+          </Pressable>
         </View>
       </View>
     </View>

@@ -4,7 +4,6 @@ import {
   WorkspacePresentationHostContext,
   WorkspaceVisibleRouteContext,
 } from "./workspace-presentation-context";
-import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   AdaptiveWorkspaceContext,
@@ -123,11 +122,7 @@ import {
   workspaceTabColumns,
   workspaceTabNavigationState,
 } from "./workspace/workspace-tab-navigation";
-import {
-  workspaceTabOf,
-  workspaceUsesColumns,
-  type WorkspaceTab,
-} from "./workspace/workspace-tabs-state";
+import { workspaceTabOf, type WorkspaceTab } from "./workspace/workspace-tabs-state";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { SettingsWorkspaceLayout } from "../settings/SettingsWorkspaceLayout";
 import { WorkspaceThreadSidebar } from "./workspace/WorkspaceThreadSidebar";
@@ -274,7 +269,7 @@ function AdaptiveWorkspaceLayoutContent(
   },
 ) {
   const gt = useGT();
-  const floatingTabsEnabled = useAndroidFloatingTabs();
+  const floatingTabsEnabled = false;
   const projectGroupingMode = props.projectGroupingMode;
   const nativeWorkspace = use(NativeWorkspaceModeContext);
   const usesPresentationHost = use(WorkspacePresentationHostContext);
@@ -283,15 +278,10 @@ function AdaptiveWorkspaceLayoutContent(
   const { width: viewportWidth, height } = nativeMetrics ?? windowDimensions;
   const pathname = props.pathname;
   const workspace = useWorkspaceTabs();
-  // Settings and Usage occupy the workspace rather than a list/detail pair.
+  // Settings occupies the full workspace; all other destinations sit beside the unified sidebar.
   const androidSettingsOpen = useAndroidWorkspaceRoot()?.settingsOpen ?? false;
   const safeAreaInsets = useSafeAreaInsets();
-  const workspacePage =
-    Platform.OS === "android" &&
-    (androidSettingsOpen ||
-      (workspace !== null &&
-        workspace !== undefined &&
-        !workspaceUsesColumns(workspace.state.selectedTab)));
+  const workspacePage = Platform.OS === "android" && androidSettingsOpen;
   const navigation = useNavigation();
   const [primarySidebarPreferredVisible, setPrimarySidebarPreferredVisible] = useState(true);
   const [fileInspectorPreferredVisible, setFileInspectorPreferredVisible] = useState(true);
@@ -348,12 +338,11 @@ function AdaptiveWorkspaceLayoutContent(
   const sidebarFloats =
     baseLayout.variant === "medium" &&
     (nativeWorkspace || (!primarySidebarPinned && !workspacePage));
-  const shouldRenderNavigationRail =
-    Platform.OS === "android" && baseLayout.usesSplitView && !floatingTabsEnabled;
+  const shouldRenderNavigationRail = false;
   const enabledTabs = useEnabledNavigationTabs();
   const { scale, fabSize } = useAndroidControlSizing();
   const floatingTabs = floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize);
-  // The rail stays whether or not the sidebar shows; only the list pane comes and goes.
+  // The unified v3 sidebar replaces the legacy Android icon rail.
   const navigationRailWidth = shouldRenderNavigationRail ? ANDROID_WORKSPACE_RAIL_WIDTH : 0;
   const [hinge, setHinge] = useState<VerticalHinge | null>(null);
   const [windowHinge, setWindowHinge] = useState<VerticalHinge | null>(null);
@@ -596,8 +585,6 @@ function AdaptiveWorkspaceLayoutContent(
     handleSelectDetail({ name: "Thread", params });
 
   const projects = useProjects();
-  const compactAndroidSettings =
-    Platform.OS === "android" && androidSettingsOpen && !layout.usesSplitView;
   // Reads the open page when pressed, so the layout context doesn't change on every navigation.
   const handleStartNewTask = () => {
     const state = rootStackState(navigation);
@@ -1102,11 +1089,9 @@ function AdaptiveWorkspaceLayoutContent(
             <WorkspaceSettledContentWidthContext
               value={Platform.OS === "android" && layout.usesSplitView ? contentTargetWidth : null}
             >
-              {/* Compact Settings keeps the bottom navigation under all of its pages. */}
               <SafeAreaInsetsContext
                 value={
-                  floatingTabsEnabled &&
-                  (compactAndroidSettings || (layout.usesSplitView && workspacePage))
+                  floatingTabsEnabled && layout.usesSplitView && workspacePage
                     ? {
                         ...safeAreaInsets,
                         bottom:
@@ -1115,9 +1100,7 @@ function AdaptiveWorkspaceLayoutContent(
                           FLOATING_TABS.edge +
                           floatingTabs.height,
                       }
-                    : compactAndroidSettings
-                      ? { ...safeAreaInsets, bottom: 0 }
-                      : safeAreaInsets
+                    : safeAreaInsets
                 }
               >
                 <View className="flex-1">
@@ -1126,15 +1109,11 @@ function AdaptiveWorkspaceLayoutContent(
                   </PaneContext>
                 </View>
               </SafeAreaInsetsContext>
-              {floatingTabsEnabled &&
-              (compactAndroidSettings || (layout.usesSplitView && workspacePage)) ? (
+              {floatingTabsEnabled && layout.usesSplitView && workspacePage ? (
                 <FloatingWorkspaceTabs
-                  paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
-                  fillWidth={compactAndroidSettings}
+                  paneWidth={layout.listPaneWidth ?? undefined}
                   onNewThread={handleStartNewTask}
                 />
-              ) : compactAndroidSettings ? (
-                <AndroidWorkspaceNavigation onNewThread={handleStartNewTask} />
               ) : null}
             </WorkspaceSettledContentWidthContext>
           </WorkspaceContentWidthContext>

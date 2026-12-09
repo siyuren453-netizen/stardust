@@ -1,8 +1,14 @@
-import { glimmerPalettes, isGlimmerPalette, type GlimmerPaletteId } from "./glimmerPalettes.ts";
+import {
+  glimmerPalettes,
+  isGlimmerPalette,
+  type GlimmerPaletteColors,
+  type GlimmerPaletteId,
+} from "./glimmerPalettes.ts";
 import {
   BUILT_IN_THEMES,
   DESKTOP_THEMES,
   IRIS_THEME,
+  LEGACY_DESKTOP_THEMES,
   RAINY_WINDOW_THEME,
   T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
@@ -13,18 +19,39 @@ import {
   type MobileThemeId as SharedMobileThemeId,
   type ThemeAppearance,
   type ThemeColors,
+  type ThemeDefinition,
 } from "@t3tools/shared/themePalettes";
 import {
+  mixThemePreviewBase,
   STANDARD_THEME_PREVIEW_COLORS,
   type ThemePreviewColors,
 } from "@t3tools/shared/themePreview";
 
-const MOBILE_PALETTE_THEMES = [
+export const DESKTOP_SKIN_MOBILE_THEME_IDS = [
+  "ink",
+  "apple",
+  "graphite",
+  "mist",
+  "harbor",
+] as const;
+export type DesktopSkinMobileThemeId = (typeof DESKTOP_SKIN_MOBILE_THEME_IDS)[number];
+
+export function isDesktopSkinMobileThemeId(id: string): id is DesktopSkinMobileThemeId {
+  return (DESKTOP_SKIN_MOBILE_THEME_IDS as readonly string[]).includes(id);
+}
+
+const ALL_SHARED_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = [
   RAINY_WINDOW_THEME,
+  ...DESKTOP_THEMES,
+  ...LEGACY_DESKTOP_THEMES,
   T3_CHAT_THEME,
   ...BUILT_IN_THEMES,
   IRIS_THEME,
-] as const;
+];
+
+function findSharedTheme(id: string): ThemeDefinition | undefined {
+  return ALL_SHARED_THEME_DEFINITIONS.find((candidate) => candidate.id === id);
+}
 
 export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
 export const MOBILE_THEME_IDS = [
@@ -32,52 +59,47 @@ export const MOBILE_THEME_IDS = [
   "stardust",
   "glimmer-paper",
   "glimmer-celadon",
+  ...DESKTOP_SKIN_MOBILE_THEME_IDS,
   "material-you",
 ] as const;
-export type MobileThemeId = SharedMobileThemeId | GlimmerPaletteId | "material-you";
+export type MobileThemeId =
+  | SharedMobileThemeId
+  | GlimmerPaletteId
+  | DesktopSkinMobileThemeId
+  | "material-you";
 export type MobileThemeAppearance = ThemeAppearance;
 export type MobileThemeMode = MobileThemeAppearance | "system";
 export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
 
-function glimmerThemeOption(id: GlimmerPaletteId) {
-  const theme = DESKTOP_THEMES.find((candidate) => candidate.id === id);
+function sharedThemeOption(id: MobileThemeId, fallbackLabel: string, fallbackZh?: string) {
+  const theme = findSharedTheme(id);
+  const labelZh = theme?.labelZh ?? fallbackZh;
   return {
     id,
-    label: theme?.label ?? id,
-    ...(theme?.labelZh ? { labelZh: theme.labelZh } : {}),
+    label: theme?.label ?? fallbackLabel,
+    ...(labelZh ? { labelZh } : {}),
   };
 }
 
+/** The 13 curated Glimmer themes shown in Appearance Settings, matching the v3 design spec. */
 export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
   readonly id: MobileThemeId;
   readonly label: string;
   readonly labelZh?: string;
 }> = [
-  glimmerThemeOption("stardust"),
-  glimmerThemeOption("glimmer-paper"),
-  glimmerThemeOption("glimmer-celadon"),
-  {
-    id: DEFAULT_MOBILE_THEME_ID,
-    label: RAINY_WINDOW_THEME.label,
-    ...(RAINY_WINDOW_THEME.labelZh ? { labelZh: RAINY_WINDOW_THEME.labelZh } : {}),
-  },
-  { id: "t3-code", label: "T3 Code" },
-  { id: "material-you", label: "Material You" },
-  {
-    id: T3_CHAT_THEME.id as MobileThemeId,
-    label: T3_CHAT_THEME.label,
-    ...(T3_CHAT_THEME.labelZh ? { labelZh: T3_CHAT_THEME.labelZh } : {}),
-  },
-  ...BUILT_IN_THEMES.map((theme) => ({
-    id: theme.id as MobileThemeId,
-    label: theme.label,
-    ...(theme.labelZh ? { labelZh: theme.labelZh } : {}),
-  })),
-  {
-    id: IRIS_THEME.id as MobileThemeId,
-    label: IRIS_THEME.label,
-    ...(IRIS_THEME.labelZh ? { labelZh: IRIS_THEME.labelZh } : {}),
-  },
+  sharedThemeOption("rainy-window", "Glimmer", "微光"),
+  sharedThemeOption("ink", "Ink", "墨白"),
+  sharedThemeOption("glimmer-celadon", "Celadon", "青瓷"),
+  sharedThemeOption("glimmer-paper", "Paper", "书页"),
+  sharedThemeOption("stardust", "Night Voyage", "夜航"),
+  sharedThemeOption("apple", "Mica", "云母"),
+  sharedThemeOption("graphite", "Graphite", "石墨纸"),
+  sharedThemeOption("mist", "Mist", "晨雾"),
+  sharedThemeOption("harbor", "Harbor", "星港"),
+  sharedThemeOption("ember", "Ember", "余烬"),
+  sharedThemeOption("ocean", "Azure", "蔚海"),
+  sharedThemeOption("grove", "Pine", "松影"),
+  sharedThemeOption("t3-chat", "Classic Chat", "经典对话"),
 ];
 
 export type MobileThemeVariable = keyof ReturnType<typeof createMobileThemeVariables>;
@@ -99,7 +121,9 @@ export function resolveMobileThemeIds(preferences: {
   readonly darkThemeId?: unknown;
 }): MobileThemeIds {
   const legacyThemeId =
-    preferences.themeId === undefined ? "stardust" : normalizeMobileThemeId(preferences.themeId);
+    preferences.themeId === undefined
+      ? DEFAULT_MOBILE_THEME_ID
+      : normalizeMobileThemeId(preferences.themeId);
   return {
     light:
       preferences.lightThemeId === undefined
@@ -500,32 +524,33 @@ export function createMobileThemeVariables(
 
 function resolveGlimmerPaletteId(themeId: string): GlimmerPaletteId | null {
   if (isGlimmerPalette(themeId)) return themeId;
-  // Upgrade legacy default rainy-window ("微光") onto the modern graphite Night Voyage palette.
-  if (themeId === DEFAULT_MOBILE_THEME_ID) return "stardust";
   return null;
 }
 
 export function getMobileThemeColors(
-  themeId: SharedMobileThemeId | GlimmerPaletteId,
+  themeId: Exclude<MobileThemeId, "material-you">,
   appearance: MobileThemeAppearance,
 ): ThemeColors {
   const glimmerId = resolveGlimmerPaletteId(themeId);
   if (glimmerId) {
-    const p = glimmerPalettes[glimmerId][appearance];
+    const p: GlimmerPaletteColors = glimmerPalettes[glimmerId][appearance];
     const fillHex = flattenThemeColor(p["fill"], p["bg"]);
     const fill2Hex = flattenThemeColor(p["fill-2"], p["bg"]);
+    const drawerHex = p.drawer ?? p["bg"];
+    const selectedHex = p.selected ?? p["surface"];
+    const accentFgText = p["accent-fg-text"] ?? p["accent"];
     return {
       ...(appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS),
       canvas: p["bg"],
       chrome: p["bg"],
       toolbar: p["bg"],
-      sidebar: p["bg"],
+      sidebar: drawerHex,
       terminalBackground: p["bg"],
       surface: p["surface"],
       surfaceRaised: p["surface"],
       surfaceOverlay: p["surface"],
-      sidebarRowActive: p["surface"],
-      sidebarRowSelected: p["surface"],
+      sidebarRowActive: selectedHex,
+      sidebarRowSelected: selectedHex,
       text: p["text"],
       toolbarForeground: p["text"],
       secondaryForeground: p["text"],
@@ -557,8 +582,8 @@ export function getMobileThemeColors(
       messageAction: p["accent"],
       messageActionHover: p["accent"],
       update: p["accent"],
-      updateForeground: p["accent"],
-      accentSurfaceForeground: p["accent"],
+      updateForeground: accentFgText,
+      accentSurfaceForeground: accentFgText,
       terminalCursor: p["accent"],
       accentForeground: p["accent-text"],
       messageActionForeground: p["accent-text"],
@@ -576,29 +601,64 @@ export function getMobileThemeColors(
   if (themeId === "t3-code") {
     return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
   }
-  const theme =
-    MOBILE_PALETTE_THEMES.find((candidate) => candidate.id === themeId) ?? RAINY_WINDOW_THEME;
-  return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
+  const theme = findSharedTheme(themeId) ?? RAINY_WINDOW_THEME;
+  const resolved = getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
+  // Flatten translucent chrome/sidebar/control tokens from desktop skins so RN surfaces stay crisp.
+  const canvasHex = themeColorToNativeColor(resolved.canvas);
+  return {
+    ...resolved,
+    sidebar: flattenThemeColor(themeColorToNativeColor(resolved.sidebar), canvasHex),
+    sidebarRowHover: flattenThemeColor(
+      themeColorToNativeColor(resolved.sidebarRowHover),
+      canvasHex,
+    ),
+    sidebarRowActive: flattenThemeColor(
+      themeColorToNativeColor(resolved.sidebarRowActive),
+      canvasHex,
+    ),
+    sidebarRowSelected: flattenThemeColor(
+      themeColorToNativeColor(resolved.sidebarRowSelected),
+      canvasHex,
+    ),
+    sidebarControlSurface: flattenThemeColor(
+      themeColorToNativeColor(resolved.sidebarControlSurface),
+      canvasHex,
+    ),
+    secondary: flattenThemeColor(themeColorToNativeColor(resolved.secondary), canvasHex),
+    muted: flattenThemeColor(themeColorToNativeColor(resolved.muted), canvasHex),
+    toolbarControl: flattenThemeColor(themeColorToNativeColor(resolved.toolbarControl), canvasHex),
+    toolbarControlHover: flattenThemeColor(
+      themeColorToNativeColor(resolved.toolbarControlHover),
+      canvasHex,
+    ),
+    accentSurface: flattenThemeColor(themeColorToNativeColor(resolved.accentSurface), canvasHex),
+    errorSurface: flattenThemeColor(themeColorToNativeColor(resolved.errorSurface), canvasHex),
+    warningSurface: flattenThemeColor(themeColorToNativeColor(resolved.warningSurface), canvasHex),
+    updateSurface: flattenThemeColor(themeColorToNativeColor(resolved.updateSurface), canvasHex),
+  };
 }
 
 export function getMobileThemeVariables(
-  themeId: SharedMobileThemeId | GlimmerPaletteId,
+  themeId: Exclude<MobileThemeId, "material-you">,
   appearance: MobileThemeAppearance,
   overrides: Partial<MobileThemeVariables> | null = null,
 ): MobileThemeVariables {
   const colors = getMobileThemeColors(themeId, appearance);
   const isGlimmerTheme = resolveGlimmerPaletteId(themeId) !== null;
+  const isDesktopSkin = isDesktopSkinMobileThemeId(themeId);
   const groupedCard = isGlimmerTheme
     ? colors.surface
-    : themeId === "t3-code"
-      ? appearance === "light"
-        ? colors.toolbarControlHover
-        : colors.sidebarRowActive
-      : themeId === "t3-chat"
+    : isDesktopSkin
+      ? colors.surfaceRaised
+      : themeId === "t3-code"
         ? appearance === "light"
-          ? colors.toolbarControl
-          : colors.surface
-        : colors.muted;
+          ? colors.toolbarControlHover
+          : colors.sidebarRowActive
+        : themeId === "t3-chat"
+          ? appearance === "light"
+            ? colors.toolbarControl
+            : colors.surface
+          : colors.muted;
   const mobileColors =
     themeId === "t3-code"
       ? {
@@ -618,12 +678,89 @@ export function getMobileThemeVariables(
     groupedCard,
     themeId === "t3-chat" && appearance === "dark"
       ? [colors.messageActionForeground, colors.messageAction]
-      : themeId !== "t3-code" && !isGlimmerTheme && themeId !== "t3-chat"
+      : themeId !== "t3-code" && !isGlimmerTheme && !isDesktopSkin && themeId !== "t3-chat"
         ? [colors.messageAction, colors.messageActionForeground]
         : undefined,
   );
 
   return overrides ? ({ ...baseVariables, ...overrides } as MobileThemeVariables) : baseVariables;
+}
+
+const CURATED_THEME_SWATCHES: Readonly<
+  Partial<
+    Record<
+      MobileThemeId,
+      Readonly<Record<MobileThemeAppearance, readonly [string, string, string]>>
+    >
+  >
+> = {
+  "rainy-window": {
+    light: ["#F4F6F9", "#FFFFFF", "#0071E3"],
+    dark: ["#0F131A", "#171D27", "#0A6FD6"],
+  },
+  ink: {
+    light: ["#FFFFFF", "#ECECEA", "#111111"],
+    dark: ["#0E0E0F", "#232327", "#7F9CFF"],
+  },
+  "glimmer-celadon": {
+    light: ["#FAFCFB", "#E4ECE8", "#1C7466"],
+    dark: ["#0B100E", "#1B2521", "#55C4B0"],
+  },
+  "glimmer-paper": {
+    light: ["#FBF9F4", "#ECE5D8", "#2F4D8A"],
+    dark: ["#15130F", "#25211B", "#93ADE4"],
+  },
+  stardust: {
+    light: ["#F7F7F8", "#E7E9EE", "#2563EB"],
+    dark: ["#18191C", "#27292E", "#6EA2FF"],
+  },
+  apple: {
+    light: ["#F7F7F9", "#E6E6F0", "#C93D16"],
+    dark: ["#1C1C1E", "#2E2E33", "#FF6734"],
+  },
+  graphite: {
+    light: ["#F6F5F2", "#E4E2DC", "#3457C9"],
+    dark: ["#101012", "#222226", "#7F9CFF"],
+  },
+  mist: {
+    light: ["#FBFCFD", "#E3ECF5", "#2F5B95"],
+    dark: ["#141A22", "#232D3B", "#8FB4E8"],
+  },
+  harbor: {
+    light: ["#F6F7FB", "#DFE5F2", "#A3640F"],
+    dark: ["#0F1829", "#1F2E4A", "#FFBE5A"],
+  },
+  ember: {
+    light: ["#FBF7F4", "#ECDFD4", "#AE5323"],
+    dark: ["#261E19", "#3A2C24", "#DF9962"],
+  },
+  ocean: {
+    light: ["#F5F8FB", "#DDEAF7", "#2872BA"],
+    dark: ["#162130", "#263950", "#6CB6F0"],
+  },
+  grove: {
+    light: ["#F4F9F6", "#DCECE4", "#1C7C58"],
+    dark: ["#172721", "#284137", "#6DD1A4"],
+  },
+  "t3-chat": {
+    light: ["#FDF5FB", "#EED6E7", "#C0296E"],
+    dark: ["#221925", "#35263B", "#C84B84"],
+  },
+};
+
+/** Returns the 3-band [canvas, surface, accent] swatch colors for Appearance Settings. */
+export function getMobileThemeSwatchColors(
+  themeId: MobileThemeId,
+  appearance: MobileThemeAppearance,
+): readonly [string, string, string] {
+  const curated = CURATED_THEME_SWATCHES[themeId]?.[appearance];
+  if (curated) return curated;
+  const preview = getMobileThemePreviewColors(themeId, appearance);
+  const surface =
+    themeId === "material-you"
+      ? mixThemePreviewBase(preview, appearance)
+      : themeColorToNativeColor(getMobileThemeColors(themeId, appearance).surface);
+  return [preview.canvas, surface, preview.accent];
 }
 
 export function getMobileThemePreviewColors(
@@ -637,8 +774,7 @@ export function getMobileThemePreviewColors(
   }
   if (themeId === "t3-code" || themeId === "material-you")
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
-  const theme =
-    MOBILE_PALETTE_THEMES.find((candidate) => candidate.id === themeId) ?? RAINY_WINDOW_THEME;
+  const theme = findSharedTheme(themeId) ?? RAINY_WINDOW_THEME;
   const colors = getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
   return {
     canvas: themeColorToNativeColor(colors.canvas),

@@ -1,0 +1,173 @@
+import * as Haptics from "expo-haptics";
+import { useGT } from "gt-react-native";
+import { createContext, use, useState, type ReactNode } from "react";
+import { Keyboard, Pressable, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
+
+import { AppText as Text } from "../../../components/ui/AppText";
+import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
+import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
+import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
+import type { OverviewViewMode } from "./workspace-drawer-model";
+
+export interface WorkspaceDrawerController {
+  readonly isOpen: boolean;
+  readonly openDrawer: () => void;
+  readonly closeDrawer: () => void;
+  readonly toggleDrawer: () => void;
+  readonly overviewViewMode: OverviewViewMode;
+  readonly setOverviewViewMode: (mode: OverviewViewMode) => void;
+}
+
+const WorkspaceDrawerContext = createContext<WorkspaceDrawerController | null>(null);
+
+export function WorkspaceDrawerProvider(props: { readonly children: ReactNode }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [overviewViewMode, setOverviewViewMode] = useState<OverviewViewMode>("list");
+
+  const openDrawer = () => {
+    Keyboard.dismiss();
+    void Haptics.selectionAsync();
+    setIsOpen(true);
+  };
+
+  const closeDrawer = () => {
+    setIsOpen(false);
+  };
+
+  const toggleDrawer = () => {
+    Keyboard.dismiss();
+    void Haptics.selectionAsync();
+    setIsOpen((current) => !current);
+  };
+
+  return (
+    <WorkspaceDrawerContext
+      value={{
+        isOpen,
+        openDrawer,
+        closeDrawer,
+        toggleDrawer,
+        overviewViewMode,
+        setOverviewViewMode,
+      }}
+    >
+      {props.children}
+    </WorkspaceDrawerContext>
+  );
+}
+
+export function useWorkspaceDrawer(): WorkspaceDrawerController | null {
+  return use(WorkspaceDrawerContext);
+}
+
+/**
+ * 44x44 floating circular drawer trigger button matching 手机-01 / 手机-04 / 手机-07.
+ * On tablet split views, toggles the primary sidebar when toggleable and hides when permanently pinned.
+ */
+export function DrawerMenuButton(props: {
+  readonly onPress?: () => void;
+  readonly accessibilityLabel?: string;
+}) {
+  const gt = useGT();
+  const drawer = useWorkspaceDrawer();
+  const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
+  const { sidebarToggleable } = useWorkspacePaneState();
+  const { themeAppearance } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance);
+
+  if (!props.onPress && layout.usesSplitView && !sidebarToggleable) {
+    return null;
+  }
+
+  const handlePress =
+    props.onPress ?? (layout.usesSplitView ? togglePrimarySidebar : drawer?.openDrawer);
+
+  return (
+    <Pressable
+      testID="workspace-drawer-trigger"
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel ?? gt("Open sidebar drawer")}
+      onPress={handlePress}
+      style={({ pressed }) => ({
+        width: 44,
+        height: 44,
+        borderRadius: 9999,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: tokens.pillBg,
+        borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+        borderColor: tokens.line,
+        opacity: pressed ? 0.78 : 1,
+        ...tokens.cardShadow,
+      })}
+    >
+      <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+        <Path
+          d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13"
+          stroke={tokens.t1}
+          strokeWidth={1.65}
+          strokeLinecap="round"
+        />
+      </Svg>
+    </Pressable>
+  );
+}
+
+/**
+ * Shared v3 mobile top bar matching 手机-09 through 手机-14 (m-top):
+ * drawer button on the left, 20px title (or 17px title + subtitle), optional right control.
+ */
+export function V3PageTopBar(props: {
+  readonly title: string;
+  readonly subtitle?: string | undefined;
+  readonly trailing?: ReactNode;
+  readonly safeTop?: boolean | undefined;
+}) {
+  const insets = useSafeAreaInsets();
+  const { themeAppearance } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const topPad = props.safeTop === false ? 4 : Math.max(insets.top, 12) + 4;
+  return (
+    <View
+      style={{
+        paddingTop: topPad,
+        paddingHorizontal: 12,
+        paddingBottom: 6,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: props.subtitle ? 8 : 10,
+      }}
+    >
+      <DrawerMenuButton />
+      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <Text
+          numberOfLines={1}
+          style={{
+            fontSize: props.subtitle ? 17 : 20,
+            fontWeight: "600",
+            lineHeight: props.subtitle ? 22 : 26,
+            letterSpacing: props.subtitle ? -0.25 : -0.4,
+            color: tokens.t1,
+          }}
+        >
+          {props.title}
+        </Text>
+        {props.subtitle ? (
+          <Text
+            numberOfLines={1}
+            style={{
+              fontSize: 12,
+              lineHeight: 15,
+              color: tokens.t3,
+            }}
+          >
+            {props.subtitle}
+          </Text>
+        ) : null}
+      </View>
+      {props.trailing}
+    </View>
+  );
+}

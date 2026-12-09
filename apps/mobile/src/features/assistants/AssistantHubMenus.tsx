@@ -35,6 +35,8 @@ export function AssistantPresetPicker({
   creatingPreset,
   themeAppearance,
   handleCreateAssistant,
+  onOpenTemplates,
+  onOpenImport,
 }: AssistantHubMenuSurfaceProps & {
   readonly presetPickerOpen: boolean;
   readonly closePresetPicker: () => void;
@@ -42,6 +44,8 @@ export function AssistantPresetPicker({
   readonly creatingPreset: AssistantPreset | null;
   readonly themeAppearance: "light" | "dark";
   readonly handleCreateAssistant: (payload: CreateAssistantPayload) => Promise<void>;
+  readonly onOpenTemplates?: (() => void) | undefined;
+  readonly onOpenImport?: (() => void) | undefined;
 }) {
   const gt = useGT();
   return (
@@ -236,6 +240,77 @@ export function AssistantPresetPicker({
               })}
             </ScrollView>
           )}
+          {onOpenTemplates || onOpenImport ? (
+            <View
+              style={{
+                flexDirection: "row",
+                gap: 8,
+                paddingHorizontal: 20,
+                paddingTop: 12,
+                borderTopWidth: 1,
+                borderTopColor: depthTokens.line,
+              }}
+            >
+              {onOpenTemplates ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    closePresetPicker();
+                    onOpenTemplates();
+                  }}
+                  style={({ pressed }) => ({
+                    flex: 1,
+                    minHeight: 40,
+                    borderRadius: 12,
+                    backgroundColor: depthTokens.surfaceSubtle,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    paddingHorizontal: 12,
+                    opacity: pressed ? 0.72 : 1,
+                  })}
+                >
+                  <AppText
+                    style={{
+                      fontSize: 13.5,
+                      fontWeight: "500",
+                      color: depthTokens.t1,
+                    }}
+                  >
+                    {gt("24 Bot templates")}
+                  </AppText>
+                </Pressable>
+              ) : null}
+              {onOpenImport ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    closePresetPicker();
+                    onOpenImport();
+                  }}
+                  style={({ pressed }) => ({
+                    flex: 1,
+                    minHeight: 40,
+                    borderRadius: 12,
+                    backgroundColor: depthTokens.surfaceSubtle,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    paddingHorizontal: 12,
+                    opacity: pressed ? 0.72 : 1,
+                  })}
+                >
+                  <AppText
+                    style={{
+                      fontSize: 13.5,
+                      fontWeight: "500",
+                      color: depthTokens.t1,
+                    }}
+                  >
+                    {gt("Import Bot")}
+                  </AppText>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
         </View>
       </View>
     </Modal>

@@ -201,14 +201,16 @@ export function WorkspaceNativeTabs(props: {
     const handle = requestIdleCallback(() => setPrewarm(true), { timeout: 2_000 });
     return () => cancelIdleCallback(handle);
   }, [prewarmReady, prewarm]);
-  const request = { selectedScreenKey, baseProvenance: provenance };
+  const hideLegacyTabBar = true;
+  const effectiveScreenKey = hideLegacyTabBar ? NATIVE_WORKSPACE_TAB_SLOTS[0]! : selectedScreenKey;
+  const request = { selectedScreenKey: effectiveScreenKey, baseProvenance: provenance };
   return (
     <View style={{ flex: 1 }}>
       <WorkspaceColumnMetricsContext value={sharedColumnMetrics}>
         <Tabs.Host
           navStateRequest={request}
           colorScheme={colorScheme}
-          tabBarHidden={props.hidden || !systemTabBar}
+          tabBarHidden={props.hidden || hideLegacyTabBar || !systemTabBar}
           ios={{
             tabBarControllerMode: "tabBar",
             tabBarMinimizeBehavior: "never",
@@ -221,88 +223,118 @@ export function WorkspaceNativeTabs(props: {
           }
           onTabSelected={({ nativeEvent }: NativeSyntheticEvent<TabSelectedEvent>) => {
             setProvenance(nativeEvent.provenance);
-            if (nativeEvent.actionOrigin === "programmaticJs") return;
+            if (nativeEvent.actionOrigin === "programmaticJs" || hideLegacyTabBar) return;
             const tab = workspaceTabForNativeSlot(primaryTabs, nativeEvent.selectedScreenKey);
             if (tab) selectTab(tab);
           }}
         >
-          {NATIVE_WORKSPACE_TAB_SLOTS.map((slot, index) => {
-            const settings = slot === "settings";
-            const tab = settings ? (overflow ?? selectedTab) : primaryTabs[index];
-            if (!tab) return null;
-            return (
-              <Tabs.Screen
-                // Stable slot controllers keep UIKit's stacks attached when a section moves into Settings.
-                key={slot}
-                screenKey={slot}
-                title={settings ? gt("More") : m(WORKSPACE_TAB_LABELS[tab])}
-                badgeValue={
-                  !settings && tab === "board" && pendingCount > 0
-                    ? String(pendingCount)
-                    : undefined
-                }
-                tabBarItemAccessibilityLabel={settings ? gt("More") : m(WORKSPACE_TAB_LABELS[tab])}
-                ios={{
-                  experimental_userInterfaceStyle: colorScheme,
-                  prewarmRequest: prewarmRequests.get(slot) ?? 0,
-                  contentReady: mountedSlots.has(slot),
-                  icon: settings
-                    ? { type: "sfSymbol", name: "ellipsis.circle" }
-                    : tab === "pullRequests"
-                      ? {
-                          type: "imageSource",
-                          imageSource: PULL_REQUEST_ICON,
-                          renderingMode: "template",
-                        }
-                      : tab === "issues"
+          {hideLegacyTabBar ? (
+            <Tabs.Screen
+              key={NATIVE_WORKSPACE_TAB_SLOTS[0]}
+              screenKey={NATIVE_WORKSPACE_TAB_SLOTS[0]!}
+              title={m(WORKSPACE_TAB_LABELS[selectedTab])}
+              tabBarItemAccessibilityLabel={m(WORKSPACE_TAB_LABELS[selectedTab])}
+              ios={{
+                experimental_userInterfaceStyle: colorScheme,
+                prewarmRequest: prewarmRequests.get(NATIVE_WORKSPACE_TAB_SLOTS[0]!) ?? 0,
+                contentReady: mountedSlots.has(NATIVE_WORKSPACE_TAB_SLOTS[0]!),
+                icon: { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[selectedTab] },
+                overrideScrollViewContentInsetAdjustmentBehavior: false,
+              }}
+            >
+              <RetainedWorkspaceTab
+                slot={NATIVE_WORKSPACE_TAB_SLOTS[0]!}
+                tab={selectedTab}
+                prewarm={false}
+                setMountedSlots={setMountedSlots}
+                setPrewarmRequests={setPrewarmRequests}
+                active
+              >
+                {props.children}
+              </RetainedWorkspaceTab>
+            </Tabs.Screen>
+          ) : (
+            NATIVE_WORKSPACE_TAB_SLOTS.map((slot, index) => {
+              const settings = slot === "settings";
+              const tab = settings ? (overflow ?? selectedTab) : primaryTabs[index];
+              if (!tab) return null;
+              return (
+                <Tabs.Screen
+                  // Stable slot controllers keep UIKit's stacks attached when a section moves into Settings.
+                  key={slot}
+                  screenKey={slot}
+                  title={settings ? gt("More") : m(WORKSPACE_TAB_LABELS[tab])}
+                  badgeValue={
+                    !settings && tab === "board" && pendingCount > 0
+                      ? String(pendingCount)
+                      : undefined
+                  }
+                  tabBarItemAccessibilityLabel={
+                    settings ? gt("More") : m(WORKSPACE_TAB_LABELS[tab])
+                  }
+                  ios={{
+                    experimental_userInterfaceStyle: colorScheme,
+                    prewarmRequest: prewarmRequests.get(slot) ?? 0,
+                    contentReady: mountedSlots.has(slot),
+                    icon: settings
+                      ? { type: "sfSymbol", name: "ellipsis.circle" }
+                      : tab === "pullRequests"
                         ? {
                             type: "imageSource",
-                            imageSource: ISSUE_ICON,
+                            imageSource: PULL_REQUEST_ICON,
                             renderingMode: "template",
                           }
-                        : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
-                  selectedIcon: settings
-                    ? { type: "sfSymbol", name: "ellipsis.circle.fill" }
-                    : tab === "threads"
-                      ? { type: "sfSymbol", name: "text.bubble.fill" }
-                      : tab === "assistants"
-                        ? { type: "sfSymbol", name: "star.fill" }
-                        : tab === "board"
-                          ? { type: "sfSymbol", name: "square.grid.2x2.fill" }
-                          : tab === "usage"
-                            ? { type: "sfSymbol", name: "chart.bar.fill" }
-                            : tab === "fileTransfer"
-                              ? {
-                                  type: "sfSymbol",
-                                  name: "arrow.left.arrow.right.circle.fill",
-                                }
-                              : tab === "systemMetrics"
-                                ? { type: "sfSymbol", name: "cpu.fill" }
-                                : tab === "workflows"
-                                  ? {
-                                      type: "sfSymbol",
-                                      name: "point.3.filled.connected.trianglepath.dotted",
-                                    }
-                                  : undefined,
-                  overrideScrollViewContentInsetAdjustmentBehavior: false,
-                }}
-              >
-                <RetainedWorkspaceTab
-                  slot={slot}
-                  tab={tab}
-                  prewarm={prewarm}
-                  setMountedSlots={setMountedSlots}
-                  setPrewarmRequests={setPrewarmRequests}
-                  active={settings ? selectedSlot === -1 : selectedSlot === index}
+                        : tab === "issues"
+                          ? {
+                              type: "imageSource",
+                              imageSource: ISSUE_ICON,
+                              renderingMode: "template",
+                            }
+                          : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
+                    selectedIcon: settings
+                      ? { type: "sfSymbol", name: "ellipsis.circle.fill" }
+                      : tab === "threads"
+                        ? { type: "sfSymbol", name: "text.bubble.fill" }
+                        : tab === "assistants"
+                          ? { type: "sfSymbol", name: "star.fill" }
+                          : tab === "board"
+                            ? { type: "sfSymbol", name: "square.grid.2x2.fill" }
+                            : tab === "usage"
+                              ? { type: "sfSymbol", name: "chart.bar.fill" }
+                              : tab === "fileTransfer"
+                                ? {
+                                    type: "sfSymbol",
+                                    name: "arrow.left.arrow.right.circle.fill",
+                                  }
+                                : tab === "systemMetrics"
+                                  ? { type: "sfSymbol", name: "cpu.fill" }
+                                  : tab === "workflows"
+                                    ? {
+                                        type: "sfSymbol",
+                                        name: "point.3.filled.connected.trianglepath.dotted",
+                                      }
+                                    : undefined,
+                    overrideScrollViewContentInsetAdjustmentBehavior: false,
+                  }}
                 >
-                  {props.children}
-                </RetainedWorkspaceTab>
-              </Tabs.Screen>
-            );
-          })}
+                  <RetainedWorkspaceTab
+                    slot={slot}
+                    tab={tab}
+                    prewarm={prewarm}
+                    setMountedSlots={setMountedSlots}
+                    setPrewarmRequests={setPrewarmRequests}
+                    active={settings ? selectedSlot === -1 : selectedSlot === index}
+                  >
+                    {props.children}
+                  </RetainedWorkspaceTab>
+                </Tabs.Screen>
+              );
+            })
+          )}
         </Tabs.Host>
       </WorkspaceColumnMetricsContext>
       {!systemTabBar &&
+      !hideLegacyTabBar &&
       (deviceType === "pad" ||
         compactTabs ||
         (layout.variant === "medium" &&

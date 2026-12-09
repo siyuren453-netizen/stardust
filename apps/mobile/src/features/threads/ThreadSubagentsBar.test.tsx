@@ -95,6 +95,22 @@ vi.mock("../../components/ProviderIcon", () => ({
   ProviderInstanceIcon: ({ provider }: { provider?: string | null }) => (
     <span data-provider-icon={provider ?? ""} />
   ),
+  resolveAgentProductName: ({
+    provider,
+    displayName,
+  }: {
+    provider?: string | null;
+    displayName?: string | null;
+  }) =>
+    provider === "claudeAgent"
+      ? "Claude"
+      : provider === "codex"
+        ? "Codex"
+        : (displayName ?? "Codex"),
+}));
+
+vi.mock("../../components/ui/NeutralStatusMark", () => ({
+  NeutralStatusMark: ({ kind }: { kind: string }) => <span data-status-mark={kind} />,
 }));
 
 vi.mock("../../components/ui/AppSymbol", () => ({

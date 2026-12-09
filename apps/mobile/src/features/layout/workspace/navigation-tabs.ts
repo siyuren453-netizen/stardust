@@ -1,21 +1,13 @@
-import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
-import { AsyncResult } from "effect/reactivity";
+import { useState } from "react";
 import { Platform } from "react-native";
 import {
   NAVIGATION_TAB_LABELS,
-  navigationCustomizationAvailable,
-  resolveStoredHiddenNavigationTabs,
-  enabledNavigationTabs,
-  sharedSlotAbsentee,
-  usesJsOnlyNativeDockTab,
+  NAVIGATION_TAB_ORDER,
   type NavigationTab,
 } from "./navigation-tab-order";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
-import { mobilePreferencesAtom } from "../../../state/preferences";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
-import { useWorkspaceTabs } from "./WorkspaceTabsContext";
-import { resolveWorkspaceTabOrder } from "./workspace-tabs-state";
 
 export const WORKSPACE_TAB_LABELS = {
   ...NAVIGATION_TAB_LABELS,
@@ -39,33 +31,24 @@ export const NAVIGATION_TAB_ICONS = {
   systemMetrics: "desktopcomputer",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;
 
-export function useNavigationTabOrder() {
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const saved = AsyncResult.isSuccess(preferences)
-    ? preferences.value.navigationTabOrder
-    : undefined;
-  return resolveWorkspaceTabOrder(saved);
+const EMPTY_HIDDEN_TABS: readonly NavigationTab[] = [];
+
+export function useNavigationTabOrder(): readonly NavigationTab[] {
+  const [order] = useState<readonly NavigationTab[]>(NAVIGATION_TAB_ORDER);
+  return order;
 }
 
-export function useHiddenNavigationTabs() {
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const selected = useWorkspaceTabs()?.state.selectedTab ?? "threads";
-  const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  return [
-    ...(navigationCustomizationAvailable()
-      ? resolveStoredHiddenNavigationTabs(saved?.hiddenNavigationTabs)
-      : []),
-    sharedSlotAbsentee(selected, saved?.sharedSlotTab),
-  ];
+export function useHiddenNavigationTabs(): readonly NavigationTab[] {
+  const [hidden] = useState<readonly NavigationTab[]>(EMPTY_HIDDEN_TABS);
+  return hidden;
 }
 
-export function useEnabledNavigationTabs() {
-  const order = useNavigationTabOrder();
-  const hidden = useHiddenNavigationTabs();
-  return enabledNavigationTabs(order, hidden);
+export function useEnabledNavigationTabs(): readonly NavigationTab[] {
+  const [enabled] = useState<readonly NavigationTab[]>(NAVIGATION_TAB_ORDER);
+  return enabled;
 }
 
-export function useHasJsOnlyPrimaryNavigationTab() {
-  const enabled = useEnabledNavigationTabs();
-  return usesJsOnlyNativeDockTab(enabled.slice(0, 4));
+export function useHasJsOnlyPrimaryNavigationTab(): boolean {
+  const [hasJsOnly] = useState(false);
+  return hasJsOnly;
 }

@@ -21,7 +21,9 @@ import {
   createMobileThemeVariables,
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
+  getMobileThemeSwatchColors,
   getMobileThemeVariables,
+  MOBILE_THEME_OPTIONS,
   resolveMobileThemeIds,
   themeColorWithAlpha,
   themeColorToNativeColor,
@@ -59,7 +61,7 @@ function compositeOver(overlay: string, background: string): string {
 }
 
 describe("mobile themes", () => {
-  it.each(["stardust", "glimmer-paper", "glimmer-celadon"] as const)(
+  it.each(["rainy-window", "stardust", "glimmer-paper", "glimmer-celadon"] as const)(
     "applies the mobile palette to both platform surfaces for %s",
     (id) => {
       for (const appearance of ["light", "dark"] as const) {
@@ -73,13 +75,21 @@ describe("mobile themes", () => {
       }
     },
   );
-  it("aligns the legacy rainy-window default theme onto Night Voyage graphite tokens", () => {
-    for (const appearance of ["light", "dark"] as const) {
-      for (const platform of ["ios", "android"] as const) {
-        expect(
-          getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, appearance, platform),
-        ).toEqual(getMobileThemeRuntimeVariables("stardust", appearance, platform));
-      }
+  it("applies Glimmer v3 tokens to the default rainy-window theme in light and dark", () => {
+    for (const platform of ["ios", "android"] as const) {
+      const light = getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, "light", platform);
+      expect(light["--color-screen"]).toBe("#f4f6f9");
+      expect(light["--color-drawer"]).toBe("#f7f8fa");
+      expect(light["--color-card"]).toBe("#ffffff");
+      expect(light["--color-primary"]).toBe("#0071e3");
+      expect(light["--color-switch-active-track"]).toBe("#0071e3");
+
+      const dark = getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, "dark", platform);
+      expect(dark["--color-screen"]).toBe("#0f131a");
+      expect(dark["--color-drawer"]).toBe("#141a24");
+      expect(dark["--color-card"]).toBe("#171d27");
+      expect(dark["--color-primary"]).toBe("#0a6fd6");
+      expect(dark["--color-switch-active-track"]).toBe("#0a6fd6");
     }
   });
   it("declares every runtime theme variable in the static stylesheet", () => {
@@ -100,7 +110,7 @@ describe("mobile themes", () => {
           ? readDefaultMobileThemeVariables(appearance)
           : getMobileThemeVariables(themeId, appearance);
       if (themeId === DEFAULT_MOBILE_THEME_ID) {
-        expect(variables).toEqual(getMobileThemeVariables("stardust", appearance));
+        expect(variables).toEqual(getMobileThemeVariables("rainy-window", appearance));
       } else {
         const theme = mobileThemes.find((candidate) => candidate.id === themeId);
         const colors = theme
@@ -257,11 +267,11 @@ describe("mobile themes", () => {
     }
   });
 
-  it("defaults fresh installs to Night Voyage and preserves independent theme choices", () => {
+  it("defaults fresh installs to Glimmer (rainy-window) and preserves independent theme choices", () => {
     expect(DEFAULT_MOBILE_THEME_ID).toBe("rainy-window");
     expect(resolveMobileThemeIds({})).toEqual({
-      light: "stardust",
-      dark: "stardust",
+      light: "rainy-window",
+      dark: "rainy-window",
     });
     expect(resolveMobileThemeIds({ themeId: "t3-code" })).toEqual({
       light: "t3-code",
@@ -362,6 +372,30 @@ describe("mobile themes", () => {
       expect(
         contrastRatio(variables["--color-md-user-code-text"], codeSurface),
       ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("exposes all 13 curated Glimmer themes with valid 3-band swatches and readable variables", () => {
+    expect(MOBILE_THEME_OPTIONS).toHaveLength(13);
+    for (const option of MOBILE_THEME_OPTIONS) {
+      for (const appearance of ["light", "dark"] as const) {
+        const swatch = getMobileThemeSwatchColors(option.id, appearance);
+        expect(swatch).toHaveLength(3);
+        for (const color of swatch) {
+          expect(color).toMatch(/^#[\da-f]{6}$/i);
+        }
+        for (const platform of ["ios", "android"] as const) {
+          const vars = getMobileThemeRuntimeVariables(option.id, appearance, platform);
+          expect(
+            contrastRatio(vars["--color-foreground"], vars["--color-screen"]),
+            `${option.id} ${appearance} ${platform}`,
+          ).toBeGreaterThanOrEqual(4.5);
+          expect(
+            contrastRatio(vars["--color-primary-foreground"], vars["--color-primary"]),
+            `${option.id} ${appearance} ${platform} primary`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      }
     }
   });
 });

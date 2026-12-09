@@ -1,29 +1,19 @@
 import { StyleSheet, View } from "react-native";
-import Svg, { Line, Path } from "react-native-svg";
 
-import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { cn } from "../lib/cn";
 import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import {
-  buildSparklinePaths,
   formatMetricBytes,
-  formatNetworkSpeed,
   formatPercent,
-  formatTemperature,
   resolveDiskSeverity,
   type SystemDiskMetrics,
-  type SystemMetricsHistoryPoint,
   type SystemProcessMetrics,
 } from "./systemMetrics";
 import { SYSTEM_METRICS_COPY } from "./systemMetricsCopy";
-import { type ChartColors, ThermometerSvgIcon } from "./systemMetricsPresentation";
+import type { ChartColors } from "./systemMetricsPresentation";
 
-const CHART_WIDTH = 320;
-const CHART_HEIGHT = 112;
-const CHART_PADDING = 6;
-
-export function ProgressBar({
+function DiskProgressBar({
   percent,
   color,
   trackBg,
@@ -46,442 +36,48 @@ export function ProgressBar({
   );
 }
 
-export function ComputeTrendCard({
-  history,
-  hasGpu,
-  colors,
-}: {
-  readonly history: ReadonlyArray<SystemMetricsHistoryPoint>;
-  readonly hasGpu: boolean;
-  readonly colors: ChartColors;
-}) {
-  const cpuSeries = buildSparklinePaths({
-    values: history.map((point) => point.cpuPercent),
-    width: CHART_WIDTH,
-    height: CHART_HEIGHT,
-    padding: CHART_PADDING,
-    maxValue: 100,
-  });
-  const memSeries = buildSparklinePaths({
-    values: history.map((point) => point.memoryPercent),
-    width: CHART_WIDTH,
-    height: CHART_HEIGHT,
-    padding: CHART_PADDING,
-    maxValue: 100,
-  });
-  const gpuSeries = hasGpu
-    ? buildSparklinePaths({
-        values: history.map((point) => point.gpuPercent),
-        width: CHART_WIDTH,
-        height: CHART_HEIGHT,
-        padding: CHART_PADDING,
-        maxValue: 100,
-      })
-    : null;
-  const latest = history[history.length - 1];
-
-  return (
-    <View
-      className="gap-3 rounded-2xl border border-border-subtle bg-card p-4"
-      style={{ borderWidth: StyleSheet.hairlineWidth }}
-    >
-      <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <View className="flex-row items-center gap-1.5">
-          <SymbolView name="chart.bar.xaxis" size={14} tintColorClassName="accent-primary" />
-          <AppText textRole="caption" className="font-t3-semibold text-foreground">
-            {SYSTEM_METRICS_COPY.computeTrend}
-          </AppText>
-        </View>
-        <View className="flex-row flex-wrap items-center gap-2.5">
-          <View className="flex-row items-center gap-1">
-            <View className="h-2 w-2 rounded-full" style={{ backgroundColor: colors.cpu }} />
-            <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-              CPU {latest ? formatPercent(latest.cpuPercent) : "--"}
-            </AppText>
-          </View>
-          <View className="flex-row items-center gap-1">
-            <View className="h-2 w-2 rounded-full" style={{ backgroundColor: colors.mem }} />
-            <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-              {SYSTEM_METRICS_COPY.memoryPrefix}
-              {latest ? formatPercent(latest.memoryPercent) : "--"}
-            </AppText>
-          </View>
-          {hasGpu ? (
-            <View className="flex-row items-center gap-1">
-              <View className="h-2 w-2 rounded-full" style={{ backgroundColor: colors.gpu }} />
-              <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                GPU {latest && latest.gpuPercent !== null ? formatPercent(latest.gpuPercent) : "--"}
-              </AppText>
-            </View>
-          ) : null}
-        </View>
-      </View>
-
-      {history.length === 0 ? (
-        <View className="h-28 items-center justify-center rounded-xl bg-subtle">
-          <AppText textRole="micro" className="text-foreground-muted">
-            {SYSTEM_METRICS_COPY.collectingTrend}
-          </AppText>
-        </View>
-      ) : (
-        <View className="h-28 w-full overflow-hidden rounded-xl">
-          <Svg
-            width="100%"
-            height="100%"
-            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-            preserveAspectRatio="none"
-          >
-            <Line
-              x1={CHART_PADDING}
-              y1={CHART_PADDING}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_PADDING}
-              stroke={colors.grid}
-              strokeWidth={1}
-              strokeDasharray="3 3"
-            />
-            <Line
-              x1={CHART_PADDING}
-              y1={CHART_HEIGHT / 2}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_HEIGHT / 2}
-              stroke={colors.grid}
-              strokeWidth={1}
-              strokeDasharray="3 3"
-            />
-            <Line
-              x1={CHART_PADDING}
-              y1={CHART_HEIGHT - CHART_PADDING}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_HEIGHT - CHART_PADDING}
-              stroke={colors.grid}
-              strokeWidth={1}
-            />
-            {memSeries.areaPath ? <Path d={memSeries.areaPath} fill={colors.memFill} /> : null}
-            {cpuSeries.areaPath ? <Path d={cpuSeries.areaPath} fill={colors.cpuFill} /> : null}
-            {gpuSeries?.areaPath ? <Path d={gpuSeries.areaPath} fill={colors.gpuFill} /> : null}
-            {memSeries.linePath ? (
-              <Path
-                d={memSeries.linePath}
-                fill="none"
-                stroke={colors.mem}
-                strokeWidth={1.75}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : null}
-            {gpuSeries?.linePath ? (
-              <Path
-                d={gpuSeries.linePath}
-                fill="none"
-                stroke={colors.gpu}
-                strokeWidth={1.75}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : null}
-            {cpuSeries.linePath ? (
-              <Path
-                d={cpuSeries.linePath}
-                fill="none"
-                stroke={colors.cpu}
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : null}
-          </Svg>
-        </View>
-      )}
-    </View>
-  );
-}
-
-export function NetworkTrendCard({
-  history,
-  colors,
-}: {
-  readonly history: ReadonlyArray<SystemMetricsHistoryPoint>;
-  readonly colors: ChartColors;
-}) {
-  let maxSpeed = 1024;
-  for (const point of history) {
-    if (point.rxBytesPerSec > maxSpeed) maxSpeed = point.rxBytesPerSec;
-    if (point.txBytesPerSec > maxSpeed) maxSpeed = point.txBytesPerSec;
-  }
-  const scaleMax = Math.ceil(maxSpeed * 1.15);
-
-  const rxSeries = buildSparklinePaths({
-    values: history.map((point) => point.rxBytesPerSec),
-    width: CHART_WIDTH,
-    height: CHART_HEIGHT,
-    padding: CHART_PADDING,
-    maxValue: scaleMax,
-  });
-  const txSeries = buildSparklinePaths({
-    values: history.map((point) => point.txBytesPerSec),
-    width: CHART_WIDTH,
-    height: CHART_HEIGHT,
-    padding: CHART_PADDING,
-    maxValue: scaleMax,
-  });
-
-  return (
-    <View
-      className="gap-3 rounded-2xl border border-border-subtle bg-card p-4"
-      style={{ borderWidth: StyleSheet.hairlineWidth }}
-    >
-      <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <View className="flex-row items-center gap-1.5">
-          <SymbolView name="wifi" size={14} tintColorClassName="accent-primary" />
-          <AppText textRole="caption" className="font-t3-semibold text-foreground">
-            {SYSTEM_METRICS_COPY.networkTrend}
-          </AppText>
-        </View>
-        <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
-          {SYSTEM_METRICS_COPY.peakPrefix}
-          {formatNetworkSpeed(scaleMax)}
-        </AppText>
-      </View>
-
-      {history.length === 0 ? (
-        <View className="h-24 items-center justify-center rounded-xl bg-subtle">
-          <AppText textRole="micro" className="text-foreground-muted">
-            {SYSTEM_METRICS_COPY.collectingTrend}
-          </AppText>
-        </View>
-      ) : (
-        <View className="h-24 w-full overflow-hidden rounded-xl">
-          <Svg
-            width="100%"
-            height="100%"
-            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-            preserveAspectRatio="none"
-          >
-            <Line
-              x1={CHART_PADDING}
-              y1={CHART_HEIGHT / 2}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_HEIGHT / 2}
-              stroke={colors.grid}
-              strokeWidth={1}
-              strokeDasharray="3 3"
-            />
-            <Line
-              x1={CHART_PADDING}
-              y1={CHART_HEIGHT - CHART_PADDING}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_HEIGHT - CHART_PADDING}
-              stroke={colors.grid}
-              strokeWidth={1}
-            />
-            {rxSeries.areaPath ? <Path d={rxSeries.areaPath} fill={colors.netRxFill} /> : null}
-            {txSeries.areaPath ? <Path d={txSeries.areaPath} fill={colors.netTxFill} /> : null}
-            {txSeries.linePath ? (
-              <Path
-                d={txSeries.linePath}
-                fill="none"
-                stroke={colors.netTx}
-                strokeWidth={1.75}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : null}
-            {rxSeries.linePath ? (
-              <Path
-                d={rxSeries.linePath}
-                fill="none"
-                stroke={colors.netRx}
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : null}
-          </Svg>
-        </View>
-      )}
-    </View>
-  );
-}
-
-export function TemperatureTrendCard({
-  history,
-  hasCpuTemp,
-  hasGpuTemp,
-  colors,
-}: {
-  readonly history: ReadonlyArray<SystemMetricsHistoryPoint>;
-  readonly hasCpuTemp: boolean;
-  readonly hasGpuTemp: boolean;
-  readonly colors: ChartColors;
-}) {
-  let peakTemp = 100;
-  for (const point of history) {
-    if (point.cpuTempC !== null && point.cpuTempC > peakTemp) peakTemp = point.cpuTempC;
-    if (point.gpuTempC !== null && point.gpuTempC > peakTemp) peakTemp = point.gpuTempC;
-  }
-  const scaleMax = peakTemp > 100 ? Math.ceil(peakTemp / 10) * 10 : 100;
-
-  const cpuSeries = hasCpuTemp
-    ? buildSparklinePaths({
-        values: history.map((point) => point.cpuTempC),
-        width: CHART_WIDTH,
-        height: CHART_HEIGHT,
-        padding: CHART_PADDING,
-        maxValue: scaleMax,
-      })
-    : null;
-  const gpuSeries = hasGpuTemp
-    ? buildSparklinePaths({
-        values: history.map((point) => point.gpuTempC),
-        width: CHART_WIDTH,
-        height: CHART_HEIGHT,
-        padding: CHART_PADDING,
-        maxValue: scaleMax,
-      })
-    : null;
-  const latest = history[history.length - 1];
-
-  return (
-    <View
-      className="gap-3 rounded-2xl border border-border-subtle bg-card p-4"
-      style={{ borderWidth: StyleSheet.hairlineWidth }}
-    >
-      <View className="flex-row flex-wrap items-center justify-between gap-2">
-        <View className="flex-row items-center gap-1.5">
-          <ThermometerSvgIcon color={colors.warn} size={14} />
-          <AppText textRole="caption" className="font-t3-semibold text-foreground">
-            {SYSTEM_METRICS_COPY.temperatureTrend}
-          </AppText>
-        </View>
-        <View className="flex-row flex-wrap items-center gap-2.5">
-          {hasCpuTemp ? (
-            <View className="flex-row items-center gap-1">
-              <View className="h-2 w-2 rounded-full" style={{ backgroundColor: colors.cpu }} />
-              <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                CPU {formatTemperature(latest?.cpuTempC ?? null)}
-              </AppText>
-            </View>
-          ) : null}
-          {hasGpuTemp ? (
-            <View className="flex-row items-center gap-1">
-              <View className="h-2 w-2 rounded-full" style={{ backgroundColor: colors.gpu }} />
-              <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                GPU {formatTemperature(latest?.gpuTempC ?? null)}
-              </AppText>
-            </View>
-          ) : null}
-          <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
-            0–{scaleMax}°C
-          </AppText>
-        </View>
-      </View>
-
-      {history.length === 0 ? (
-        <View className="h-24 items-center justify-center rounded-xl bg-subtle">
-          <AppText textRole="micro" className="text-foreground-muted">
-            {SYSTEM_METRICS_COPY.collectingTrend}
-          </AppText>
-        </View>
-      ) : (
-        <View className="h-24 w-full overflow-hidden rounded-xl">
-          <Svg
-            width="100%"
-            height="100%"
-            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-            preserveAspectRatio="none"
-          >
-            <Line
-              x1={CHART_PADDING}
-              y1={CHART_PADDING}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_PADDING}
-              stroke={colors.grid}
-              strokeWidth={1}
-              strokeDasharray="3 3"
-            />
-            <Line
-              x1={CHART_PADDING}
-              y1={CHART_HEIGHT / 2}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_HEIGHT / 2}
-              stroke={colors.grid}
-              strokeWidth={1}
-              strokeDasharray="3 3"
-            />
-            <Line
-              x1={CHART_PADDING}
-              y1={CHART_HEIGHT - CHART_PADDING}
-              x2={CHART_WIDTH - CHART_PADDING}
-              y2={CHART_HEIGHT - CHART_PADDING}
-              stroke={colors.grid}
-              strokeWidth={1}
-            />
-            {gpuSeries?.areaPath ? <Path d={gpuSeries.areaPath} fill={colors.gpuFill} /> : null}
-            {cpuSeries?.areaPath ? <Path d={cpuSeries.areaPath} fill={colors.cpuFill} /> : null}
-            {gpuSeries?.linePath ? (
-              <Path
-                d={gpuSeries.linePath}
-                fill="none"
-                stroke={colors.gpu}
-                strokeWidth={1.75}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : null}
-            {cpuSeries?.linePath ? (
-              <Path
-                d={cpuSeries.linePath}
-                fill="none"
-                stroke={colors.cpu}
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ) : null}
-          </Svg>
-        </View>
-      )}
-    </View>
-  );
-}
-
 export function DiskItemRow({
   disk,
   colors,
   tokens,
-  isFirst = false,
+  isFirst,
 }: {
   readonly disk: SystemDiskMetrics;
   readonly colors: ChartColors;
   readonly tokens: GlimmerDepthTokens | null;
-  readonly isFirst?: boolean;
+  readonly isFirst: boolean;
 }) {
   const severity = resolveDiskSeverity(disk.usagePercent);
   const clamped = Math.max(0, Math.min(100, disk.usagePercent));
 
   if (tokens) {
-    const isHot = severity === "critical" || disk.usagePercent >= 85;
+    const isHot = severity === "critical";
     return (
       <View
         style={{
+          gap: 6,
           paddingVertical: 12,
-          gap: 7,
-          ...(!isFirst ? { borderTopWidth: 1, borderTopColor: tokens.line } : null),
+          ...(!isFirst
+            ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tokens.hairline }
+            : null),
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
           <View
-            style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "baseline", gap: 6 }}
+            style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}
           >
-            <AppText style={{ fontSize: 15, lineHeight: 20, fontWeight: "600", color: tokens.t1 }}>
+            <AppText style={{ fontSize: 14, fontWeight: "500", color: tokens.t1 }}>
               {disk.mount}
             </AppText>
             {disk.label ? (
-              <AppText
-                numberOfLines={1}
-                style={{ flex: 1, fontSize: 13, lineHeight: 18, color: tokens.t3 }}
-              >
+              <AppText numberOfLines={1} style={{ flex: 1, fontSize: 12, color: tokens.t3 }}>
                 {disk.label}
               </AppText>
             ) : null}
@@ -490,10 +86,9 @@ export function DiskItemRow({
             style={[
               GLIMMER_TABULAR_NUM_STYLE,
               {
-                fontSize: 15,
-                lineHeight: 18,
-                fontWeight: "600",
-                color: isHot ? tokens.bad : tokens.t1,
+                fontSize: 13,
+                fontWeight: "500",
+                color: isHot ? tokens.paceOverText : tokens.t1,
               },
             ]}
           >
@@ -502,19 +97,18 @@ export function DiskItemRow({
         </View>
         <View
           style={{
-            height: 6,
-            borderRadius: 3,
-            backgroundColor: tokens.line,
+            height: 5,
+            borderRadius: 9999,
+            backgroundColor: tokens.trackBg,
             overflow: "hidden",
           }}
         >
           <View
             style={{
               width: `${clamped}%`,
-              height: 6,
-              borderRadius: 3,
-              backgroundColor: isHot ? tokens.bad : tokens.t1,
-              opacity: isHot ? 1 : 0.86,
+              height: 5,
+              borderRadius: 9999,
+              backgroundColor: isHot ? tokens.paceOver : colors.mem,
             }}
           />
         </View>
@@ -569,7 +163,7 @@ export function DiskItemRow({
           {formatPercent(disk.usagePercent)}
         </AppText>
       </View>
-      <ProgressBar percent={disk.usagePercent} color={barColor} trackBg={colors.trackBg} />
+      <DiskProgressBar percent={disk.usagePercent} color={barColor} trackBg={colors.trackBg} />
       <View className="flex-row items-center justify-between gap-2">
         <AppText textRole="micro" className="tabular-nums text-foreground-muted">
           {SYSTEM_METRICS_COPY.availablePrefix}
@@ -603,7 +197,9 @@ export function ProcessItemRow({
           justifyContent: "space-between",
           gap: 12,
           paddingVertical: 11,
-          ...(!isLast ? { borderBottomWidth: 1, borderBottomColor: tokens.line } : null),
+          ...(!isLast
+            ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: tokens.hairline }
+            : null),
         }}
       >
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -612,7 +208,7 @@ export function ProcessItemRow({
               numberOfLines={1}
               style={{
                 flexShrink: 1,
-                fontSize: 15,
+                fontSize: 14,
                 lineHeight: 20,
                 fontWeight: "500",
                 color: tokens.t1,
@@ -625,8 +221,8 @@ export function ProcessItemRow({
                 style={{
                   fontSize: 11,
                   lineHeight: 16,
-                  fontWeight: "600",
-                  color: tokens.lampText,
+                  fontWeight: "500",
+                  color: tokens.accent,
                 }}
               >
                 {SYSTEM_METRICS_COPY.glimmer}
@@ -643,7 +239,7 @@ export function ProcessItemRow({
           <AppText
             style={[
               GLIMMER_TABULAR_NUM_STYLE,
-              { fontSize: 15, lineHeight: 20, fontWeight: "600", color: tokens.t1 },
+              { fontSize: 14, lineHeight: 20, fontWeight: "500", color: tokens.t1 },
             ]}
           >
             {formatMetricBytes(proc.memoryBytes)}

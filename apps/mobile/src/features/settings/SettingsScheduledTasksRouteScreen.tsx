@@ -1,4 +1,3 @@
-import { ProviderIcon } from "../../components/ProviderIcon";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -21,7 +20,6 @@ import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   resolveEnvironmentMachineKind,
-  scheduledTaskThreadMode,
 } from "@t3tools/contracts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -75,10 +73,14 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveNewTaskBranchLabel } from "../threads/new-task-context-presentation";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { ScheduledTaskPromptField } from "./components/ScheduledTaskPromptField";
-import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { V3PageTopBar } from "../layout/workspace/WorkspaceDrawerContext";
+import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { ScheduledTaskNewPillButton, ScheduledTasksV3Section } from "./ScheduledTasksV3List";
 import {
   changeDraftProject,
   editDraft,
@@ -98,10 +100,7 @@ import {
   discardScheduledTaskEditor,
   markScheduledTaskEditorSaved,
 } from "./scheduled-task-editor-state";
-import {
-  formatNextScheduledTaskRun,
-  formatScheduledTaskInterval,
-} from "./scheduledTaskPresentation";
+import { formatScheduledTaskInterval } from "./scheduledTaskPresentation";
 
 type ScheduledTaskRoutes = {
   SettingsScheduledTaskNew: undefined;
@@ -149,7 +148,8 @@ function describeSchedule(
     : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay, locale);
-  return zone === undefined
+  const hideGenericZone = !zone || zone === "UTC" || zone === "GMT";
+  return hideGenericZone
     ? resolve(msg("{days} at {time}", { days, time }))
     : resolve(msg("{days} at {time} {zone}", { days, time, zone }));
 }
@@ -159,7 +159,7 @@ function formatTime(value: string, locale: string): string {
   if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return value;
   const time = new Date();
   time.setHours(hours ?? 9, minutes ?? 0, 0, 0);
-  return time.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  return time.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 function formatRunAtDate(value: Date, locale: string): string {
@@ -464,7 +464,8 @@ export function SettingsScheduledTasksRouteScreen() {
   const { startEditor, resetEditor } = useScheduledTaskEditor();
   const navigation = useNavigation<NativeStackNavigationProp<ScheduledTaskRoutes>>();
   const insets = useSafeAreaInsets();
-  const environmentMenu = useSettingsEnvironmentMenu();
+  const { themeAppearance } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance);
   const newTask = () => {
     if (visibleEnvironments.length === 0) return;
     resetEditor();
@@ -472,32 +473,37 @@ export function SettingsScheduledTasksRouteScreen() {
   };
 
   return (
-    <SettingsScreen
-      title={gt("Scheduled tasks")}
-      actions={[
-        {
-          accessibilityLabel: gt("New task"),
-          icon: "plus",
-          disabled: visibleEnvironments.length === 0,
-          onPress: newTask,
-        },
-      ]}
-      menus={[environmentMenu]}
-    >
+    <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
+      <NativeStackScreenOptions options={{ headerShown: false }} />
+      <V3PageTopBar
+        title={gt("Scheduled tasks")}
+        trailing={
+          <ScheduledTaskNewPillButton
+            appearance={themeAppearance}
+            disabled={visibleEnvironments.length === 0}
+            onPress={newTask}
+          />
+        }
+      />
       <ScrollView
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-5 px-4 pt-4"
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 4,
+          gap: 16,
+          paddingBottom: Math.max(insets.bottom, 18) + 24,
+        }}
       >
         {visibleEnvironments.length > 0 ? (
           visibleEnvironments.map((environment) => (
             <EnvironmentTasks
               key={environment.environmentId}
               environment={environment}
+              showEnvironmentLabel={visibleEnvironments.length > 1}
               now={now}
               projectIds={
                 selectedProjectKey === null
@@ -519,14 +525,22 @@ export function SettingsScheduledTasksRouteScreen() {
             />
           ))
         ) : (
-          <Text className="px-2 text-base text-foreground-muted">
-            {availableTargets.length === 0
-              ? gt("Connect an environment to view and create scheduled tasks.")
-              : gt("No environments match these filters. Change the filter above.")}
-          </Text>
+          <View
+            style={{
+              backgroundColor: tokens.surfaceCard,
+              borderRadius: 18,
+              padding: 16,
+            }}
+          >
+            <Text style={{ fontSize: 14, color: tokens.t2 }}>
+              {availableTargets.length === 0
+                ? gt("Connect an environment to view and create scheduled tasks.")
+                : gt("No environments match these filters. Change the filter above.")}
+            </Text>
+          </View>
         )}
       </ScrollView>
-    </SettingsScreen>
+    </View>
   );
 }
 
@@ -1598,25 +1612,27 @@ function WebhookScheduleDetails({
 
 function EnvironmentTasks({
   environment,
+  showEnvironmentLabel,
   now,
   projectIds,
   onEdit,
 }: {
   readonly environment: SettingsTarget;
+  readonly showEnvironmentLabel: boolean;
   readonly now: number;
   readonly projectIds: readonly ProjectId[] | null;
   readonly onEdit: (task: ScheduledTask) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
-  const locale = useFormattingLocale();
+  const { themeAppearance } = useAppearancePreferences();
   const environmentId = environment.environmentId;
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
-  const visibleTasks = tasks.data?.tasks.filter(
-    (task) => projectIds === null || projectIds.includes(task.projectId),
-  );
+  const visibleTasks =
+    tasks.data?.tasks.filter(
+      (task) => projectIds === null || projectIds.includes(task.projectId),
+    ) ?? [];
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
@@ -1657,201 +1673,41 @@ function EnvironmentTasks({
     );
   };
 
-  const renderTask = (task: ScheduledTask, index: number) => (
-    <View
-      key={task.id}
-      className={
-        index === 0
-          ? "flex-row items-start gap-1 px-4 py-3"
-          : "flex-row items-start gap-1 border-t border-border-subtle px-4 py-3"
-      }
-    >
-      <View
-        className={
-          task.enabled
-            ? "h-7 w-7 items-center justify-center rounded-full border border-primary-text"
-            : "h-7 w-7 items-center justify-center"
-        }
-      >
-        <ProviderIcon provider={task.modelSelection.instanceId} size={16} />
-      </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt("Edit {title}", { title: task.title })}
-        onPress={() => {
-          onEdit(task);
-        }}
-        className="min-w-0 flex-1 gap-1 active:opacity-70"
-      >
-        <Text textRole="body" className="text-foreground" numberOfLines={1}>
-          {task.title}
-        </Text>
-        <Text className="text-sm text-foreground-muted" numberOfLines={2}>
-          {!task.enabled
-            ? gt("{schedule} · Paused", {
-                schedule: describeSchedule(task, tasks.data?.timeZone, m, locale),
-              })
-            : task.nextRunAt
-              ? gt("{schedule} · {nextRun}", {
-                  schedule: describeSchedule(task, tasks.data?.timeZone, m, locale),
-                  nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, m, locale),
-                })
-              : describeSchedule(task, tasks.data?.timeZone, m, locale)}
-        </Text>
-        {task.blockedByPolicy ? (
-          <Text className="text-sm text-foreground-muted" numberOfLines={2}>
-            {task.blockedByPolicy}
-          </Text>
-        ) : null}
-        {task.lastRunError ? (
-          <Text className="text-sm text-danger-foreground" numberOfLines={2}>
-            <T>
-              Last run failed: <Var>{task.lastRunError}</Var>
-            </T>
-          </Text>
-        ) : null}
-      </Pressable>
-      <ThemedSwitch
-        accessibilityLabel={gt("Task enabled")}
-        value={task.enabled}
-        disabled={!canOperate}
-        onValueChange={() => void act(task, "toggle")}
-      />
-      <Menu
-        actions={[
-          { id: "edit", title: gt("Edit") },
-          ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
-            ? [{ id: "thread", title: gt("Open thread") }]
-            : []),
-          {
-            id: "toggle",
-            title: task.enabled ? gt("Pause") : gt("Resume"),
-            attributes: { disabled: !canOperate },
-          },
-          ...(task.schedule.type === "webhook"
-            ? []
-            : [{ id: "run", title: gt("Run now"), attributes: { disabled: !canOperate } }]),
-          {
-            id: "delete",
-            title: gt("Delete"),
-            attributes: { destructive: true, disabled: !canOperate },
-          },
-        ]}
-        onPressAction={({ nativeEvent }) => {
-          const action = nativeEvent.event;
-          if (action === "edit") {
-            onEdit(task);
-          } else if (action === "thread" && task.threadId !== null) {
-            selectDetail({
-              name: "Thread",
-              params: {
-                environmentId: String(environmentId),
-                threadId: String(task.threadId),
-              },
-            });
-          } else if (action === "delete") {
-            Dialog.alert(gt("Delete task?"), task.title, [
-              { text: gt("Cancel"), style: "cancel" },
-              {
-                text: gt("Delete"),
-                style: "destructive",
-                onPress: () => void act(task, "delete"),
-              },
-            ]);
-          } else if (action === "toggle" || action === "run") {
-            void act(task, action);
-          }
-        }}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt("Actions for {title}", { title: task.title })}
-          className="h-11 w-11 items-center justify-center"
-        >
-          <SymbolView
-            name="ellipsis"
-            size={18}
-            tintColorClassName="accent-icon"
-            type="monochrome"
-          />
-        </Pressable>
-      </Menu>
-    </View>
-  );
-  const groups = [
-    { title: gt("Enabled tasks"), items: visibleTasks?.filter((task) => task.enabled) ?? [] },
-    { title: gt("Paused tasks"), items: visibleTasks?.filter((task) => !task.enabled) ?? [] },
-  ];
-  const recent = (visibleTasks ?? [])
-    .filter((task) => task.lastRunAt)
-    .sort((a, b) => String(b.lastRunAt).localeCompare(String(a.lastRunAt)))
-    .slice(0, 5);
   return (
-    <View className="gap-5">
-      {tasks.error || !tasks.data || !visibleTasks?.length ? (
-        <SettingsSection title={environment.label}>
-          <Text className="p-4 text-sm text-foreground-muted">
-            {tasks.error ?? (!tasks.data ? gt("Loading tasks…") : gt("No scheduled tasks yet."))}
-          </Text>
-        </SettingsSection>
-      ) : (
-        <>
-          {groups.map((group) =>
-            group.items.length ? (
-              <SettingsSection key={group.title} title={`${group.title}  ${group.items.length}`}>
-                {group.items.map(renderTask)}
-              </SettingsSection>
-            ) : null,
-          )}
-          {recent.length ? (
-            <SettingsSection title={gt("Recent runs")}>
-              {recent.map((task) => (
-                <Pressable
-                  key={task.id}
-                  accessibilityRole="button"
-                  onPress={() => onEdit(task)}
-                  className="flex-row items-center gap-3 border-b border-border px-4 py-3"
-                >
-                  <SymbolView
-                    name={
-                      task.lastRunStatus === "failed"
-                        ? "exclamationmark.circle"
-                        : task.lastRunStatus === "running"
-                          ? "clock"
-                          : "checkmark"
-                    }
-                    size={14}
-                    tintColorClassName={
-                      task.lastRunStatus === "failed" ? "accent-danger-foreground" : "accent-icon"
-                    }
-                  />
-                  <Text numberOfLines={1} className="flex-1 text-foreground">
-                    {task.title}
-                  </Text>
-                  <Text
-                    className={
-                      task.lastRunError
-                        ? "text-xs text-danger-foreground"
-                        : "text-xs text-foreground-muted"
-                    }
-                  >
-                    {task.lastRunError
-                      ? gt("Error")
-                      : new Date(task.lastRunAt!).toLocaleString(locale, {
-                          ...(new Date(task.lastRunAt!).toDateString() ===
-                          new Date(now).toDateString()
-                            ? {}
-                            : { month: "short", day: "numeric" }),
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                  </Text>
-                </Pressable>
-              ))}
-            </SettingsSection>
-          ) : null}
-        </>
-      )}
-    </View>
+    <ScheduledTasksV3Section
+      appearance={themeAppearance}
+      environmentId={environmentId}
+      environmentLabel={showEnvironmentLabel ? environment.label : null}
+      tasks={visibleTasks}
+      timeZone={tasks.data?.timeZone}
+      loading={!tasks.data && !tasks.error}
+      error={tasks.error ?? null}
+      now={now}
+      canOperate={canOperate}
+      describeSchedule={describeSchedule}
+      onEdit={onEdit}
+      onOpenThread={(task) => {
+        if (task.threadId === null) return;
+        selectDetail({
+          name: "Thread",
+          params: {
+            environmentId: String(environmentId),
+            threadId: String(task.threadId),
+          },
+        });
+      }}
+      onToggle={(task) => void act(task, "toggle")}
+      onRunNow={(task) => void act(task, "run")}
+      onDelete={(task) =>
+        Dialog.alert(gt("Delete task?"), task.title, [
+          { text: gt("Cancel"), style: "cancel" },
+          {
+            text: gt("Delete"),
+            style: "destructive",
+            onPress: () => void act(task, "delete"),
+          },
+        ])
+      }
+    />
   );
 }

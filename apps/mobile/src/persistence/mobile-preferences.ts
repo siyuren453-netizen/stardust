@@ -134,8 +134,6 @@ const ThreadProject = Schema.Struct({
 const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
-  readonly navigationTabOrder?: readonly string[];
-  readonly hiddenNavigationTabs?: readonly string[];
   /** Whether pull requests or issues last held the tab bar slot they share. */
   readonly sharedSlotTab?: "pullRequests" | "issues";
   readonly pullRequestHideTestFiles?: boolean;
@@ -154,6 +152,9 @@ export interface Preferences {
   readonly codeFontSize?: number | null;
   readonly codeWordBreak?: boolean;
   readonly mathRenderingEnabled?: boolean;
+  readonly keepScreenAwake?: boolean;
+  readonly statusFoxEnabled?: boolean;
+  readonly reduceMotionMode?: "system" | "on" | "off";
   /** Unset means on: crash reports are sent unless the user turns them off. */
   readonly crashReportsEnabled?: boolean;
   /** Unset means on: connection traces are sent unless the user turns them off. */
@@ -237,8 +238,6 @@ const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
-    navigationTabOrder?: readonly string[];
-    hiddenNavigationTabs?: readonly string[];
     sharedSlotTab?: "pullRequests" | "issues";
     pullRequestHideTestFiles?: boolean;
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
@@ -255,6 +254,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     codeFontSize?: number | null;
     codeWordBreak?: boolean;
     mathRenderingEnabled?: boolean;
+    keepScreenAwake?: boolean;
+    statusFoxEnabled?: boolean;
+    reduceMotionMode?: "system" | "on" | "off";
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
@@ -284,18 +286,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
     lastSeenReleaseNotesVersion?: string;
   } = {};
-
-  if (Array.isArray(parsed.hiddenNavigationTabs)) {
-    preferences.hiddenNavigationTabs = parsed.hiddenNavigationTabs.filter(
-      (tab): tab is string => typeof tab === "string",
-    );
-  }
-
-  if (Array.isArray(parsed.navigationTabOrder)) {
-    preferences.navigationTabOrder = parsed.navigationTabOrder.filter(
-      (tab): tab is string => typeof tab === "string",
-    );
-  }
 
   if (parsed.sharedSlotTab === "pullRequests" || parsed.sharedSlotTab === "issues") {
     preferences.sharedSlotTab = parsed.sharedSlotTab;
@@ -357,6 +347,19 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.codeWordBreak === "boolean") preferences.codeWordBreak = parsed.codeWordBreak;
   if (typeof parsed.mathRenderingEnabled === "boolean")
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;
+  if (typeof parsed.keepScreenAwake === "boolean") {
+    preferences.keepScreenAwake = parsed.keepScreenAwake;
+  }
+  if (typeof parsed.statusFoxEnabled === "boolean") {
+    preferences.statusFoxEnabled = parsed.statusFoxEnabled;
+  }
+  if (
+    parsed.reduceMotionMode === "system" ||
+    parsed.reduceMotionMode === "on" ||
+    parsed.reduceMotionMode === "off"
+  ) {
+    preferences.reduceMotionMode = parsed.reduceMotionMode;
+  }
   if (typeof parsed.crashReportsEnabled === "boolean") {
     preferences.crashReportsEnabled = parsed.crashReportsEnabled;
   }

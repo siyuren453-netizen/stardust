@@ -1,11 +1,7 @@
 import { useMobileBotClient, useMobileBotDirectory } from "../../custom/use-mobile-bots";
-import { BotAction } from "./MobileBotSheetControls";
 import { AssistantHubBotSheets } from "./AssistantHubBotSheets";
-import { useAtomSet } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useGT } from "gt-react-native";
-import { PageAction } from "../../components/ui/PageAction";
-import { useUnreadFileTransferCount } from "../../custom/useFileTransferBadge";
 import { AssistantConversationSheet } from "./AssistantConversationSheet";
 import { useDiscussionRooms, watchDiscussionRooms } from "./room-store";
 
@@ -39,7 +35,6 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
-import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 
 import {
   AssistantHubPanel,
@@ -83,10 +78,9 @@ import {
   threadFamilies,
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { panoramicBoardSegmentAtom } from "../board/boardHelpers";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
+import { DrawerMenuButton } from "../layout/workspace/WorkspaceDrawerContext";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
@@ -95,7 +89,6 @@ import { AssistantConversationView } from "./AssistantConversationView";
 import { AssistantActionsMenu, AssistantPresetPicker } from "./AssistantHubMenus";
 import {
   buildAssistantHubLookupMaps,
-  countCrossProjectBoardStatuses,
   formatPreparedConnectionKey,
   resolveActiveAssistantEnvironment,
   resolveAssistantComposerClosedBottomPad,
@@ -708,72 +701,117 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     setPresetPickerOpen(false);
   };
 
-  const selectWorkspaceTab = useSelectWorkspaceTab();
-  const selectBoardSegment = useAtomSet(panoramicBoardSegmentAtom);
   const projects = useProjects();
   const { projectTitleByKey, environmentLabelById } = buildAssistantHubLookupMaps({
     projects,
     environments,
   });
-  const boardCounts = countCrossProjectBoardStatuses(threads, activeEnvironmentId);
 
   const rooms = useDiscussionRooms(activeEnvironmentId);
-  const hasTransfer = useUnreadFileTransferCount(screenActive);
+  const canManageBots = botClient !== null && !botWriteDenied;
   return (
     <View
       className={isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}
       style={{ paddingTop: props.mode === "workspace" ? insets.top : 0 }}
     >
       {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
-      <View className="flex-row items-center px-3 py-1">
-        {props.mode === "route" && props.onBack ? (
-          <PageAction label={gt("Back")} icon="chevron.left" onPress={props.onBack} />
-        ) : null}
-        <View className="min-w-0 flex-1 pl-1.5">
-          <AppText accessibilityRole="header" className="font-t3-bold text-xl text-foreground">
+      <View
+        style={{
+          paddingHorizontal: 16,
+          paddingTop: 4,
+          paddingBottom: 6,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+          {props.mode === "route" && props.onBack ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Back")}
+              onPress={props.onBack}
+              style={({ pressed }) => ({
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: depthTokens.surfacePill,
+                borderWidth: 1,
+                borderColor: depthTokens.pillEdge,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.72 : 1,
+              })}
+            >
+              <SymbolView name="chevron.left" size={18} tintColor={depthTokens.t1} />
+            </Pressable>
+          ) : (
+            <DrawerMenuButton />
+          )}
+          <AppText
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={{
+              fontSize: 22,
+              lineHeight: 28,
+              fontWeight: "600",
+              letterSpacing: -0.44,
+              color: depthTokens.t1,
+              flexShrink: 1,
+            }}
+          >
             {gt("Assistants")}
           </AppText>
-          <AppText className="text-xs text-foreground-muted" numberOfLines={1}>
-            {[
-              activeEnvironment?.label,
-              activeEnvironment?.connection.phase === "connected" ? gt("Online") : gt("Offline"),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </AppText>
         </View>
-        <PageAction
-          label={gt("File Transfer")}
-          icon="arrow.left.arrow.right"
-          badge={hasTransfer}
-          onPress={() => navigation.navigate("FileTransfer")}
-        />
-        <PageAction label={gt("Search")} icon="magnifyingglass" onPress={toggleSearch} />
-        <PageAction
-          label={gt("Add a specialist assistant")}
-          icon="plus"
-          onPress={openPresetPicker}
-        />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Search")}
+            onPress={toggleSearch}
+            style={({ pressed }) => ({
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              backgroundColor: searchOpen ? depthTokens.chipActiveBg : depthTokens.surfacePill,
+              borderWidth: 1,
+              borderColor: depthTokens.pillEdge,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <SymbolView
+              name="magnifyingglass"
+              size={18}
+              tintColor={searchOpen ? depthTokens.chipActiveFg : depthTokens.t1}
+            />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Add a specialist assistant")}
+            onPress={openPresetPicker}
+            style={({ pressed }) => ({
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              backgroundColor: depthTokens.surfacePill,
+              borderWidth: 1,
+              borderColor: depthTokens.pillEdge,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <SymbolView name="plus" size={18} tintColor={depthTokens.t1} />
+          </Pressable>
+        </View>
       </View>
       <View className="flex-1">
         <AssistantHubPanel
           threads={threads}
           bots={bots}
           botClient={botClient}
-          botTools={
-            <View className="mx-4 mb-2 flex-row flex-wrap gap-2">
-              <BotAction
-                label={gt("24 Bot templates")}
-                disabled={!botClient || botWriteDenied}
-                onPress={() => setBotSheet("templates")}
-              />
-              <BotAction
-                label={gt("Import Bot")}
-                disabled={!botClient || botWriteDenied}
-                onPress={() => setBotSheet("import")}
-              />
-            </View>
-          }
           precomputedData={hubSnapshot}
           environmentId={activeEnvironmentId}
           localVisitsByKey={localVisitsByKey}
@@ -815,60 +853,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 </ScrollView>
               </View>
             ) : undefined
-          }
-          header={
-            <View className="mx-4 mb-2 mt-1 flex-row flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl border border-border bg-card px-3.5 py-2.5">
-              <View className="min-w-[180px] flex-1 gap-0.5">
-                <View className="flex-row items-center gap-1.5">
-                  {boardCounts.running > 0 ? (
-                    <RunningStatusRing appearance={themeAppearance} size={12} strokeWidth={1.8} />
-                  ) : boardCounts.error > 0 ? (
-                    <SymbolView
-                      name="exclamationmark.triangle"
-                      size={12}
-                      tintColorClassName="accent-danger-foreground"
-                    />
-                  ) : boardCounts.needs_you > 0 ? (
-                    <SymbolView
-                      name="exclamationmark.circle"
-                      size={12}
-                      tintColorClassName="accent-warning-foreground"
-                    />
-                  ) : (
-                    <SymbolView
-                      name="checkmark.circle.fill"
-                      size={12}
-                      tintColorClassName="accent-adaptive-emerald-600-400"
-                    />
-                  )}
-                  <AppText className="font-t3-semibold text-xs text-foreground-secondary">
-                    {gt("Cross-project status")}
-                  </AppText>
-                </View>
-                <AppText className="text-sm text-foreground">
-                  {gt("{running} running · {waiting} needs you · {errors} errors", {
-                    running: boardCounts.running,
-                    waiting: boardCounts.needs_you,
-                    errors: boardCounts.error,
-                  })}
-                </AppText>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                hitSlop={4}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  selectBoardSegment("collaboration");
-                  selectWorkspaceTab("board");
-                }}
-                className="min-h-10 shrink-0 flex-row items-center gap-1 rounded-full bg-inline-skill-background px-3 active:opacity-75"
-              >
-                <SymbolView name="square.grid.2x2" size={13} tintColorClassName="accent-primary" />
-                <AppText className="font-t3-semibold text-xs text-primary-text">
-                  {gt("Collaboration board")}
-                </AppText>
-              </Pressable>
-            </View>
           }
           onRooms={
             activeEnvironmentId
@@ -917,6 +901,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         creatingPreset={creatingPreset}
         themeAppearance={themeAppearance}
         handleCreateAssistant={handleCreateAssistant}
+        onOpenTemplates={canManageBots ? () => setBotSheet("templates") : undefined}
+        onOpenImport={canManageBots ? () => setBotSheet("import") : undefined}
       />
 
       <AssistantConversationSheet

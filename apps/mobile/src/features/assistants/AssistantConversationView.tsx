@@ -9,16 +9,19 @@ import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-mes
 
 import * as Haptics from "expo-haptics";
 
+import { useNavigation } from "@react-navigation/native";
 import { Keyboard, Platform, Pressable, View } from "react-native";
 import Animated from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FilePreviewModal } from "../../components/ui/FilePreviewModal";
+import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { VideoPreviewModal } from "../../components/ui/VideoPreviewModal";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
 
 import { AssistantAvatarSvg } from "../../custom/AssistantHubPanel";
 
@@ -93,19 +96,12 @@ export function AssistantConversationView({
     handleSubmitUserInput,
     handleDismissUserInput,
     conversations,
-    hasMultipleConversations,
     conversationCountBadge,
-    historyConversationIcon,
-    headerBadgeBg,
-    headerBadgeInk,
     openConversationSheet,
     switchToConversation,
     handleStartNewConversation,
     handleDeleteConversation,
     confirmDeleteAssistant,
-    historyConversationAction,
-    newConversationAction,
-    assistantManageMenu,
     openMessageFileAttachment,
   } = conversation;
   const {
@@ -118,232 +114,242 @@ export function AssistantConversationView({
   } = conversation.scroll;
   const gt = useGT();
   const locale = useLocale();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const markdownStyles = useMarkdownPreviewStyles();
-  const showCustomIosBar = props.mode === "workspace" && Platform.OS === "ios";
-
-  const appBarTitleInner = (
-    <>
-      <AssistantAvatarSvg
-        preset={props.chat.preset}
-        seed={props.chat.assistantThreadId}
-        appearance={props.themeAppearance}
-        size={26}
-        hideStatusDot
-      />
-      <AppText
-        textRole="body"
-        numberOfLines={1}
-        className="shrink font-t3-semibold text-foreground"
-      >
-        {props.chat.name}
-      </AppText>
-      {hasMultipleConversations ? (
-        <View className="flex-row items-center gap-0.5">
-          <AppText
-            style={[
-              GLIMMER_TABULAR_NUM_STYLE,
-              {
-                fontSize: 12,
-                lineHeight: 15,
-                fontWeight: "600",
-                color: depthTokens.t3,
-              },
-            ]}
-          >
-            {conversationCountBadge}
-          </AppText>
-          <SymbolView name="chevron.down" size={11} tintColor={depthTokens.t3} />
-        </View>
-      ) : null}
-    </>
-  );
-
-  const appBarTitleNode = hasMultipleConversations ? (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt("Switch conversation")}
-      onPress={openConversationSheet}
-      hitSlop={6}
-      className="min-h-11 flex-row items-center gap-2 active:opacity-70"
-    >
-      {appBarTitleInner}
-    </Pressable>
-  ) : (
-    <View className="flex-row items-center gap-2">{appBarTitleInner}</View>
-  );
-
-  const customIosTitleInner = (
-    <>
-      <AssistantAvatarSvg
-        preset={props.chat.preset}
-        seed={props.chat.assistantThreadId}
-        appearance={props.themeAppearance}
-        size={28}
-        hideStatusDot
-      />
-      <AppText
-        textRole="body"
-        numberOfLines={1}
-        className="shrink font-t3-semibold text-base text-foreground"
-      >
-        {props.chat.name}
-      </AppText>
-      {hasMultipleConversations ? (
-        <SymbolView name="chevron.down" size={11} tintColor={depthTokens.t3} />
-      ) : null}
-    </>
-  );
+  const topHeaderInset = Math.max(insets.top, 8) + 4;
 
   return (
     <View
       collapsable={false}
       className={cn("flex-1", props.isRainyWindow ? "bg-transparent" : "bg-screen")}
     >
+      <NativeStackScreenOptions
+        optionsVersion={[props.chat.name, props.mode]}
+        options={{ headerShown: false }}
+      />
       {props.isRainyWindow ? <RainyWindowBackground appearance={props.themeAppearance} /> : null}
 
-      {!showCustomIosBar ? (
-        <AppBar
-          title={props.chat.name}
-          titleContent={appBarTitleNode}
-          iosTitleContent={appBarTitleNode}
-          optionsVersion={[
-            conversations.length,
-            props.chat.conversationThreadId,
-            props.chat.isButler,
-          ]}
-          onBack={props.onBack}
-          actions={[
-            {
-              icon: "arrow.up.right",
-              accessibilityLabel: gt("Open full conversation"),
-              onPress: () => props.onOpenFullThread(),
-            },
-            historyConversationAction,
-            newConversationAction,
-          ]}
-          menus={[assistantManageMenu]}
-          hideBottomBorder
-        />
-      ) : null}
+      <View className="flex-1" style={{ paddingTop: topHeaderInset }}>
+        <View
+          style={{
+            paddingHorizontal: 10,
+            paddingVertical: 4,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Back to assistants")}
+            onPress={props.onBack}
+            style={({ pressed }) => ({
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              backgroundColor: depthTokens.surfacePill,
+              borderWidth: 1,
+              borderColor: depthTokens.pillEdge,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <SymbolView name="chevron.left" size={18} tintColor={depthTokens.t1} />
+          </Pressable>
 
-      <View className="flex-1" style={{ paddingTop: showCustomIosBar ? props.topOverlap : 0 }}>
-        {showCustomIosBar ? (
-          <View className="flex-row items-center justify-between border-b border-border-subtle/50 px-3 py-2">
-            <View className="min-w-0 flex-1 flex-row items-center gap-2">
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("Back to assistants")}
-                onPress={props.onBack}
-                hitSlop={8}
-                className="h-9 w-9 items-center justify-center rounded-full active:opacity-65"
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Switch conversation")}
+            onPress={openConversationSheet}
+            style={({ pressed }) => ({
+              flex: 1,
+              minWidth: 0,
+              height: 44,
+              borderRadius: 999,
+              paddingLeft: 10,
+              paddingRight: 13,
+              backgroundColor: depthTokens.surfacePill,
+              borderWidth: 1,
+              borderColor: depthTokens.pillEdge,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              opacity: pressed ? 0.78 : 1,
+            })}
+          >
+            <AssistantAvatarSvg
+              preset={props.chat.preset}
+              seed={props.chat.assistantThreadId}
+              appearance={props.themeAppearance}
+              eyeColor={depthTokens.avatarEye}
+              size={26}
+              hideStatusDot
+            />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <AppText
+                numberOfLines={1}
+                style={{ fontSize: 14, lineHeight: 17, fontWeight: "600", color: depthTokens.t1 }}
               >
-                <SymbolView name="chevron.left" size={18} tintColorClassName="accent-foreground" />
-              </Pressable>
-              {hasMultipleConversations ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt("Switch conversation")}
-                  onPress={openConversationSheet}
-                  hitSlop={6}
-                  className="min-h-11 min-w-0 shrink flex-row items-center gap-2 active:opacity-70"
-                >
-                  {customIosTitleInner}
-                </Pressable>
-              ) : (
-                <View className="min-w-0 shrink flex-row items-center gap-2">
-                  {customIosTitleInner}
-                </View>
-              )}
+                {props.chat.name}
+              </AppText>
+              <AppText
+                numberOfLines={1}
+                style={{ fontSize: 11.5, lineHeight: 14, color: depthTokens.t3, marginTop: 1 }}
+              >
+                {conversationCountBadge
+                  ? gt("Main chat · {count} conversations", { count: conversationCountBadge })
+                  : gt("Main chat")}
+              </AppText>
             </View>
-            <View className="flex-row items-center gap-1">
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("Switch conversation")}
-                onPress={openConversationSheet}
-                hitSlop={8}
-                className="relative h-9 w-9 items-center justify-center rounded-full active:opacity-65"
+            <SymbolView name="chevron.down" size={12} tintColor={depthTokens.t3} />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Delete assistant")}
+            disabled={operateDenied || deletingAssistant}
+            onPress={confirmDeleteAssistant}
+            style={({ pressed }) => ({
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              backgroundColor: depthTokens.surfacePill,
+              borderWidth: 1,
+              borderColor: depthTokens.pillEdge,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <SymbolView name="ellipsis" size={16} tintColor={depthTokens.t1} />
+          </Pressable>
+        </View>
+
+        {/* 手机-08: 顶部 3 键动作栏（资料与规矩 / 编辑设定 / 新开对话） */}
+        <View
+          style={{
+            paddingHorizontal: 16,
+            height: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Files & rules")}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              props.onOpenFullThread();
+            }}
+            style={({ pressed }) => ({
+              flex: 1,
+              minHeight: 44,
+              justifyContent: "center",
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <View
+              style={{
+                height: 32,
+                borderRadius: 999,
+                paddingHorizontal: 8,
+                backgroundColor: depthTokens.surfaceSubtle,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+              }}
+            >
+              <SymbolView name="doc.text" size={13} tintColor={depthTokens.t1} />
+              <AppText
+                numberOfLines={1}
+                style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: depthTokens.t1 }}
               >
-                <SymbolView
-                  name={historyConversationIcon}
-                  size={17}
-                  tintColorClassName="accent-icon-muted"
-                />
-                {conversationCountBadge ? (
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      right: -1,
-                      minWidth: 18,
-                      height: 18,
-                      paddingHorizontal: 4,
-                      borderRadius: 9,
-                      backgroundColor: headerBadgeBg,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <AppText
-                      style={[
-                        GLIMMER_TABULAR_NUM_STYLE,
-                        {
-                          fontSize: 11,
-                          lineHeight: 13,
-                          fontWeight: "700",
-                          color: headerBadgeInk,
-                        },
-                      ]}
-                    >
-                      {conversationCountBadge}
-                    </AppText>
-                  </View>
-                ) : null}
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("Start a new assistant conversation")}
-                disabled={operateDenied || startingConversation}
-                onPress={() => void handleStartNewConversation()}
-                hitSlop={8}
-                className="h-9 w-9 items-center justify-center rounded-full active:opacity-65"
-              >
-                {startingConversation ? (
-                  <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-                ) : (
-                  <SymbolView
-                    name="square.and.pencil"
-                    size={16}
-                    tintColorClassName="accent-icon-muted"
-                  />
-                )}
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("Open full conversation")}
-                onPress={() => props.onOpenFullThread()}
-                hitSlop={8}
-                className="h-9 w-9 items-center justify-center rounded-full active:opacity-65"
-              >
-                <SymbolView
-                  name="arrow.up.right"
-                  size={17}
-                  tintColorClassName="accent-icon-muted"
-                />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("Delete assistant")}
-                disabled={operateDenied || deletingAssistant}
-                onPress={confirmDeleteAssistant}
-                hitSlop={8}
-                className="h-9 w-9 items-center justify-center rounded-full active:opacity-65"
-              >
-                <SymbolView name="trash" size={15} tintColorClassName="accent-danger-foreground" />
-              </Pressable>
+                {gt("Files & rules")}
+              </AppText>
             </View>
-          </View>
-        ) : null}
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Edit settings")}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              Keyboard.dismiss();
+              navigation.navigate("AssistantSettings", {
+                environmentId,
+                threadId: props.chat.assistantThreadId,
+              });
+            }}
+            style={({ pressed }) => ({
+              flex: 1,
+              minHeight: 44,
+              justifyContent: "center",
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <View
+              style={{
+                height: 32,
+                borderRadius: 999,
+                paddingHorizontal: 8,
+                backgroundColor: depthTokens.surfaceSubtle,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+              }}
+            >
+              <SymbolView name="pencil" size={13} tintColor={depthTokens.t1} />
+              <AppText
+                numberOfLines={1}
+                style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: depthTokens.t1 }}
+              >
+                {gt("Edit settings")}
+              </AppText>
+            </View>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("New conversation")}
+            disabled={operateDenied || startingConversation}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              void handleStartNewConversation();
+            }}
+            style={({ pressed }) => ({
+              flex: 1,
+              minHeight: 44,
+              justifyContent: "center",
+              opacity: operateDenied || startingConversation ? 0.45 : pressed ? 0.72 : 1,
+            })}
+          >
+            <View
+              style={{
+                height: 32,
+                borderRadius: 999,
+                paddingHorizontal: 8,
+                backgroundColor: depthTokens.surfaceSubtle,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 5,
+              }}
+            >
+              <SymbolView name="plus" size={13} tintColor={depthTokens.t1} />
+              <AppText
+                numberOfLines={1}
+                style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: depthTokens.t1 }}
+              >
+                {gt("New conversation")}
+              </AppText>
+            </View>
+          </Pressable>
+        </View>
 
         <LegendList
           ref={scrollRef}
@@ -383,7 +389,7 @@ export function AssistantConversationView({
           contentContainerStyle={{
             flexGrow: 1,
             paddingHorizontal: 16,
-            paddingTop: !showCustomIosBar && Platform.OS === "ios" ? props.topOverlap + 12 : 16,
+            paddingTop: 12,
             paddingBottom: 16,
           }}
           ListEmptyComponent={
@@ -450,15 +456,14 @@ export function AssistantConversationView({
                     />
                     {hasUserText ? (
                       <View
-                        className="rounded-3xl rounded-tr-md bg-user-bubble px-3.5 py-2.5"
-                        style={
-                          props.isRainyWindow
-                            ? {
-                                borderWidth: 1,
-                                borderColor: depthTokens.line,
-                              }
-                            : undefined
-                        }
+                        className="px-3.5 py-2.5"
+                        style={{
+                          borderTopLeftRadius: 20,
+                          borderTopRightRadius: 20,
+                          borderBottomLeftRadius: 20,
+                          borderBottomRightRadius: 6,
+                          backgroundColor: depthTokens.isDark ? "#1E283A" : "#E6EDF6",
+                        }}
                       >
                         <SelectableMarkdownText
                           markdown={userMarkdown}
@@ -481,53 +486,54 @@ export function AssistantConversationView({
                 onPress={() => {
                   Keyboard.dismiss();
                 }}
-                className="flex-row items-start gap-2.5 pr-4"
+                style={{ gap: 8 }}
               >
-                <View className="pt-0.5">
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <AssistantAvatarSvg
                     preset={props.chat.preset}
                     seed={props.chat.assistantThreadId}
                     appearance={props.themeAppearance}
-                    size={28}
+                    eyeColor={depthTokens.avatarEye}
+                    size={20}
                     hideStatusDot
                   />
-                </View>
-                <View className="min-w-0 flex-1 gap-1.5">
-                  <View className="flex-row items-center gap-1.5 px-0.5">
-                    <AppText textRole="micro" className="font-t3-medium text-foreground-secondary">
-                      {props.chat.name}
-                    </AppText>
-                    {timeLabel ? (
-                      <AppText textRole="micro" className="tabular-nums text-foreground-tertiary">
-                        {timeLabel}
-                      </AppText>
-                    ) : null}
-                  </View>
-                  <AssistantMessageAttachments
-                    environmentId={environmentId}
-                    threadId={threadId}
-                    attachments={assistantAttachments}
-                    alignEnd={false}
-                    onPressPreview={setPreviewFile}
-                    onPressVideo={setPreviewVideo}
-                    onOpenAttachment={openMessageFileAttachment}
-                  />
-                  {hasBodyText ? (
-                    <View
-                      className={cn(
-                        "rounded-2xl rounded-tl-md border px-3.5 py-2.5",
-                        !props.cardStyle && "border-border-subtle/75 bg-card",
-                      )}
-                      style={props.cardStyle}
+                  <AppText
+                    style={{
+                      fontSize: 12.5,
+                      lineHeight: 16,
+                      fontWeight: "500",
+                      color: depthTokens.t1,
+                    }}
+                  >
+                    {props.chat.name}
+                  </AppText>
+                  {timeLabel ? (
+                    <AppText
+                      style={[
+                        GLIMMER_TABULAR_NUM_STYLE,
+                        { fontSize: 12.5, lineHeight: 16, color: depthTokens.t3 },
+                      ]}
                     >
-                      <SelectableMarkdownText
-                        markdown={bodyText}
-                        textStyle={markdownStyles.nativeTextStyle}
-                        preserveSoftBreaks
-                      />
-                    </View>
+                      {timeLabel}
+                    </AppText>
                   ) : null}
                 </View>
+                <AssistantMessageAttachments
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  attachments={assistantAttachments}
+                  alignEnd={false}
+                  onPressPreview={setPreviewFile}
+                  onPressVideo={setPreviewVideo}
+                  onOpenAttachment={openMessageFileAttachment}
+                />
+                {hasBodyText ? (
+                  <SelectableMarkdownText
+                    markdown={bodyText}
+                    textStyle={markdownStyles.nativeTextStyle}
+                    preserveSoftBreaks
+                  />
+                ) : null}
               </Pressable>
             );
           }}
@@ -555,32 +561,48 @@ export function AssistantConversationView({
                         subagentJumpBanner.threadId,
                       );
                     }}
-                    className="flex-row items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 active:opacity-75"
-                    style={{
-                      backgroundColor: depthTokens.statusWarnBg,
-                      borderColor: depthTokens.statusWarnColor,
-                    }}
+                    style={({ pressed }) => ({
+                      backgroundColor: depthTokens.sheet,
+                      borderRadius: 18,
+                      borderWidth: 1,
+                      borderColor: depthTokens.line,
+                      paddingHorizontal: 14,
+                      paddingVertical: 11,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 10,
+                      opacity: pressed ? 0.75 : 1,
+                    })}
                   >
-                    <View className="min-w-0 flex-1 flex-row items-center gap-2">
-                      <SymbolView
-                        name="exclamationmark.triangle"
+                    <View
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                      }}
+                    >
+                      <NeutralStatusMark
+                        kind="approval"
+                        appearance={props.themeAppearance}
                         size={14}
-                        tintColor={depthTokens.statusWarnColor}
                       />
                       <AppText
-                        textRole="caption"
                         numberOfLines={2}
-                        className="flex-1 font-t3-medium"
-                        style={{ color: depthTokens.statusWarnColor }}
+                        style={{
+                          fontSize: 13.5,
+                          lineHeight: 19,
+                          fontWeight: "500",
+                          color: depthTokens.t1,
+                          flex: 1,
+                        }}
                       >
                         {subagentJumpBanner.label}
                       </AppText>
                     </View>
-                    <SymbolView
-                      name="arrow.up.right"
-                      size={14}
-                      tintColor={depthTokens.statusWarnColor}
-                    />
+                    <SymbolView name="chevron.right" size={13} tintColor={depthTokens.t3} />
                   </Pressable>
                 ) : null}
 

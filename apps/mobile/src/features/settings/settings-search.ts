@@ -62,12 +62,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg("zen", { $context: "settings search keyword" }),
     msg("final answers only", { $context: "settings search keyword" }),
   ],
-  SettingsNavigation: [
-    msg("tabs", { $context: "settings search keyword" }),
-    msg("tab order", { $context: "settings search keyword" }),
-    msg("reorder", { $context: "settings search keyword" }),
-    msg("hide tabs", { $context: "settings search keyword" }),
-  ],
   SettingsKeyboard: [
     msg("return key", { $context: "settings search keyword" }),
     msg("send message", { $context: "settings search keyword" }),

@@ -1,9 +1,9 @@
 import { isGlimmerPalette } from "./glimmerPalettes";
 import defaultThemeVariables from "../../generated-uniwind-default-theme-variables.json";
 import {
-  DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
   getMobileThemeVariables,
+  isDesktopSkinMobileThemeId,
   themeColorWithAlpha,
   themeColorWithContrast,
   type MobileThemeAppearance,
@@ -56,7 +56,7 @@ function platformThemeVariables(
   appearance: MobileThemeAppearance,
   platform: string,
 ): MobileThemeVariables {
-  if (isGlimmerPalette(themeId) || themeId === DEFAULT_MOBILE_THEME_ID) {
+  if (isGlimmerPalette(themeId) || isDesktopSkinMobileThemeId(themeId)) {
     return getMobileThemeVariables(themeId, appearance);
   }
   const usesDefaultPalette = themeId === "material-you";

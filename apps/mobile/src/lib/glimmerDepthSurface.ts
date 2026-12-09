@@ -4,15 +4,27 @@ import type { MobileThemeAppearance } from "./mobileTheme";
 
 export interface GlimmerDepthTokens {
   readonly isDark: boolean;
-  // Core Glimmer B-edition Apple Cobalt palette
+  // Core Glimmer v3 palette (aligned with shared.css)
   readonly bg: string;
+  readonly bgCanvas: string;
+  readonly drawerBg: string;
   readonly raise: string;
   readonly sheet: string;
+  readonly surfaceCard: string;
+  readonly surfaceCardSolid: string;
+  readonly pillBg: string;
+  readonly surfacePill: string;
+  readonly pillEdge: string;
   readonly sheet2: string;
+  readonly surfaceSubtle: string;
   readonly bubble: string;
+  readonly selectedBg: string;
+  readonly scrim: string;
   readonly seg: string;
   readonly segOn: string;
   readonly line: string;
+  readonly hairline: string;
+  readonly hairlineStrong: string;
   readonly t1: string;
   readonly t2: string;
   readonly t3: string;
@@ -20,6 +32,23 @@ export interface GlimmerDepthTokens {
   readonly numColor: string;
   readonly numGlowColor: string | null;
   readonly accent: string;
+  readonly accentText: string;
+  readonly accentSoft: string;
+  readonly accentFg: string;
+  readonly chipActiveBg: string;
+  readonly chipActiveFg: string;
+  readonly delText: string;
+  readonly quotaFill: string;
+  readonly paceOver: string;
+  readonly paceOverText: string;
+  readonly paceLine: string;
+  readonly quotaPace: string;
+  readonly trackBg: string;
+  readonly dispatchTray: string;
+  readonly dispatchSlotIdle: string;
+  readonly dispatchSlotActiveBg: string;
+  readonly dispatchSlotActiveBorder: string;
+  readonly agentMono: string;
   readonly ok: string;
   readonly warn: string;
   readonly lamp: string;
@@ -32,6 +61,7 @@ export interface GlimmerDepthTokens {
   readonly bad: string;
   readonly heroGradient: readonly [string, string];
   readonly skyStops: readonly [string, string, string, string];
+  readonly avatarEye: string;
   readonly avatarPalette: {
     readonly violet: string;
     readonly green: string;
@@ -41,7 +71,7 @@ export interface GlimmerDepthTokens {
     readonly teal: string;
     readonly sky: string;
   };
-  // Legacy-compatible aliases mapped strictly onto the Cobalt B system
+  // Legacy-compatible aliases mapped strictly onto Glimmer v3
   readonly activeCardBg: string;
   readonly activeCardTopHighlight: string;
   readonly activeCardSubtleBorder: string;
@@ -70,136 +100,200 @@ export interface GlimmerDepthTokens {
 
 const DARK_TEAL_GLIMMER: GlimmerDepthTokens = {
   isDark: true,
-  bg: "#18191C",
-  raise: "#1E1F23",
-  sheet: "#1E1F23",
-  sheet2: "#25272C",
-  bubble: "#25272C",
-  seg: "rgba(255, 255, 255, 0.05)",
-  segOn: "#2B2D32",
-  line: "#2B2D32",
-  t1: "#ECEDF0",
-  t2: "#A4A7AE",
-  t3: "#8E9199",
-  // Non-text guide lines and borders only (>=3.01:1 on #1E1F23); never use for readable text.
-  t4: "#696C74",
-  numColor: "#ECEDF0",
+  bg: "#0F131A",
+  bgCanvas: "#0F131A",
+  drawerBg: "#141A24",
+  raise: "#171D27",
+  sheet: "#171D27",
+  surfaceCard: "#171D27",
+  surfaceCardSolid: "#171D27",
+  pillBg: "#1A212E",
+  surfacePill: "rgba(26, 33, 46, 0.94)",
+  pillEdge: "rgba(255, 255, 255, 0.095)",
+  sheet2: "#1F2735",
+  surfaceSubtle: "rgba(255, 255, 255, 0.062)",
+  bubble: "#1E283A",
+  selectedBg: "#202A3C",
+  scrim: "rgba(4, 7, 12, 0.56)",
+  seg: "#1F2735",
+  segOn: "#171D27",
+  line: "rgba(255, 255, 255, 0.07)",
+  hairline: "rgba(255, 255, 255, 0.07)",
+  hairlineStrong: "rgba(255, 255, 255, 0.12)",
+  t1: "#F1F5FA",
+  t2: "#B4C0D2",
+  t3: "#9BA8BE",
+  t4: "#6B788E",
+  numColor: "#F1F5FA",
   numGlowColor: null,
-  accent: "#6EA2FF",
+  accent: "#0A6FD6",
+  accentText: "#66B4FF",
+  accentSoft: "rgba(92, 174, 255, 0.16)",
+  accentFg: "#FFFFFF",
+  chipActiveBg: "rgba(92, 174, 255, 0.18)",
+  chipActiveFg: "#7CC0FF",
+  delText: "#F87171",
+  quotaFill: "#7E8FA6",
+  paceOver: "#F87171",
+  paceOverText: "#FCA5A5",
+  paceLine: "rgba(241, 245, 250, 0.85)",
+  quotaPace: "rgba(241, 245, 250, 0.85)",
+  trackBg: "rgba(255, 255, 255, 0.11)",
+  dispatchTray: "#131821",
+  dispatchSlotIdle: "#181F2C",
+  dispatchSlotActiveBg: "#232E42",
+  dispatchSlotActiveBorder: "#3B9EFF",
+  agentMono: "#FFFFFF",
   ok: "#4CC38A",
   warn: "#F0B44C",
-  lamp: "#6EA2FF",
-  lampRing: "rgba(110, 162, 255, 0.16)",
-  lampGlow: "rgba(110, 162, 255, 0.28)",
-  lampText: "#6EA2FF",
-  inv: "#ECEDF0",
-  invInk: "#18191C",
-  invInk2: "rgba(24, 25, 28, 0.68)",
-  bad: "#F26B60",
-  heroGradient: ["#1E1F23", "#1E1F23"],
-  skyStops: ["#18191C", "#18191C", "#18191C", "#18191C"],
+  lamp: "#66B4FF",
+  lampRing: "rgba(92, 174, 255, 0.16)",
+  lampGlow: "rgba(92, 174, 255, 0.28)",
+  lampText: "#66B4FF",
+  inv: "#F1F5FA",
+  invInk: "#0F131A",
+  invInk2: "rgba(15, 19, 26, 0.68)",
+  bad: "#F87171",
+  heroGradient: ["#171D27", "#171D27"],
+  skyStops: ["#0F131A", "#0F131A", "#0F131A", "#0F131A"],
+  avatarEye: "#171D27",
   avatarPalette: {
-    violet: "#A99CF5",
-    green: "#73C99A",
-    coral: "#F0917B",
-    rose: "#EC8FB4",
-    olive: "#B7C36D",
-    teal: "#62C6C0",
-    sky: "#7FB6F1",
+    violet: "#958BCE",
+    green: "#6FA689",
+    coral: "#C98D7F",
+    rose: "#C889A3",
+    olive: "#9FA86F",
+    teal: "#69A8A4",
+    sky: "#7FA2C9",
   },
-  activeCardBg: "#1E1F23",
+  activeCardBg: "#171D27",
   activeCardTopHighlight: "rgba(255, 255, 255, 0.05)",
-  activeCardSubtleBorder: "#2B2D32",
-  heroCardBg: "#1E1F23",
+  activeCardSubtleBorder: "rgba(255, 255, 255, 0.07)",
+  heroCardBg: "#171D27",
   heroCardTopHighlight: "rgba(255, 255, 255, 0.05)",
-  groupCardBg: "#1E1F23",
+  groupCardBg: "#171D27",
   groupCardTopHighlight: "rgba(255, 255, 255, 0.05)",
-  groupCardSubtleBorder: "#2B2D32",
-  insetDividerColor: "#2B2D32",
+  groupCardSubtleBorder: "rgba(255, 255, 255, 0.07)",
+  insetDividerColor: "rgba(255, 255, 255, 0.07)",
   pulseBarBg: "transparent",
   pulseBarBorder: "transparent",
-  statusLiveColor: "#4CC38A",
-  statusLiveBg: "rgba(76, 195, 138, 0.14)",
-  statusWarnColor: "#F0B44C",
-  statusWarnBg: "rgba(240, 180, 76, 0.13)",
-  statusErrorColor: "#F26B60",
-  statusErrorBg: "rgba(242, 107, 96, 0.12)",
-  statusAccentColor: "#6EA2FF",
-  statusAccentBg: "rgba(110, 162, 255, 0.16)",
-  iconButtonBg: "rgba(255, 255, 255, 0.06)",
+  statusLiveColor: "#B4C0D2",
+  statusLiveBg: "rgba(255, 255, 255, 0.06)",
+  statusWarnColor: "#B4C0D2",
+  statusWarnBg: "rgba(255, 255, 255, 0.06)",
+  statusErrorColor: "#F87171",
+  statusErrorBg: "rgba(248, 113, 113, 0.12)",
+  statusAccentColor: "#66B4FF",
+  statusAccentBg: "rgba(92, 174, 255, 0.16)",
+  iconButtonBg: "#1A212E",
   iconButtonTopHighlight: "rgba(255, 255, 255, 0.08)",
-  sectionTitleColor: "#A4A7AE",
-  subtleChipBg: "rgba(255, 255, 255, 0.05)",
-  cardShadow: {},
+  sectionTitleColor: "#9BA8BE",
+  subtleChipBg: "#1F2735",
+  cardShadow: {
+    shadowColor: "#000000",
+    shadowOpacity: 0.34,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
 };
 
 const LIGHT_TEAL_GLIMMER: GlimmerDepthTokens = {
   isDark: false,
-  bg: "#F7F7F8",
+  bg: "#F4F6F9",
+  bgCanvas: "#F4F6F9",
+  drawerBg: "#F7F8FA",
   raise: "#FFFFFF",
   sheet: "#FFFFFF",
-  sheet2: "#EFEFF2",
-  bubble: "#F1F2F4",
-  seg: "rgba(0, 0, 0, 0.045)",
+  surfaceCard: "#FFFFFF",
+  surfaceCardSolid: "#FFFFFF",
+  pillBg: "#FFFFFF",
+  surfacePill: "rgba(255, 255, 255, 0.94)",
+  pillEdge: "rgba(15, 23, 36, 0.085)",
+  sheet2: "#EAECEF",
+  surfaceSubtle: "rgba(18, 24, 34, 0.048)",
+  bubble: "#E6EDF6",
+  selectedBg: "#E8EEF7",
+  scrim: "rgba(15, 23, 36, 0.28)",
+  seg: "#EAECEF",
   segOn: "#FFFFFF",
-  line: "#E7E7EA",
-  t1: "#18181B",
-  t2: "#5F6169",
-  t3: "#65676E",
-  // Non-text guide lines and borders only (>=3.04:1 on #FFFFFF); never use for readable text.
-  t4: "#90939B",
-  numColor: "#18181B",
+  line: "rgba(15, 23, 36, 0.075)",
+  hairline: "rgba(15, 23, 36, 0.075)",
+  hairlineStrong: "rgba(15, 23, 36, 0.12)",
+  t1: "#121822",
+  t2: "#4B5668",
+  t3: "#586477",
+  t4: "#8A95A8",
+  numColor: "#121822",
   numGlowColor: null,
-  accent: "#2563EB",
+  accent: "#0071E3",
+  accentText: "#005BB8",
+  accentSoft: "#E3EFFC",
+  accentFg: "#FFFFFF",
+  chipActiveBg: "#E1EEFC",
+  chipActiveFg: "#0058B3",
+  delText: "#C22727",
+  quotaFill: "#647286",
+  paceOver: "#DC2626",
+  paceOverText: "#B91C1C",
+  paceLine: "rgba(18, 24, 34, 0.78)",
+  quotaPace: "rgba(18, 24, 34, 0.78)",
+  trackBg: "rgba(15, 23, 36, 0.10)",
+  dispatchTray: "#E6E9EE",
+  dispatchSlotIdle: "#FFFFFF",
+  dispatchSlotActiveBg: "#FFFFFF",
+  dispatchSlotActiveBorder: "#0071E3",
+  agentMono: "#121822",
   ok: "#157A42",
   warn: "#92400E",
-  lamp: "#2563EB",
-  lampRing: "rgba(37, 99, 235, 0.16)",
-  lampGlow: "rgba(37, 99, 235, 0.25)",
-  lampText: "#2563EB",
-  inv: "#18181B",
+  lamp: "#0071E3",
+  lampRing: "#E3EFFC",
+  lampGlow: "rgba(0, 113, 227, 0.22)",
+  lampText: "#005BB8",
+  inv: "#121822",
   invInk: "#FFFFFF",
   invInk2: "rgba(255, 255, 255, 0.78)",
-  bad: "#C81E1E",
+  bad: "#C22727",
   heroGradient: ["#FFFFFF", "#FFFFFF"],
-  skyStops: ["#F7F7F8", "#F7F7F8", "#F7F7F8", "#F7F7F8"],
+  skyStops: ["#F4F6F9", "#F4F6F9", "#F4F6F9", "#F4F6F9"],
+  avatarEye: "#FFFFFF",
   avatarPalette: {
-    violet: "#8676E2",
-    green: "#3EAA75",
-    coral: "#E26C52",
-    rose: "#DB6491",
-    olive: "#96A43C",
-    teal: "#2EA49C",
-    sky: "#4B90E2",
+    violet: "#8378C4",
+    green: "#559676",
+    coral: "#BF7B6B",
+    rose: "#BE7591",
+    olive: "#8E9855",
+    teal: "#4E9B96",
+    sky: "#658DBB",
   },
   activeCardBg: "#FFFFFF",
   activeCardTopHighlight: "transparent",
-  activeCardSubtleBorder: "#E7E7EA",
+  activeCardSubtleBorder: "rgba(15, 23, 36, 0.075)",
   heroCardBg: "#FFFFFF",
   heroCardTopHighlight: "transparent",
   groupCardBg: "#FFFFFF",
   groupCardTopHighlight: "transparent",
-  groupCardSubtleBorder: "#E7E7EA",
-  insetDividerColor: "#E7E7EA",
+  groupCardSubtleBorder: "rgba(15, 23, 36, 0.075)",
+  insetDividerColor: "rgba(15, 23, 36, 0.075)",
   pulseBarBg: "transparent",
   pulseBarBorder: "transparent",
-  statusLiveColor: "#157A42",
-  statusLiveBg: "rgba(21, 122, 66, 0.1)",
-  statusWarnColor: "#92400E",
-  statusWarnBg: "rgba(217, 119, 6, 0.12)",
-  statusErrorColor: "#C81E1E",
-  statusErrorBg: "rgba(200, 30, 30, 0.09)",
-  statusAccentColor: "#2563EB",
-  statusAccentBg: "rgba(37, 99, 235, 0.09)",
-  iconButtonBg: "rgba(0, 0, 0, 0.045)",
+  statusLiveColor: "#4B5668",
+  statusLiveBg: "#EAECEF",
+  statusWarnColor: "#4B5668",
+  statusWarnBg: "#EAECEF",
+  statusErrorColor: "#C22727",
+  statusErrorBg: "rgba(194, 39, 39, 0.09)",
+  statusAccentColor: "#005BB8",
+  statusAccentBg: "#E3EFFC",
+  iconButtonBg: "#FFFFFF",
   iconButtonTopHighlight: "rgba(255, 255, 255, 0.92)",
-  sectionTitleColor: "#5F6169",
-  subtleChipBg: "rgba(0, 0, 0, 0.045)",
+  sectionTitleColor: "#586477",
+  subtleChipBg: "#EAECEF",
   cardShadow: {
     shadowColor: "#0F1724",
-    shadowOpacity: 0.045,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 1 },
     elevation: 1,
   },
 };

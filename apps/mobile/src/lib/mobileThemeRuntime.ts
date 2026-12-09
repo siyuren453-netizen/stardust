@@ -2,7 +2,7 @@ import { isGlimmerPalette } from "./glimmerPalettes";
 import { resolveTextScaleVariables } from "./appearancePreferences";
 import { MOBILE_NAMED_THEME_IDS, type MobileNamedThemeId } from "@t3tools/shared/themePalettes";
 import {
-  DEFAULT_MOBILE_THEME_ID,
+  isDesktopSkinMobileThemeId,
   type MobileThemeAppearance,
   type MobileThemeId,
   type MobileThemeMode,
@@ -44,7 +44,7 @@ export function getMobileUniwindThemeName(
   appearance: MobileThemeAppearance,
 ): MobileUniwindThemeName {
   return isGlimmerPalette(themeId) ||
-    themeId === DEFAULT_MOBILE_THEME_ID ||
+    isDesktopSkinMobileThemeId(themeId) ||
     themeId === "material-you"
     ? appearance
     : `${themeId}-${appearance}`;

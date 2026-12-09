@@ -525,12 +525,15 @@ export function buildLimitPoolUnifiedQuotaCard(input: {
   };
 }
 
+const CANONICAL_HTTP_QUOTA_DRIVERS = new Set(["claudeAgent", "codex", "antigravity", "cursor"]);
+
 export function buildHttpQuotaSourceUnifiedCard(input: {
   readonly key: string;
   readonly label: string;
   readonly quotaAccounts: ReadonlyArray<{
     readonly id: string;
     readonly label: string;
+    readonly providerInstanceId?: string | null | undefined;
     readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   }>;
   readonly now: number;
@@ -538,6 +541,10 @@ export function buildHttpQuotaSourceUnifiedCard(input: {
 }): UnifiedQuotaCardModel {
   const t = input.t ?? codexQuotaPoolText;
   const { quotaAccounts, now } = input;
+  const inferredDriver =
+    quotaAccounts
+      .map((account) => account.providerInstanceId?.trim() ?? null)
+      .find((id): id is string => id !== null && CANONICAL_HTTP_QUOTA_DRIVERS.has(id)) ?? null;
   const accounts: UnifiedQuotaAccountItem[] = quotaAccounts.map((account) => {
     const readings = account.windows.map((window) => readCodexQuotaWindow(window, now));
     const minRemaining =
@@ -553,7 +560,7 @@ export function buildHttpQuotaSourceUnifiedCard(input: {
       isErrorStatus: exhausted,
       windows: readings.map((reading) => ({
         key: `${reading.kind}:${reading.id}`,
-        label: formatUnifiedQuotaWindowLabel(reading, "http", t),
+        label: formatUnifiedQuotaWindowLabel(reading, inferredDriver ?? "http", t),
         percent: reading.remainingPercent,
         resetsInMs: reading.resetsInMs,
       })),
@@ -609,7 +616,7 @@ export function buildHttpQuotaSourceUnifiedCard(input: {
 
   return {
     id: `http-source:${input.key}`,
-    driver: null,
+    driver: inferredDriver,
     title: input.label,
     badges,
     windows,

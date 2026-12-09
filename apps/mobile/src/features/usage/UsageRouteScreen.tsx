@@ -12,7 +12,13 @@ import {
   type UsageProviderKind,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { type RouteProp, useRoute } from "@react-navigation/native";
+import { type RouteProp, useNavigation, useRoute } from "@react-navigation/native";
+import { Menu } from "../../components/ui/Menu";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { V3PageTopBar } from "../layout/workspace/WorkspaceDrawerContext";
+import { openSettings } from "../settings/settings-navigation";
+import Svg, { Path } from "react-native-svg";
+import { Pressable } from "react-native";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -38,21 +44,20 @@ import {
   formatUsageErrorForClient,
   usageSourceMessages,
 } from "@t3tools/shared/usageFormatCopy";
-import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
+import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { ProviderIcon } from "../../components/ProviderIcon";
+import { ProviderIcon, resolveAgentProductName } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
-import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { cn } from "../../lib/cn";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import {
@@ -73,12 +78,10 @@ import {
   fetchCachedCustomApiBalance,
   getLatestGroupCachedCustomApiBalance,
 } from "../../custom/customApiBalanceStore";
-import { isChineseLocale } from "../../custom/codexQuotaPool";
 import { resolveMobileCustomApiConnection } from "../../custom/customApiClient";
 import type { MessageResolver } from "../../i18n/messages";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { environmentPresentations } from "../../state/presentation";
 import { usePreparedConnection } from "../../state/session";
@@ -94,19 +97,10 @@ import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usagePro
 
 type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [
-  { value: "cost", label: msg("Cost", { $context: "usage view tab" }) },
-  { value: "tokens", label: msg("Tokens", { $context: "usage view tab" }) },
   { value: "limits", label: msg("Limits", { $context: "usage view tab, subscription limits" }) },
+  { value: "tokens", label: msg("Text usage", { $context: "usage view tab, tokens" }) },
+  { value: "cost", label: msg("Cost", { $context: "usage view tab" }) },
 ] as const satisfies readonly { value: UsageView; label: string }[];
-
-const RAINY_VIEW_ORDER = [VIEW_OPTIONS[2], VIEW_OPTIONS[0], VIEW_OPTIONS[1]] as const;
-
-const RAINY_ZH_USAGE_TITLE = "额度";
-const RAINY_ZH_VIEW_LABELS: Readonly<Record<UsageView, string>> = {
-  limits: "额度",
-  cost: "花费",
-  tokens: "用量",
-};
 
 const WINDOW_OPTIONS = [
   {
@@ -149,25 +143,24 @@ function UsageScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
-  const zh = isChineseLocale(locale);
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const workspace = useWorkspaceTabs();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
-  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
-  const viewOptions = (isRainyWindow ? RAINY_VIEW_ORDER : VIEW_OPTIONS).map((option) => ({
+  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const rainyTokens = isRainyWindow ? tokens : null;
+  const viewOptions = VIEW_OPTIONS.map((option) => ({
     ...option,
-    label: isRainyWindow && zh ? RAINY_ZH_VIEW_LABELS[option.value] : m(option.label),
+    label: m(option.label),
   }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({
     ...option,
     label: m(option.label),
     accessibilityLabel: m(option.accessibilityLabel),
   }));
-  const largeTitle =
-    isRainyWindow && zh ? RAINY_ZH_USAGE_TITLE : gt("Usage", { $context: "screen title" });
+  const largeTitle = gt("Usage", { $context: "screen title" });
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const [providerFilter, setProviderFilter] = useState<string>("all");
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
     view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
@@ -274,7 +267,6 @@ function UsageScreen(props: {
   };
   const providers = <ProviderSection merged={merged} metric={metric} compact={wide} />;
 
-  const showEnvironmentFilter = environments.length > 1 || selectedEnvironmentIds !== null;
   const selectEnvironment = (value: string) => {
     if (value === "all") {
       setSelectedEnvironmentIds(null);
@@ -311,41 +303,76 @@ function UsageScreen(props: {
     ? limits.hasConnectedEnvironments
     : canReadDiagnostics;
   const isRefreshingCurrentView = showingLimits ? limits.refreshing : refreshingUsage;
-  const headerActions = canRefreshCurrentView
-    ? [
-        {
-          accessibilityLabel: showingLimits ? gt("Refresh limits") : gt("Refresh usage"),
-          icon: "arrow.clockwise" as const,
-          loading: isRefreshingCurrentView,
-          disabled: isRefreshingCurrentView,
-          onPress: showingLimits ? () => void limits.refresh() : refreshWindow,
-        },
-      ]
-    : undefined;
 
-  const bottomPadding = props.workspace
-    ? Platform.OS === "ios"
-      ? Math.max(insets.bottom, 20) + 64
-      : Math.max(Math.max(insets.bottom, 20) + 48, (workspace?.bottomClearance ?? 0) + 32)
-    : Math.max(insets.bottom, 20) + 32;
+  const selectedEnvLabel =
+    selectedEnvironmentIds === null
+      ? gt("All computers")
+      : selectedEnvironmentIds.size === 1
+        ? (environments.find((env) => selectedEnvironmentIds.has(env.environmentId))?.label ??
+          gt("1 computer"))
+        : gt("{count} computers", { count: selectedEnvironmentIds.size });
+
+  const providerFilterOptions = [
+    { id: "all", label: gt("All providers") },
+    { id: "claudeAgent", label: resolveAgentProductName({ provider: "claudeAgent" }) },
+    { id: "antigravity", label: resolveAgentProductName({ provider: "antigravity" }) },
+    { id: "codex", label: resolveAgentProductName({ provider: "codex" }) },
+  ] as const;
+  const selectedProviderLabel =
+    providerFilterOptions.find((entry) => entry.id === providerFilter)?.label ??
+    gt("All providers");
+
+  const bottomPadding = Math.max(insets.bottom, 20) + 28;
+
+  const refreshBtn = (
+    <Pressable
+      testID="usage-refresh-button"
+      accessibilityRole="button"
+      accessibilityLabel={showingLimits ? gt("Refresh limits") : gt("Refresh usage")}
+      disabled={!canRefreshCurrentView || isRefreshingCurrentView}
+      onPress={() => {
+        if (showingLimits) void limits.refresh();
+        else refreshWindow();
+      }}
+      style={({ pressed }) => ({
+        width: 44,
+        height: 44,
+        borderRadius: 9999,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: tokens.pillBg,
+        borderWidth: 1,
+        borderColor: tokens.line,
+        opacity: !canRefreshCurrentView || isRefreshingCurrentView ? 0.45 : pressed ? 0.78 : 1,
+        ...tokens.cardShadow,
+      })}
+    >
+      <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
+        <Path
+          d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5M13.2 2.8v2.5h-2.5"
+          stroke={tokens.t1}
+          strokeWidth={1.55}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </Svg>
+    </Pressable>
+  );
 
   return (
-    <SettingsScreen
-      title={largeTitle}
-      actions={headerActions}
-      menus={showEnvironmentFilter ? [environmentMenu] : undefined}
-      workspaceRoot={props.workspace}
-    >
+    <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
+      <NativeStackScreenOptions options={{ headerShown: false }} />
+      <V3PageTopBar title={largeTitle} trailing={refreshBtn} />
       {headerOnly ? null : (
         <ScrollView
           maxContentWidth={null}
-          contentInsetAdjustmentBehavior="automatic"
           showsVerticalScrollIndicator={false}
           className="flex-1"
-          contentContainerClassName={isRainyWindow ? undefined : "px-4 pt-4"}
           contentContainerStyle={{
-            ...(isRainyWindow ? { paddingTop: 2 } : null),
+            paddingHorizontal: 16,
+            paddingTop: 4,
             paddingBottom: bottomPadding,
+            gap: 12,
           }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
@@ -357,47 +384,166 @@ function UsageScreen(props: {
             ) : undefined
           }
         >
-          <View
-            className={cn("w-full self-center", !isRainyWindow && "gap-6")}
-            style={{ maxWidth: MAX_CONTENT_WIDTH }}
-          >
-            <View style={isRainyWindow ? { marginHorizontal: 16, marginTop: 6 } : undefined}>
-              {wide ? (
-                <View className="flex-row items-center gap-3">
-                  {showingLimits ? (
-                    <View className="flex-1" />
-                  ) : (
-                    <SegmentedControl
-                      options={windowOptions}
-                      selected={windowDays}
-                      onSelect={selectWindow}
-                      size="compact"
-                      className="flex-1"
-                    />
-                  )}
-                  <SegmentedControl
-                    options={viewOptions}
-                    selected={view}
-                    onSelect={setView}
-                    size="compact"
-                    role="tab"
-                    className="flex-1"
-                  />
-                </View>
-              ) : (
-                <SegmentedControl
-                  options={viewOptions}
-                  selected={view}
-                  onSelect={setView}
-                  role="tab"
-                />
-              )}
+          <View className="w-full self-center" style={{ maxWidth: MAX_CONTENT_WIDTH, gap: 12 }}>
+            {/* 3-segment switcher matching 手机-10-用量.html (m-seg): 限额 / 文本用量 / 费用 */}
+            <View
+              testID="usage-v3-segment-control"
+              style={{
+                flexDirection: "row",
+                padding: 4,
+                gap: 4,
+                borderRadius: 15,
+                backgroundColor: tokens.surfaceSubtle,
+              }}
+            >
+              {viewOptions.map((option) => {
+                const active = view === option.value;
+                return (
+                  <Pressable
+                    key={option.value}
+                    testID={`usage-tab-${option.value}`}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setView(option.value)}
+                    style={{
+                      flex: 1,
+                      minHeight: 36,
+                      borderRadius: 11,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: active
+                        ? tokens.isDark
+                          ? "#232C3B"
+                          : tokens.surfaceCardSolid
+                        : "transparent",
+                      ...(active && !tokens.isDark
+                        ? {
+                            shadowColor: "#0F1724",
+                            shadowOffset: { width: 0, height: 1 },
+                            shadowOpacity: 0.08,
+                            shadowRadius: 4,
+                            elevation: 1,
+                          }
+                        : null),
+                    }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        fontSize: 14,
+                        fontWeight: active ? "500" : "400",
+                        color: active ? tokens.t1 : tokens.t2,
+                      }}
+                    >
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
+
+            {/* Filter & Manage accounts row matching 手机-10-用量.html (m-filter-row) */}
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+              }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
+                <Menu
+                  actions={environmentMenu.items.map((item) => ({
+                    id: item.id,
+                    title: item.title,
+                    state: item.selected ? "on" : "off",
+                  }))}
+                  onPressAction={({ nativeEvent }) => selectEnvironment(nativeEvent.event)}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    style={{
+                      height: 32,
+                      paddingHorizontal: 10,
+                      borderRadius: 9999,
+                      backgroundColor: tokens.surfaceCard,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                    }}
+                  >
+                    <Text numberOfLines={1} style={{ fontSize: 13, color: tokens.t1 }}>
+                      {selectedEnvLabel}
+                    </Text>
+                    <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
+                      <Path
+                        d="M3 4.5 6 7.5l3-3"
+                        stroke={tokens.t2}
+                        strokeWidth={1.5}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </Svg>
+                  </Pressable>
+                </Menu>
+
+                {showingLimits ? (
+                  <Menu
+                    actions={providerFilterOptions.map((option) => ({
+                      id: option.id,
+                      title: option.label,
+                      state: providerFilter === option.id ? "on" : "off",
+                    }))}
+                    onPressAction={({ nativeEvent }) => setProviderFilter(nativeEvent.event)}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      style={{
+                        height: 32,
+                        paddingHorizontal: 10,
+                        borderRadius: 9999,
+                        backgroundColor: tokens.surfaceCard,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                    >
+                      <Text numberOfLines={1} style={{ fontSize: 13, color: tokens.t1 }}>
+                        {selectedProviderLabel}
+                      </Text>
+                      <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
+                        <Path
+                          d="M3 4.5 6 7.5l3-3"
+                          stroke={tokens.t2}
+                          strokeWidth={1.5}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </Svg>
+                    </Pressable>
+                  </Menu>
+                ) : null}
+              </View>
+
+              <Pressable
+                testID="usage-manage-accounts-button"
+                accessibilityRole="button"
+                onPress={() => openSettings(navigation, "SettingsProviderAccounts")}
+                style={({ pressed }) => ({
+                  height: 32,
+                  paddingHorizontal: 6,
+                  justifyContent: "center",
+                  opacity: pressed ? 0.65 : 1,
+                })}
+              >
+                <Text style={{ fontSize: 13, color: tokens.t2 }}>{gt("Manage accounts")}</Text>
+              </Pressable>
+            </View>
+
             <Animated.View
-              key={showingLimits ? "limits" : "usage"}
+              key={showingLimits ? "limits" : view}
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
-              className={cn(!isRainyWindow && "gap-6")}
-              style={isRainyWindow && !showingLimits ? { marginTop: 12, gap: 16 } : undefined}
+              style={{ gap: 12 }}
             >
               {showingLimits ? (
                 <UsageLimitsSection
@@ -407,6 +553,8 @@ function UsageScreen(props: {
                   wide={wide}
                   refreshing={limits.refreshing}
                   lastRefreshedAt={limits.lastRefreshedAt}
+                  providerFilter={providerFilter}
+                  onSwitchToTokens={() => setView("tokens")}
                   onRefresh={
                     limits.hasConnectedEnvironments ? () => void limits.refresh() : undefined
                   }
@@ -545,7 +693,7 @@ function UsageScreen(props: {
           </View>
         </ScrollView>
       )}
-    </SettingsScreen>
+    </View>
   );
 }
 

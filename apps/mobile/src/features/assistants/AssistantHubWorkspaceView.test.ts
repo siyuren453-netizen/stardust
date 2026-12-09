@@ -1314,7 +1314,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(workspaceSource).toContain("clock.arrow.circlepath");
     expect(workspaceSource).toContain('accessibilityLabel: gt("Switch conversation")');
     expect(workspaceSource).toContain("badgeText: conversationCountBadge");
-    expect(workspaceSource).toContain("iosTitleContent={appBarTitleNode}");
+    expect(workspaceSource).toContain('accessibilityLabel={gt("Switch conversation")}');
     expect(workspaceSource).toContain("Switch conversation ({count})");
     expect(workspaceSource).toContain("Conversation history · {count}");
     expect(workspaceSource).toContain("主对话");

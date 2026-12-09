@@ -27,16 +27,12 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     NodePath.resolve(homeDir, "./HomeScreen.tsx"),
     "utf8",
   );
-  const iosRootSource = NodeFS.readFileSync(
-    NodePath.resolve(workspaceLayoutDir, "./WorkspaceRootScreen.tsx"),
-    "utf8",
-  );
   const androidHeaderSource = NodeFS.readFileSync(
     NodePath.resolve(workspaceLayoutDir, "./WorkspaceListHeader.android.tsx"),
     "utf8",
   );
-  const iosToolbarSource = NodeFS.readFileSync(
-    NodePath.resolve(workspaceLayoutDir, "./WorkspaceToolbar.tsx"),
+  const drawerSource = NodeFS.readFileSync(
+    NodePath.resolve(workspaceLayoutDir, "./WorkspaceSidebarDrawer.tsx"),
     "utf8",
   );
   const threadDetailSource = NodeFS.readFileSync(
@@ -66,10 +62,9 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(itemsSource).not.toContain("slimProviderBadge");
   });
 
-  it("keeps the transfer shortcut in both home headers", () => {
-    expect(iosRootSource).toContain("GlimmerHeaderTitle");
+  it("keeps the transfer shortcut reachable from the unified drawer and Android header", () => {
+    expect(drawerSource).toContain('"fileTransfer"');
     expect(androidHeaderSource).toContain("GlimmerHeaderTitle");
-    expect(iosToolbarSource).toContain('identifier="workspace-file-transfer"');
     expect(androidHeaderSource).toContain("props.onOpenFileTransfer");
   });
 

@@ -106,19 +106,22 @@ describe("mobile connection storage", () => {
     vi.clearAllMocks();
   });
 
-  it("persists tab order locally and retains it when another preference changes", async () => {
-    const navigationTabOrder = ["usage", "threads", "pullRequests"];
-    const hiddenNavigationTabs = ["issues", "home"];
-    await savePreferencesPatch({ navigationTabOrder, hiddenNavigationTabs });
+  it("persists v3 display preferences and retains them when another preference changes", async () => {
+    await savePreferencesPatch({
+      keepScreenAwake: true,
+      statusFoxEnabled: false,
+      reduceMotionMode: "on",
+    });
     await savePreferencesPatch({ baseFontSize: 19 });
     await expect(loadPreferences()).resolves.toEqual({
-      navigationTabOrder,
-      hiddenNavigationTabs,
+      keepScreenAwake: true,
+      statusFoxEnabled: false,
+      reduceMotionMode: "on",
       baseFontSize: 19,
     });
   });
 
-  it("ignores invalid tab-order entries without dropping other saved preferences", async () => {
+  it("ignores deprecated navigation-tab preferences without dropping other saved preferences", async () => {
     mocks.setPreferencesJson(
       JSON.stringify({
         navigationTabOrder: ["usage", null, 4, "threads"],
@@ -128,8 +131,6 @@ describe("mobile connection storage", () => {
       1,
     );
     await expect(loadPreferences()).resolves.toEqual({
-      navigationTabOrder: ["usage", "threads"],
-      hiddenNavigationTabs: ["home"],
       baseFontSize: 18,
     });
   });

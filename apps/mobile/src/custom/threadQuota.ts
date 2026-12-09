@@ -430,9 +430,14 @@ export function buildThreadQuotaOverview(input: {
         ),
       ),
     ];
+    const canonicalDrivers = new Set(["claudeAgent", "codex", "antigravity", "cursor"]);
     const inferredDriver =
       coveredInstanceIds
-        .map((id) => input.providers.find((provider) => provider.instanceId === id)?.driver ?? null)
+        .map(
+          (id) =>
+            input.providers.find((provider) => provider.instanceId === id)?.driver ??
+            (canonicalDrivers.has(id) ? id : null),
+        )
         .find((driver): driver is NonNullable<typeof driver> => driver !== null) ?? null;
     const isActive = activeInstanceId !== null && coveredInstanceIds.includes(activeInstanceId);
     const grouped = new Map<

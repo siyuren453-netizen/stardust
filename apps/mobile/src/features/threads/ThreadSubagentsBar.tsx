@@ -30,7 +30,9 @@ import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIco
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
+import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { cn } from "../../lib/cn";
+import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useServerConfigs, useThreadRelationshipShells } from "../../state/entities";
@@ -61,7 +63,7 @@ function statusDotColor(
 ): string {
   switch (status) {
     case "running":
-      return appearance === "dark" ? "#4CC38A" : "#157A42";
+      return getGlimmerDepthTokens(appearance).t2;
     case "needs_user":
       return themeVariables["--color-warning-foreground"];
     case "failed":
@@ -70,6 +72,54 @@ function statusDotColor(
     case "stopped":
       return themeVariables["--color-foreground-muted"];
   }
+}
+
+function formatCompactMmSs(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`;
+  return `${minutes}:${pad(seconds)}`;
+}
+
+function PrimarySessionElapsed(props: {
+  readonly startedAt: string | null | undefined;
+  readonly active: boolean;
+  readonly color: string;
+}) {
+  const nowMs = useVisibleSecondClock(props.active && Boolean(props.startedAt));
+  if (!props.startedAt) return null;
+  const startMs = Date.parse(props.startedAt);
+  if (!Number.isFinite(startMs)) return null;
+  const elapsedMs = Math.max(0, nowMs - startMs);
+  return (
+    <AppText
+      textRole="micro"
+      style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 11.5, color: props.color }]}
+    >
+      {formatCompactMmSs(elapsedMs)}
+    </AppText>
+  );
+}
+
+function CompactSubagentTimer(props: {
+  readonly elapsedAgent: ThreadSubagentRowModel["elapsedAgent"];
+  readonly color: string;
+}) {
+  const active = isOrchestrationV2WorkActive(props.elapsedAgent.status);
+  const nowMs = useVisibleSecondClock(active);
+  const elapsedMs = deriveSubagentElapsedMs(props.elapsedAgent, nowMs);
+  if (elapsedMs === null || elapsedMs === 0) return null;
+  return (
+    <AppText
+      textRole="micro"
+      style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 11.5, color: props.color }]}
+    >
+      {formatCompactMmSs(elapsedMs)}
+    </AppText>
+  );
 }
 
 export const formatMobileSubagentModelLabel: ThreadSubagentModelLabelFormatter = ({
@@ -507,6 +557,11 @@ export interface ThreadSubagentsBarProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly appearance: MobileThemeAppearance;
+  readonly primaryProvider?: string | null | undefined;
+  readonly primaryIconUrl?: string | null | undefined;
+  readonly primaryStatusLabel?: string | null | undefined;
+  readonly primaryElapsedStartedAt?: string | null | undefined;
+  readonly primaryActive?: boolean | undefined;
   readonly rows: ReadonlyArray<ThreadSubagentRowModel>;
   readonly depthBySubagentId?: ReadonlyMap<string, number> | undefined;
   readonly boostSubagentIds?: ReadonlySet<string> | undefined;
@@ -519,14 +574,15 @@ export interface ThreadSubagentsBarProps {
 export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
   const gt = useGT();
   const resolveMessages = useMessages();
+  const tokens = getGlimmerDepthTokens(props.appearance);
   const threadKey = `${props.environmentId}:${props.threadId}`;
   const [expandedForKey, setExpandedForKey] = useState<string | null>(null);
 
   if (props.rows.length === 0) return null;
 
   const expanded = expandedForKey === threadKey;
+  const primarySubtask = props.rows[0]!;
   const barSummary = formatThreadSubagentBarSummary(props.rows, resolveMessages);
-  const previewRows = props.rows.slice(0, 3);
   const hasBoost = props.rows.some((row) => {
     const rowIdKey = row.subagentId !== null ? String(row.subagentId) : row.id;
     return (
@@ -555,9 +611,7 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
                 });
         return (
           <View key={row.id}>
-            {index > 0 ? (
-              <View className="bg-separator" style={{ height: StyleSheet.hairlineWidth }} />
-            ) : null}
+            {index > 0 ? <View style={{ height: 1, backgroundColor: tokens.line }} /> : null}
             <ThreadSubagentRowCard
               row={row}
               appearance={props.appearance}
@@ -574,67 +628,169 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
       })
     : null;
 
+  const subtaskDetailText =
+    props.rows.length === 1 && primarySubtask.activityText
+      ? primarySubtask.statusKind === "running"
+        ? primarySubtask.activityText
+        : `${barSummary.statusSummary} · ${primarySubtask.activityText}`
+      : barSummary.statusSummary;
+
   return (
     <View
       testID="thread-subagents-bar"
       accessibilityLabel={gt("Active subagents", { $context: "subagent list region aria-label" })}
-      className="mx-3 mb-1.5 overflow-hidden rounded-2xl border border-composer-border bg-composer-surface"
-      style={{ borderWidth: StyleSheet.hairlineWidth }}
+      style={{
+        borderRadius: 16,
+        backgroundColor: tokens.dispatchTray,
+        padding: 4,
+        gap: 5,
+      }}
     >
-      <Pressable
-        testID="thread-subagents-toggle"
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        onPress={() => {
-          void Haptics.selectionAsync();
-          setExpandedForKey(expanded ? null : threadKey);
-        }}
-        className="flex-row items-center gap-2 px-3 py-2 active:opacity-75"
-      >
-        <View className="flex-row items-center">
-          {previewRows.map((row, index) => (
-            <View key={row.id} style={index > 0 ? { marginLeft: -6 } : undefined}>
-              <ThreadSubagentStaticAvatar row={row} appearance={props.appearance} />
-            </View>
-          ))}
-        </View>
-        {hasBoost ? (
-          <AppText
-            textRole="micro"
-            className="shrink-0 rounded bg-subtle px-1.5 py-0.5 font-t3-medium text-primary-text"
-          >
-            {"/boost"}
-          </AppText>
-        ) : null}
-        <AppText
-          numberOfLines={1}
-          className="min-w-0 flex-1 font-t3-medium text-[13px] leading-[17px] text-foreground"
+      {/* 2-slot v3 dispatch bar: active 主会话 slot (bright bg + blue 1px border) + subtask slot */}
+      <View style={{ flexDirection: "row", gap: 5 }}>
+        <View
+          testID="dispatch-slot-main"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            borderRadius: 12,
+            backgroundColor: tokens.dispatchSlotActiveBg,
+            borderWidth: 1,
+            borderColor: tokens.dispatchSlotActiveBorder,
+            paddingHorizontal: 10,
+            paddingVertical: 7,
+            gap: 2,
+          }}
         >
-          {barSummary.title}
-        </AppText>
-        <View className="shrink-0 flex-row items-center gap-1.5">
-          <AppText
-            textRole="micro"
-            numberOfLines={1}
-            className={cn("shrink-0 font-t3-medium", STATUS_TEXT_CLASS[barSummary.tone])}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 6,
+            }}
           >
-            {barSummary.statusSummary}
+            <View
+              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}
+            >
+              <ProviderIcon
+                provider={props.primaryProvider}
+                iconUrl={props.primaryIconUrl}
+                size={15}
+              />
+              <AppText
+                numberOfLines={1}
+                style={{ flex: 1, fontSize: 13, fontWeight: "600", color: tokens.t1 }}
+              >
+                {gt("Main session")}
+              </AppText>
+            </View>
+            {props.primaryElapsedStartedAt ? (
+              <PrimarySessionElapsed
+                startedAt={props.primaryElapsedStartedAt}
+                active={props.primaryActive !== false}
+                color={tokens.t3}
+              />
+            ) : (
+              <NeutralStatusMark kind="running" appearance={props.appearance} size={12} />
+            )}
+          </View>
+          <AppText numberOfLines={1} style={{ fontSize: 11.5, color: tokens.t2 }}>
+            {props.primaryStatusLabel ?? gt("In progress")}
           </AppText>
-          {barSummary.elapsedAgent ? (
-            <MobileSubagentElapsed elapsedAgent={barSummary.elapsedAgent} />
-          ) : null}
-          <SymbolView
-            name={expanded ? "chevron.up" : "chevron.down"}
-            size={11}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
         </View>
-      </Pressable>
+
+        <Pressable
+          testID="thread-subagents-toggle"
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setExpandedForKey(expanded ? null : threadKey);
+          }}
+          style={({ pressed }) => ({
+            flex: 1,
+            minWidth: 0,
+            borderRadius: 12,
+            backgroundColor: tokens.dispatchSlotIdle,
+            borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+            borderColor: tokens.line,
+            paddingHorizontal: 10,
+            paddingVertical: 7,
+            gap: 2,
+            opacity: pressed ? 0.78 : 1,
+          })}
+        >
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 6,
+            }}
+          >
+            <View
+              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5 }}
+            >
+              <ProviderIcon
+                provider={primarySubtask.driver}
+                iconUrl={primarySubtask.providerIconUrl}
+                displayName={primarySubtask.providerDisplayName}
+                size={15}
+              />
+              {hasBoost ? (
+                <AppText
+                  textRole="micro"
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: "600",
+                    color: tokens.accentText,
+                    backgroundColor: tokens.accentSoft,
+                    paddingHorizontal: 4,
+                    paddingVertical: 1,
+                    borderRadius: 4,
+                  }}
+                >
+                  {"/boost"}
+                </AppText>
+              ) : null}
+              <AppText
+                numberOfLines={1}
+                style={{ flex: 1, fontSize: 13, fontWeight: "500", color: tokens.t1 }}
+              >
+                {barSummary.title}
+              </AppText>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+              {barSummary.elapsedAgent ? (
+                <CompactSubagentTimer elapsedAgent={barSummary.elapsedAgent} color={tokens.t3} />
+              ) : null}
+              <SymbolView
+                name={expanded ? "chevron.up" : "chevron.right"}
+                size={10}
+                tintColor={tokens.t3}
+                type="monochrome"
+              />
+            </View>
+          </View>
+          <AppText
+            numberOfLines={1}
+            style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 11.5, color: tokens.t2 }]}
+          >
+            {subtaskDetailText}
+          </AppText>
+        </Pressable>
+      </View>
+
       {expanded ? (
         <View
-          className="border-t border-separator"
-          style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+          style={{
+            borderRadius: 12,
+            backgroundColor: tokens.sheet,
+            borderWidth: 1,
+            borderColor: tokens.line,
+            overflow: "hidden",
+          }}
         >
           <ScrollView
             nestedScrollEnabled
