@@ -70,6 +70,8 @@ interface ComposerPrimaryActionsProps {
   hideCompactToggle?: boolean;
   keepFullHistory?: boolean;
   onToggleKeepFullHistory?: () => void;
+  draftHeroMode?: boolean;
+  preferSendOverStop?: boolean;
 }
 
 const formatPendingPrimaryActionLabel = (
@@ -162,7 +164,7 @@ function StopGenerationButton({
         <button
           type="button"
           className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground/12 text-foreground transition-colors duration-120 hover:bg-foreground/18 disabled:cursor-default disabled:opacity-55 disabled:hover:bg-foreground/12 [&_svg]:pointer-events-none",
+            "flex shrink-0 cursor-pointer items-center justify-center rounded-lg bg-(--a-accent,var(--primary)) text-primary-foreground transition-colors duration-120 hover:bg-(--a-accent-hover,var(--primary)) disabled:cursor-default disabled:opacity-55 [&_svg]:pointer-events-none",
             insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
@@ -261,6 +263,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   hideCompactToggle = false,
   keepFullHistory = false,
   onToggleKeepFullHistory,
+  draftHeroMode = false,
+  preferSendOverStop = false,
 }: ComposerPrimaryActionsProps) {
   const gt = useGT();
   const m = useMessages();
@@ -368,6 +372,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   }
 
   if (
+    !preferSendOverStop &&
     (canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") &&
     !hasSendableContent &&
     !isEditingQueuedMessage &&
@@ -436,61 +441,81 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : submitLabel);
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
-  const sendButton = (
-    <button
-      type={showResume ? "button" : "submit"}
-      className={cn(
-        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full transition-opacity duration-120 enabled:cursor-pointer disabled:pointer-events-none sm:size-[30px] sm:rounded-lg [&_svg]:pointer-events-none",
-        stageBackdropVariant
-          ? "bg-transparent text-white enabled:hover:brightness-110 disabled:opacity-55"
-          : "bg-message-action text-message-action-foreground enabled:hover:opacity-90 disabled:bg-foreground/8 disabled:text-muted-foreground",
-      )}
-      {...pointerFocusProps}
-      onClick={(event) => {
-        if (stopPhase === "landed") {
-          event.preventDefault();
-          return;
+  const sendButton =
+    draftHeroMode && !isRunning && !showResume && !isEditingQueuedMessage ? (
+      <button
+        type="submit"
+        className="a-btn-primary a-start-session-btn"
+        {...pointerFocusProps}
+        onClick={(event) => {
+          if (stopPhase === "landed") {
+            event.preventDefault();
+            return;
+          }
+          onSubmitMessage?.(event);
+        }}
+        disabled={isBusyOrHeld || isSendDisabled || isEnvironmentUnavailable || !hasSendableContent}
+        aria-label={submitStatus ?? gt("Start session")}
+        aria-busy={isBusyOrHeld || undefined}
+      >
+        {isBusyOrHeld ? <Spinner size="sm" aria-hidden="true" /> : null}
+        <span>{gt("Start session")}</span>
+      </button>
+    ) : (
+      <button
+        type={showResume ? "button" : "submit"}
+        className={cn(
+          "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full transition-opacity duration-120 enabled:cursor-pointer disabled:pointer-events-none sm:size-[30px] sm:rounded-lg [&_svg]:pointer-events-none",
+          stageBackdropVariant
+            ? "bg-transparent text-white enabled:hover:brightness-110 disabled:opacity-55"
+            : "bg-message-action text-message-action-foreground enabled:hover:opacity-90 disabled:bg-foreground/8 disabled:text-muted-foreground",
+        )}
+        {...pointerFocusProps}
+        onClick={(event) => {
+          if (stopPhase === "landed") {
+            event.preventDefault();
+            return;
+          }
+          if (showResume) onResume?.();
+          else onSubmitMessage?.(event);
+        }}
+        disabled={
+          isBusyOrHeld ||
+          isSendDisabled ||
+          isEnvironmentUnavailable ||
+          (!hasSendableContent && !showResume)
         }
-        if (showResume) onResume?.();
-        else onSubmitMessage?.(event);
-      }}
-      disabled={
-        isBusyOrHeld ||
-        isSendDisabled ||
-        isEnvironmentUnavailable ||
-        (!hasSendableContent && !showResume)
-      }
-      aria-label={submitStatus ?? submitLabel}
-      aria-busy={isBusyOrHeld || undefined}
-    >
-      {stageBackdropVariant ? (
-        <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
-          <StageBackdropButtonArt variant={stageBackdropVariant} />
-        </span>
-      ) : null}
-      {isBusyOrHeld ? (
-        <Spinner size="sm" aria-hidden="true" />
-      ) : showResume ? (
-        <PlayIcon className="size-4 fill-current" aria-hidden="true" />
-      ) : isEditingQueuedMessage ? (
-        <CheckIcon className="size-4" aria-hidden="true" />
-      ) : isRunning && isQueuing ? (
-        <ListPlusIcon className="size-4" aria-hidden="true" />
-      ) : isRunning ? (
-        <CornerUpRightIcon className="size-4" aria-hidden="true" />
-      ) : (
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-          <path
-            d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      )}
-    </button>
-  );
+        aria-label={submitStatus ?? submitLabel}
+        aria-busy={isBusyOrHeld || undefined}
+      >
+        {stageBackdropVariant ? (
+          <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
+            <StageBackdropButtonArt variant={stageBackdropVariant} />
+          </span>
+        ) : null}
+        {isBusyOrHeld ? (
+          <Spinner size="sm" aria-hidden="true" />
+        ) : showResume ? (
+          <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+        ) : isEditingQueuedMessage ? (
+          <CheckIcon className="size-4" aria-hidden="true" />
+        ) : isRunning && !preferSendOverStop && isQueuing ? (
+          <ListPlusIcon className="size-4" aria-hidden="true" />
+        ) : isRunning && !preferSendOverStop ? (
+          <CornerUpRightIcon className="size-4" aria-hidden="true" />
+        ) : (
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path
+              d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
+      </button>
+    );
 
   const submit = (
     <Tooltip key="submit">

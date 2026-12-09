@@ -1398,7 +1398,7 @@ html[data-theme-id="stardust"] .plan-elapsed {
   font-size: 12.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: var(--fable-lamp-text);
+  color: var(--a-t3, var(--muted-foreground));
   white-space: nowrap;
 }
 html[data-theme-id="stardust"] .combo-decision {

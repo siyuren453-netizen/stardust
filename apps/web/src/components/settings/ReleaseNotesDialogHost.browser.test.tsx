@@ -120,11 +120,11 @@ describe("ReleaseNotesDialogHost", () => {
     document.documentElement.classList.add("dark");
 
     await using screen = await render(
-      <ReleaseNotesDialogHost allowAutoOpen currentVersion="3.1.10" />,
+      <ReleaseNotesDialogHost allowAutoOpen currentVersion="3.1.23" />,
     );
 
     await expect
-      .element(screen.getByText("\u5FAE\u5149\u5DF2\u66F4\u65B0\u81F3 v3.1.10"))
+      .element(screen.getByText("\u5FAE\u5149\u5DF2\u66F4\u65B0\u81F3 v3.1.23"))
       .toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "\u67E5\u770B\u66F4\u65E9\u7248\u672C" }))
@@ -136,7 +136,7 @@ describe("ReleaseNotesDialogHost", () => {
     }
 
     await screen.getByRole("button", { name: "\u67E5\u770B\u66F4\u65E9\u7248\u672C" }).click();
-    await expect.element(screen.getByText("v3.1.9")).toBeVisible();
+    await expect.element(screen.getByText("v3.1.22")).toBeVisible();
 
     const popup = document.querySelector<HTMLElement>('[data-slot="dialog-popup"]');
     expect(popup).not.toBeNull();
@@ -159,7 +159,42 @@ describe("ReleaseNotesDialogHost", () => {
     document.documentElement.classList.remove("dark");
     await screen.getByRole("button", { name: "\u77E5\u9053\u4E86" }).click();
     await expect
-      .element(screen.getByText("\u5FAE\u5149\u5DF2\u66F4\u65B0\u81F3 v3.1.10"))
+      .element(screen.getByText("\u5FAE\u5149\u5DF2\u66F4\u65B0\u81F3 v3.1.23"))
       .not.toBeInTheDocument();
+  });
+
+  it("shows highlights first by default and expands full notes on demand", async () => {
+    using _seen = useReleaseNotesSeenVersion("3.1.12");
+    const detailedEntries: ReadonlyArray<GlimmerReleaseNoteEntry> = [
+      {
+        version: "3.1.13",
+        date: "2026-12-08",
+        sections: [
+          {
+            heading: "Desktop & Web",
+            items: [
+              "First highlight\uFF1AThree-column layout landed.",
+              "Second highlight\uFF1ABottom quota dock added.",
+              "Third highlight\uFF1ASession inspector updated.",
+              "Fourth highlight\uFF1ANew session screen refined.",
+              "Fifth detail\uFF1AExtra internal polish item.",
+            ],
+          },
+        ],
+      },
+    ];
+
+    await using screen = await render(
+      <ReleaseNotesDialogHost allowAutoOpen currentVersion="3.1.13" entries={detailedEntries} />,
+    );
+
+    await expect.element(screen.getByText("First highlight")).toBeVisible();
+    await expect.element(screen.getByText("Fifth detail")).not.toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "View full notes" }).click();
+    await expect.element(screen.getByText("Fifth detail")).toBeVisible();
+
+    await screen.getByRole("button", { name: "Highlights only" }).click();
+    await expect.element(screen.getByText("Fifth detail")).not.toBeInTheDocument();
   });
 });

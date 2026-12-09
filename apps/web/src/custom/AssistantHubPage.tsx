@@ -149,14 +149,14 @@ function LiveTaskTimer({
 
   if (!hasStart) {
     return (
-      <span className="text-xs font-medium whitespace-nowrap text-(--glimmer-lamp-text)">
+      <span className="text-xs font-medium whitespace-nowrap text-muted-foreground">
         {fallbackLabel}
       </span>
     );
   }
 
   return (
-    <span className="glimmer-num text-xs leading-snug font-medium whitespace-nowrap text-(--glimmer-lamp-text)">
+    <span className="glimmer-num text-xs leading-snug font-medium whitespace-nowrap text-muted-foreground">
       {formatElapsedSeconds(Math.max(0, Math.floor((nowMs - startedMs) / 1000)))}
     </span>
   );

@@ -2,53 +2,104 @@ html:root[data-theme-id="stardust"] {
   --surface-grain: none;
   --radius: 0.75rem;
   --control-radius: 0.5rem;
-  --apple-spring: cubic-bezier(0.3, 0.7, 0.2, 1);
+  --apple-spring: cubic-bezier(0.23, 1, 0.32, 1);
   --apple-ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
-  --glimmer-bg: #f5f6f8;
-  --glimmer-desk: #ffffff;
-  --glimmer-sub: #f5f6f8;
-  --glimmer-sub-header: #f2f2f4;
-  --glimmer-elev: #ffffff;
-  --glimmer-raise: #eef0f3;
+
+  /* Direction A light palette (3-layer chrome / paper / card + inspector) */
+  --a-bg-canvas: #f4f6f9;
+  --a-bg-chrome: #eaeff5;
+  --a-bg-surface: #ffffff;
+  --a-bg-card: #f3f6fa;
+  --a-bg-inspector: #f5f7fa;
+  --a-bg-inspector-card: #ffffff;
+  --a-bg-popover: #ffffff;
+  --a-bg-subtle: #e6ebf2;
+  --a-bg-subtle-hover: #dce3ed;
+  --a-bg-hover: rgba(18, 24, 34, 0.045);
+  --a-bg-selected: #e1eefc;
+  --a-bg-user-block: #eef3fa;
+  --a-t1: #121822;
+  --a-t2: #484e59;
+  --a-t3: #5c626d;
+  --a-accent: #0071e3;
+  --a-accent-hover: #0062c4;
+  --a-accent-text: #005bb8;
+  --a-accent-soft: #e3effc;
+  --a-chip-active-bg: #e1eefc;
+  --a-chip-active-fg: #0058b3;
+  --a-pace-over: #dc2626;
+  --a-pace-over-text: #b91c1c;
+  --a-del-text: #b91c1c;
+  --a-quota-fill: #4b5565;
+  --a-ag-mono: #121822;
+  --a-divider: rgba(18, 24, 34, 0.09);
+  --a-divider-soft: rgba(18, 24, 34, 0.06);
+  --a-track-bg: rgba(18, 24, 34, 0.11);
+  --a-pace-line: rgba(18, 24, 34, 0.68);
+  --a-shadow-card: none;
+  --a-shadow-composer: none;
+  --a-shadow-popover: 0 12px 32px rgba(15, 23, 36, 0.14), 0 2px 6px rgba(15, 23, 36, 0.06);
+
+  --glimmer-bg: var(--a-bg-chrome);
+  --glimmer-desk: var(--a-bg-surface);
+  --glimmer-sub: var(--a-bg-inspector);
+  --glimmer-sub-header: var(--a-bg-subtle);
+  --glimmer-elev: var(--a-bg-card);
+  --glimmer-raise: var(--a-bg-subtle);
   --glimmer-raise-strong: #ffffff;
-  --glimmer-line: rgba(15, 23, 36, 0.095);
-  --glimmer-line-strong: rgba(15, 23, 36, 0.16);
-  --glimmer-hair: rgba(15, 23, 36, 0.065);
-  --glimmer-t1: #111317;
-  --glimmer-t2: #4e5562;
-  --glimmer-t3: #5e6674;
+  --glimmer-line: var(--a-divider);
+  --glimmer-line-strong: rgba(18, 24, 34, 0.14);
+  --glimmer-hair: var(--a-divider-soft);
+  --glimmer-t1: var(--a-t1);
+  --glimmer-t2: var(--a-t2);
+  --glimmer-t3: var(--a-t3);
   /* Non-text only (rails and icon borders, 3.04:1). Never use for text. */
   --glimmer-t4: #8b8d94;
-  --glimmer-pick: #ffffff;
-  --glimmer-pick-shadow: 0 0 0 0.5px rgba(15, 23, 36, 0.09), 0 1px 3px rgba(15, 23, 36, 0.07);
-  --glimmer-pick-desk: rgba(15, 23, 36, 0.065);
-  --glimmer-hover: rgba(15, 23, 36, 0.055);
-  --glimmer-seg: rgba(15, 23, 36, 0.07);
-  --glimmer-seg-on: rgba(15, 23, 36, 0.115);
-  --glimmer-sheet-shadow:
-    0 0 0 1px rgba(15, 23, 36, 0.085), 0 1px 3px rgba(15, 23, 36, 0.045),
-    0 6px 18px -8px rgba(15, 23, 36, 0.06);
-  --glimmer-accent: #0071e3;
+  --glimmer-pick: var(--a-bg-selected);
+  --glimmer-pick-shadow: inset 0 0 0 1px rgba(18, 24, 34, 0.07);
+  --glimmer-pick-desk: var(--a-bg-selected);
+  --glimmer-hover: var(--a-bg-hover);
+  --glimmer-seg: var(--a-bg-subtle);
+  --glimmer-seg-on: var(--a-bg-subtle-hover);
+  --glimmer-sheet-shadow: var(--a-shadow-card);
+  --glimmer-accent: var(--a-accent);
   --glimmer-accent-fg: #ffffff;
-  --glimmer-accent-soft: rgba(0, 113, 227, 0.095);
+  --glimmer-accent-soft: var(--a-accent-soft);
   --glimmer-accent-ring: color-mix(in srgb, var(--glimmer-accent) 24%, transparent);
-  --glimmer-ok: #12945b;
+  --glimmer-ok: #167c42;
   --glimmer-ok-text: #0d7a4a;
   --glimmer-ok-soft: rgba(18, 148, 91, 0.1);
   --glimmer-warn: #9a4306;
   --glimmer-warn-soft: rgba(154, 67, 6, 0.1);
-  --glimmer-del: #b91c1c;
+  --glimmer-del: var(--a-del-text);
   --glimmer-del-soft: rgba(185, 28, 28, 0.09);
-  --glimmer-track: rgba(15, 23, 36, 0.12);
+  --glimmer-track: var(--a-track-bg);
   --glimmer-lamp: var(--glimmer-accent);
   --glimmer-lamp-ring: var(--glimmer-accent-ring);
   --glimmer-lamp-glow: var(--glimmer-accent-ring);
-  --glimmer-lamp-text: #0066cc;
+  --glimmer-lamp-text: var(--a-accent-text);
   --glimmer-inv: #181d26;
   --glimmer-inv-ink: #ffffff;
   --glimmer-inv-ink2: rgba(255, 255, 255, 0.78);
   --glimmer-inv-tint: rgba(255, 255, 255, 0.13);
-  --glimmer-bad: #b91c1c;
+  --glimmer-bad: var(--a-del-text);
+
+  /* Align Tailwind semantic surfaces on stardust to Direction A layers */
+  --background: var(--a-bg-surface);
+  --card: var(--a-bg-card);
+  --popover: var(--a-bg-popover);
+  --sidebar: var(--a-bg-chrome);
+  --sidebar-border: var(--a-divider);
+  --sidebar-row-hover: var(--a-bg-hover);
+  --sidebar-row-active: var(--a-bg-selected);
+  --muted: var(--a-bg-subtle);
+  --border: var(--a-divider);
+  --foreground: var(--a-t1);
+  --muted-foreground: var(--a-t2);
+  --secondary-label: var(--a-t3);
+  --message-surface: var(--a-bg-user-block);
+  --primary: var(--a-accent);
+  --primary-foreground: #ffffff;
 
   --fable-desk: var(--glimmer-desk);
   --fable-raise: var(--glimmer-raise);
@@ -70,16 +121,14 @@ html:root[data-theme-id="stardust"] {
   --fable-inv-tint-hover: rgba(255, 255, 255, 0.2);
   --fable-inv-alert: color-mix(in srgb, var(--glimmer-bad) 62%, var(--glimmer-inv-ink));
   --fable-bad: var(--glimmer-bad);
-  --fable-composer-shadow:
-    0 0 0 1px rgba(15, 23, 36, 0.11), 0 0 0 0 rgba(0, 113, 227, 0),
-    0 2px 6px -1px rgba(15, 23, 36, 0.06), 0 14px 34px -12px rgba(15, 23, 36, 0.13);
+  --fable-composer-shadow: var(--a-shadow-composer);
   --fable-diff-add: var(--glimmer-ok-soft);
   --fable-diff-add-num: rgba(18, 148, 91, 0.17);
   --fable-diff-del: var(--glimmer-del-soft);
   --fable-diff-del-num: rgba(185, 28, 28, 0.16);
 
   --stardust-accent: var(--glimmer-accent);
-  --stardust-accent-hover: #0064cc;
+  --stardust-accent-hover: var(--a-accent-hover);
   --stardust-focus: var(--glimmer-accent-ring);
   --success: var(--glimmer-ok);
   --success-foreground: var(--glimmer-ok-text);
@@ -102,70 +151,117 @@ html:root[data-theme-id="stardust"] {
   --apple-glass-strong: #ffffff;
   --apple-secondary: var(--glimmer-sub);
   --apple-slider: #ffffff;
-  --apple-slider-shadow: 0 0 0 0.5px rgba(15, 23, 36, 0.09), 0 1px 3px rgba(15, 23, 36, 0.11);
-  --apple-card-shadow: var(--glimmer-sheet-shadow);
-  --apple-float-shadow:
-    0 0 0 1px rgba(15, 23, 36, 0.095), 0 4px 12px -2px rgba(15, 23, 36, 0.08),
-    0 20px 44px -10px rgba(15, 23, 36, 0.18);
-  --app-scrollbar-thumb: rgba(15, 23, 36, 0.18);
-  --app-scrollbar-thumb-hover: rgba(15, 23, 36, 0.34);
+  --apple-slider-shadow: 0 0 0 0.5px rgba(18, 24, 34, 0.09), 0 1px 3px rgba(18, 24, 34, 0.11);
+  --apple-card-shadow: var(--a-shadow-card);
+  --apple-float-shadow: var(--a-shadow-popover);
+  --app-scrollbar-thumb: rgba(18, 24, 34, 0.18);
+  --app-scrollbar-thumb-hover: rgba(18, 24, 34, 0.34);
   --liquid-backdrop: var(--background);
   --liquid-sidebar: var(--sidebar);
-  --liquid-inspector: var(--card);
+  --liquid-inspector: var(--a-bg-inspector);
   --liquid-material: var(--card);
-  --liquid-selection: var(--glimmer-seg);
+  --liquid-selection: var(--a-bg-selected);
   --liquid-edge: var(--border);
   --liquid-highlight: transparent;
-  --liquid-shadow: var(--glimmer-sheet-shadow);
+  --liquid-shadow: var(--a-shadow-card);
   accent-color: var(--glimmer-accent);
 }
 
 html:root[data-theme-id="stardust"].dark {
-  --glimmer-bg: #0a0b0d;
-  --glimmer-desk: #111215;
-  --glimmer-sub: #111215;
-  --glimmer-sub-header: #1e1f23;
-  --glimmer-elev: #1c1d21;
-  --glimmer-raise: #1c1d21;
-  --glimmer-raise-strong: #27292e;
-  --glimmer-line: #1c1d21;
-  --glimmer-line-strong: #2a2c31;
-  --glimmer-hair: var(--glimmer-line);
-  --glimmer-t1: #f3f5f8;
-  --glimmer-t2: #a0a7b4;
-  --glimmer-t3: #858e9e;
+  /* Direction A dark palette (3-layer chrome / paper / card + inspector) */
+  --a-bg-canvas: #0f131a;
+  --a-bg-chrome: #0a0d13;
+  --a-bg-surface: #111620;
+  --a-bg-card: #18202e;
+  --a-bg-inspector: #141a26;
+  --a-bg-inspector-card: #1c2536;
+  --a-bg-popover: #1a2333;
+  --a-bg-subtle: #1f2838;
+  --a-bg-subtle-hover: #283448;
+  --a-bg-hover: rgba(241, 245, 250, 0.055);
+  --a-bg-selected: rgba(92, 174, 255, 0.18);
+  --a-bg-user-block: #192233;
+  --a-t1: #f1f5fa;
+  --a-t2: #bdc4cf;
+  --a-t3: #a5acb8;
+  --a-accent: #0a6fd6;
+  --a-accent-hover: #147ce6;
+  --a-accent-text: #6eb8ff;
+  --a-accent-soft: rgba(92, 174, 255, 0.16);
+  --a-chip-active-bg: rgba(92, 174, 255, 0.18);
+  --a-chip-active-fg: #7cc0ff;
+  --a-pace-over: #f87171;
+  --a-pace-over-text: #fca5a5;
+  --a-del-text: #f87171;
+  --a-quota-fill: #8e99ab;
+  --a-ag-mono: #ffffff;
+  --a-divider: rgba(241, 245, 250, 0.09);
+  --a-divider-soft: rgba(241, 245, 250, 0.06);
+  --a-track-bg: rgba(241, 245, 250, 0.13);
+  --a-pace-line: rgba(241, 245, 250, 0.78);
+  --a-shadow-card: none;
+  --a-shadow-composer: none;
+  --a-shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.28);
+
+  --glimmer-bg: var(--a-bg-chrome);
+  --glimmer-desk: var(--a-bg-surface);
+  --glimmer-sub: var(--a-bg-inspector);
+  --glimmer-sub-header: var(--a-bg-card);
+  --glimmer-elev: var(--a-bg-card);
+  --glimmer-raise: var(--a-bg-subtle);
+  --glimmer-raise-strong: var(--a-bg-subtle-hover);
+  --glimmer-line: var(--a-divider);
+  --glimmer-line-strong: rgba(241, 245, 250, 0.14);
+  --glimmer-hair: var(--a-divider-soft);
+  --glimmer-t1: var(--a-t1);
+  --glimmer-t2: var(--a-t2);
+  --glimmer-t3: var(--a-t3);
   /* Non-text only (rails and icon borders, 3.01:1). Never use for text. */
   --glimmer-t4: #5d6068;
-  --glimmer-pick: #1c1d21;
-  --glimmer-pick-shadow:
-    0 0 0 0.5px rgba(255, 255, 255, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  --glimmer-pick-desk: #1c1d21;
-  --glimmer-hover: rgba(255, 255, 255, 0.052);
-  --glimmer-seg: rgba(255, 255, 255, 0.06);
-  --glimmer-seg-on: rgba(255, 255, 255, 0.1);
-  --glimmer-sheet-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.035);
-  --glimmer-accent: #3b9eff;
-  --glimmer-accent-fg: #08111f;
-  --glimmer-accent-soft: rgba(59, 158, 255, 0.14);
+  --glimmer-pick: var(--a-bg-selected);
+  --glimmer-pick-shadow: inset 0 0 0 1px rgba(241, 245, 250, 0.08);
+  --glimmer-pick-desk: var(--a-bg-selected);
+  --glimmer-hover: var(--a-bg-hover);
+  --glimmer-seg: var(--a-bg-subtle);
+  --glimmer-seg-on: var(--a-bg-subtle-hover);
+  --glimmer-sheet-shadow: var(--a-shadow-card);
+  --glimmer-accent: var(--a-accent);
+  --glimmer-accent-fg: #ffffff;
+  --glimmer-accent-soft: var(--a-accent-soft);
   --glimmer-accent-ring: color-mix(in srgb, var(--glimmer-accent) 28%, transparent);
-  --glimmer-ok: #32d583;
-  --glimmer-ok-text: #32d583;
+  --glimmer-ok: #4cc38a;
+  --glimmer-ok-text: #4cc38a;
   --glimmer-ok-soft: rgba(50, 213, 131, 0.12);
-  --glimmer-warn: #fbbf24;
+  --glimmer-warn: #f0b44c;
   --glimmer-warn-soft: rgba(251, 191, 36, 0.14);
-  --glimmer-del: #f97066;
-  --glimmer-del-soft: rgba(249, 112, 102, 0.12);
-  --glimmer-track: rgba(255, 255, 255, 0.12);
+  --glimmer-del: var(--a-del-text);
+  --glimmer-del-soft: rgba(248, 113, 113, 0.12);
+  --glimmer-track: var(--a-track-bg);
   --glimmer-lamp: var(--glimmer-accent);
   --glimmer-lamp-ring: var(--glimmer-accent-ring);
   --glimmer-lamp-glow: var(--glimmer-accent-ring);
-  --glimmer-lamp-text: #3b9eff;
-  --glimmer-inv: #f3f5f8;
-  --glimmer-inv-ink: #0a0b0d;
+  --glimmer-lamp-text: var(--a-accent-text);
+  --glimmer-inv: #f1f5fa;
+  --glimmer-inv-ink: #0a0d13;
   --glimmer-inv-ink2: rgba(12, 13, 16, 0.68);
   --glimmer-inv-tint: rgba(12, 13, 16, 0.08);
-  --glimmer-bad: #f97066;
+  --glimmer-bad: var(--a-del-text);
+
+  --background: var(--a-bg-surface);
+  --card: var(--a-bg-card);
+  --popover: var(--a-bg-popover);
+  --sidebar: var(--a-bg-chrome);
+  --sidebar-border: var(--a-divider);
+  --sidebar-row-hover: var(--a-bg-hover);
+  --sidebar-row-active: var(--a-bg-selected);
+  --muted: var(--a-bg-subtle);
+  --border: var(--a-divider);
+  --foreground: var(--a-t1);
+  --muted-foreground: var(--a-t2);
+  --secondary-label: var(--a-t3);
+  --message-surface: var(--a-bg-user-block);
+  --primary: var(--a-accent);
+  --primary-foreground: #ffffff;
 
   --fable-desk: var(--glimmer-desk);
   --fable-raise: var(--glimmer-raise);
@@ -187,16 +283,14 @@ html:root[data-theme-id="stardust"].dark {
   --fable-inv-tint-hover: rgba(12, 13, 16, 0.14);
   --fable-inv-alert: color-mix(in srgb, var(--glimmer-bad) 68%, var(--glimmer-inv-ink));
   --fable-bad: var(--glimmer-bad);
-  --fable-composer-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(255, 255, 255, 0.13),
-    0 14px 32px -12px rgba(0, 0, 0, 0.65);
+  --fable-composer-shadow: var(--a-shadow-composer);
   --fable-diff-add: var(--glimmer-ok-soft);
   --fable-diff-add-num: rgba(50, 213, 131, 0.18);
   --fable-diff-del: var(--glimmer-del-soft);
-  --fable-diff-del-num: rgba(249, 112, 102, 0.18);
+  --fable-diff-del-num: rgba(248, 113, 113, 0.18);
 
   --stardust-accent: var(--glimmer-accent);
-  --stardust-accent-hover: #5eb0ff;
+  --stardust-accent-hover: var(--a-accent-hover);
   --stardust-focus: var(--glimmer-accent-ring);
   --success: var(--glimmer-ok);
   --success-foreground: var(--glimmer-ok-text);
@@ -216,17 +310,17 @@ html:root[data-theme-id="stardust"].dark {
   --apple-fill-hover: var(--glimmer-seg-on);
   --apple-line: var(--glimmer-line);
   --apple-hair: var(--glimmer-hair);
-  --apple-glass-strong: #1c1d21;
+  --apple-glass-strong: #18202e;
   --apple-secondary: var(--glimmer-elev);
-  --apple-slider: #2a2c31;
+  --apple-slider: #253044;
   --apple-slider-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 3px rgba(0, 0, 0, 0.35);
-  --apple-card-shadow: var(--glimmer-pick-shadow);
-  --apple-float-shadow:
-    0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 20px 44px -10px rgba(0, 0, 0, 0.78);
-  --app-scrollbar-thumb: rgb(255 255 255 / 36%);
-  --app-scrollbar-thumb-hover: rgb(255 255 255 / 45%);
-  --liquid-shadow: var(--glimmer-pick-shadow);
+  --apple-card-shadow: var(--a-shadow-card);
+  --apple-float-shadow: var(--a-shadow-popover);
+  --app-scrollbar-thumb: rgb(255 255 255 / 32%);
+  --app-scrollbar-thumb-hover: rgb(255 255 255 / 44%);
+  --liquid-inspector: var(--a-bg-inspector);
+  --liquid-selection: var(--a-bg-selected);
+  --liquid-shadow: var(--a-shadow-card);
   accent-color: var(--glimmer-accent);
 }
 
@@ -724,19 +818,23 @@ html:root[data-theme-id="stardust"] {
     --chat-composer-outline: var(--glimmer-line-strong);
   }
 
-  [data-chat-composer-form] button[type="submit"] {
+  [data-slot="composer-host"] {
+    background-color: var(--glimmer-elev);
+  }
+
+  [data-chat-composer-form] button[type="submit"]:not(.a-btn-primary) {
     background: var(--glimmer-accent);
     color: var(--glimmer-accent-fg);
-    border-radius: 999px;
+    border-radius: var(--a-radius-btn, 8px);
     box-shadow: none;
   }
 
-  [data-chat-composer-form] button[type="submit"]:hover:not(:disabled) {
+  [data-chat-composer-form] button[type="submit"]:not(.a-btn-primary):hover:not(:disabled) {
     filter: none;
     opacity: 0.92;
   }
 
-  [data-chat-composer-form] button[type="submit"]:disabled {
+  [data-chat-composer-form] button[type="submit"]:not(.a-btn-primary):disabled {
     background: var(--glimmer-seg);
     color: var(--glimmer-t3);
     opacity: 0.7;
@@ -933,12 +1031,12 @@ html:root[data-theme-id="stardust"] {
     opacity: 0.8;
   }
 
-  /* Flat low-contrast user bubbles (asymmetric 16px 16px 4px 16px, zero shadow/gradient) & clean assistant prose. */
+  /* Direction A calm user message block (rounded 12px, tinted cool-slate block) & clean assistant prose. */
   [data-message-role="user"] .bg-message,
   [data-message-role="user"] [data-user-message-bubble].bg-message {
-    background: var(--glimmer-raise);
+    background: var(--a-bg-user-block, var(--glimmer-raise));
     color: var(--glimmer-t1);
-    border-radius: 16px 16px 4px 16px;
+    border-radius: 12px;
     box-shadow: none;
   }
 

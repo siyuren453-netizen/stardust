@@ -110,7 +110,7 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   // Sidebar & navigation
   "Master orchestrator": "总控管家",
   "Orchestrator short": "总控",
-  "Group chat rooms": "Bot 群聊",
+  "Group chat rooms": "群聊",
   "Rooms short": "群聊",
   "Pin orchestrator in sidebar": "侧栏快捷栏置顶总控",
   "Show orchestrator shortcut in top quick bar": "在左侧顶部快捷栏显示总控管家入口",
@@ -215,7 +215,7 @@ const ORCHESTRATOR_ROOMS_ZH_CN = {
   "New room": "新建群聊",
   "Room name": "房间名称",
   "Room name placeholder": "例如：方案评审会议室",
-  "Default room name": "Bot 群聊 {index}",
+  "Default room name": "群聊 {index}",
   "Rename room": "重命名房间",
   "Delete room": "删除房间",
   "Delete room confirm title": "确认删除房间「{name}」？",

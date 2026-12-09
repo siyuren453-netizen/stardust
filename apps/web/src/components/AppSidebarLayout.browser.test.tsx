@@ -103,15 +103,15 @@ describe("native fullscreen layout", () => {
         </AppSidebarLayout>,
       );
       const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-      const brand = wrapper.querySelector<HTMLElement>(".shell-brand")!;
-      const footer = wrapper.querySelector<HTMLElement>(".shell-status-bar")!;
+      const topbar = wrapper.querySelector<HTMLElement>("[data-a-topbar]")!;
+      const bottomDock = wrapper.querySelector<HTMLElement>("[data-sidebar-bottom-dock]")!;
       const container = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
       const assertLayout = (top: number) => {
-        expect(brand.getBoundingClientRect().top).toBe(top);
-        expect(container.getBoundingClientRect().top).toBe(top);
-        expect(container.getBoundingClientRect().bottom).toBe(footer.getBoundingClientRect().top);
-        expect(footer.getBoundingClientRect().bottom).toBe(800);
-        expect(footer.getBoundingClientRect().height).toBe(30);
+        expect(topbar.getBoundingClientRect().top).toBe(top);
+        expect(container.getBoundingClientRect().top).toBe(top + 40);
+        expect(container.getBoundingClientRect().bottom).toBe(800);
+        expect(bottomDock.getBoundingClientRect().bottom).toBe(800);
+        expect(wrapper.querySelector(".shell-status-bar")).toBeNull();
         expect(
           wrapper.querySelector("[data-workspace-titlebar-controls]")!.getBoundingClientRect().top,
         ).toBe(top);
@@ -178,7 +178,7 @@ describe("native fullscreen layout", () => {
 });
 
 describe("shared desktop shell", () => {
-  it("keeps the 48px activity rail, auto-hides the session sidebar on utility pages, and keeps a full-width status bar", async () => {
+  it("uses a single left sidebar with bottom dock across workspace and utility pages", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
     await page.viewport(906, 812);
     await using screen = await render(
@@ -187,34 +187,30 @@ describe("shared desktop shell", () => {
       </AppSidebarLayout>,
     );
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-    const rail = wrapper.querySelector<HTMLElement>("[data-primary-activity-rail]")!;
     const sidebar = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
-    const footer = wrapper.querySelector<HTMLElement>(".shell-status-bar")!;
+    const bottomDock = wrapper.querySelector<HTMLElement>("[data-sidebar-bottom-dock]")!;
     const router = screen.router!;
 
     await act(() => router.navigate({ to: "/" }));
-    expect(rail.getBoundingClientRect().left).toBe(0);
-    expect(rail.getBoundingClientRect().width).toBe(48);
-    expect(rail.getBoundingClientRect().bottom).toBe(footer.getBoundingClientRect().top);
-    expect(sidebar.getBoundingClientRect().left).toBe(48);
+    expect(wrapper.querySelector("[data-primary-activity-rail]")).toBeNull();
+    expect(wrapper.querySelector(".shell-status-bar")).toBeNull();
+    expect(sidebar.getBoundingClientRect().left).toBe(0);
     expect(sidebar.getBoundingClientRect().width).toBe(236);
-    expect(rail.querySelectorAll("nav a, nav button")).toHaveLength(8);
-    expect(footer.getBoundingClientRect().width).toBe(906);
-    expect(footer.getBoundingClientRect().top).toBe(782);
+    expect(bottomDock.getBoundingClientRect().bottom).toBe(812);
 
-    for (const path of ["/overview", "/transfer", "/metrics", "/usage"]) {
-      await act(() => router.navigate({ to: path as never }));
-      expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
-      expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
-      expect(rail.getBoundingClientRect().width).toBe(48);
-      expect(footer.getBoundingClientRect().width).toBe(906);
-    }
-
-    for (const path of ["/bots", "/schedule", "/settings"]) {
+    for (const path of [
+      "/overview",
+      "/transfer",
+      "/metrics",
+      "/usage",
+      "/bots",
+      "/schedule",
+      "/settings",
+    ]) {
       await act(() => router.navigate({ to: path as never }));
       expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
       expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-      expect(sidebar.getBoundingClientRect().left).toBe(48);
+      expect(sidebar.getBoundingClientRect().left).toBe(0);
       expect(sidebar.getBoundingClientRect().width).toBe(236);
     }
 
@@ -223,11 +219,11 @@ describe("shared desktop shell", () => {
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
 
     await userEvent.click(
-      sidebar.querySelector<HTMLButtonElement>('[data-slot="sidebar-header-collapse"]')!,
+      wrapper.querySelector<HTMLButtonElement>('[data-slot="sidebar-header-collapse"]')!,
     );
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
     await userEvent.click(
-      rail.querySelector<HTMLButtonElement>('[data-activity-rail-item="expand-sidebar"]')!,
+      wrapper.querySelector<HTMLButtonElement>('[data-slot="sidebar-header-collapse"]')!,
     );
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
 
@@ -236,8 +232,9 @@ describe("shared desktop shell", () => {
       expect(wrapper.querySelector('[data-slot="sidebar-container"]')).toBeNull(),
     );
     await userEvent.click(
-      wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!,
+      wrapper.querySelector<HTMLButtonElement>('[data-slot="sidebar-header-collapse"]')!,
     );
+    await userEvent.click(document.querySelector<HTMLButtonElement>("[data-sidebar-more-toggle]")!);
     await expect
       .element(page.getByRole("link", { name: /File transfer|File exchange|互传|文件互传/i }))
       .toBeVisible();
@@ -285,7 +282,7 @@ describe("shared desktop shell", () => {
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
 
     const expandButton = wrapper.querySelector<HTMLButtonElement>(
-      '[data-activity-rail-item="expand-sidebar"]',
+      '[data-slot="sidebar-header-collapse"]',
     )!;
     await userEvent.click(expandButton);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
@@ -356,7 +353,7 @@ describe("shared desktop shell", () => {
     expect(pageHeader.getAttribute("data-utility-page-header")).toBeNull();
     expect(pageHeader.className).toContain("drag-region");
 
-    // Usage auto-hides the session sidebar so the utility workspace uses the full width beside the 48px rail.
+    // Direction A keeps the single left sidebar visible on utility pages so navigation stays consistent.
     await page.viewport(906, 812);
     await act(async () => {
       await router.navigate({ to: "/usage" as never });
@@ -364,14 +361,14 @@ describe("shared desktop shell", () => {
     await expect.element(page.getByRole("heading", { name: "Usage" })).toBeVisible();
     await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
     const usagePage = wrapper.querySelector<HTMLElement>("[data-usage-page]")!;
-    expect(usagePage.getBoundingClientRect().width).toBe(858);
-    expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(780);
+    expect(usagePage.getBoundingClientRect().width).toBe(670);
+    expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(760);
     await act(async () => {
       await router.navigate({ to: "/metrics" as never });
     });
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/metrics"));
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
+    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
 
@@ -428,36 +425,34 @@ describe("narrow window caption clearance", () => {
       await vi.waitFor(() =>
         expect(wrapper.querySelector('[data-slot="sidebar-container"]')).toBeNull(),
       );
+      const topbar = wrapper.querySelector<HTMLElement>("[data-a-topbar]")!;
+      const topbarButtons = Array.from(topbar.querySelectorAll<HTMLButtonElement>("button"));
+      expect(topbarButtons.length).toBeGreaterThanOrEqual(3);
+      for (const button of topbarButtons) {
+        expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth - 138);
+      }
+
       await userEvent.click(
-        wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!,
+        wrapper.querySelector<HTMLButtonElement>('[data-slot="sidebar-header-collapse"]')!,
       );
 
       const mobileSidebar = document.querySelector<HTMLElement>(
         '[data-sidebar="sidebar"][data-mobile="true"]',
       )!;
-      const brand = mobileSidebar.querySelector<HTMLElement>(".shell-brand")!;
-      await expect
-        .element(brand.querySelector<HTMLButtonElement>('[data-slot="sidebar-header-collapse"]')!)
-        .toBeVisible();
+      await expect.element(mobileSidebar).toBeVisible();
       for (const animation of document.getAnimations()) animation.finish();
+      const firstMobileControl = mobileSidebar.querySelector<HTMLElement>(
+        "[data-sidebar-primary-item]",
+      )!;
+      expect(firstMobileControl.getBoundingClientRect().top).toBeGreaterThanOrEqual(40);
 
-      const headerButtons = Array.from(brand.querySelectorAll<HTMLButtonElement>("button"));
-      expect(headerButtons.length).toBeGreaterThanOrEqual(4);
-      for (const button of headerButtons) {
-        expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth - 138);
-      }
-
-      // Desktop wide sidebar sits on the left and keeps its normal right padding.
+      // Desktop wide sidebar sits below the topbar on the left.
       await page.viewport(1280, 800);
       await vi.waitFor(() =>
-        expect(
-          wrapper.querySelector('[data-slot="sidebar-container"] .shell-brand'),
-        ).not.toBeNull(),
+        expect(wrapper.querySelector('[data-slot="sidebar-container"]')).not.toBeNull(),
       );
-      const desktopBrand = wrapper.querySelector<HTMLElement>(
-        '[data-slot="sidebar-container"] .shell-brand',
-      )!;
-      expect(getComputedStyle(desktopBrand).paddingRight).toBe("12px");
+      const desktopSidebar = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
+      expect(desktopSidebar.getBoundingClientRect().top).toBe(40);
     },
   );
 });

@@ -1,8 +1,3 @@
-import { formatModelSelectionEffort } from "@t3tools/client-runtime/state/thread-execution";
-import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
-import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
-import { getTriggerDisplayModelName, stripLeadingQualifier } from "./providerIconUtils";
-import { AgentStatusMark } from "../shell/AgentStatusMark";
 import type { ModelSelection } from "@t3tools/contracts";
 import { useUiText } from "~/i18n/useUiText";
 import { timelineLabel } from "~/i18n/timelineLabel";
@@ -89,6 +84,7 @@ import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
 import {
   ArrowRightIcon,
   BotIcon,
+  CheckIcon,
   CircleAlertIcon,
   MessagesSquareIcon,
   Minimize2Icon,
@@ -143,7 +139,7 @@ import {
   type WorkGroupViewState,
   type TimelineRow,
 } from "./timelineRowContext";
-import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+import { ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
   LiveActivitySpinner,
   WorkGroupSection,
@@ -847,6 +843,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedRunIds: visibleExpandedRunIds,
     collapsedRunIds: identityChanged ? undefined : collapsedRunIds,
     expandProcessByDefault,
+    unfoldActiveRun: true,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds,
     isWorking,
@@ -887,29 +884,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
       run.respondingAssistant ? [[run.id, run.respondingAssistant.name] as const] : [],
     ),
   );
-  const turnHeaders = new Map<string, (typeof runs)[number]>();
-  if (approvalsInComposer) {
-    const runsById = new Map(runs.map((run) => [run.id, run]));
-    for (const row of rows) {
-      const runId =
-        row.kind === "message" && row.message.role === "assistant"
-          ? row.message.runId
-          : row.kind === "work"
-            ? row.groupedEntries[0]?.runId
-            : row.kind === "work-live"
-              ? row.entry.runId
-              : row.kind === "turn-fold" || row.kind === "work-toggle"
-                ? row.runId
-                : row.kind === "working" || row.kind === "thinking"
-                  ? runningRunId
-                  : null;
-      const run = runId ? runsById.get(runId) : undefined;
-      if (run) {
-        turnHeaders.set(row.id, run);
-        runsById.delete(run.id);
-      }
-    }
-  }
   const codexQuotaSwitchNotices = useCodexQuotaSwitchNotices(runsProp, providers);
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
@@ -1562,11 +1536,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TurnHeader
-              run={turnHeaders.get(item.id)}
-              providers={providers}
-              createdAt={item.createdAt}
-            />
             <TimelineRowContent
               row={item}
               disclosureEpoch={rowDisclosureEpochs.get(item.id) ?? 0}
@@ -2251,47 +2220,55 @@ function WorkHistorySkeleton() {
 }
 
 function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {
+  const gt = useGT();
   const uiText = useUiText();
   const ctx = use(TimelineRowCtx);
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
     ctx.onToggleTurnFold(row.runId),
   );
 
+  const statsStepCount = row.stats
+    ? row.stats.filesRead + row.stats.filesEdited + row.stats.commandsRun
+    : 0;
+  const stepCount = Math.max(1, row.steps || statsStepCount);
+  const editedFiles = row.stats?.filesEdited ?? 0;
+  const completedSummary =
+    editedFiles > 0
+      ? gt("Completed {count} steps · Edited {files} files", {
+          count: stepCount,
+          files: editedFiles,
+        })
+      : gt("Completed {count} steps", { count: stepCount });
+
   return (
-    <div className="group/timeline-row mb-2 rounded-lg border border-border">
-      <div className="relative flex items-center gap-1">
-        <button
-          type="button"
-          aria-expanded={row.expanded}
-          data-scroll-anchor-ignore
-          onClick={toggle}
-          aria-busy={loading}
-          className="flex min-h-[30px] flex-1 cursor-pointer select-none items-center gap-2 rounded-md px-3 text-stardust-body leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-        >
-          {row.active ? <LiveActivitySpinner className="size-3.5" /> : null}
-          <span>
-            {ctx.approvalsInComposer && row.steps
-              ? uiText(row.steps === 1 ? "{count} step" : "{count} steps", { count: row.steps }) +
-                " · "
-              : ""}
-            {timelineLabel(row.label, uiText)}
+    <div className="group/timeline-row mb-1" data-turn-fold-row="">
+      <button
+        type="button"
+        aria-expanded={row.expanded}
+        data-scroll-anchor-ignore
+        onClick={toggle}
+        aria-busy={loading}
+        className="a-process-summary"
+      >
+        <span className="a-process-summary-left">
+          {row.active ? (
+            <LiveActivitySpinner className="size-3.5" />
+          ) : (
+            <CheckIcon aria-hidden="true" className="a-process-summary-check size-3.5 shrink-0" />
+          )}
+          <span className="min-w-0 truncate">
+            {row.active ? timelineLabel(row.label, uiText) : completedSummary}
             {error ? ` · ${error}` : ""}
           </span>
-          {row.expanded ? (
-            <ChevronDownIcon className="size-3.5" />
-          ) : (
-            <ChevronRightIcon className="size-3.5" />
+        </span>
+        <ChevronDownIcon
+          aria-hidden="true"
+          className={cn(
+            "a-process-summary-chevron size-3.5 shrink-0 transition-transform",
+            row.expanded && "rotate-180",
           )}
-        </button>
-      </div>
-      {!row.expanded && row.preview && !mentionsInternalBrand(row.preview) ? (
-        <div
-          data-turn-fold-preview=""
-          className="border-t border-border/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
-        >
-          <p className="line-clamp-2 break-words">{row.preview}</p>
-        </div>
-      ) : null}
+        />
+      </button>
       {loading ? <WorkHistorySkeleton /> : null}
     </div>
   );
@@ -2337,50 +2314,6 @@ function AttemptFoldTimelineRow({
         </span>
       </button>
       {loading ? <WorkHistorySkeleton /> : null}
-    </div>
-  );
-}
-
-function TurnHeader({
-  run,
-  providers,
-  createdAt,
-}: {
-  run: NonNullable<MessagesTimelineProps["runs"]>[number] | undefined;
-  providers: MessagesTimelineProps["providers"];
-  createdAt: string | null;
-}) {
-  const { timestampFormat } = use(TimelineRowCtx);
-  const uiText = useUiText();
-  if (!run) return null;
-  const provider = providers?.find((candidate) => candidate.instanceId === run.providerInstanceId);
-  const name = run.respondingAssistant?.name ?? provider?.displayName ?? run.providerInstanceId;
-  const model = provider?.models.find((candidate) => candidate.slug === run.modelSelection.model);
-  const effort = formatModelSelectionEffort(run.modelSelection, provider?.models);
-  const rawModelName = model
-    ? getTriggerDisplayModelName(model, provider?.driver)
-    : humanizeModelSlug(run.modelSelection.model);
-  const displayModelName = rawModelName ? stripLeadingQualifier(rawModelName, name) : null;
-  return (
-    <div
-      className="mb-2.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground"
-      data-chat-turn-heading=""
-    >
-      {provider ? (
-        <AgentStatusMark driverKind={provider.driver} displayName={name} status="idle" />
-      ) : null}
-      <span className="shrink-0 text-sm font-medium">{name}</span>
-      <span className="min-w-0 truncate">
-        {displayModelName}
-        {effort ? ` · ${uiText(effort)}` : ""}
-      </span>
-      {createdAt ? (
-        <TimelineRowTimestamp
-          createdAt={createdAt}
-          timestampFormat={timestampFormat}
-          alwaysVisible
-        />
-      ) : null}
     </div>
   );
 }

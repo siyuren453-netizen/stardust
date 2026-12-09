@@ -42,10 +42,7 @@ function RunningElapsedClock({ startedMs }: { readonly startedMs: number }) {
   const nowMs = useNowSecond();
   return (
     <span
-      className={cn(
-        ROUNDED_NUM_CLASS,
-        "text-xs leading-4.5 font-medium text-(--glimmer-lamp-text)",
-      )}
+      className={cn(ROUNDED_NUM_CLASS, "text-xs leading-4.5 font-medium text-muted-foreground")}
     >
       {formatElapsedClock(nowMs - startedMs)}
     </span>

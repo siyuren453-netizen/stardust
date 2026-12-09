@@ -1,7 +1,10 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { ArchivedThreadsPanel } from "../components/settings/ArchivedThreadsPanel";
+import { setSidebarArchivedFilter } from "../components/sidebar/SidebarArchivedView";
 
 export const Route = createFileRoute("/_chat/settings/archived")({
-  component: ArchivedThreadsPanel,
+  beforeLoad: () => {
+    setSidebarArchivedFilter(true);
+    throw redirect({ to: "/", replace: true });
+  },
 });

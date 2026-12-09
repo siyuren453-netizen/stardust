@@ -1267,7 +1267,10 @@ function ResourceTelemetryDiagnosticsBody({
                   )}${
                     snapshot.power.idleSeconds === null
                       ? ""
-                      : ` · ${Math.round(snapshot.power.idleSeconds)}s`
+                      : ` · ${gt("{seconds}s", {
+                          seconds: Math.round(snapshot.power.idleSeconds),
+                          $context: "elapsed time, seconds",
+                        })}`
                   }`}
                 />
                 <DetailRow

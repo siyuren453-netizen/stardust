@@ -29,8 +29,8 @@
   --v9-fill-hover: color-mix(in srgb, var(--foreground) 11%, transparent);
   --v9-track: color-mix(in srgb, var(--foreground) 12%, transparent);
   --v9-sel-surface: var(--accent);
-  --v9-warn: var(--warning-foreground, #9a4306);
-  --v9-warn-bg: color-mix(in srgb, var(--warning, #9a4306) 13%, transparent);
+  --v9-warn: var(--a-t1, #121822);
+  --v9-warn-bg: var(--a-bg-subtle, #e6ebf2);
   --v9-bad: var(--destructive);
   --v9-bad-bg: color-mix(in srgb, var(--destructive) 12%, transparent);
   --v9-blue: var(--info-foreground, var(--primary));
@@ -49,8 +49,8 @@ html.dark,
   --v9-fill: color-mix(in srgb, var(--foreground) 7%, transparent);
   --v9-fill-hover: color-mix(in srgb, var(--foreground) 12%, transparent);
   --v9-track: color-mix(in srgb, var(--foreground) 14%, transparent);
-  --v9-warn: var(--warning-foreground, #fbbf24);
-  --v9-warn-bg: color-mix(in srgb, var(--warning, #fbbf24) 15%, transparent);
+  --v9-warn: var(--a-t1, #f1f5fa);
+  --v9-warn-bg: var(--a-bg-subtle, #1f2838);
   --v9-shadow-float:
     0 0 0 0.5px var(--border), inset 0 1px 0 rgba(255, 255, 255, 0.07),
     0 20px 44px -10px rgba(0, 0, 0, 0.72);
@@ -901,14 +901,18 @@ html:root [data-slot="voice-input-pill"] [data-v9-voice-recording-pill] {
   height: 11px;
 }
 
-/* Solid Cobalt circular send button (stardust theme only; apple owns its submit styling in apple.css). */
-html:root[data-theme-id="stardust"] [data-chat-composer-form] button[type="submit"],
-html:root[data-theme-id="stardust"].dark [data-chat-composer-form] button[type="submit"] {
+/* Solid Cobalt square-rounded send button (stardust theme only; apple owns its submit styling in apple.css). */
+html:root[data-theme-id="stardust"]
+  [data-chat-composer-form]
+  button[type="submit"]:not(.a-btn-primary),
+html:root[data-theme-id="stardust"].dark
+  [data-chat-composer-form]
+  button[type="submit"]:not(.a-btn-primary) {
   width: 30px;
   height: 30px;
   min-width: 30px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--a-radius-btn, 8px);
   background: var(--v9-ac);
   color: var(--v9-ac-fg);
   box-shadow: none;
@@ -920,16 +924,20 @@ html:root[data-theme-id="stardust"].dark [data-chat-composer-form] button[type="
 
 html:root[data-theme-id="stardust"]
   [data-chat-composer-form]
-  button[type="submit"]:hover:not(:disabled),
+  button[type="submit"]:not(.a-btn-primary):hover:not(:disabled),
 html:root[data-theme-id="stardust"].dark
   [data-chat-composer-form]
-  button[type="submit"]:hover:not(:disabled) {
+  button[type="submit"]:not(.a-btn-primary):hover:not(:disabled) {
   filter: brightness(1.06);
   opacity: 1;
 }
 
-html:root[data-theme-id="stardust"] [data-chat-composer-form] button[type="submit"]:disabled,
-html:root[data-theme-id="stardust"].dark [data-chat-composer-form] button[type="submit"]:disabled {
+html:root[data-theme-id="stardust"]
+  [data-chat-composer-form]
+  button[type="submit"]:not(.a-btn-primary):disabled,
+html:root[data-theme-id="stardust"].dark
+  [data-chat-composer-form]
+  button[type="submit"]:not(.a-btn-primary):disabled {
   background: var(--v9-fill);
   color: var(--v9-fg-3);
   opacity: 0.7;
@@ -938,7 +946,7 @@ html:root[data-theme-id="stardust"].dark [data-chat-composer-form] button[type="
 
 html:root[data-theme-id="stardust"]
   [data-chat-composer-form]
-  button[type="submit"]:active:not(:disabled) {
+  button[type="submit"]:not(.a-btn-primary):active:not(:disabled) {
   transform: scale(0.93);
 }
 
@@ -1095,7 +1103,7 @@ html:root [data-context-handoff][data-v9-ctx-tone="bad"]:hover {
     gap: 4px;
   }
 
-  html:root [data-chat-composer-form] button[type="submit"] {
+  html:root [data-chat-composer-form] button[type="submit"]:not(.a-btn-primary) {
     width: 30px;
     height: 30px;
     min-width: 30px;

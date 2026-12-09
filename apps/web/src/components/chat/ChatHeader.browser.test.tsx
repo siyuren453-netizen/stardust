@@ -110,7 +110,7 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   expect(windowEscapes).toEqual([true]);
 });
 
-it("yields header quota and secondary chips at narrow widths so the title stays readable", async () => {
+it("keeps the Direction A session header clean and readable at narrow widths", async () => {
   const longTitle = "常驻总控排查跨项目定时任务调度异常与顶栏布局";
   await using screen = await render(
     <div style={{ width: 580 }}>
@@ -121,32 +121,34 @@ it("yields header quota and secondary chips at narrow widths so the title stays 
         isServerThread
         activeProject={null}
         branch="t3/glimmer-desktop-hig-polish-1"
+        headerStatus="running"
+        machineLabel="Local machine"
         parentThreadLink={null}
         onOpenThread={() => {}}
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
-        actions={
-          <div className="flex items-center gap-1">
-            <button type="button" className="size-7">
-              1
-            </button>
-            <button type="button" className="size-7">
-              2
-            </button>
-            <button type="button" className="size-7">
-              3
-            </button>
-            <button type="button" className="size-7">
-              4
-            </button>
-          </div>
-        }
+        overflowTools={{
+          showDiff: true,
+          diffOpen: false,
+          onToggleDiff: () => {},
+          showThreadPanel: true,
+          threadPanelOpen: false,
+          onToggleThreadPanel: () => {},
+          showTerminal: true,
+          terminalOpen: false,
+          onToggleTerminal: () => {},
+          showRightPanel: true,
+          rightPanelOpen: false,
+          onToggleRightPanel: () => {},
+          showSplit: true,
+          onOpenSplit: () => {},
+        }}
       />
     </div>,
   );
 
-  const quotaSlot = screen.container.querySelector<HTMLElement>("[data-chat-header-quota]")!;
-  expect(getComputedStyle(quotaSlot).display).toBe("none");
+  expect(screen.container.querySelector("[data-chat-header-quota]")).toBeNull();
+  expect(screen.container.querySelector("[data-chat-header-overflow]")).not.toBeNull();
   const titleButton = screen
     .getByRole("button", { name: `Thread actions for ${longTitle}` })
     .element();

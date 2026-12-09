@@ -95,7 +95,7 @@ export function mergeSnapshotsByProject(
 }
 
 /** Pin key that survives the merge: the source project, not the per-model slice. */
-export function projectPinKey(project: SidebarProjectSnapshot): string {
+function projectPinKey(project: SidebarProjectSnapshot): string {
   return project.sourceProjectKey ?? project.projectKey;
 }
 
@@ -199,24 +199,4 @@ function readPinned(): readonly PinnedProject[] {
 }
 export function usePinnedProjects(): readonly PinnedProject[] {
   return useSyncExternalStore(subscribe, readPinned, () => EMPTY_PINNED);
-}
-export function togglePinnedProjectKey(key: string) {
-  writeItem(
-    SIDEBAR_PINNED_STORAGE_KEY,
-    JSON.stringify(togglePinnedProject(readPinned(), key, Date.now())),
-  );
-}
-export const getPinnedProjects = readPinned;
-
-const PROJECT_TOOLS_INLINE_STORAGE_KEY = "t3code:sidebar-project-tools-inline:v1";
-/** Shows 历史与归档 / 项目工具 above the project list instead of only behind the footer icon. */
-export function useProjectToolsInline(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => readItem(PROJECT_TOOLS_INLINE_STORAGE_KEY) === "1",
-    () => false,
-  );
-}
-export function setProjectToolsInline(inline: boolean) {
-  writeItem(PROJECT_TOOLS_INLINE_STORAGE_KEY, inline ? "1" : "0");
 }
