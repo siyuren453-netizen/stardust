@@ -8,6 +8,7 @@
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
@@ -39,12 +40,21 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const GLIMMER_FIXTURE_IDS = {
   projectId: "t3code",
-  doneThreadId: "remote-command-center",
-  approvalThreadId: "pocket-command-center",
+  doneThreadId: "glimmer-done-v3",
+  approvalThreadId: "glimmer-approval-v3",
   runningThreadId: "glimmer-running-v3",
   subtaskChildThreadId: "glimmer-subtask-child-v3",
+  doneSubtaskChildThreadId: "glimmer-done-subtask-child-v3",
   archivedThreadId: "glimmer-archived-v3",
   butlerThreadId: "glimmer-butler-v3",
+  specialistAssistantIds: [
+    "glimmer-assistant-dev",
+    "glimmer-assistant-writing",
+    "glimmer-assistant-slides",
+    "glimmer-assistant-intel",
+    "glimmer-assistant-research",
+    "glimmer-assistant-design",
+  ],
   scheduledTaskIds: ["glimmer-sched-1", "glimmer-sched-2", "glimmer-sched-3"],
 } as const;
 
@@ -60,8 +70,315 @@ export interface GlimmerFixtureContext {
 export interface SeededGlimmerFixtures extends GlimmerFixtureContext {
   readonly projectId: string;
   readonly subtaskChildThreadId: string;
+  readonly doneSubtaskChildThreadId: string;
   readonly archivedThreadId: string;
+  readonly specialistAssistantIds: ReadonlyArray<string>;
   readonly scheduledTaskIds: ReadonlyArray<string>;
+}
+
+export interface GlimmerQuotaFixtureServer {
+  readonly baseUrl: string;
+  readonly close: () => Promise<void>;
+}
+
+/**
+ * Starts a lightweight local HTTP server returning v3 showcase quota payloads matching
+ * `HttpQuotaResponse`: Claude 68% (over-pace at 58%), Codex 38% (2-account pool), Gemini 22%.
+ */
+export async function startGlimmerQuotaFixtureServer(
+  now: number = Date.now(),
+): Promise<GlimmerQuotaFixtureServer> {
+  const sessionResetIso = new Date(now + 126 * 60_000).toISOString();
+  const backupSessionResetIso = new Date(now + 145 * 60_000).toISOString();
+  const claudeWeeklyResetIso = new Date(now + 96 * 60 * 60_000).toISOString();
+  const codexWeeklyResetIso = new Date(now + 120 * 60 * 60_000).toISOString();
+  const geminiDailyResetIso = new Date(now + 18 * 60 * 60_000).toISOString();
+
+  const payloads: Readonly<Record<string, unknown>> = {
+    "/claude.json": {
+      version: 1,
+      accounts: [
+        {
+          id: "glimmer-claude-main",
+          label: "Claude",
+          providerInstanceId: "claudeAgent",
+          windows: [
+            { id: "5h", kind: "session", label: "5h", usedPercent: 68, resetsAt: sessionResetIso },
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 52,
+              resetsAt: claudeWeeklyResetIso,
+            },
+          ],
+        },
+      ],
+    },
+    "/codex.json": {
+      version: 1,
+      accounts: [
+        {
+          id: "glimmer-codex-main",
+          label: "主号",
+          providerInstanceId: "codex",
+          windows: [
+            { id: "5h", kind: "session", label: "5h", usedPercent: 32, resetsAt: sessionResetIso },
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 26,
+              resetsAt: codexWeeklyResetIso,
+            },
+          ],
+        },
+        {
+          id: "glimmer-codex-backup",
+          label: "备用 1",
+          providerInstanceId: "codex",
+          windows: [
+            {
+              id: "5h",
+              kind: "session",
+              label: "5h",
+              usedPercent: 44,
+              resetsAt: backupSessionResetIso,
+            },
+            {
+              id: "weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 32,
+              resetsAt: codexWeeklyResetIso,
+            },
+          ],
+        },
+      ],
+    },
+    "/gemini.json": {
+      version: 1,
+      accounts: [
+        {
+          id: "glimmer-gemini-main",
+          label: "Gemini",
+          providerInstanceId: "antigravity",
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "5h",
+              usedPercent: 22,
+              resetsAt: sessionResetIso,
+            },
+            {
+              id: "gemini-daily",
+              kind: "other",
+              label: "24h",
+              usedPercent: 22,
+              resetsAt: geminiDailyResetIso,
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  const server = NodeHttp.createServer((request, response) => {
+    const pathname = (request.url ?? "/").split("?")[0] ?? "/";
+    const payload = payloads[pathname];
+    if (!payload) {
+      response.statusCode = 404;
+      response.end("not found");
+      return;
+    }
+    const body = JSON.stringify(payload);
+    response.statusCode = 200;
+    response.setHeader("Content-Type", "application/json; charset=utf-8");
+    response.end(body);
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Could not determine quota fixture server port.");
+  }
+
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      }),
+  };
+}
+
+/**
+ * Seeds pre-boot userdata files before `startShowcaseEnvironments` launches the server:
+ * - `userdata/settings.json` configuring the 3 local HTTP quota sources (Claude / Gemini / Codex)
+ * - `userdata/file-transfer/index.json` + backing files for 手机-11-互传
+ */
+export async function seedGlimmerShowcasePreBootFiles(input: {
+  readonly baseDir: string;
+  readonly quotaBaseUrl: string;
+  readonly now?: number;
+}): Promise<void> {
+  const now = input.now ?? Date.now();
+  const userdataDir = NodePath.join(input.baseDir, "userdata");
+  const transferDir = NodePath.join(userdataDir, "file-transfer");
+  const transferFilesDir = NodePath.join(transferDir, "files");
+  await NodeFSP.mkdir(transferFilesDir, { recursive: true });
+
+  const settingsPayload = {
+    usageLimitSources: {
+      "glimmer-claude": {
+        kind: "http",
+        label: "Claude",
+        url: `${input.quotaBaseUrl}/claude.json`,
+        enabled: true,
+      },
+      "glimmer-gemini": {
+        kind: "http",
+        label: "Gemini",
+        url: `${input.quotaBaseUrl}/gemini.json`,
+        enabled: true,
+      },
+      "glimmer-codex": {
+        kind: "http",
+        label: "Codex",
+        url: `${input.quotaBaseUrl}/codex.json`,
+        enabled: true,
+      },
+    },
+  };
+  await NodeFSP.writeFile(
+    NodePath.join(userdataDir, "settings.json"),
+    `${JSON.stringify(settingsPayload, null, 2)}\n`,
+    "utf8",
+  );
+
+  const retentionMs = 7 * 24 * 60 * 60_000;
+  const makeTimes = (deltaMinutes: number) => {
+    const createdAtMs = now + deltaMinutes * 60_000;
+    return {
+      createdAt: new Date(createdAtMs).toISOString(),
+      expiresAt: new Date(createdAtMs + retentionMs).toISOString(),
+    };
+  };
+
+  const transferFiles = [
+    {
+      id: "11111111-1111-4111-8111-111111111101",
+      storedFileName: "11111111-1111-4111-8111-111111111101.apk",
+      name: "Glimmer-Android-v3.1.23.apk",
+      mimeType: "application/vnd.android.package-archive",
+      sizeBytes: 39_636_172,
+      sourceClient: "windows-desktop",
+      deltaMinutes: -14,
+    },
+    {
+      id: "11111111-1111-4111-8111-111111111102",
+      storedFileName: "11111111-1111-4111-8111-111111111102.xlsx",
+      name: "实验汇总表.xlsx",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      sizeBytes: 428_032,
+      sourceClient: "windows-desktop",
+      deltaMinutes: -52,
+    },
+    {
+      id: "11111111-1111-4111-8111-111111111104",
+      storedFileName: "11111111-1111-4111-8111-111111111104.docx",
+      name: "开题报告定稿.docx",
+      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      sizeBytes: 2_310_144,
+      sourceClient: "windows-desktop",
+      deltaMinutes: -180,
+    },
+    {
+      id: "11111111-1111-4111-8111-111111111105",
+      storedFileName: "11111111-1111-4111-8111-111111111105.ipa",
+      name: "Glimmer-iOS-v3.1.22.ipa",
+      mimeType: "application/octet-stream",
+      sizeBytes: 29_989_274,
+      sourceClient: "web",
+      deltaMinutes: -26 * 60,
+    },
+  ] as const;
+
+  for (const file of transferFiles) {
+    await NodeFSP.writeFile(
+      NodePath.join(transferFilesDir, file.storedFileName),
+      `glimmer-showcase-placeholder:${file.name}\n`,
+      "utf8",
+    );
+  }
+
+  const transferIndex = {
+    version: 1,
+    items: [
+      {
+        id: transferFiles[0].id,
+        kind: "file",
+        name: transferFiles[0].name,
+        storedFileName: transferFiles[0].storedFileName,
+        mimeType: transferFiles[0].mimeType,
+        sizeBytes: transferFiles[0].sizeBytes,
+        sourceClient: transferFiles[0].sourceClient,
+        ...makeTimes(transferFiles[0].deltaMinutes),
+      },
+      {
+        id: transferFiles[1].id,
+        kind: "file",
+        name: transferFiles[1].name,
+        storedFileName: transferFiles[1].storedFileName,
+        mimeType: transferFiles[1].mimeType,
+        sizeBytes: transferFiles[1].sizeBytes,
+        sourceClient: transferFiles[1].sourceClient,
+        ...makeTimes(transferFiles[1].deltaMinutes),
+      },
+      {
+        id: "11111111-1111-4111-8111-111111111103",
+        kind: "text",
+        name: "部署命令速记",
+        textContent: "ssh deploy@vps-tokyo 'cd /srv/glimmer && vp run check:changed'",
+        sourceClient: "ios",
+        ...makeTimes(-95),
+      },
+      {
+        id: transferFiles[2].id,
+        kind: "file",
+        name: transferFiles[2].name,
+        storedFileName: transferFiles[2].storedFileName,
+        mimeType: transferFiles[2].mimeType,
+        sizeBytes: transferFiles[2].sizeBytes,
+        sourceClient: transferFiles[2].sourceClient,
+        ...makeTimes(transferFiles[2].deltaMinutes),
+      },
+      {
+        id: transferFiles[3].id,
+        kind: "file",
+        name: transferFiles[3].name,
+        storedFileName: transferFiles[3].storedFileName,
+        mimeType: transferFiles[3].mimeType,
+        sizeBytes: transferFiles[3].sizeBytes,
+        sourceClient: transferFiles[3].sourceClient,
+        ...makeTimes(transferFiles[3].deltaMinutes),
+      },
+    ],
+  };
+
+  await NodeFSP.writeFile(
+    NodePath.join(transferDir, "index.json"),
+    `${JSON.stringify(transferIndex, null, 2)}\n`,
+    "utf8",
+  );
 }
 
 interface RunResult {
@@ -348,6 +665,10 @@ async function openApp(udid: string, path: string | null): Promise<void> {
 
 function isoOffsetMinutes(nowMs: number, deltaMinutes: number): string {
   return new Date(nowMs + deltaMinutes * 60_000).toISOString();
+}
+
+function isoOffsetSeconds(nowMs: number, deltaSeconds: number): string {
+  return new Date(nowMs + deltaSeconds * 1_000).toISOString();
 }
 
 /** Polls the showcase server until startup migrations and V1→V2 imports finish (`200 OK`). */
@@ -705,87 +1026,381 @@ export function seedGlimmerShowcaseExtras(input: {
       );
     };
 
-    // 0. Resolve (or create) completed thread for phone-02-thread-done
-    const existingDoneEntry =
-      projectRootThreads.find(
-        (entry) => entry.row.thread_id === GLIMMER_FIXTURE_IDS.doneThreadId,
-      ) ??
-      projectRootThreads.find(
-        (entry) => entry.row.thread_id !== GLIMMER_FIXTURE_IDS.approvalThreadId,
-      );
-    const doneThreadId = existingDoneEntry?.row.thread_id ?? GLIMMER_FIXTURE_IDS.doneThreadId;
-    if (!existingDoneEntry) {
-      const doneCreatedAt = isoOffsetMinutes(now, -35);
-      const doneUpdatedAt = isoOffsetMinutes(now, -3);
-      const donePayload = {
-        ...templatePayload,
-        id: doneThreadId,
-        projectId,
-        title: "完成手机端第三版主题与额度详情页",
-        providerInstanceId: "codex",
-        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-        branch: "feat/mobile-v3-theme",
-        worktreePath: resolvedWorkspaceRoot,
-        lineage: {
-          parentThreadId: null,
-          relationshipToParent: null,
-          rootThreadId: doneThreadId,
-        },
-        createdAt: doneCreatedAt,
-        updatedAt: doneUpdatedAt,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        snoozedUntil: null,
-        snoozedAt: null,
-        deletedAt: null,
+    const insertStandaloneTurnItem = (params: {
+      readonly id: string;
+      readonly threadId: string;
+      readonly runId: string | null;
+      readonly nodeId: string | null;
+      readonly ordinal: number;
+      readonly type: string;
+      readonly status: string;
+      readonly title: string | null;
+      readonly startedAt: string;
+      readonly completedAt: string | null;
+      readonly updatedAt: string;
+      readonly extra: Readonly<Record<string, unknown>>;
+    }) => {
+      const payload = {
+        id: params.id,
+        threadId: params.threadId,
+        runId: params.runId,
+        nodeId: params.nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: params.ordinal,
+        status: params.status,
+        title: params.title,
+        startedAt: params.startedAt,
+        completedAt: params.completedAt,
+        updatedAt: params.updatedAt,
+        type: params.type,
+        ...params.extra,
       };
-      upsertV2Thread.run(
-        doneThreadId,
-        projectId,
-        "完成手机端第三版主题与额度详情页",
-        "codex",
-        "codex",
-        "full-access",
-        "default",
-        doneCreatedAt,
-        doneUpdatedAt,
-        null,
-        JSON.stringify(donePayload),
+      upsertV2TurnItem.run(
+        params.id,
+        params.threadId,
+        params.runId,
+        params.nodeId,
+        params.ordinal,
+        params.type,
+        params.status,
+        params.updatedAt,
+        JSON.stringify(payload),
       );
-      insertMessageAndTurnItem({
-        messageId: `${doneThreadId}-request`,
-        threadId: doneThreadId,
-        runId: null,
-        nodeId: null,
-        role: "user",
-        text: "把手机端主题变量、会话头和常驻额度条改完并跑一遍单测。",
-        ordinal: 1,
-        createdAt: isoOffsetMinutes(now, -30),
-      });
-      insertMessageAndTurnItem({
-        messageId: `${doneThreadId}-answer`,
-        threadId: doneThreadId,
-        runId: null,
-        nodeId: null,
-        role: "assistant",
-        text: "已按第三版样稿完成浅色/深色主题变量与常驻额度条改造，全部 130 条单测均已通过。",
-        ordinal: 2,
-        createdAt: doneUpdatedAt,
-      });
-    }
+    };
 
-    // 1. Running thread with subtasks (phone-01-thread-running)
-    const runningCreatedAt = isoOffsetMinutes(now, -18);
-    const runningUpdatedAt = isoOffsetMinutes(now, -1);
-    const runningModel = { instanceId: "claudeAgent", model: "claude-sonnet-4-6" };
+    const opusHighModel = {
+      instanceId: "claudeAgent",
+      model: "claude-opus-4-6",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    };
+    const sonnetHighModel = {
+      instanceId: "claudeAgent",
+      model: "claude-sonnet-4-6",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    };
+
+    // 0. Dedicated Chinese completed thread for phone-02-thread-done (preserves existing English threads)
+    const doneThreadId = GLIMMER_FIXTURE_IDS.doneThreadId;
+    const doneRunId = "glimmer-done-run-1";
+    const doneRootNodeId = "glimmer-done-root-node-1";
+    const doneCreatedAt = isoOffsetMinutes(now, -28);
+    const doneStartedAt = isoOffsetSeconds(now, -(8 * 60));
+    const doneCompletedAt = isoOffsetSeconds(now, -(8 * 60) + 74);
+    const donePayload = {
+      ...templatePayload,
+      id: doneThreadId,
+      projectId,
+      title: "修复窄屏底栏额度条（已验收）",
+      providerInstanceId: "claudeAgent",
+      modelSelection: opusHighModel,
+      branch: "feat/narrow-status-bar",
+      worktreePath: resolvedWorkspaceRoot,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: doneThreadId,
+      },
+      createdAt: doneCreatedAt,
+      updatedAt: doneCompletedAt,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      snoozedUntil: null,
+      snoozedAt: null,
+      deletedAt: null,
+    };
+    upsertV2Thread.run(
+      doneThreadId,
+      projectId,
+      "修复窄屏底栏额度条（已验收）",
+      "claudeAgent",
+      "claudeAgent",
+      "full-access",
+      "default",
+      doneCreatedAt,
+      doneCompletedAt,
+      null,
+      JSON.stringify(donePayload),
+    );
+    insertMessageAndTurnItem({
+      messageId: `${doneThreadId}-request`,
+      threadId: doneThreadId,
+      runId: doneRunId,
+      nodeId: doneRootNodeId,
+      role: "user",
+      text: "1280 宽下底栏额度条把标题挤没了，帮我修一下，顺便让 Codex 核对发布脚本里有没有漏掉同步项。",
+      ordinal: 1,
+      createdAt: doneStartedAt,
+    });
+    insertStandaloneTurnItem({
+      id: "glimmer-done-ti-reasoning",
+      threadId: doneThreadId,
+      runId: doneRunId,
+      nodeId: doneRootNodeId,
+      ordinal: 2,
+      type: "reasoning",
+      status: "completed",
+      title: null,
+      startedAt: isoOffsetSeconds(now, -(8 * 60) + 4),
+      completedAt: isoOffsetSeconds(now, -(8 * 60) + 12),
+      updatedAt: isoOffsetSeconds(now, -(8 * 60) + 12),
+      extra: {
+        text: "先看 StatusBar.tsx 里窄屏下的断点，顺手让 Codex 帮查发布脚本。",
+        streaming: false,
+      },
+    });
+    insertStandaloneTurnItem({
+      id: "glimmer-done-ti-read",
+      threadId: doneThreadId,
+      runId: doneRunId,
+      nodeId: doneRootNodeId,
+      ordinal: 3,
+      type: "dynamic_tool",
+      status: "completed",
+      title: "Read StatusBar.tsx",
+      startedAt: isoOffsetSeconds(now, -(8 * 60) + 13),
+      completedAt: isoOffsetSeconds(now, -(8 * 60) + 16),
+      updatedAt: isoOffsetSeconds(now, -(8 * 60) + 16),
+      extra: {
+        toolName: "Read",
+        input: { file_path: "apps/web/src/components/StatusBar.tsx" },
+      },
+    });
+    insertStandaloneTurnItem({
+      id: "glimmer-done-ti-fc-1",
+      threadId: doneThreadId,
+      runId: doneRunId,
+      nodeId: doneRootNodeId,
+      ordinal: 4,
+      type: "file_change",
+      status: "completed",
+      title: "1280 宽下额度条改为自动换行",
+      startedAt: isoOffsetSeconds(now, -(8 * 60) + 18),
+      completedAt: isoOffsetSeconds(now, -(8 * 60) + 28),
+      updatedAt: isoOffsetSeconds(now, -(8 * 60) + 28),
+      extra: {
+        fileName: "apps/web/src/components/StatusBar.tsx",
+        additions: 26,
+        deletions: 9,
+      },
+    });
+    insertStandaloneTurnItem({
+      id: "glimmer-done-ti-fc-2",
+      threadId: doneThreadId,
+      runId: doneRunId,
+      nodeId: doneRootNodeId,
+      ordinal: 5,
+      type: "file_change",
+      status: "completed",
+      title: "收窄间距并保证标题最小宽度",
+      startedAt: isoOffsetSeconds(now, -(8 * 60) + 30),
+      completedAt: isoOffsetSeconds(now, -(8 * 60) + 40),
+      updatedAt: isoOffsetSeconds(now, -(8 * 60) + 40),
+      extra: {
+        fileName: "apps/web/src/components/StatusBar.css",
+        additions: 9,
+        deletions: 5,
+      },
+    });
+    insertStandaloneTurnItem({
+      id: "glimmer-done-ti-fc-3",
+      threadId: doneThreadId,
+      runId: doneRunId,
+      nodeId: doneRootNodeId,
+      ordinal: 6,
+      type: "file_change",
+      status: "completed",
+      title: "补齐 1280 宽断点回归测试",
+      startedAt: isoOffsetSeconds(now, -(8 * 60) + 42),
+      completedAt: isoOffsetSeconds(now, -(8 * 60) + 54),
+      updatedAt: isoOffsetSeconds(now, -(8 * 60) + 54),
+      extra: {
+        fileName: "apps/web/src/components/StatusBar.test.tsx",
+        additions: 6,
+        deletions: 0,
+      },
+    });
+    const doneSubagentStartedAt = isoOffsetSeconds(now, -(8 * 60) + 10);
+    const doneSubagentCompletedAt = isoOffsetSeconds(now, -(8 * 60) + 62);
+    const doneSubtaskPayload = {
+      ...templatePayload,
+      id: GLIMMER_FIXTURE_IDS.doneSubtaskChildThreadId,
+      projectId,
+      title: "核对发布脚本同步项",
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      branch: "feat/narrow-status-bar",
+      worktreePath: resolvedWorkspaceRoot,
+      delegatedFrom: {
+        environmentId: input.environmentId,
+        threadId: doneThreadId,
+        title: "修复窄屏底栏额度条（已验收）",
+      },
+      lineage: {
+        parentThreadId: doneThreadId,
+        relationshipToParent: "subagent",
+        rootThreadId: doneThreadId,
+      },
+      createdAt: doneSubagentStartedAt,
+      updatedAt: doneSubagentCompletedAt,
+      archivedAt: null,
+      settledOverride: "settled",
+      settledAt: doneSubagentCompletedAt,
+      snoozedUntil: null,
+      snoozedAt: null,
+      deletedAt: null,
+    };
+    upsertV2Thread.run(
+      GLIMMER_FIXTURE_IDS.doneSubtaskChildThreadId,
+      projectId,
+      "核对发布脚本同步项",
+      "codex",
+      "codex",
+      "full-access",
+      "default",
+      doneSubagentStartedAt,
+      doneSubagentCompletedAt,
+      null,
+      JSON.stringify(doneSubtaskPayload),
+    );
+    upsertSubagent.run(
+      "glimmer-done-subagent-1",
+      doneThreadId,
+      doneRunId,
+      doneRootNodeId,
+      "codex",
+      "codex",
+      "codex",
+      GLIMMER_FIXTURE_IDS.doneSubtaskChildThreadId,
+      "completed",
+      doneSubagentStartedAt,
+      doneSubagentCompletedAt,
+      doneSubagentCompletedAt,
+      JSON.stringify({
+        id: "glimmer-done-subagent-1",
+        threadId: doneThreadId,
+        runId: doneRunId,
+        parentNodeId: doneRootNodeId,
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: "codex",
+        providerInstanceId: "codex",
+        providerThreadId: null,
+        childThreadId: GLIMMER_FIXTURE_IDS.doneSubtaskChildThreadId,
+        nativeTaskRef: null,
+        prompt: "核对 scripts/release.ps1 里的版本号与产物清单同步项",
+        title: "核对发布脚本同步项",
+        model: "gpt-5.4",
+        status: "completed",
+        result: "发布脚本与清单一致，未发现遗漏",
+        startedAt: doneSubagentStartedAt,
+        completedAt: doneSubagentCompletedAt,
+        updatedAt: doneSubagentCompletedAt,
+      }),
+    );
+    insertStandaloneTurnItem({
+      id: "glimmer-done-ti-subagent",
+      threadId: doneThreadId,
+      runId: doneRunId,
+      nodeId: doneRootNodeId,
+      ordinal: 7,
+      type: "subagent",
+      status: "completed",
+      title: "核对发布脚本同步项",
+      startedAt: doneSubagentStartedAt,
+      completedAt: doneSubagentCompletedAt,
+      updatedAt: doneSubagentCompletedAt,
+      extra: {
+        subagentId: "glimmer-done-subagent-1",
+        origin: "app_owned",
+        driver: "codex",
+        providerInstanceId: "codex",
+        childThreadId: GLIMMER_FIXTURE_IDS.doneSubtaskChildThreadId,
+        prompt: "核对 scripts/release.ps1 里的版本号与产物清单同步项",
+        result: "发布脚本与清单一致，未发现遗漏",
+      },
+    });
+    insertMessageAndTurnItem({
+      messageId: `${doneThreadId}-answer`,
+      threadId: doneThreadId,
+      runId: doneRunId,
+      nodeId: doneRootNodeId,
+      role: "assistant",
+      text: "已经修好了，并让 Codex 核对完发布脚本：\n\n- 1280 宽下底栏额度条改为自动换行，不再挤掉标题\n- 补齐了 1280 宽断点回归测试，`StatusBar.test.tsx` 全部通过\n- Codex 确认 `scripts/release.ps1` 与产物清单一致，没有遗漏同步项",
+      ordinal: 8,
+      createdAt: doneCompletedAt,
+    });
+    upsertV2Run.run(
+      doneRunId,
+      doneThreadId,
+      1,
+      "claudeAgent",
+      "claudeAgent",
+      "completed",
+      doneStartedAt,
+      doneCompletedAt,
+      JSON.stringify({
+        id: doneRunId,
+        threadId: doneThreadId,
+        ordinal: 1,
+        providerInstanceId: "claudeAgent",
+        modelSelection: opusHighModel,
+        providerThreadId: null,
+        userMessageId: `${doneThreadId}-request`,
+        rootNodeId: doneRootNodeId,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: doneStartedAt,
+        startedAt: doneStartedAt,
+        completedAt: doneCompletedAt,
+        checkpointId: null,
+        contextHandoffId: null,
+      }),
+    );
+    upsertV2Node.run(
+      doneRootNodeId,
+      doneThreadId,
+      doneRunId,
+      null,
+      doneRootNodeId,
+      "root_turn",
+      "completed",
+      null,
+      doneStartedAt,
+      doneCompletedAt,
+      JSON.stringify({
+        id: doneRootNodeId,
+        threadId: doneThreadId,
+        runId: doneRunId,
+        parentNodeId: null,
+        rootNodeId: doneRootNodeId,
+        kind: "root_turn",
+        status: "completed",
+        countsForRun: true,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: doneStartedAt,
+        completedAt: doneCompletedAt,
+      }),
+    );
+
+    // 1. Running thread with flat process steps, 1 active Codex subtask, and 1 queued follow-up (phone-01-thread-running)
+    const runningCreatedAt = isoOffsetMinutes(now, -5);
+    const runningStartedAt = isoOffsetSeconds(now, -58);
+    const runningUpdatedAt = isoOffsetSeconds(now, -3);
     const runningThreadPayload = {
       ...templatePayload,
       id: GLIMMER_FIXTURE_IDS.runningThreadId,
       projectId,
-      title: "适配手机第三版界面与抽屉导航",
+      title: "修复窄屏底栏额度条",
       providerInstanceId: "claudeAgent",
-      modelSelection: runningModel,
+      modelSelection: opusHighModel,
       branch: "feat/mobile-v3",
       worktreePath: resolvedWorkspaceRoot,
       lineage: {
@@ -805,7 +1420,7 @@ export function seedGlimmerShowcaseExtras(input: {
     upsertV2Thread.run(
       GLIMMER_FIXTURE_IDS.runningThreadId,
       projectId,
-      "适配手机第三版界面与抽屉导航",
+      "修复窄屏底栏额度条",
       "claudeAgent",
       "claudeAgent",
       "full-access",
@@ -823,20 +1438,77 @@ export function seedGlimmerShowcaseExtras(input: {
       runId: runningRunId,
       nodeId: runningRootNodeId,
       role: "user",
-      text: "把手机端导航改成侧栏抽屉，并补齐「更多」里的 6 个子页与主题变量。",
+      text: "1280 宽下底栏额度条把标题挤没了，帮我修一下，顺便让 Codex 核对发布脚本里有没有漏掉同步项。",
       ordinal: 1,
-      createdAt: isoOffsetMinutes(now, -16),
+      createdAt: runningStartedAt,
     });
-    insertMessageAndTurnItem({
-      messageId: "glimmer-running-msg-assistant",
+    insertStandaloneTurnItem({
+      id: "glimmer-running-ti-reasoning",
       threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
       runId: runningRunId,
       nodeId: runningRootNodeId,
-      role: "assistant",
-      text: "已完成侧栏抽屉与平板分栏统一，正在并行核对用量、定时任务与电脑性能页的深浅色数值。",
       ordinal: 2,
-      createdAt: runningUpdatedAt,
-      streaming: true,
+      type: "reasoning",
+      status: "completed",
+      title: null,
+      startedAt: isoOffsetSeconds(now, -54),
+      completedAt: isoOffsetSeconds(now, -47),
+      updatedAt: isoOffsetSeconds(now, -47),
+      extra: {
+        text: "先看 StatusBar.tsx 里窄屏下的断点，顺手让 Codex 帮查发布脚本。",
+        streaming: false,
+      },
+    });
+    insertStandaloneTurnItem({
+      id: "glimmer-running-ti-read",
+      threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
+      runId: runningRunId,
+      nodeId: runningRootNodeId,
+      ordinal: 3,
+      type: "dynamic_tool",
+      status: "completed",
+      title: "Read StatusBar.tsx",
+      startedAt: isoOffsetSeconds(now, -46),
+      completedAt: isoOffsetSeconds(now, -41),
+      updatedAt: isoOffsetSeconds(now, -41),
+      extra: {
+        toolName: "Read",
+        input: { file_path: "apps/web/src/components/StatusBar.tsx" },
+      },
+    });
+    insertStandaloneTurnItem({
+      id: "glimmer-running-ti-edit",
+      threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
+      runId: runningRunId,
+      nodeId: runningRootNodeId,
+      ordinal: 4,
+      type: "file_change",
+      status: "completed",
+      title: "1280 宽下额度条改为自动换行",
+      startedAt: isoOffsetSeconds(now, -38),
+      completedAt: isoOffsetSeconds(now, -22),
+      updatedAt: isoOffsetSeconds(now, -22),
+      extra: {
+        fileName: "apps/web/src/components/StatusBar.tsx",
+        additions: 26,
+        deletions: 9,
+      },
+    });
+    insertStandaloneTurnItem({
+      id: "glimmer-running-ti-check",
+      threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
+      runId: runningRunId,
+      nodeId: runningRootNodeId,
+      ordinal: 5,
+      type: "command_execution",
+      status: "running",
+      title: "vp test run StatusBar.test.tsx",
+      startedAt: isoOffsetSeconds(now, -18),
+      completedAt: null,
+      updatedAt: runningUpdatedAt,
+      extra: {
+        input: "vp test run StatusBar.test.tsx",
+      },
     });
     upsertV2Run.run(
       runningRunId,
@@ -845,21 +1517,21 @@ export function seedGlimmerShowcaseExtras(input: {
       "claudeAgent",
       "claudeAgent",
       "running",
-      isoOffsetMinutes(now, -15),
+      runningStartedAt,
       null,
       JSON.stringify({
         id: runningRunId,
         threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
         ordinal: 1,
         providerInstanceId: "claudeAgent",
-        modelSelection: runningModel,
+        modelSelection: opusHighModel,
         providerThreadId: null,
         userMessageId: "glimmer-running-msg-user",
         rootNodeId: runningRootNodeId,
         activeAttemptId: null,
         status: "running",
-        requestedAt: isoOffsetMinutes(now, -15),
-        startedAt: isoOffsetMinutes(now, -15),
+        requestedAt: runningStartedAt,
+        startedAt: runningStartedAt,
         completedAt: null,
         checkpointId: null,
         contextHandoffId: null,
@@ -874,7 +1546,7 @@ export function seedGlimmerShowcaseExtras(input: {
       "root_turn",
       "running",
       null,
-      isoOffsetMinutes(now, -15),
+      runningStartedAt,
       null,
       JSON.stringify({
         id: runningRootNodeId,
@@ -890,17 +1562,77 @@ export function seedGlimmerShowcaseExtras(input: {
         nativeItemRef: null,
         runtimeRequestId: null,
         checkpointScopeId: null,
-        startedAt: isoOffsetMinutes(now, -15),
+        startedAt: runningStartedAt,
         completedAt: null,
       }),
     );
 
-    // Delegated child thread + 2 subagent rows attached to the running thread
+    // Queued follow-up message rendered as the "这轮做完后发送 / 现在发" bubble
+    const queuedRunId = "glimmer-running-run-2";
+    const queuedMessageId = "glimmer-running-msg-queued";
+    const queuedCreatedAt = isoOffsetSeconds(now, -12);
+    const queuedText = "顺便确认 1280 宽下额度条有没有对齐。";
+    upsertV2Message.run(
+      queuedMessageId,
+      GLIMMER_FIXTURE_IDS.runningThreadId,
+      queuedRunId,
+      null,
+      "user",
+      0,
+      queuedCreatedAt,
+      queuedCreatedAt,
+      JSON.stringify({
+        createdBy: "user",
+        creationSource: "mobile",
+        id: queuedMessageId,
+        threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
+        runId: queuedRunId,
+        nodeId: null,
+        role: "user",
+        text: queuedText,
+        attachments: [],
+        streaming: false,
+        createdAt: queuedCreatedAt,
+        updatedAt: queuedCreatedAt,
+      }),
+      queuedText,
+    );
+    upsertV2Run.run(
+      queuedRunId,
+      GLIMMER_FIXTURE_IDS.runningThreadId,
+      2,
+      "claudeAgent",
+      "claudeAgent",
+      "queued",
+      queuedCreatedAt,
+      null,
+      JSON.stringify({
+        id: queuedRunId,
+        threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
+        ordinal: 2,
+        providerInstanceId: "claudeAgent",
+        modelSelection: opusHighModel,
+        providerThreadId: null,
+        userMessageId: queuedMessageId,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "queued",
+        queuePosition: 1,
+        requestedAt: queuedCreatedAt,
+        startedAt: null,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      }),
+    );
+
+    // Delegated child thread + 1 running Codex subagent (2 active total: primary + 1 subtask)
+    const subtaskStartedAt = isoOffsetSeconds(now, -46);
     const subtaskPayload = {
       ...templatePayload,
       id: GLIMMER_FIXTURE_IDS.subtaskChildThreadId,
       projectId,
-      title: "核对用量与性能页深浅色变量",
+      title: "核对发布脚本同步项",
       providerInstanceId: "codex",
       modelSelection: { instanceId: "codex", model: "gpt-5.4" },
       branch: "feat/mobile-v3",
@@ -908,14 +1640,14 @@ export function seedGlimmerShowcaseExtras(input: {
       delegatedFrom: {
         environmentId: input.environmentId,
         threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
-        title: "适配手机第三版界面与抽屉导航",
+        title: "修复窄屏底栏额度条",
       },
       lineage: {
         parentThreadId: GLIMMER_FIXTURE_IDS.runningThreadId,
         relationshipToParent: "subagent",
         rootThreadId: GLIMMER_FIXTURE_IDS.runningThreadId,
       },
-      createdAt: isoOffsetMinutes(now, -10),
+      createdAt: subtaskStartedAt,
       updatedAt: runningUpdatedAt,
       archivedAt: null,
       settledOverride: null,
@@ -927,53 +1659,16 @@ export function seedGlimmerShowcaseExtras(input: {
     upsertV2Thread.run(
       GLIMMER_FIXTURE_IDS.subtaskChildThreadId,
       projectId,
-      "核对用量与性能页深浅色变量",
+      "核对发布脚本同步项",
       "codex",
       "codex",
       "full-access",
       "default",
-      isoOffsetMinutes(now, -10),
+      subtaskStartedAt,
       runningUpdatedAt,
       null,
       JSON.stringify(subtaskPayload),
     );
-
-    upsertSubagent.run(
-      "glimmer-subagent-1",
-      GLIMMER_FIXTURE_IDS.runningThreadId,
-      runningRunId,
-      runningRootNodeId,
-      "antigravity",
-      "antigravity",
-      "antigravity",
-      null,
-      "completed",
-      isoOffsetMinutes(now, -14),
-      isoOffsetMinutes(now, -7),
-      isoOffsetMinutes(now, -7),
-      JSON.stringify({
-        id: "glimmer-subagent-1",
-        threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
-        runId: runningRunId,
-        parentNodeId: runningRootNodeId,
-        origin: "app_owned",
-        createdBy: "agent",
-        driver: "antigravity",
-        providerInstanceId: "antigravity",
-        providerThreadId: null,
-        childThreadId: null,
-        nativeTaskRef: null,
-        prompt: "检查浅色与深色设计变量是否覆盖全部主题",
-        title: "检查浅色与深色设计变量",
-        model: "gemini-4-neon",
-        status: "completed",
-        result: "已完成全部主题变量核对",
-        startedAt: isoOffsetMinutes(now, -14),
-        completedAt: isoOffsetMinutes(now, -7),
-        updatedAt: isoOffsetMinutes(now, -7),
-      }),
-    );
-
     upsertSubagent.run(
       "glimmer-subagent-2",
       GLIMMER_FIXTURE_IDS.runningThreadId,
@@ -984,7 +1679,7 @@ export function seedGlimmerShowcaseExtras(input: {
       "codex",
       GLIMMER_FIXTURE_IDS.subtaskChildThreadId,
       "running",
-      isoOffsetMinutes(now, -10),
+      subtaskStartedAt,
       null,
       runningUpdatedAt,
       JSON.stringify({
@@ -999,138 +1694,165 @@ export function seedGlimmerShowcaseExtras(input: {
         providerThreadId: null,
         childThreadId: GLIMMER_FIXTURE_IDS.subtaskChildThreadId,
         nativeTaskRef: null,
-        prompt: "核对用量与性能页深浅色变量及单测覆盖",
-        title: "核对用量与性能页深浅色变量",
+        prompt: "核对 scripts/release.ps1 里的版本号同步",
+        title: "核对发布脚本同步项",
         model: "gpt-5.4",
         status: "running",
-        progress: "正在校验折线图坐标映射与测试",
+        progress: "已查 scripts/release.ps1",
         result: null,
-        startedAt: isoOffsetMinutes(now, -10),
+        startedAt: subtaskStartedAt,
         completedAt: null,
         updatedAt: runningUpdatedAt,
       }),
     );
+    insertStandaloneTurnItem({
+      id: "glimmer-running-ti-subagent",
+      threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
+      runId: runningRunId,
+      nodeId: runningRootNodeId,
+      ordinal: 6,
+      type: "subagent",
+      status: "running",
+      title: "核对发布脚本同步项",
+      startedAt: subtaskStartedAt,
+      completedAt: null,
+      updatedAt: runningUpdatedAt,
+      extra: {
+        subagentId: "glimmer-subagent-2",
+        origin: "app_owned",
+        driver: "codex",
+        providerInstanceId: "codex",
+        childThreadId: GLIMMER_FIXTURE_IDS.subtaskChildThreadId,
+        prompt: "核对 scripts/release.ps1 里的版本号同步",
+        progress: "核对 scripts/release.ps1 里的版本号同步",
+        result: null,
+      },
+    });
 
-    // 2. Live pending command approval (phone-03-approval & phone-04-overview)
-    const existingApprovalEntry =
-      projectRootThreads.find(
-        (entry) => entry.row.thread_id === GLIMMER_FIXTURE_IDS.approvalThreadId,
-      ) ?? projectRootThreads.find((entry) => entry.row.thread_id !== doneThreadId);
-    const approvalThreadId =
-      existingApprovalEntry?.row.thread_id ?? GLIMMER_FIXTURE_IDS.approvalThreadId;
-    const approvalCreatedAt = isoOffsetMinutes(now, -4);
+    // 2. Dedicated Chinese pending command approval thread (phone-03-approval & phone-04-overview)
+    const approvalThreadId = GLIMMER_FIXTURE_IDS.approvalThreadId;
+    const approvalThreadCreatedAt = isoOffsetMinutes(now, -16);
+    const approvalStartedAt = isoOffsetMinutes(now, -4);
+    const approvalCreatedAt = isoOffsetMinutes(now, -2);
     const approvalRunId = "glimmer-approval-run-1";
     const approvalRootNodeId = "glimmer-approval-root-node";
     const approvalReqNodeId = "glimmer-approval-req-node";
     const approvalReqId = "glimmer-approval-req-1";
-    const approvalModel = { instanceId: "codex", model: "gpt-5.4" };
-
-    if (!existingApprovalEntry) {
-      const approvalThreadCreatedAt = isoOffsetMinutes(now, -22);
-      const approvalThreadPayload = {
-        ...templatePayload,
-        id: approvalThreadId,
-        projectId,
-        title: "运行改动验收检查并核对手机构建",
-        providerInstanceId: "codex",
-        modelSelection: approvalModel,
-        branch: "feat/pocket-command-center",
-        worktreePath: resolvedWorkspaceRoot,
-        lineage: {
-          parentThreadId: null,
-          relationshipToParent: null,
-          rootThreadId: approvalThreadId,
-        },
-        createdAt: approvalThreadCreatedAt,
-        updatedAt: approvalCreatedAt,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        snoozedUntil: null,
-        snoozedAt: null,
-        deletedAt: null,
-      };
-      upsertV2Thread.run(
-        approvalThreadId,
-        projectId,
-        "运行改动验收检查并核对手机构建",
-        "codex",
-        "codex",
-        "full-access",
-        "default",
-        approvalThreadCreatedAt,
-        approvalCreatedAt,
-        null,
-        JSON.stringify(approvalThreadPayload),
-      );
-      insertMessageAndTurnItem({
-        messageId: `${approvalThreadId}-request`,
-        threadId: approvalThreadId,
-        runId: approvalRunId,
-        nodeId: approvalRootNodeId,
-        role: "user",
-        text: "跑一下改动验收检查，确认第三版手机界面和翻译都没有问题。",
-        ordinal: 1,
-        createdAt: isoOffsetMinutes(now, -12),
-      });
-      insertMessageAndTurnItem({
-        messageId: `${approvalThreadId}-answer`,
-        threadId: approvalThreadId,
-        runId: approvalRunId,
-        nodeId: approvalRootNodeId,
-        role: "assistant",
-        text: "已准备好验收命令，等你批准后开始运行。",
-        ordinal: 2,
-        createdAt: isoOffsetMinutes(now, -6),
-      });
-    }
-
-    const existingApprovalUserMessage = database
-      .prepare(
-        `SELECT message_id
-         FROM orchestration_v2_projection_messages
-         WHERE thread_id = ? AND role = 'user'
-         ORDER BY created_at DESC, message_id DESC
-         LIMIT 1`,
-      )
-      .get(approvalThreadId) as { readonly message_id: string } | undefined;
-    const approvalUserMessageId =
-      existingApprovalUserMessage?.message_id ?? `${approvalThreadId}-request`;
-    if (!existingApprovalUserMessage) {
-      insertMessageAndTurnItem({
-        messageId: approvalUserMessageId,
-        threadId: approvalThreadId,
-        runId: approvalRunId,
-        nodeId: approvalRootNodeId,
-        role: "user",
-        text: "跑一下改动验收检查，确认第三版手机界面和翻译都没有问题。",
-        ordinal: 1,
-        createdAt: isoOffsetMinutes(now, -12),
-      });
-    }
+    const approvalThreadPayload = {
+      ...templatePayload,
+      id: approvalThreadId,
+      projectId,
+      title: "补齐手机操控脱敏护栏",
+      providerInstanceId: "claudeAgent",
+      modelSelection: sonnetHighModel,
+      branch: "feat/mobile-control-guard",
+      worktreePath: resolvedWorkspaceRoot,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: approvalThreadId,
+      },
+      createdAt: approvalThreadCreatedAt,
+      updatedAt: approvalCreatedAt,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      snoozedUntil: null,
+      snoozedAt: null,
+      deletedAt: null,
+    };
+    upsertV2Thread.run(
+      approvalThreadId,
+      projectId,
+      "补齐手机操控脱敏护栏",
+      "claudeAgent",
+      "claudeAgent",
+      "full-access",
+      "default",
+      approvalThreadCreatedAt,
+      approvalCreatedAt,
+      null,
+      JSON.stringify(approvalThreadPayload),
+    );
+    const approvalUserMessageId = `${approvalThreadId}-request`;
+    insertMessageAndTurnItem({
+      messageId: approvalUserMessageId,
+      threadId: approvalThreadId,
+      runId: approvalRunId,
+      nodeId: approvalRootNodeId,
+      role: "user",
+      text: "补齐手机操控脱敏护栏，改完只跑改动文件检查，别跑全仓。",
+      ordinal: 1,
+      createdAt: approvalStartedAt,
+    });
+    insertStandaloneTurnItem({
+      id: "glimmer-approval-ti-read",
+      threadId: approvalThreadId,
+      runId: approvalRunId,
+      nodeId: approvalRootNodeId,
+      ordinal: 2,
+      type: "dynamic_tool",
+      status: "completed",
+      title: "Read mobile-control.ts",
+      startedAt: isoOffsetSeconds(now, -210),
+      completedAt: isoOffsetSeconds(now, -198),
+      updatedAt: isoOffsetSeconds(now, -198),
+      extra: {
+        toolName: "Read",
+        input: { file_path: "apps/server/src/custom/mobile-control.ts" },
+      },
+    });
+    insertStandaloneTurnItem({
+      id: "glimmer-approval-ti-edit",
+      threadId: approvalThreadId,
+      runId: approvalRunId,
+      nodeId: approvalRootNodeId,
+      ordinal: 3,
+      type: "file_change",
+      status: "completed",
+      title: "手机号与令牌脱敏",
+      startedAt: isoOffsetSeconds(now, -190),
+      completedAt: isoOffsetSeconds(now, -145),
+      updatedAt: isoOffsetSeconds(now, -145),
+      extra: {
+        fileName: "apps/server/src/custom/mobile-control.ts",
+        additions: 18,
+        deletions: 4,
+      },
+    });
+    insertMessageAndTurnItem({
+      messageId: `${approvalThreadId}-answer`,
+      threadId: approvalThreadId,
+      runId: approvalRunId,
+      nodeId: approvalRootNodeId,
+      role: "assistant",
+      text: "敏感字段脱敏已经改好，准备只跑本次改动文件的测试与检查。",
+      ordinal: 4,
+      createdAt: isoOffsetSeconds(now, -130),
+    });
 
     upsertV2Run.run(
       approvalRunId,
       approvalThreadId,
       1,
-      "codex",
-      "codex",
+      "claudeAgent",
+      "claudeAgent",
       "running",
-      isoOffsetMinutes(now, -8),
+      approvalStartedAt,
       null,
       JSON.stringify({
         id: approvalRunId,
         threadId: approvalThreadId,
         ordinal: 1,
-        providerInstanceId: "codex",
-        modelSelection: approvalModel,
+        providerInstanceId: "claudeAgent",
+        modelSelection: sonnetHighModel,
         providerThreadId: null,
         userMessageId: approvalUserMessageId,
         rootNodeId: approvalRootNodeId,
         activeAttemptId: null,
         status: "running",
-        requestedAt: isoOffsetMinutes(now, -8),
-        startedAt: isoOffsetMinutes(now, -8),
+        requestedAt: approvalStartedAt,
+        startedAt: approvalStartedAt,
         completedAt: null,
         checkpointId: null,
         contextHandoffId: null,
@@ -1145,7 +1867,7 @@ export function seedGlimmerShowcaseExtras(input: {
       "root_turn",
       "running",
       null,
-      isoOffsetMinutes(now, -8),
+      approvalStartedAt,
       null,
       JSON.stringify({
         id: approvalRootNodeId,
@@ -1161,7 +1883,7 @@ export function seedGlimmerShowcaseExtras(input: {
         nativeItemRef: null,
         runtimeRequestId: null,
         checkpointScopeId: null,
-        startedAt: isoOffsetMinutes(now, -8),
+        startedAt: approvalStartedAt,
         completedAt: null,
       }),
     );
@@ -1236,15 +1958,15 @@ export function seedGlimmerShowcaseExtras(input: {
         parentItemId: null,
         ordinal: 99,
         status: "pending",
-        title: "运行改动验收检查",
+        title: "运行改动文件检查",
         startedAt: approvalCreatedAt,
         completedAt: null,
         updatedAt: approvalCreatedAt,
         type: "approval_request",
         requestId: approvalReqId,
         requestKind: "command",
-        prompt: "vp run check:changed my-custom --concurrency 1",
-        reason: "验证手机端第三版样式、国际化文案和组件单测",
+        prompt: "vp run check:changed",
+        reason: "仅校验本次改动的 2 个文件，不改远端也不动线上。",
       }),
     );
 
@@ -1286,7 +2008,7 @@ export function seedGlimmerShowcaseExtras(input: {
       JSON.stringify(archivedPayload),
     );
 
-    // 4. Resident Butler assistant thread (phone-07-assistants & phone-08-assistant-chat)
+    // 4. Resident Butler + 6 Chinese specialist assistants (phone-07-assistants, phone-08-assistant-chat, phone-09-group-chat)
     const butlerCreatedAt = isoOffsetMinutes(now, -120);
     const butlerUpdatedAt = isoOffsetMinutes(now, -6);
     const butlerPayload = {
@@ -1295,7 +2017,7 @@ export function seedGlimmerShowcaseExtras(input: {
       projectId,
       title: "常驻管家",
       providerInstanceId: "claudeAgent",
-      modelSelection: runningModel,
+      modelSelection: opusHighModel,
       worktreePath: resolvedWorkspaceRoot,
       assistantProfile: {
         kind: "butler",
@@ -1348,10 +2070,154 @@ export function seedGlimmerShowcaseExtras(input: {
       runId: null,
       nodeId: null,
       role: "assistant",
-      text: "目前有 1 项待你批准（运行验收命令），1 个主会话正在推进第三版界面与抽屉导航，2 个定时巡检任务运行正常。",
+      text: "目前有 1 项待你批准（补齐手机操控脱敏护栏，需要运行 `vp run check:changed`），1 个主会话正在修复窄屏底栏额度条并派给 Codex 核对发布脚本，2 个定时巡检任务运行正常。",
       ordinal: 2,
       createdAt: butlerUpdatedAt,
     });
+
+    const specialistFixtures = [
+      {
+        id: GLIMMER_FIXTURE_IDS.specialistAssistantIds[0],
+        title: "代码开发",
+        preset: "development",
+        role: "代码开发",
+        instructions: "负责独立模块开发、修 bug、写测试和代码重构。",
+        provider: "codex",
+        model: "gpt-5.4",
+        updatedDeltaMinutes: -18,
+        lastUser: "帮我检查一下移动端测试环境有没有漏配 jsdom。",
+        lastAssistant: "已核对完测试配置，渲染测试都带了 jsdom 标注，可以直接跑单测。",
+      },
+      {
+        id: GLIMMER_FIXTURE_IDS.specialistAssistantIds[1],
+        title: "写作",
+        preset: "writing",
+        role: "写作",
+        instructions: "负责中文论文、实验报告、更新日志和对外文案润色。",
+        provider: "claudeAgent",
+        model: "claude-opus-4-6",
+        updatedDeltaMinutes: -65,
+        lastUser: "把这次手机端改版的更新日志写成给用户看的简单中文。",
+        lastAssistant: "草稿已整理成 3 条要点：侧栏抽屉导航、常驻额度条与一步批准体验。",
+      },
+      {
+        id: GLIMMER_FIXTURE_IDS.specialistAssistantIds[2],
+        title: "PPT 助手",
+        preset: "slides",
+        role: "PPT 助手",
+        instructions: "负责汇报提纲、页面排版和演示文稿溢出检查。",
+        provider: "antigravity",
+        model: "gemini-4-neon",
+        updatedDeltaMinutes: -130,
+        lastUser: "组会汇报 10 页大纲帮我按结论先行排一下。",
+        lastAssistant: "已按「背景—核心实验—误差分析—下周计划」排好 10 页结构。",
+      },
+      {
+        id: GLIMMER_FIXTURE_IDS.specialistAssistantIds[3],
+        title: "情报员",
+        preset: "intelligence",
+        role: "情报员",
+        instructions: "负责查最新接口文档、版本变更和对比调研。",
+        provider: "antigravity",
+        model: "gemini-4-neon",
+        updatedDeltaMinutes: -310,
+        lastUser: "查下 Expo 最新版的原生侧滑手势和阴影支持。",
+        lastAssistant: "已核对官方文档，推荐直接用 React Native 阴影加 Reanimated 平滑过渡。",
+      },
+      {
+        id: GLIMMER_FIXTURE_IDS.specialistAssistantIds[4],
+        title: "科研助理",
+        preset: "research",
+        role: "科研助理",
+        instructions: "负责整理文献摘要、实验数据对比和复现笔记。",
+        provider: "claudeAgent",
+        model: "claude-sonnet-4-6",
+        updatedDeltaMinutes: -22 * 60,
+        lastUser: "把最近三篇基线模型的对比指标整理成一张表。",
+        lastAssistant: "三篇论文的精度、时延与显存占用已按统一数据集口径汇总完成。",
+      },
+      {
+        id: GLIMMER_FIXTURE_IDS.specialistAssistantIds[5],
+        title: "设计与调研",
+        preset: "design",
+        role: "设计与调研",
+        instructions: "负责页面配色、信息层级、视觉规范和交互细节核对。",
+        provider: "antigravity",
+        model: "gemini-4-neon",
+        updatedDeltaMinutes: -28 * 60,
+        lastUser: "核对一下浅色和深色主题下的边框透明度与字号层级。",
+        lastAssistant: "已对照第三版设计变量完成全部页面字号、圆角和对比度核验。",
+      },
+    ] as const;
+
+    for (const assistant of specialistFixtures) {
+      const createdAt = isoOffsetMinutes(now, assistant.updatedDeltaMinutes - 60);
+      const updatedAt = isoOffsetMinutes(now, assistant.updatedDeltaMinutes);
+      const modelSelection = { instanceId: assistant.provider, model: assistant.model };
+      const payload = {
+        ...templatePayload,
+        id: assistant.id,
+        projectId,
+        title: assistant.title,
+        providerInstanceId: assistant.provider,
+        modelSelection,
+        worktreePath: resolvedWorkspaceRoot,
+        assistantProfile: {
+          kind: "assistant",
+          preset: assistant.preset,
+          avatarPreset: assistant.preset,
+          role: assistant.role,
+          instructions: assistant.instructions,
+          allowDelegation: true,
+        },
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: assistant.id,
+        },
+        createdAt,
+        updatedAt,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        snoozedUntil: null,
+        snoozedAt: null,
+        deletedAt: null,
+      };
+      upsertV2Thread.run(
+        assistant.id,
+        projectId,
+        assistant.title,
+        assistant.provider,
+        assistant.provider,
+        "full-access",
+        "default",
+        createdAt,
+        updatedAt,
+        null,
+        JSON.stringify(payload),
+      );
+      insertMessageAndTurnItem({
+        messageId: `${assistant.id}-msg-user`,
+        threadId: assistant.id,
+        runId: null,
+        nodeId: null,
+        role: "user",
+        text: assistant.lastUser,
+        ordinal: 1,
+        createdAt: isoOffsetMinutes(now, assistant.updatedDeltaMinutes - 5),
+      });
+      insertMessageAndTurnItem({
+        messageId: `${assistant.id}-msg-assistant`,
+        threadId: assistant.id,
+        runId: null,
+        nodeId: null,
+        role: "assistant",
+        text: assistant.lastAssistant,
+        ordinal: 2,
+        createdAt: updatedAt,
+      });
+    }
 
     // 5. Scheduled tasks (phone-12-schedule); nextRunAt stays hours ahead so the fixture server won't fire mid-capture.
     const upsertScheduledTask = database.prepare(`
@@ -1433,8 +2299,10 @@ export function seedGlimmerShowcaseExtras(input: {
       approvalThreadId,
       runningThreadId: GLIMMER_FIXTURE_IDS.runningThreadId,
       subtaskChildThreadId: GLIMMER_FIXTURE_IDS.subtaskChildThreadId,
+      doneSubtaskChildThreadId: GLIMMER_FIXTURE_IDS.doneSubtaskChildThreadId,
       archivedThreadId: GLIMMER_FIXTURE_IDS.archivedThreadId,
       butlerThreadId: GLIMMER_FIXTURE_IDS.butlerThreadId,
+      specialistAssistantIds: [...GLIMMER_FIXTURE_IDS.specialistAssistantIds],
       scheduledTaskIds: [...GLIMMER_FIXTURE_IDS.scheduledTaskIds],
     };
   } catch (error) {
@@ -1466,14 +2334,14 @@ export const DRAWER_UI_LABELS = {
     assistants: /^(助手|Assistants)$/,
   } satisfies Record<DrawerPrimaryTarget, RegExp>,
   more: {
-    discussionRoom: /^(群聊|Group chat)$/,
-    usage: /^(用量|Usage)$/,
-    fileTransfer: /^(互传|Transfer)$/,
-    scheduledTasks: /^(定时|Schedule)$/,
-    workflows: /^(工作流|Workflows)$/,
-    systemMetrics: /^(性能|Metrics)$/,
-    pullRequests: /^(拉取请求|Pull requests)$/,
-    issues: /^(议题|Issues)$/,
+    discussionRoom: /(?:^|,\s*)(群聊|Group chat)$/,
+    usage: /(?:^|,\s*)(用量|Usage)$/,
+    fileTransfer: /(?:^|,\s*)(互传|Transfer)$/,
+    scheduledTasks: /(?:^|,\s*)(定时|Schedule)$/,
+    workflows: /(?:^|,\s*)(工作流|Workflows)$/,
+    systemMetrics: /(?:^|,\s*)(性能|Metrics)$/,
+    pullRequests: /(?:^|,\s*)(拉取请求|Pull requests)$/,
+    issues: /(?:^|,\s*)(议题|Issues)$/,
   } satisfies Record<DrawerMoreTarget, RegExp>,
   quotaBar: /订阅额度|Subscription quota/i,
   quotaClose: /关闭订阅额度|Close subscription quota|^(关闭|Close)$/i,
@@ -1822,12 +2690,24 @@ async function main(): Promise<void> {
   const rootDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "glimmer-shots-"));
   const servers: NodeChildProcess.ChildProcess[] = [];
   const failures: string[] = [];
+  let quotaServer: GlimmerQuotaFixtureServer | null = null;
   try {
+    const selectedEnvironments = SHOWCASE_ENVIRONMENTS.slice(0, 1);
+    const primarySpec = selectedEnvironments[0];
+    if (!primarySpec) throw new Error("No showcase environment configured.");
+
+    quotaServer = await startGlimmerQuotaFixtureServer();
+    log(`quota fixture server listening at ${quotaServer.baseUrl}`);
+    await seedGlimmerShowcasePreBootFiles({
+      baseDir: NodePath.join(rootDir, "environments", primarySpec.id),
+      quotaBaseUrl: quotaServer.baseUrl,
+    });
+
     log("starting the fixture server");
     const [environment] = await startShowcaseEnvironments(
       rootDir,
       (server) => servers.push(server),
-      SHOWCASE_ENVIRONMENTS.slice(0, 1),
+      selectedEnvironments,
     );
     if (!environment) throw new Error("The fixture server did not start.");
 
@@ -1842,7 +2722,7 @@ async function main(): Promise<void> {
       environmentId: environment.environmentId,
     });
     log(
-      `seeded Glimmer v3 extra fixtures in project=${fixtures.projectId} (done=${fixtures.doneThreadId}, running=${fixtures.runningThreadId}, approval=${fixtures.approvalThreadId}, archived=${fixtures.archivedThreadId}, butler=${fixtures.butlerThreadId}, scheduled=${fixtures.scheduledTaskIds.length})`,
+      `seeded Glimmer v3 extra fixtures in project=${fixtures.projectId} (done=${fixtures.doneThreadId}, running=${fixtures.runningThreadId}, approval=${fixtures.approvalThreadId}, archived=${fixtures.archivedThreadId}, butler=${fixtures.butlerThreadId}, specialists=${fixtures.specialistAssistantIds.length}, scheduled=${fixtures.scheduledTaskIds.length})`,
     );
 
     const pairingUrl = async (host: string) =>
@@ -1863,6 +2743,7 @@ async function main(): Promise<void> {
     }
   } finally {
     await Promise.all(servers.map((server) => stopProcess(server)));
+    await quotaServer?.close();
     await NodeFSP.rm(rootDir, { recursive: true, force: true });
     await NodeFSP.writeFile(
       NodePath.join(OUTPUT, "failures.txt"),

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Script integration test boots the local fixture server and inspects sqlite fixtures in a temp directory.
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalFetch:off - Script integration test boots the local fixture server and inspects sqlite/HTTP fixtures in a temp directory.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import {
+  HttpQuotaResponse,
   ModelSelection,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ConversationMessageJson,
@@ -26,11 +27,16 @@ import {
   DRAWER_UI_LABELS,
   GLIMMER_FIXTURE_IDS,
   seedGlimmerShowcaseExtras,
+  seedGlimmerShowcasePreBootFiles,
+  startGlimmerQuotaFixtureServer,
   waitForShowcaseServerReady,
+  type GlimmerQuotaFixtureServer,
   type SeededGlimmerFixtures,
 } from "./glimmer-ios-screens.ts";
 import { startShowcaseEnvironments, stopProcess } from "./mobile-showcase.ts";
 import { SHOWCASE_ENVIRONMENTS } from "./mobile-showcase-environment.ts";
+
+const decodeHttpQuotaResponse = Schema.decodeUnknownSync(Schema.fromJsonString(HttpQuotaResponse));
 
 const decodeAppThread = Schema.decodeUnknownSync(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -222,14 +228,28 @@ function assertAllSeededFixturesDecodeAndExist(
     expect(decodedThreads.has(fixtures.doneThreadId)).toBe(true);
     expect(decodedThreads.has(fixtures.runningThreadId)).toBe(true);
     expect(decodedThreads.has(fixtures.subtaskChildThreadId)).toBe(true);
+    expect(decodedThreads.has(fixtures.doneSubtaskChildThreadId)).toBe(true);
     expect(decodedThreads.has(fixtures.approvalThreadId)).toBe(true);
     expect(decodedThreads.has(fixtures.archivedThreadId)).toBe(true);
     expect(decodedThreads.has(fixtures.butlerThreadId)).toBe(true);
+    for (const assistantId of fixtures.specialistAssistantIds) {
+      expect(decodedThreads.has(assistantId)).toBe(true);
+      expect(decodedThreads.get(assistantId)?.assistantProfile?.kind).toBe("assistant");
+    }
 
-    // Subtask child thread points to running parent
+    // Dedicated screenshot threads have Chinese titles and compact effort options
+    expect(decodedThreads.get(fixtures.runningThreadId)?.title).toBe("修复窄屏底栏额度条");
+    expect(decodedThreads.get(fixtures.doneThreadId)?.title).toBe("修复窄屏底栏额度条（已验收）");
+    expect(decodedThreads.get(fixtures.approvalThreadId)?.title).toBe("补齐手机操控脱敏护栏");
+
+    // Subtask child threads point to their parent threads
     const childThread = decodedThreads.get(fixtures.subtaskChildThreadId);
     expect(childThread?.lineage.relationshipToParent).toBe("subagent");
     expect(childThread?.lineage.parentThreadId).toBe(fixtures.runningThreadId);
+
+    const doneChildThread = decodedThreads.get(fixtures.doneSubtaskChildThreadId);
+    expect(doneChildThread?.lineage.relationshipToParent).toBe("subagent");
+    expect(doneChildThread?.lineage.parentThreadId).toBe(fixtures.doneThreadId);
 
     // Archived thread has archivedAt set
     const archivedRow = threadRows.find((row) => row.thread_id === fixtures.archivedThreadId);
@@ -240,12 +260,13 @@ function assertAllSeededFixturesDecodeAndExist(
     const butlerThread = decodedThreads.get(fixtures.butlerThreadId);
     expect(butlerThread?.assistantProfile?.kind).toBe("butler");
 
-    // All seeded messages decode cleanly
+    // All seeded messages & turn items decode cleanly
     const seededThreadIds = [
       fixtures.doneThreadId,
       fixtures.runningThreadId,
       fixtures.approvalThreadId,
       fixtures.butlerThreadId,
+      ...fixtures.specialistAssistantIds,
     ];
     for (const threadId of seededThreadIds) {
       const messages = db
@@ -273,20 +294,47 @@ function assertAllSeededFixturesDecodeAndExist(
       }
     }
 
-    // Running thread has active run + 2 subagents (1 completed, 1 running)
+    // Running thread has 1 active run, 1 queued follow-up run, flat process steps, and 1 running Codex subagent
     const runningRuns = db
       .prepare("SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id = ?")
       .all(fixtures.runningThreadId) as unknown as Array<{ readonly payload_json: string }>;
-    expect(runningRuns.map((row) => decodeRun(row.payload_json).status)).toContain("running");
+    const runningRunStatuses = runningRuns.map((row) => decodeRun(row.payload_json).status);
+    expect(runningRunStatuses).toContain("running");
+    expect(runningRunStatuses).toContain("queued");
+
+    const runningItemTypes = (
+      db
+        .prepare("SELECT type FROM orchestration_v2_projection_turn_items WHERE thread_id = ?")
+        .all(fixtures.runningThreadId) as unknown as Array<{ readonly type: string }>
+    ).map((row) => row.type);
+    expect(runningItemTypes).toContain("reasoning");
+    expect(runningItemTypes).toContain("dynamic_tool");
+    expect(runningItemTypes).toContain("file_change");
+    expect(runningItemTypes).toContain("command_execution");
+    expect(runningItemTypes).toContain("subagent");
 
     const subagentRows = db
       .prepare("SELECT payload_json FROM orchestration_v2_projection_subagents WHERE thread_id = ?")
       .all(fixtures.runningThreadId) as unknown as Array<{ readonly payload_json: string }>;
     const decodedSubagents = subagentRows.map((row) => decodeSubagent(row.payload_json));
-    expect(decodedSubagents.map((entry) => entry.status).toSorted()).toEqual([
-      "completed",
-      "running",
-    ]);
+    expect(decodedSubagents.map((entry) => entry.status)).toEqual(["running"]);
+
+    // Completed thread has 3 file changes and 1 completed Codex subagent
+    const doneFileChanges = db
+      .prepare(
+        "SELECT turn_item_id FROM orchestration_v2_projection_turn_items WHERE thread_id = ? AND type = 'file_change'",
+      )
+      .all(fixtures.doneThreadId);
+    expect(doneFileChanges).toHaveLength(3);
+
+    const doneSubagents = (
+      db
+        .prepare(
+          "SELECT payload_json FROM orchestration_v2_projection_subagents WHERE thread_id = ?",
+        )
+        .all(fixtures.doneThreadId) as unknown as Array<{ readonly payload_json: string }>
+    ).map((row) => decodeSubagent(row.payload_json));
+    expect(doneSubagents.map((entry) => entry.status)).toEqual(["completed"]);
 
     // Approval thread has active run, waiting node, pending command runtime request, and approval turn item
     const approvalNodes = db
@@ -457,6 +505,9 @@ describe("glimmer-ios-screens", () => {
     expectBothLocalesMatch("Transfer", DRAWER_UI_LABELS.more.fileTransfer);
     expectBothLocalesMatch("Schedule", DRAWER_UI_LABELS.more.scheduledTasks);
     expectBothLocalesMatch("Workflows", DRAWER_UI_LABELS.more.workflows);
+    expect(
+      DRAWER_UI_LABELS.more.workflows.test("point.3.connected.trianglepath.dotted, 工作流"),
+    ).toBe(true);
     expectBothLocalesMatch("Metrics", DRAWER_UI_LABELS.more.systemMetrics);
     expectBothLocalesMatch("Pull requests", DRAWER_UI_LABELS.more.pullRequests);
     expectBothLocalesMatch("Issues", DRAWER_UI_LABELS.more.issues);
@@ -555,21 +606,69 @@ describe("glimmer-ios-screens", () => {
         now: Date.parse("2026-12-09T12:00:00.000Z"),
       });
       expect(fromCustom.projectId).toBe("custom-proj");
-      expect(fromCustom.doneThreadId).toBe("custom-thread-1");
+      expect(fromCustom.doneThreadId).toBe(GLIMMER_FIXTURE_IDS.doneThreadId);
       assertAllSeededFixturesDecodeAndExist(customDbPath, fromCustom);
+      // Preserves existing English/custom threads untouched alongside Chinese showcase fixtures.
+      const verifyCustom = new NodeSqlite.DatabaseSync(customDbPath);
+      try {
+        const preserved = verifyCustom
+          .prepare("SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id = ?")
+          .get("custom-thread-1") as { readonly thread_id: string } | undefined;
+        expect(preserved?.thread_id).toBe("custom-thread-1");
+      } finally {
+        verifyCustom.close();
+      }
     } finally {
       await NodeFSP.rm(dir, { recursive: true, force: true });
     }
   });
 
-  it("boots the real showcase server, waits for readiness, seeds all v3 fixtures, and decodes every row", async () => {
+  it("serves decodable HTTP quota payloads for Claude, Codex, and Gemini", async () => {
+    const quotaServer = await startGlimmerQuotaFixtureServer(
+      Date.parse("2026-12-09T12:00:00.000Z"),
+    );
+    try {
+      const [claudeRes, codexRes, geminiRes] = await Promise.all([
+        fetch(`${quotaServer.baseUrl}/claude.json`),
+        fetch(`${quotaServer.baseUrl}/codex.json`),
+        fetch(`${quotaServer.baseUrl}/gemini.json`),
+      ]);
+      expect(claudeRes.status).toBe(200);
+      expect(codexRes.status).toBe(200);
+      expect(geminiRes.status).toBe(200);
+
+      const claude = decodeHttpQuotaResponse(await claudeRes.text());
+      const codex = decodeHttpQuotaResponse(await codexRes.text());
+      const gemini = decodeHttpQuotaResponse(await geminiRes.text());
+
+      expect(claude.accounts[0]?.providerInstanceId).toBe("claudeAgent");
+      expect(claude.accounts[0]?.windows[0]?.usedPercent).toBe(68);
+      expect(codex.accounts).toHaveLength(2);
+      expect(codex.accounts[0]?.providerInstanceId).toBe("codex");
+      expect(gemini.accounts[0]?.providerInstanceId).toBe("antigravity");
+      expect(gemini.accounts[0]?.windows[0]?.usedPercent).toBe(22);
+    } finally {
+      await quotaServer.close();
+    }
+  });
+
+  it("boots the real showcase server with quota/transfer pre-boot files, seeds all v3 fixtures, and decodes every row", async () => {
     const rootDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "glimmer-shots-live-"));
     const servers: NodeChildProcess.ChildProcess[] = [];
+    let quotaServer: GlimmerQuotaFixtureServer | null = null;
     try {
+      const selected = SHOWCASE_ENVIRONMENTS.slice(0, 1);
+      const primarySpec = selected[0]!;
+      quotaServer = await startGlimmerQuotaFixtureServer();
+      await seedGlimmerShowcasePreBootFiles({
+        baseDir: NodePath.join(rootDir, "environments", primarySpec.id),
+        quotaBaseUrl: quotaServer.baseUrl,
+      });
+
       const [environment] = await startShowcaseEnvironments(
         rootDir,
         (server) => servers.push(server),
-        SHOWCASE_ENVIRONMENTS.slice(0, 1),
+        selected,
       );
       expect(environment).toBeDefined();
       if (!environment) return;
@@ -584,6 +683,27 @@ describe("glimmer-ios-screens", () => {
       });
 
       assertAllSeededFixturesDecodeAndExist(dbPath, fixtures);
+
+      // Verify pre-boot settings.json and file-transfer/index.json persisted intact
+      const settingsJson = JSON.parse(
+        await NodeFSP.readFile(
+          NodePath.join(environment.baseDir, "userdata", "settings.json"),
+          "utf8",
+        ),
+      ) as { readonly usageLimitSources?: Record<string, unknown> };
+      expect(Object.keys(settingsJson.usageLimitSources ?? {}).toSorted()).toEqual([
+        "glimmer-claude",
+        "glimmer-codex",
+        "glimmer-gemini",
+      ]);
+
+      const transferIndex = JSON.parse(
+        await NodeFSP.readFile(
+          NodePath.join(environment.baseDir, "userdata", "file-transfer", "index.json"),
+          "utf8",
+        ),
+      ) as { readonly items: ReadonlyArray<{ readonly name: string }> };
+      expect(transferIndex.items).toHaveLength(5);
 
       // Verify SQLite triggers populated thread item counts for every interactive fixture thread.
       const countDb = new NodeSqlite.DatabaseSync(dbPath, { timeout: 15_000 });
@@ -624,6 +744,7 @@ describe("glimmer-ios-screens", () => {
       );
     } finally {
       await Promise.all(servers.map((server) => stopProcess(server)));
+      await quotaServer?.close();
       await NodeFSP.rm(rootDir, { recursive: true, force: true });
     }
   });
