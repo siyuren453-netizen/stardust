@@ -9,6 +9,7 @@ import { platformProfile } from "./PlatformProfile";
 export function platformShortcutText(text: string, platform = platformProfile.platform): string {
   if (!isMacPlatform(platform)) return text;
   return text
+    .replace(/Command\/Ctrl\+/g, "⌘")
     .replace(/Ctrl\+/g, "⌘")
     .replace(/Alt\+/g, "⌥")
     .replace(/Shift\+/g, "⇧")
