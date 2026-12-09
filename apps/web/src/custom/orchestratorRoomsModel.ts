@@ -15,7 +15,7 @@ import {
   type OrchestratorQuickTemplate,
 } from "./i18n/orchestratorRoomsText";
 
-const GROUP_ROOM_MIN_ROUNDS = 1;
+export const GROUP_ROOM_MIN_ROUNDS = 1;
 export const GROUP_ROOM_DEFAULT_ROUNDS = 2;
 export const GROUP_ROOM_MAX_ROUNDS = 6;
 export const GROUP_ROOM_MAX_PARTICIPANTS = 5;

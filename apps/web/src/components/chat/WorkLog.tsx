@@ -40,10 +40,7 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <div
-        data-work-log-list=""
-        className="flex w-full min-w-0 flex-col overflow-clip rounded-lg border border-border [&>div+div]:border-t [&>div+div]:border-border"
-      >
+      <div className="flex w-full min-w-0 flex-col overflow-clip rounded-lg border border-border [&>div+div]:border-t [&>div+div]:border-border">
         {children}
       </div>
     </GroupedRows>
@@ -126,7 +123,7 @@ export function WorkLogButton({
 }: RowContent & Omit<ComponentProps<"button">, "className" | "style" | "children">) {
   const className = useRowClassName(true);
   return (
-    <button {...buttonProps} type="button" data-work-log-row="" className={className}>
+    <button {...buttonProps} type="button" className={className}>
       <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
     </button>
   );
@@ -151,7 +148,7 @@ export function WorkLogRow({
   const className = useRowClassName(handleRowClick !== undefined, false);
   const detailsId = useId();
   return (
-    <div {...rowProps} data-work-log-row="" className={className} onClick={handleRowClick}>
+    <div {...rowProps} className={className} onClick={handleRowClick}>
       {toggle ? (
         <>
           {/* Keep the full-row disclosure beside the links and other independent actions. */}
@@ -201,7 +198,6 @@ export function WorkLogDetails({
   return (
     <div
       ref={scrollerRef}
-      data-work-log-details=""
       onScroll={(event) => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
         atLiveEdgeRef.current = scrollHeight - scrollTop - clientHeight <= LIVE_EDGE_PX;

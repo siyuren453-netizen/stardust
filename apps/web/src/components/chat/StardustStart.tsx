@@ -1,25 +1,19 @@
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
-import { displayThreadTitle } from "~/i18n";
 import { inboxLabel } from "~/i18n/inboxLabel";
 import { useUiText } from "~/i18n/useUiText";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  isListedThreadLineage,
-  type ScopedProjectRef,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import { BotIcon, ChevronRightIcon } from "lucide-react";
-import { useProjects, useVisibleThreadShells, useQuietThreadProjection } from "~/state/entities";
-import {
-  useEnvironmentProviders,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import { BotIcon } from "lucide-react";
+import { useVisibleThreadShells, useQuietThreadProjection } from "~/state/entities";
+import { useEnvironmentProviders } from "~/state/environments";
+import { environmentThreadDetails } from "~/state/threads";
 import { useTaskBoard } from "~/taskBoard";
 import { taskProgressSnapshot } from "~/taskProgress";
-import type { ComposerThreadTarget } from "~/composerDraftStore";
+import { useComposerDraftStore, type ComposerThreadTarget } from "~/composerDraftStore";
 import {
   boardResumeToken,
   threadResumeToken,
@@ -27,36 +21,45 @@ import {
   resumeRequestHidden,
 } from "~/resumeCard";
 import { useResumeCardStore } from "~/resumeCardStore";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { BoardTask } from "~/taskBoard.logic";
+import { formatShortcutLabel } from "~/keybindings";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { DirectionAStatusMark } from "../shell/DirectionAStatusMark";
-import { formatShortRepoName } from "../../lib/shortRepoName";
-import { AgentElapsed } from "./AgentElapsed";
-import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+
 import {
+  continueWorkShortcut,
   matchesContinueWorkShortcut,
   recentProjectThreads,
+  skillFrequency,
   startThreadStatus,
+  startThreadStatusTone,
   startThreadBoard,
   startRelativeTime,
 } from "./stardustStartModel";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-
-function ContinueListRow({
+const MAX_RECENT_SKILL_THREADS = 3;
+const recentMessages = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const refs = JSON.parse(key) as ScopedThreadRef[];
+    return refs.flatMap(
+      (ref) =>
+        get(environmentThreadDetails.threadAtom(ref))
+          ?.projection.messages.filter((m) => m.role === "user")
+          .map((m) => ({ role: m.role, text: m.text })) ?? [],
+    );
+  }).pipe(Atom.setIdleTTL(0)),
+);
+function ResumeTile({
   thread,
-  projectName,
-  machineLabel,
-  provider,
+  index,
   status,
   board,
   now,
   onOpen,
 }: {
   readonly thread: EnvironmentThreadShell;
-  readonly projectName: string | null;
-  readonly machineLabel: string | null;
-  readonly provider: ServerProvider | null;
+  readonly index: number;
   readonly status: string;
   readonly board: BoardTask | undefined;
   readonly now: number;
@@ -77,81 +80,69 @@ function ContinueListRow({
     undefined,
     board,
   );
-  const currentStep =
-    model.currentIndex >= 0 ? model.steps[model.currentIndex] : model.steps.at(-1);
-  const latestStepText =
-    currentStep?.text ??
-    (status === "running"
-      ? uiText("In progress")
-      : status === "recent"
-        ? uiText("Completed")
-        : inboxLabel(status));
-  const metaParts = [projectName, machineLabel, latestStepText]
-    .filter((part): part is string => Boolean(part && part.trim().length > 0))
-    .map((part) => stardustDisplayText(part));
-  const isRunning = status === "running";
-  const runningStartedAt = thread.latestRun?.startedAt ?? thread.updatedAt;
-
+  const tone = startThreadStatusTone(status);
+  const total = model.steps.length;
+  const done = model.steps.filter((step) => step.status === "completed").length;
   return (
-    <button type="button" onClick={onOpen} className="a-continue-row">
-      <div className="a-continue-left">
-        <span className="inline-flex shrink-0 items-center justify-center">
-          {provider ? (
-            <ProviderInstanceIcon
-              driverKind={provider.driver}
-              displayName={provider.displayName ?? provider.driver}
-              accentColor={provider.accentColor}
-              acpRegistryIconUrl={provider.iconUrl}
-              showBadge={false}
-              size="compact"
-              iconClassName="size-4"
-            />
-          ) : (
-            <BotIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          )}
+    <button
+      type="button"
+      onClick={onOpen}
+      className="stardust-resume-tile min-w-0 rounded-xl bg-card p-3 text-left shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <strong className="block truncate text-xs font-semibold">
+        {stardustDisplayText(board?.title ?? thread.title)}
+      </strong>
+      <small className="mt-1 block text-2xs text-muted-foreground">
+        {startRelativeTime(thread.updatedAt, now, uiText)}
+        {total > 0
+          ? ` · ${uiText("Step {done}/{total}", { done: Math.min(total, done + 1), total })}`
+          : ""}
+      </small>
+      <span className="mt-2 flex items-center gap-2">
+        <span
+          className={`rounded-full px-2 py-0.5 text-3xs font-medium ${
+            tone === "destructive"
+              ? "bg-destructive/10 text-destructive"
+              : tone === "warning"
+                ? "bg-warning/10 text-warning"
+                : "bg-muted text-muted-foreground"
+          }`}
+        >
+          {status === "running" ? uiText("In progress") : inboxLabel(status)}
         </span>
-        <div className="a-continue-text">
-          <span className="a-continue-title truncate">
-            {stardustDisplayText(board?.title ?? displayThreadTitle(thread.title))}
+        {total > 0 ? (
+          <span
+            className="flex h-[3px] flex-1 gap-0.5 overflow-hidden rounded-full"
+            role="progressbar"
+            aria-label={uiText("Task progress")}
+            aria-valuenow={done}
+            aria-valuemin={0}
+            aria-valuemax={total}
+          >
+            {model.steps.map((step, index) => (
+              <span
+                key={step.id}
+                className={`h-full flex-1 ${step.status === "completed" ? "bg-sidebar-foreground" : index === model.currentIndex ? "bg-sidebar-foreground/50" : "bg-sidebar-border"}`}
+              />
+            ))}
           </span>
-          {metaParts.length > 0 ? (
-            <span className="a-continue-sub truncate">{metaParts.join(" · ")}</span>
-          ) : null}
-        </div>
-      </div>
-      <span className="a-continue-right tabular-nums">
-        {isRunning ? (
-          <>
-            <DirectionAStatusMark status="running" size={12} />
-            <AgentElapsed
-              agent={{
-                startedAt: runningStartedAt,
-                completedAt: null,
-                status: "running",
-              }}
-            />
-          </>
-        ) : (
-          <span>{startRelativeTime(thread.updatedAt, now, uiText)}</span>
-        )}
-        <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0" />
+        ) : null}
+        <kbd className="ml-auto flex items-center text-3xs text-muted-foreground">
+          {formatShortcutLabel(continueWorkShortcut(index, platformProfile.platform))}
+        </kbd>
       </span>
     </button>
   );
 }
-
 export function StardustStart({
   project,
-  target: _target,
+  target,
 }: {
   readonly project: ScopedProjectRef | null;
   readonly target: ComposerThreadTarget;
 }) {
   const uiText = useUiText();
-  const projects = useProjects();
   const threads = useVisibleThreadShells();
-  const { environments } = useEnvironments();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const boardData = useTaskBoard((s) => (s.error ? undefined : s.data?.tasks));
   const hidden = useResumeCardStore((s) => s.hidden);
   const hiddenUntil = useResumeCardStore((s) => s.hiddenUntil);
@@ -169,53 +160,31 @@ export function StardustStart({
         now,
       ),
   );
-  const listedThreads = threads
-    .filter((t) => !t.deletedAt && !t.archivedAt && isListedThreadLineage(t.lineage))
-    .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  const projectThreads = recentProjectThreads(listedThreads, project);
-  const otherThreads = project
-    ? listedThreads.filter(
-        (t) => t.environmentId !== project.environmentId || t.projectId !== project.projectId,
-      )
-    : listedThreads;
-  const toActiveCandidate = (thread: EnvironmentThreadShell) => {
-    const status = startThreadStatus(thread, boards, requests, listedThreads);
-    if (!status) return null;
-    const hasPublishedThreadRequest = requests.some(
-      (request) =>
-        request.ref.environmentId === thread.environmentId && request.ref.threadId === thread.id,
-    );
-    const board = hasPublishedThreadRequest
-      ? undefined
-      : startThreadBoard(thread, boards, listedThreads);
-    return { thread, status, board };
-  };
-  const activeCandidates = [
-    ...projectThreads.flatMap((thread) => {
-      const candidate = toActiveCandidate(thread);
-      return candidate ? [candidate] : [];
-    }),
-    ...otherThreads.flatMap((thread) => {
-      const candidate = toActiveCandidate(thread);
-      return candidate ? [candidate] : [];
-    }),
-  ];
-  const seenKeys = new Set(
-    activeCandidates.map((item) => `${item.thread.environmentId}:${item.thread.id}`),
-  );
-  const fallbackCandidates = [...projectThreads, ...otherThreads]
-    .filter((thread) => {
-      const key = `${thread.environmentId}:${thread.id}`;
-      if (seenKeys.has(key)) return false;
-      seenKeys.add(key);
-      return true;
+  const projectThreads = recentProjectThreads(threads, project);
+  const recent = projectThreads.slice(0, MAX_RECENT_SKILL_THREADS);
+  const candidates = projectThreads
+    .flatMap((thread) => {
+      const status = startThreadStatus(thread, boards, requests, threads);
+      const hasPublishedThreadRequest = requests.some(
+        (request) =>
+          request.ref.environmentId === thread.environmentId && request.ref.threadId === thread.id,
+      );
+      const board = hasPublishedThreadRequest
+        ? undefined
+        : startThreadBoard(thread, boards, threads);
+      return status ? [{ thread, status, board }] : [];
     })
-    .map((thread) => ({ thread, status: "recent", board: undefined }));
-  const candidates = [...activeCandidates, ...fallbackCandidates].slice(0, 3);
-
+    .slice(0, 3);
+  const skills = (project ? (providers.get(project.environmentId) ?? []) : [])
+    .flatMap((p) => p.skills)
+    .filter((s) => s.enabled && s.userInvocable !== false);
+  const messages = useAtomValue(
+    recentMessages(JSON.stringify(recent.map((t) => scopeThreadRef(t.environmentId, t.id)))),
+  );
+  const frequent = skillFrequency(messages, new Set(skills.map((s) => s.name)));
   const open = (thread: EnvironmentThreadShell) => {
     const candidate = candidates.find((item) => item.thread.id === thread.id);
-    if (candidate && candidate.status !== "running" && candidate.status !== "recent") {
+    if (candidate && candidate.status !== "running") {
       const ref = scopeThreadRef(thread.environmentId, thread.id);
       useResumeCardStore.getState().open({
         key: candidate.board ? `board:${candidate.board.folder}` : scopedThreadKey(ref),
@@ -233,7 +202,6 @@ export function StardustStart({
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   };
-
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.repeat) return;
     const candidate = candidates.find((_, index) =>
@@ -249,83 +217,97 @@ export function StardustStart({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
-
-  if (!project || candidates.length === 0) return null;
-
+  if (!project || (!candidates.length && !frequent.length)) return null;
   return (
-    <section
-      className="a-field-group mt-6"
-      data-stardust-start
-      aria-label={uiText("Continue working")}
-    >
-      <div className="a-field-label">
-        <span>{uiText("Continue working")}</span>
-      </div>
-      <div className="a-continue-list">
-        {candidates.map(({ thread, status, board }) => {
-          const envProviders = providers.get(thread.environmentId) ?? [];
-          const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-          const matchedProvider =
-            envProviders.find((entry) => entry.instanceId === instanceId) ??
-            envProviders[0] ??
-            null;
-          const matchedProject =
-            projects.find(
-              (entry) =>
-                entry.environmentId === thread.environmentId && entry.id === thread.projectId,
-            ) ?? null;
-          const shortProjectName = matchedProject
-            ? formatShortRepoName(matchedProject.title, matchedProject.workspaceRoot)
-            : null;
-          const env = environments.find((entry) => entry.environmentId === thread.environmentId);
-          const machineLabel =
-            thread.environmentId === primaryEnvironmentId
-              ? uiText("Local machine")
-              : (env?.label ?? null);
-          return (
-            <ContinueListRow
-              key={thread.id}
-              thread={thread}
-              projectName={shortProjectName}
-              machineLabel={machineLabel}
-              provider={matchedProvider}
-              status={status}
-              board={board}
-              now={now}
-              onOpen={() => open(thread)}
-            />
-          );
-        })}
-      </div>
-    </section>
+    <div className="mt-5 flex flex-col gap-4" data-stardust-start>
+      {candidates.length ? (
+        <section>
+          <h2 className="mb-2 text-xs font-medium text-muted-foreground">
+            {uiText("Continue working")}
+          </h2>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {candidates.map(({ thread, status, board }, index) => (
+              <ResumeTile
+                key={thread.id}
+                thread={thread}
+                status={status}
+                board={board}
+                index={index}
+                now={now}
+                onOpen={() => open(thread)}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+      {frequent.length ? (
+        <section>
+          <h2
+            className="mb-2 text-xs font-medium text-muted-foreground"
+            aria-description={uiText(
+              "Counted from user messages in the 12 most recent project conversations",
+            )}
+          >
+            {uiText("Frequent starters")}
+          </h2>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {frequent.map(([name, count]) => {
+              const skill = skills.find((s) => s.name === name);
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  aria-description={uiText("Used {count} times", { count })}
+                  className="stardust-resume-tile flex min-w-0 items-center gap-2 rounded-xl bg-card p-3 text-left shadow-sm"
+                  onClick={() => {
+                    const store = useComposerDraftStore.getState();
+                    const existing = store.getComposerDraft(target)?.prompt ?? "";
+                    store.setPrompt(target, existing ? `${existing} $${name} ` : `$${name} `);
+                    document.querySelector<HTMLElement>('[data-testid="composer-editor"]')?.focus();
+                  }}
+                >
+                  <span
+                    aria-hidden
+                    className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground"
+                  >
+                    <BotIcon className="size-4" strokeWidth={1.7} />
+                  </span>
+                  <span className="min-w-0">
+                    <strong className="block truncate text-xs font-semibold">
+                      {skill?.displayName ?? uiText("Use skill")}
+                    </strong>
+                    <small className="block truncate font-mono text-3xs text-muted-foreground">
+                      ${name}
+                    </small>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+    </div>
   );
 }
-
-/** Static top pixel fairy-lights strand — shown ONLY on the New Session page, zero loop animations. */
 export function StardustSky() {
   return (
-    <div data-stardust-sky aria-hidden className="a-fairy-lights">
-      <svg viewBox="0 0 760 36" preserveAspectRatio="none" fill="none" shapeRendering="crispEdges">
-        <path
-          d="M0 8 Q95 24 190 12 Q285 26 380 12 Q475 26 570 12 Q665 24 760 8"
-          stroke="var(--a-divider, var(--border))"
-          strokeWidth="1.2"
-          fill="none"
+    <div
+      data-stardust-sky
+      aria-hidden
+      className="pointer-events-none absolute inset-0 overflow-hidden"
+    >
+      <div className="stardust-nebula absolute inset-0" />
+      {Array.from({ length: 28 }, (_, i) => (
+        <span
+          key={i}
+          className="stardust-star absolute size-0.5 rounded-full bg-primary"
+          style={{
+            left: `${12 + ((i * 31) % 77)}%`,
+            top: `${15 + ((i * 17) % 65)}%`,
+            animationDelay: `${(i % 6) * 0.04}s`,
+          }}
         />
-        <g opacity="0.62">
-          <rect x="64" y="16" width="5" height="5" fill="var(--a-bulb-gold)" />
-          <rect x="132" y="16" width="5" height="5" fill="var(--a-bulb-rose)" />
-          <rect x="190" y="11" width="5" height="5" fill="var(--a-bulb-blue)" />
-          <rect x="254" y="18" width="5" height="5" fill="var(--a-bulb-gold)" />
-          <rect x="318" y="17" width="5" height="5" fill="var(--a-bulb-violet)" />
-          <rect x="380" y="11" width="5" height="5" fill="var(--a-bulb-gold)" />
-          <rect x="442" y="17" width="5" height="5" fill="var(--a-bulb-blue)" />
-          <rect x="506" y="18" width="5" height="5" fill="var(--a-bulb-rose)" />
-          <rect x="570" y="11" width="5" height="5" fill="var(--a-bulb-gold)" />
-          <rect x="634" y="16" width="5" height="5" fill="var(--a-bulb-violet)" />
-          <rect x="698" y="16" width="5" height="5" fill="var(--a-bulb-blue)" />
-        </g>
-      </svg>
+      ))}
     </div>
   );
 }

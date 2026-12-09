@@ -604,8 +604,6 @@ type MessagesTimelineRowContent =
       runId: RunId;
       label: string;
       steps?: number;
-      elapsedMs?: number | null;
-      stats?: TurnFoldStats;
       active?: true;
       preview?: string;
       previewEntryId?: string;
@@ -782,13 +780,6 @@ function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<Timeli
   return new Set(lastAssistantMessageIdByResponseKey.values());
 }
 
-export interface TurnFoldStats {
-  readonly filesRead: number;
-  readonly filesEdited: number;
-  readonly linesChanged: number;
-  readonly commandsRun: number;
-}
-
 interface TurnFold {
   runId: RunId;
   anchorEntryId: string;
@@ -797,59 +788,9 @@ interface TurnFold {
   /** Every entry in the segment, including the cards a fold never hides. */
   entryIds: ReadonlySet<string>;
   label: string;
-  elapsedMs?: number | null;
-  stats?: TurnFoldStats;
   active?: true;
   preview?: string;
   previewEntryId?: string;
-}
-
-function computeTurnFoldStats(
-  entries: ReadonlyArray<TimelineEntry>,
-  hiddenIds: ReadonlySet<string>,
-  turnDiff: TurnDiffSummary | undefined,
-): TurnFoldStats | undefined {
-  const readPaths = new Set<string>();
-  const editedPaths = new Set<string>();
-  let fallbackReads = 0;
-  let commandsRun = 0;
-
-  for (const entry of entries) {
-    if (!hiddenIds.has(entry.id) || entry.kind !== "work" || timelineEntryIsCompaction(entry)) {
-      continue;
-    }
-    const work = entry.entry;
-    const action = toolGroupAction(work);
-    if (action === "read") {
-      const paths = workEntryReadRawPaths(work);
-      if (paths.length > 0) {
-        for (const path of paths) readPaths.add(path);
-      } else {
-        fallbackReads += 1;
-      }
-    } else if (action === "edit") {
-      for (const path of work.changedFiles ?? []) {
-        editedPaths.add(path);
-      }
-    } else if (action === "command" || work.command?.trim()) {
-      commandsRun += 1;
-    }
-  }
-
-  let linesChanged = 0;
-  if (turnDiff) {
-    for (const file of turnDiff.files) {
-      editedPaths.add(file.path);
-      linesChanged += (file.additions ?? 0) + (file.deletions ?? 0);
-    }
-  }
-
-  const filesRead = readPaths.size > 0 ? readPaths.size : fallbackReads;
-  const filesEdited = editedPaths.size;
-  if (filesRead === 0 && filesEdited === 0 && linesChanged === 0 && commandsRun === 0) {
-    return undefined;
-  }
-  return { filesRead, filesEdited, linesChanged, commandsRun };
 }
 
 function deriveTurnFoldPreview(
@@ -1211,14 +1152,9 @@ function deriveTurnFolds(input: {
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
-  turnDiffSummaries?: ReadonlyArray<TurnDiffSummary> | undefined;
   workspaceRoot?: string | undefined;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
-  const turnDiffByRunId = new Map<RunId, TurnDiffSummary>();
-  for (const summary of input.turnDiffSummaries ?? []) {
-    turnDiffByRunId.set(summary.runId, summary);
-  }
   const interruptedRunIds = new Set<RunId>();
   const promptIndexByRunId = new Map<RunId, number>();
   for (const [index, entry] of input.timelineEntries.entries()) {
@@ -1522,11 +1458,6 @@ function deriveTurnFolds(input: {
             msg("Worked for {duration}", { duration: formatDuration(firstSegmentMs, resolve) }),
           )
         : resolve(msg("Worked"));
-    const firstStats = computeTurnFoldStats(
-      firstSegment,
-      firstHiddenIds,
-      turnDiffByRunId.get(runId),
-    );
     foldsByAnchorEntryId.set(group.anchorEntryId, {
       runId,
       anchorEntryId: group.anchorEntryId,
@@ -1534,10 +1465,6 @@ function deriveTurnFolds(input: {
       hiddenEntryIds: firstHiddenIds,
       entryIds: new Set(firstSegment.map((entry) => entry.id)),
       label: hasActiveSteerTail ? firstSettledLabel : label,
-      ...(!firstSegmentActive
-        ? { elapsedMs: hasActiveSteerTail ? firstSegmentMs : elapsedMs }
-        : {}),
-      ...(firstStats ? { stats: firstStats } : {}),
       ...(firstSegmentActive ? { active: true } : {}),
       ...(firstPreview ? { preview: firstPreview.text, previewEntryId: firstPreview.entryId } : {}),
     });
@@ -1551,7 +1478,6 @@ function deriveTurnFolds(input: {
           .reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
       );
       const steerHiddenIds = segmentHiddenIds(entries);
-      const steerStats = computeTurnFoldStats(entries, steerHiddenIds, undefined);
       const steerPreview = segmentHasLiveReply(entries)
         ? undefined
         : deriveTurnFoldPreview(
@@ -1574,8 +1500,6 @@ function deriveTurnFolds(input: {
                 msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
               )
             : resolve(msg("Continued")),
-        ...(!segmentActive ? { elapsedMs: segmentMs } : {}),
-        ...(steerStats ? { stats: steerStats } : {}),
         ...(segmentActive ? { active: true } : {}),
         ...(steerPreview
           ? { preview: steerPreview.text, previewEntryId: steerPreview.entryId }
@@ -1909,8 +1833,6 @@ export function deriveMessagesTimelineRows(
     expandedRunIds?: ReadonlySet<RunId>;
     collapsedRunIds?: ReadonlySet<RunId> | undefined;
     expandProcessByDefault?: boolean;
-    /** Keep active running turns unfolded into flat step rows instead of collapsing them into a fold box. */
-    unfoldActiveRun?: boolean;
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
     isWorking: boolean;
@@ -1976,7 +1898,6 @@ export function deriveMessagesTimelineRows(
     isWorking: input.isWorking,
   });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
-  const unfoldActive = input.unfoldActiveRun === true && input.isWorking;
   const foldsByAnchorEntryId =
     input.toolCallVisibility === "zen"
       ? new Map<string, TurnFold>()
@@ -1984,15 +1905,13 @@ export function deriveMessagesTimelineRows(
           timelineEntries: timelineEntries,
           terminalAssistantMessageIds,
           latestRun: input.latestRun ?? null,
-          unfoldedRunIds:
-            input.isWorking && !unfoldActive
-              ? failedRunIds
-              : new Set([...activeVisualResponseRunIds, ...failedRunIds]),
-          activeRunIds: input.isWorking && !unfoldActive ? activeVisualResponseRunIds : new Set(),
-          runlessWorkActive: unfoldActive ? false : runlessWorkActive,
+          unfoldedRunIds: input.isWorking
+            ? failedRunIds
+            : new Set([...activeVisualResponseRunIds, ...failedRunIds]),
+          activeRunIds: input.isWorking ? activeVisualResponseRunIds : new Set(),
+          runlessWorkActive,
           liveSubagentEntryIds,
           retainedAssistantReplyEntryIds: retainedAssistantReplyIds,
-          turnDiffSummaries: input.turnDiffSummaries,
           resolve,
         });
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
@@ -2044,7 +1963,7 @@ export function deriveMessagesTimelineRows(
     : timelineEntries.length;
 
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
-  if (!unfoldActive && input.isWorking && (unsettledRunId !== null || runlessWorkActive)) {
+  if (input.isWorking && (unsettledRunId !== null || runlessWorkActive)) {
     let tailAttemptId: string | null | undefined;
     for (let index = timelineEntries.length - 1; index >= activeTurnHeaderIndex; index -= 1) {
       const entry = timelineEntries[index]!;
@@ -2294,8 +2213,6 @@ export function deriveMessagesTimelineRows(
         runId: turnFold.runId,
         label: turnFold.label,
         steps: turnFold.hiddenEntryIds.size,
-        ...(turnFold.elapsedMs !== undefined ? { elapsedMs: turnFold.elapsedMs } : {}),
-        ...(turnFold.stats ? { stats: turnFold.stats } : {}),
         ...(turnFold.active ? { active: true } : {}),
         ...(turnFold.preview
           ? {
@@ -2444,10 +2361,7 @@ export function deriveMessagesTimelineRows(
       );
       if (visibleGroupedEntries.length > 0) {
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
-        if (
-          openedProcessEntryIds.has(timelineEntry.id) ||
-          (unfoldActive && runIdIsActiveResponse(timelineEntry.entry.runId))
-        ) {
+        if (openedProcessEntryIds.has(timelineEntry.id)) {
           nextRows.push(
             expandedWorkGroupRow(
               workGroupId(timelineEntry.id),
@@ -2455,9 +2369,6 @@ export function deriveMessagesTimelineRows(
               visibleGroupedEntries,
             ),
           );
-          if (activeInProgressToolEntries.length > 0) {
-            hasActivityRow = true;
-          }
         } else if (activeInProgressToolEntries.length > 0) {
           const groupId = workGroupId(timelineEntry.id);
           const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
@@ -3202,7 +3113,6 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         (a.kind !== "turn-fold" ||
           (bf.kind === "turn-fold" &&
             a.steps === bf.steps &&
-            a.elapsedMs === bf.elapsedMs &&
             a.active === bf.active &&
             a.preview === bf.preview &&
             a.previewEntryId === bf.previewEntryId)) &&

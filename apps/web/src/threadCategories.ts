@@ -89,6 +89,13 @@ export function categoryLabel(category: ThreadCategory, text = uiText) {
   if (!isPresetLabel) return stardustDisplayText(category.label);
   return text(category.label);
 }
+export function threadCategoryById(
+  id: string,
+  categories: readonly ThreadCategory[],
+): ThreadCategory {
+  return categories.find((category) => category.id === id) ?? UNSORTED;
+}
+
 type Rule = NonNullable<SidebarCategorySettings["legacyRules"]>["title"][number];
 const compiledPatterns = new WeakMap<Rule, RegExp | null>();
 export function matchLocalCategoryRule(rule: Rule, text: string): boolean {
@@ -230,4 +237,17 @@ export function useThreadCategoryPicker() {
     () => pickerTarget,
     () => null,
   );
+}
+
+/** A category picked on an empty draft follows it once to the chosen folder's own draft. */
+let carriedDraftCategory: { readonly projectKey: string; readonly categoryId: string } | null =
+  null;
+export function carryDraftCategory(projectKey: string, categoryId: string) {
+  carriedDraftCategory = { projectKey, categoryId };
+}
+export function takeCarriedDraftCategory(projectKey: string): string | null {
+  if (carriedDraftCategory?.projectKey !== projectKey) return null;
+  const { categoryId } = carriedDraftCategory;
+  carriedDraftCategory = null;
+  return categoryId;
 }

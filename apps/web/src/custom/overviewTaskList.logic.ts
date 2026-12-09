@@ -17,12 +17,18 @@ export interface OverviewTaskGroups {
   readonly activeProjectCount: number;
 }
 
-function completedSortKey(thread: EnvironmentThreadShell): string {
-  return thread.latestRun?.completedAt ?? thread.updatedAt;
+function assistantFamilyKey(thread: EnvironmentThreadShell): string | null {
+  if (thread.assistantConversationOf) {
+    return `${thread.environmentId}:${thread.assistantConversationOf}`;
+  }
+  if (thread.assistantProfile) {
+    return `${thread.environmentId}:${thread.id}`;
+  }
+  return null;
 }
 
-function isAssistantThread(thread: EnvironmentThreadShell): boolean {
-  return thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined;
+function completedSortKey(thread: EnvironmentThreadShell): string {
+  return thread.latestRun?.completedAt ?? thread.updatedAt;
 }
 
 export function buildOverviewTaskGroups(
@@ -37,7 +43,6 @@ export function buildOverviewTaskGroups(
   const activeProjects = new Set<string>();
 
   for (const thread of threads) {
-    if (thread.archivedAt !== null || isAssistantThread(thread)) continue;
     const status = classifyPanoramicThreadStatus(thread);
     if (!status || (status.column === "done" && thread.latestRun?.status !== "completed")) continue;
     groups[status.column].push({ thread, status });
@@ -50,10 +55,24 @@ export function buildOverviewTaskGroups(
     groups[key].sort((a, b) => b.thread.updatedAt.localeCompare(a.thread.updatedAt));
   }
 
+  // Sort completed tasks newest-first, then keep only the latest row per assistant family
+  // so an assistant anchor thread and its conversation history do not appear twice.
   groups.done.sort((a, b) => {
     const byCompletion = completedSortKey(b.thread).localeCompare(completedSortKey(a.thread));
     return byCompletion !== 0 ? byCompletion : b.thread.updatedAt.localeCompare(a.thread.updatedAt);
   });
+
+  const seenAssistantFamilies = new Set<string>();
+  const dedupedDone: OverviewTaskRowData[] = [];
+  for (const row of groups.done) {
+    const familyKey = assistantFamilyKey(row.thread);
+    if (familyKey !== null) {
+      if (seenAssistantFamilies.has(familyKey)) continue;
+      seenAssistantFamilies.add(familyKey);
+    }
+    dedupedDone.push(row);
+  }
+  groups.done = dedupedDone;
 
   return {
     ...groups,

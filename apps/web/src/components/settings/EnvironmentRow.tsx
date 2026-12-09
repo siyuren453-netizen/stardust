@@ -52,7 +52,7 @@ export function environmentTransportLabel(
   return environment.displayUrl ?? resolve(msg("Remote link"));
 }
 
-function useEnvironmentTransportLabel(environment: EnvironmentPresentation): string {
+export function useEnvironmentTransportLabel(environment: EnvironmentPresentation): string {
   const prepared = usePreparedConnection(environment.environmentId);
   const resolve = useMessages();
   return environmentTransportLabel(

@@ -76,14 +76,14 @@ it("keeps failures outside the most recent four and folds only beyond five", () 
 
 it("reports only measured test results, with no invented failure count", () => {
   using _locale = testUiLocale("zh-CN");
-  expect(commandTestResult("跑测试", "completed")).toBe("跑测试 · 通过");
+  expect(commandTestResult("跑测试", "completed")).toBe("跑测试（通过）");
   expect(
     commandTestResult(
       "跑测试",
       "failed",
       "Test Files 1 failed | 3 passed\nTests  4 failed | 42 passed",
     ),
-  ).toBe("跑测试 · 失败 4 项");
+  ).toBe("跑测试（失败 4）");
   expect(commandTestResult("跑测试", "failed")).toBe("跑测试");
   expect(commandTestResult("检查环境", "completed")).toBe("检查环境");
 });

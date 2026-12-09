@@ -173,7 +173,9 @@ it("shows the finished plan, holds while open, then fades once and hands over to
       onDismissed={dismissed}
     />,
   );
-  expect(screen.container.querySelector(".plan-title-in")?.textContent).toBe("Completed 4 steps");
+  expect(screen.container.querySelector(".plan-title-in")?.textContent).toBe(
+    "Completed · 4 stages · Took 4m 00s",
+  );
   expect(screen.container.querySelector(".plan-count")?.textContent).toBe("4/4");
   await act(() => vi.advanceTimersByTimeAsync(4999));
   expect(dismissed).not.toHaveBeenCalled();
@@ -209,14 +211,10 @@ it("does not fade a finished plan the user is looking at, and skips one that was
 
 it("leaves a history row that reopens the stages", async () => {
   await using screen = await render(
-    <TaskPlanSummary
-      progress={plan(4, 4, "complete")}
-      details={details({}, 240_000)}
-      changedFileCount={3}
-    />,
+    <TaskPlanSummary progress={plan(4, 4, "complete")} details={details({}, 240_000)} />,
   );
   const row = screen.container.querySelector<HTMLButtonElement>(".plan-summary-bar")!;
-  expect(row.textContent).toBe("Completed 4 steps · Edited 3 files");
+  expect(row.textContent).toBe("Completed · 4 stages · Took 4m 00s");
   expect(row.getBoundingClientRect().height).toBe(40);
   await act(() => row.click());
   await expect.poll(() => screen.container.querySelectorAll(".plan-stage").length).toBe(4);

@@ -6,6 +6,7 @@ import { uiText as copy } from "~/i18n";
 import { UsageSkeleton } from "./UsageLoadingLayout";
 import { scopeUsageEnvironments, mergeUsageEnvironments, tokenPeriodTotals } from "./usageAnalysis";
 import { MALFORMED_USAGE_WARNING_TEMPLATE } from "@t3tools/shared/usageFormat";
+import { UsageRefreshButton } from "./UsageRefreshButton";
 import { useAppleMaterialTheme } from "../../hooks/useTheme";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import * as Schema from "effect/Schema";
@@ -30,7 +31,13 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  CircleAlertIcon,
+  ChevronDownIcon,
+  InfoIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise, type AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
@@ -81,15 +88,20 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
+import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 import { Toggle } from "../ui/toggle-group";
 import { UsageSegments as ToggleGroup } from "./UsageSegments";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
+import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { useCloseUsage } from "../sidebar/mainAppLocation";
+import { isElectron } from "~/env";
 import { UsageDiskChip } from "./UsageDiskChip";
-import { DirectionAUsageLimits } from "./DirectionAUsageLimits";
+import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { V9CostDashboard, V9TokensDashboard, type V9PeriodOption } from "./UsageAppleOverview";
@@ -124,6 +136,9 @@ import {
 
 /** V9 cost chart style, remembered per device. */
 const COST_CHART_STYLE = Schema.Literals(["bar", "area"]);
+function isUsageMetric(value: string | null | undefined): value is UsageMetric {
+  return METRIC_OPTIONS.some((option) => option.value === value);
+}
 function isUsageWindowDays(value: number): value is UsagePagePreferences["windowDays"] {
   return WINDOW_OPTIONS.some((option) => option.days === value);
 }
@@ -183,8 +198,8 @@ function UsageModelDialogHost({
 }
 export function UsagePage() {
   const apple = useAppleMaterialTheme();
-  const gt = useGT();
   const uiText = useUiText();
+  const { formatDateTimeShort, formatDayShort } = useUsageDateFormat();
   const [preferences, setPreferences] = useState(readUsagePagePreferences);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
@@ -387,111 +402,241 @@ export function UsagePage() {
         (selectedEnvironmentIds === null || selectedEnvironmentIds.has(id)) &&
         (presentation.serverConfig?.providers ?? []).some(usesChatGptSharing),
     );
-  return (
-    <SidebarInset>
-      <div className="a-page-shell">
-        <div data-usage-page className="a-page-scroll">
-          <div className={cn("a-page-inner", showingLimits && "a-page-inner--narrow")}>
-            <header className="a-page-head">
-              <div className="a-page-head-left">
-                <h1 className="a-page-title">{uiText("Usage")}</h1>
-                {isRefreshing || showingKept || (shown !== null && isPartial) ? (
-                  <span className="a-page-sub" role="status">
-                    {uiText("Updating")}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="a-page-actions">
-                <div className="a-seg" role="group" aria-label={uiText("Usage metric")}>
-                  {[...METRIC_OPTIONS]
-                    .toSorted((a, b) => {
-                      const order: Record<string, number> = { limits: 0, tokens: 1, cost: 2 };
-                      return (order[a.value] ?? 9) - (order[b.value] ?? 9);
-                    })
-                    .map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        aria-pressed={metric === option.value}
-                        aria-description={shortcutTitle(option)}
-                        className="a-seg-btn"
-                        onClick={() => selectMetric(option.value)}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={refreshWindow}
-                  aria-label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
-                  aria-busy={isRefreshing}
-                  disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
-                  className="a-icon-btn"
+  const windowLabel =
+    shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
+      ? `${formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12)} ${uiText("to")} ${formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12)}`
+      : `${formatDayShort(shownWindow.sinceDay)} ${uiText("to")} ${formatDayShort(shownWindow.untilDay)}`;
+  const topbarContent = (
+    <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="min-w-0">
+          <UsageEnvironmentFilter
+            environments={environments}
+            selectedEnvironments={selectedEnvironments}
+            selectedEnvironmentIds={selectedEnvironmentIds}
+            onSelectionChange={setSelectedEnvironmentIds}
+            showUsageStatus={!showingLimits}
+            refreshing={refreshingUsage}
+            isPartial={isPartial}
+            duplicateSources={merged.duplicateSources}
+            contractMismatches={merged.contractMismatches}
+            onOpenModelPrices={() => setPriceDialog({})}
+          />
+        </div>
+        <div className="min-w-0">
+          <UsageProviderFilter
+            hiddenProviders={hiddenProviders}
+            onChange={(next) => updatePreferences({ hiddenProviders: next })}
+          />
+        </div>
+        {showingLimits && presentationsWithProviders.size > 0 ? (
+          <InlineButton onClick={() => void navigate({ to: "/settings/providers" })}>
+            {uiText("Manage providers")}
+          </InlineButton>
+        ) : null}
+      </div>
+      {!showingLimits ? (
+        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
+          {windowLabel}
+        </span>
+      ) : null}
+      <div
+        className={cn(
+          "ms-auto hidden shrink-0 items-center justify-end gap-2",
+          showingLimits ? "@lg/usage-header:flex" : "@4xl/usage-header:flex",
+        )}
+      >
+        {canReadDiagnostics ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
+        {/* Limits are always current, so they have no period. The period sits before the metric
+            tabs so dropping it never moves them. */}
+        {showingLimits || apple ? null : (
+          <ToggleGroup
+            aria-label={uiText("Usage period")}
+            variant="segmented"
+            value={[String(windowDays)]}
+            onValueChange={(next) => {
+              const value = next[0];
+              if (value) selectWindow(Number(value));
+            }}
+          >
+            {WINDOW_OPTIONS.map((option) => (
+              <Toggle
+                key={option.days}
+                value={String(option.days)}
+                aria-description={shortcutTitle(option)}
+              >
+                {option.label}
+              </Toggle>
+            ))}
+          </ToggleGroup>
+        )}
+        <ToggleGroup
+          aria-label={uiText("Usage metric")}
+          variant="segmented"
+          value={[metric]}
+          onValueChange={(next) => {
+            const value = next[0];
+            if (isUsageMetric(value)) selectMetric(value);
+          }}
+        >
+          {METRIC_OPTIONS.map((option) => (
+            <Toggle
+              key={option.value}
+              value={option.value}
+              aria-description={shortcutTitle(option)}
+            >
+              {option.label}
+            </Toggle>
+          ))}
+        </ToggleGroup>
+        {apple ? (
+          <UsageRefreshButton
+            iconOnly
+            busy={isRefreshing}
+            disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+            onClick={refreshWindow}
+            label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
+          />
+        ) : (
+          <Button
+            onClick={refreshWindow}
+            aria-label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
+            aria-busy={isRefreshing}
+            disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+            size="icon-sm"
+            variant="ghost"
+          >
+            <span key={motionTick} data-usage-refresh>
+              <RefreshIcon size="sm" refreshing={false} />
+            </span>
+          </Button>
+        )}
+      </div>
+      <div
+        className={cn(
+          "ms-auto flex flex-wrap items-center justify-end gap-2",
+          showingLimits ? "@lg/usage-header:hidden" : "@4xl/usage-header:hidden",
+        )}
+      >
+        {canReadDiagnostics ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
+        {showingLimits || apple ? null : (
+          <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
+            <SelectTrigger
+              aria-label={uiText("Usage period")}
+              size="compact"
+              variant="ghost"
+              className="w-auto min-w-0"
+            >
+              <SelectValue>
+                {WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup data-usage-portal align="end" alignItemWithTrigger={false}>
+              {WINDOW_OPTIONS.map((option) => (
+                <SelectItem
+                  key={option.days}
+                  value={String(option.days)}
+                  aria-description={shortcutTitle(option)}
                 >
-                  <span key={motionTick} data-usage-refresh>
-                    <RefreshIcon size="sm" refreshing={false} />
-                  </span>
-                </button>
-              </div>
-            </header>
-
-            <div className="a-usage-toolbar">
-              <div className="a-usage-filters">
-                <UsageEnvironmentFilter
-                  environments={environments}
-                  selectedEnvironments={selectedEnvironments}
-                  selectedEnvironmentIds={selectedEnvironmentIds}
-                  onSelectionChange={setSelectedEnvironmentIds}
-                  showUsageStatus={!showingLimits}
-                  refreshing={refreshingUsage}
-                  isPartial={isPartial}
-                  duplicateSources={merged.duplicateSources}
-                  contractMismatches={merged.contractMismatches}
-                  onOpenModelPrices={() => setPriceDialog({})}
-                />
-                <UsageProviderFilter
-                  hiddenProviders={hiddenProviders}
-                  onChange={(next) => updatePreferences({ hiddenProviders: next })}
-                />
-                {showingLimits && presentationsWithProviders.size > 0 ? (
-                  <button
-                    type="button"
-                    className="a-btn-ghost"
-                    onClick={() => void navigate({ to: "/settings/providers" })}
-                  >
-                    {gt("Manage accounts")}
-                  </button>
-                ) : null}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {!showingLimits && !apple ? (
-                  <div className="a-seg" role="group" aria-label={uiText("Usage period")}>
-                    {WINDOW_OPTIONS.map((option) => (
-                      <button
-                        key={option.days}
-                        type="button"
-                        aria-pressed={windowDays === option.days}
-                        className="a-seg-btn"
-                        onClick={() => selectWindow(option.days)}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                {canReadDiagnostics ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
-              </div>
-            </div>
-
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        )}
+        <Select
+          value={metric}
+          onValueChange={(value) => {
+            if (isUsageMetric(value)) selectMetric(value);
+          }}
+        >
+          <SelectTrigger
+            aria-label={uiText("Usage metric")}
+            size="compact"
+            variant="ghost"
+            className="w-auto min-w-0"
+          >
+            <SelectValue>
+              {METRIC_OPTIONS.find((option) => option.value === metric)?.label}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup data-usage-portal align="end" alignItemWithTrigger={false}>
+            {METRIC_OPTIONS.map((option) => (
+              <SelectItem
+                key={option.value}
+                value={option.value}
+                aria-description={shortcutTitle(option)}
+              >
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+        {apple ? (
+          <UsageRefreshButton
+            iconOnly
+            busy={isRefreshing}
+            disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+            onClick={refreshWindow}
+            label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
+          />
+        ) : (
+          <Button
+            onClick={refreshWindow}
+            aria-label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
+            aria-busy={isRefreshing}
+            disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+            size="icon-sm"
+            variant="ghost"
+          >
+            <span key={motionTick} data-usage-refresh>
+              <RefreshIcon size="sm" refreshing={false} />
+            </span>
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      <div
+        data-usage-page
+        className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground"
+      >
+        <WorkspacePageHeader electron={isElectron} showQuota className="border-b">
+          <div className="shrink-0 [-webkit-app-region:no-drag]">
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={uiText("Back")}
+              onClick={() => void closeUsage()}
+            >
+              <ArrowLeftIcon aria-hidden />
+            </Button>
+          </div>
+          <WorkspaceBreadcrumb
+            ariaLabel={copy("Usage breadcrumb")}
+            className="usage-breadcrumb min-w-0"
+          >
+            <li aria-current="page" className="shrink-0 font-medium">
+              <h1>{uiText("Usage")}</h1>
+            </li>
+          </WorkspaceBreadcrumb>
+          {isRefreshing || showingKept || (shown !== null && isPartial) ? (
+            <span className="usage-updating" role="status">
+              {uiText("Updating")}
+            </span>
+          ) : null}
+        </WorkspacePageHeader>
+        <ScrollArea className="min-h-0 flex-1" observeContent>
+          <WorkspacePageContainer width="expanded" data-slot="workspace-page-container">
+            <div className="@container/usage-header min-w-0">{topbarContent}</div>
             <UsageMotion
               replay={usageReplayKey(metric, 0)}
               dataKey={`${shownWindow.sinceDay}:${shownWindow.untilDay}:${shownWindow.sinceTime ?? ""}`}
             >
               {selectedEnvironments.length === 0 ? (
-                <p className="text-sm text-(--a-t3)">
+                <p className="text-sm text-muted-foreground">
                   {environments.length === 0
                     ? showingLimits
                       ? uiText("Connect an environment to see limits.")
@@ -501,7 +646,7 @@ export function UsagePage() {
                       : uiText("Select an environment to see usage.")}
                 </p>
               ) : showingLimits ? (
-                <DirectionAUsageLimits
+                <UsageLimitsSection
                   selectedEnvironmentIds={selectedEnvironmentIds}
                   hiddenProviders={hiddenProviders}
                   now={limitsNow}
@@ -547,35 +692,35 @@ export function UsagePage() {
                 />
               )}
             </UsageMotion>
-          </div>
-        </div>
-        {showingLimits || apple ? null : (
-          <UsageModelDialogHost
-            models={merged.models}
-            environments={selectedEnvironments}
-            metric={metric === "tokens" ? "tokens" : "cost"}
-            chartWindow={{
-              days,
-              hours,
-              resolution: shownHourly ? "hour" : "day",
-              timeZone: shownWindow.timeZone,
-              referenceTime: shownWindow.untilTime,
-              hour12,
-            }}
-            onSetPrice={(model) => setPriceDialog({ model })}
-          />
-        )}
-        {priceDialog ? (
-          <UsagePriceOverrides
-            usage={environments}
-            initialSelectedEnvironmentIds={selectedEnvironmentIds}
-            initialModel={priceDialog.model}
-            onOpenChange={(open) => {
-              if (!open) setPriceDialog(null);
-            }}
-          />
-        ) : null}
+          </WorkspacePageContainer>
+        </ScrollArea>
       </div>
+      {showingLimits || apple ? null : (
+        <UsageModelDialogHost
+          models={merged.models}
+          environments={selectedEnvironments}
+          metric={metric === "tokens" ? "tokens" : "cost"}
+          chartWindow={{
+            days,
+            hours,
+            resolution: shownHourly ? "hour" : "day",
+            timeZone: shownWindow.timeZone,
+            referenceTime: shownWindow.untilTime,
+            hour12,
+          }}
+          onSetPrice={(model) => setPriceDialog({ model })}
+        />
+      )}
+      {priceDialog ? (
+        <UsagePriceOverrides
+          usage={environments}
+          initialSelectedEnvironmentIds={selectedEnvironmentIds}
+          initialModel={priceDialog.model}
+          onOpenChange={(open) => {
+            if (!open) setPriceDialog(null);
+          }}
+        />
+      ) : null}
     </SidebarInset>
   );
 }

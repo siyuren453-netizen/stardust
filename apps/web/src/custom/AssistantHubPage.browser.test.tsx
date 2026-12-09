@@ -135,16 +135,15 @@ it("loads older assistant conversations when opening history and keeps a selecte
   );
 
   await using screen = await render(show([assistant]));
+  const full = screen.getByRole("link", { name: "Full conversation" });
+  await expect.element(full).toHaveAttribute("href", "/env-local/writer");
+  await expect
+    .element(screen.getByRole("link", { name: "Bot Home" }))
+    .toHaveAttribute("href", "/env-local/writer#bot-home");
   expect(mountSpy).not.toHaveBeenCalledWith(scopeThreadRef(environmentId, id));
   expect(mockFamilyAtoms.size).toBe(0);
 
   await screen.getByRole("button", { name: "Assistant options" }).click();
-  await expect
-    .element(page.getByRole("link", { name: "Full conversation" }))
-    .toHaveAttribute("href", "/env-local/writer");
-  await expect
-    .element(page.getByRole("link", { name: "Bot Home" }))
-    .toHaveAttribute("href", "/env-local/writer#bot-home");
   await expect.element(page.getByText("Loading conversations…")).toBeVisible();
   expect(mountSpy).toHaveBeenCalledWith(scopeThreadRef(environmentId, id));
 
@@ -171,10 +170,7 @@ it("loads older assistant conversations when opening history and keeps a selecte
 
   mountSpy.mockClear();
   await screen.rerender(show([assistant, older], older.id));
-  await screen.getByRole("button", { name: "Assistant options" }).click();
-  await expect
-    .element(page.getByRole("link", { name: "Full conversation" }))
-    .toHaveAttribute("href", "/env-local/older");
+  await expect.element(full).toHaveAttribute("href", "/env-local/older");
   expect(mountSpy).toHaveBeenCalledWith(scopeThreadRef(environmentId, id));
 });
 
@@ -225,11 +221,19 @@ it("shows cross-project blockers in the butler conversation and fills a draft fr
   store.setPrompt(ref, "My existing draft");
   try {
     await using screen = await render(show([approval, failure]));
-    const header = screen.container.querySelector(".a-chat-head")!;
-    expect(header).not.toBeNull();
-    expect(header.textContent).not.toContain("Coordinator");
+    const topBar = screen.container.querySelector("[data-page-top-bar]")!;
+    expect(topBar).not.toBeNull();
+    const situation = screen.getByRole("group", { name: "Cross-project status" });
+    expect(topBar.contains(situation.element())).toBe(true);
+    expect(topBar.textContent).not.toContain("Coordinator");
+    await expect.element(situation.getByText(/1 approvals/)).toBeVisible();
+    await expect.element(situation.getByText(/1 errors/)).toBeVisible();
+    await expect
+      .element(situation.getByRole("link", { name: "Overview" }))
+      .toHaveAttribute("href", "/overview");
 
     await screen.rerender(show([approval]));
+    await expect.element(situation.getByText(/1 errors/)).not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Include live situation" }).click();
     await screen.getByRole("button", { name: "Templates" }).click();
     await page.getByRole("button", { name: "Summarize cross-project progress" }).click();
@@ -345,13 +349,18 @@ it("only shows active delegated tasks in the butler footer and hides the card on
   expect(screen.container.textContent).not.toContain("Running investigation");
 });
 
-it("exposes the 3 direction A assistant filter tabs without bottom duplicate shortcuts", async () => {
+it("exposes group chat rooms and delegated tasks once in the top filter bar without bottom duplicates", async () => {
   await using screen = await render(<AssistantSecondaryNav />, { router: "/bots" });
-  expect(screen.container.querySelectorAll('a[href="/rooms"]')).toHaveLength(0);
-  const delegatedTab = screen.getByRole("tab", { name: "Delegated tasks" });
-  await expect.element(delegatedTab).toBeVisible();
-  await delegatedTab.click();
-  await expect.element(delegatedTab).toHaveAttribute("aria-selected", "true");
+  const roomLinks = screen.container.querySelectorAll('a[href="/rooms"]');
+  expect(roomLinks).toHaveLength(1);
+  await expect
+    .element(screen.getByRole("link", { name: "Group chat rooms" }))
+    .toHaveAttribute("href", "/rooms");
+  expect(screen.container.textContent).not.toContain("Delegated tasks");
+  await screen.getByRole("button", { name: "Tasks filter" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Tasks filter", pressed: true }))
+    .toBeVisible();
 });
 
 describe("AssistantHubPage TaskFamilyState", () => {

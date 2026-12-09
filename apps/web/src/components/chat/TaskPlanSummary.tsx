@@ -11,12 +11,10 @@ import type { TrailDetails } from "./taskTrailModel";
 export function TaskPlanSummary({
   progress,
   details,
-  changedFileCount,
   onOpenFile,
 }: {
   readonly progress: TaskProgressSnapshot;
   readonly details?: TrailDetails | undefined;
-  readonly changedFileCount?: number | undefined;
   readonly onOpenFile?: ((path: string) => void) | undefined;
 }) {
   const uiText = useUiText();
@@ -41,7 +39,7 @@ export function TaskPlanSummary({
             <CheckIcon />
           </span>
           <span className="plan-summary-title">
-            {completedTitle(milestones.length, changedFileCount, uiText)}
+            {completedTitle(milestones.length, details?.durationMs, uiText)}
           </span>
           <ChevronDownIcon className="plan-summary-chevron" aria-hidden />
         </button>

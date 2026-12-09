@@ -398,13 +398,27 @@ it("folds live commentary and work while keeping the final reply visible", async
   await expect.element(screen.getByText("The project is ready")).toBeVisible();
   await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
   await expect.element(screen.getByText("Which workspace should I use?")).toBeVisible();
-  // Active running turns keep live steps unfolded as flat rows rather than collapsing them in a fold box.
-  await expect.element(screen.getByText("Project command")).toBeVisible();
+  expect(screen.text()).not.toContain("Earlier status update before reading files.");
+  expect(screen.text()).not.toContain("Next I will verify the configuration.");
+  expect(screen.text()).not.toContain("Private trace");
+  expect(screen.text()).not.toContain("Project command");
   await expect.element(screen.getByText("I will inspect the files.")).toBeVisible();
-  expect(document.querySelector("[data-turn-fold-row]")).toBeNull();
+  const fold = screen.getByRole("button", { name: /^Working/ });
+  await expect.element(fold).toHaveAttribute("aria-expanded", "false");
+  await fold.click();
+  await expect
+    .element(screen.getByText("Earlier status update before reading files."))
+    .toBeVisible();
+  await expect.element(screen.getByText("Next I will verify the configuration.")).toBeVisible();
+  await expect.element(screen.getByText("Private trace")).toBeVisible();
+  await expect.element(screen.getByText("Project command")).toBeVisible();
+  await fold.click();
+  await expect.element(fold).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByText("Run the tests")).toBeVisible();
+  await expect.element(screen.getByText("I will inspect the files.")).toBeVisible();
 });
 
-it("collapses completed multi-paragraph turns into a single borderless process summary row", async () => {
+it("keeps only the single latest folded progress preview on completed multi-paragraph turns", async () => {
   const runId = RunId.make("run-completed-multi");
   const entries = [
     message("Compare subscriptions", { runId }),
@@ -429,9 +443,13 @@ it("collapses completed multi-paragraph turns into a single borderless process s
     assistantConversationMode: true,
     isWorking: false,
   });
-  const fold = screen.getByRole("button", { name: /^Completed \d+ steps/ });
+  const fold = screen.getByRole("button", { name: /^Worked/ });
   await expect.element(fold).toHaveAttribute("aria-expanded", "false");
-  expect(document.querySelector("[data-turn-fold-preview]")).toBeNull();
+  await expect
+    .element(
+      screen.getByText("Finished reading all 5 deep-dive posts and architecture breakdowns."),
+    )
+    .toBeVisible();
   expect(screen.text()).not.toContain("Captured 41 posts in round two.");
   expect(screen.text()).not.toContain("Closing browser and preparing comparison chart.");
   await expect.element(screen.getByText("Here is the full comparison.")).toBeVisible();
@@ -477,10 +495,11 @@ it("names the agent once in a turn heading, followed by the short model name", a
   );
   await expect.poll(() => screen.text()).toContain("Found it.");
   const heading = document.querySelector("[data-chat-turn-heading]");
-  expect(heading).toBeNull();
+  expect(heading?.textContent).toContain("ClaudeOpus 5.5");
+  expect(heading?.textContent).not.toContain("Claude Opus 5.5");
 });
 
-it("does not render a per-turn model heading for third-party providers either", async () => {
+it("keeps the full model name when the heading agent name does not repeat its prefix", async () => {
   await using screen = await renderTimeline(
     [message("Found it.", { role: "assistant", runId: "run-1" as never }, "assistant-1")],
     {
@@ -507,7 +526,7 @@ it("does not render a per-turn model heading for third-party providers either", 
   );
   await expect.poll(() => screen.text()).toContain("Found it.");
   const heading = document.querySelector("[data-chat-turn-heading]");
-  expect(heading).toBeNull();
+  expect(heading?.textContent).toContain("AntigravityClaude Opus 5.5");
 });
 
 describe("MessagesTimeline work rows", () => {
@@ -603,7 +622,7 @@ describe("MessagesTimeline work rows", () => {
       />,
       { container },
     );
-    const heading = screen.getByRole("button", { name: /^Completed \d+ steps/ });
+    const heading = screen.getByRole("button", { name: /^Worked for/ });
     // LegendList keeps rows click-through until its initial scroll settles on animation
     // frames, which the fake clock below would freeze.
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
@@ -629,9 +648,8 @@ describe("MessagesTimeline work rows", () => {
   });
 
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
-    const earlierRunId = RunId.make("earlier-run");
-    const liveRunId = RunId.make("live-run");
-    const props = { ...baseProps(), isWorking: true, runningRunId: liveRunId };
+    const props = { ...baseProps(), isWorking: true };
+    const runId = RunId.make("live-run");
     const container = document.createElement("div");
     container.style.cssText =
       "height: min(600px, 100vh); width: 900px; display: flex; flex-direction: column;";
@@ -640,19 +658,14 @@ describe("MessagesTimeline work rows", () => {
         message(`Earlier context ${index}`, {}, `context-${index}`),
       ),
       ...Array.from({ length: 50 }, (_, index) =>
-        message(
-          `Progress detail ${index}`,
-          { role: "assistant", runId: earlierRunId },
-          `progress-${index}`,
-        ),
+        message(`Progress detail ${index}`, { role: "assistant", runId }, `progress-${index}`),
       ),
-      message("Done", { role: "assistant", runId: earlierRunId }, "final"),
-      message("Next prompt", { role: "user", runId: liveRunId }, "next-prompt"),
+      message("Done", { role: "assistant", runId }, "final"),
     ];
     await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
       container,
     });
-    const heading = screen.getByRole("button", { name: /^Completed \d+ steps/ });
+    const heading = screen.getByRole("button", { name: /^Worked for/ });
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distanceFromEnd = () =>
@@ -664,11 +677,7 @@ describe("MessagesTimeline work rows", () => {
         {...props}
         timelineEntries={[
           ...entries,
-          message(
-            "Streamed reply\n\n".repeat(40),
-            { role: "assistant", runId: liveRunId },
-            "streamed",
-          ),
+          message("Streamed reply\n\n".repeat(40), { role: "assistant", runId }, "streamed"),
         ]}
       />,
     );

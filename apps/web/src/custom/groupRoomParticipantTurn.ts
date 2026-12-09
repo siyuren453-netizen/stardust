@@ -24,7 +24,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
-import { uiText, type UiLocale } from "~/i18n";
+import type { UiLocale } from "~/i18n";
 import { m } from "~/i18n/messages";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../types";
 import type { ActiveRoomRunSession } from "./groupRoomRuns";
@@ -77,9 +77,9 @@ function isFatalParticipantError(error: string | undefined, threadDeleted = fals
   return GROUP_ROOM_FATAL_ERROR_LOCALIZED_TOKENS.some((token) => error.includes(token));
 }
 
-function formatMinutesLabel(ms: number, locale: UiLocale): string {
+function formatMinutesLabel(ms: number): string {
   const minutes = Math.max(1, Math.round(ms / 60_000));
-  return uiText("{minutes}m", { minutes }, locale);
+  return `${minutes}m`;
 }
 
 function formatTurnGuardNotice(
@@ -98,11 +98,10 @@ function formatTurnGuardNotice(
       (reason === "max-duration"
         ? GROUP_ROOM_TURN_MAX_DURATION_MS
         : GROUP_ROOM_TURN_IDLE_TIMEOUT_MS),
-    locale,
   );
   const detail =
     reason === "max-duration"
-      ? uiText("{duration} max", { duration }, locale)
+      ? `${duration} max`
       : `${duration} ${orchestratorRoomsText("Status idle", undefined, locale)}`;
   const summary = `${timedOut} (${detail}) · ${fallback}`;
   return participantName ? `${participantName}: ${summary}` : summary;

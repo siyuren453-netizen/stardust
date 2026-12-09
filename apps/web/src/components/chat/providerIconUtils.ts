@@ -16,7 +16,7 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function stripLeadingQualifier(value: string, qualifier: string | null | undefined): string {
+export function stripLeadingQualifier(value: string, qualifier: string | null | undefined): string {
   const trimmedQualifier = qualifier?.trim();
   if (!trimmedQualifier) {
     return value;

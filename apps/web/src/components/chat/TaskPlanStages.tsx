@@ -4,6 +4,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { useUiText } from "~/i18n/useUiText";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { middleTruncateFilename } from "./commandPresentation";
+import { formatStepDuration } from "./TaskProgressSteps";
 import { trailFailureKind } from "./taskTrailFailures";
 import type { Milestone } from "./taskMilestones";
 import type { TrailActivity, TrailTool } from "./taskTrailModel";
@@ -43,20 +44,14 @@ function groupStageOperations(
   return buckets;
 }
 
-/** "Completed 4 steps · Edited 13 files", shared by the finished capsule and its history row. */
-export function completedTitle(
-  count: number,
-  changedFileCount: number | undefined,
-  uiText: UiText,
-) {
-  const stepsLabel = uiText(count === 1 ? "Completed {count} step" : "Completed {count} steps", {
-    count,
-  });
-  if (!changedFileCount || changedFileCount <= 0) return stepsLabel;
-  return `${stepsLabel} · ${uiText(
-    changedFileCount === 1 ? "Edited {count} file" : "Edited {count} files",
-    { count: changedFileCount },
-  )}`;
+/** "Completed · 4 stages · Took 6m 00s", shared by the finished capsule and its history row. */
+export function completedTitle(count: number, durationMs: number | undefined, uiText: UiText) {
+  return [
+    uiText(count === 1 ? "Completed · {count} stage" : "Completed · {count} stages", { count }),
+    ...(durationMs === undefined
+      ? []
+      : [uiText("Took {duration}", { duration: formatStepDuration(durationMs) })]),
+  ].join(" · ");
 }
 
 function operationSummary(milestone: Milestone, uiText: UiText): string {

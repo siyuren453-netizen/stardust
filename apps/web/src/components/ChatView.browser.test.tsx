@@ -191,8 +191,8 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
   await expect.element(title).toBeVisible();
   const label = title.element().querySelector(".truncate")!;
   expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
-  // Quota lives in the left sidebar bottom dock, not in the conversation's top bar.
-  await expect.element(page.getByRole("button", { name: /^Quota ·/ })).toBeVisible();
+  // Quota lives in the window's status bar, not in the conversation's top bar.
+  await expect.element(page.getByRole("link", { name: "Remaining quota" })).toBeVisible();
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   await act(() =>
     emitVcsStatus({
@@ -208,11 +208,8 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
   await expect.element(page.getByRole("combobox", { name: "Branch: main" }).first()).toBeVisible();
   const toolbar = title.element().closest("[data-page-top-bar]")!;
   expect(toolbar.querySelector("[data-quota-capsule-trigger]")).toBeNull();
-  const overflow = page.getByRole("button", { name: "More session tools", exact: true });
-  await expect.element(overflow).toBeVisible();
-  await userEvent.click(overflow);
   await expect
-    .element(page.getByRole("menuitem", { name: "Toggle code changes panel", exact: true }))
+    .element(page.getByRole("button", { name: "Toggle code changes panel", exact: true }))
     .toBeVisible();
 });
 
@@ -250,7 +247,7 @@ it("opening Settings without a page event closes the composer model picker and p
 
   // The desktop menu's open-settings accelerator navigates with no key or pointer event in the page.
   await act(() => router.navigate({ to: "/settings" }));
-  await expect.element(page.getByRole("heading", { name: "General" })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Accounts and limits" })).toBeVisible();
   await expect.element(search).not.toBeInTheDocument();
   await expect.element(permissions).not.toBeInTheDocument();
 });
@@ -405,19 +402,15 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
   await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
   await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
-  const threadDetails = page
-    .getByRole("region", { name: "Thread details" })
-    .or(page.getByRole("dialog", { name: "Thread details" }));
-  if (!threadDetails.query()) {
-    await userEvent.click(page.getByRole("button", { name: "More session tools", exact: true }));
-    await userEvent.click(
-      page.getByRole("menuitem", { name: "Toggle thread details panel", exact: true }),
-    );
+  if (!page.getByRole("region", { name: "Thread details" }).query()) {
+    await userEvent.click(page.getByRole("button", { name: "Toggle thread details panel" }));
   }
-  await userEvent.click(threadDetails.getByText("Project", { exact: true }));
+  await userEvent.click(
+    page.getByRole("region", { name: "Thread details" }).getByText("Project", { exact: true }),
+  );
   await expect
     .element(
-      threadDetails.getByRole("link", {
+      page.getByRole("region", { name: "Thread details" }).getByRole("link", {
         name: issueName,
         exact: true,
       }),
@@ -564,7 +557,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it("shows the Direction A new-session hero with a single project chip and no legacy greeting", async () => {
+it("greets a new draft in Stardust's own words, with the project name in the sentence", async () => {
   using _style = captureWorkbenchStyle();
   await page.viewport(1280, 800);
   using _environment = installFakeEnvironment([]);
@@ -585,15 +578,10 @@ it("shows the Direction A new-session hero with a single project chip and no leg
   const heading = page.getByRole("heading", { level: 1 });
   await expect.element(heading).toBeVisible();
   await vi.waitFor(() => {
-    expect(heading.element().textContent?.trim()).toBe("开始一个新会话");
+    const text = heading.element().textContent ?? "";
+    expect(JSON.stringify(text)).toMatch(/微光已就位。今天在render点亮什么？/);
   });
-  expect(document.body.textContent).not.toContain("微光已就位");
-  const hero = document.querySelector<HTMLElement>("[data-a-new-session-hero]")!;
-  expect(hero).not.toBeNull();
-  const renderChips = [...hero.querySelectorAll<HTMLButtonElement>("button.a-proj-chip")].filter(
-    (btn) => btn.textContent?.trim() === "render",
-  );
-  expect(renderChips).toHaveLength(1);
+  await expect.element(page.getByText("把想法交给微光，慢慢聚成星系。")).toBeVisible();
 });
 
 const draftGitStatus = (isRepo: boolean) => ({
@@ -643,9 +631,7 @@ it("syncs the draft workspace and base branch with thread details in both direct
   const workspace = page.getByRole("button", { name: /^Workspace:/ });
   const hint = page.getByText("A separate branch is created when you send the first message");
   const base = page.getByRole("combobox", { name: /^Branch: From / }).first();
-  await expect
-    .element(page.getByRole("main").getByRole("button", { name: "render", exact: true }))
-    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Location: render/ })).toBeVisible();
   await act(() => emitVcsStatus({ _tag: "snapshot", local: draftGitStatus(true), remote: null }));
   await expect.element(workspace).toHaveTextContent("Workspace: Current checkout");
   await expect.element(hint).not.toBeInTheDocument();
@@ -655,22 +641,27 @@ it("syncs the draft workspace and base branch with thread details in both direct
   await expect.element(base).toHaveAttribute("aria-label", expect.stringContaining("From main"));
   await expect.element(hint).toBeVisible();
 
-  await userEvent.click(base);
+  const details = page.getByRole("region", { name: "Thread details" });
+  const panelWorkspace = details.getByRole("button", { name: /^Run context:.*New worktree/ });
+  if (!panelWorkspace.query()) {
+    await userEvent.click(page.getByRole("button", { name: "Toggle thread details panel" }));
+  }
+  const panelBase = details.getByRole("combobox", { name: /^Branch:/ });
+  await expect.element(panelWorkspace).toBeVisible();
+  await userEvent.click(panelBase);
   await userEvent.click(page.getByRole("option", { name: "demo-feature" }));
   await expect
     .element(base)
     .toHaveAttribute("aria-label", expect.stringContaining("From demo-feature"));
 
-  await userEvent.click(workspace);
+  await userEvent.click(panelWorkspace);
   await userEvent.click(page.getByRole("menuitemradio", { name: "Current checkout" }));
   await expect.element(workspace).toHaveTextContent("Workspace: Current checkout");
   await expect.element(hint).not.toBeInTheDocument();
 
   await act(() => emitVcsStatus({ _tag: "localUpdated", local: draftGitStatus(false) }));
   await expect.element(workspace).not.toBeInTheDocument();
-  await expect
-    .element(page.getByRole("main").getByRole("button", { name: "render", exact: true }))
-    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Location: render/ })).toBeVisible();
 });
 
 it("hides the draft workspace controls after the first message", async () => {
@@ -1077,7 +1068,7 @@ it("a file picked after the phone composer loses focus still attaches", async ()
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await userEvent.click(editor);
-  await expect.element(page.getByRole("button", { name: "Add file" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Add attachment" })).toBeVisible();
   const input = document.querySelector<HTMLInputElement>(
     'form[data-chat-composer-form] input[type="file"]',
   );
@@ -1489,11 +1480,9 @@ it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel"
     router: false,
   });
   const composer = page.getByTestId("composer-editor");
-  const overflow = page.getByRole("button", { name: "More session tools", exact: true });
-  await overflow.click({ timeout: 3000 });
-  await page
-    .getByRole("menuitem", { name: "Toggle right panel", exact: true })
-    .click({ timeout: 3000 });
+  const toggle = page.getByRole("button", { name: "Toggle right panel", exact: true });
+  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click({ timeout: 3000 });
   await page.getByRole("button", { name: /^Files/ }).click({ timeout: 3000 });
   await composer.click({ timeout: 3000 });
   expect(
@@ -1508,9 +1497,7 @@ it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel"
   );
   await userEvent.keyboard("{Control>}t{/Control}");
   await expect.element(page.getByRole("menuitem", { name: /Files/ })).toBeVisible();
-  expect(useRightPanelStore.getState().byThreadKey[`${ENVIRONMENT_ID}:${thread.id}`]?.isOpen).toBe(
-    true,
-  );
+  await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
 });
 
 it("selecting a side-chat tab focuses that side chat's composer", async () => {

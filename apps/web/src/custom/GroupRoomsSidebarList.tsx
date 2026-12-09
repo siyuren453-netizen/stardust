@@ -1,5 +1,9 @@
 import { toastManager } from "../components/ui/toast";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+import { BotGroupFaceCluster, BotGroupMemberAvatar } from "./BotGroupFaceCluster";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import {
@@ -12,12 +16,12 @@ import {
   type ServerProviderModel,
   type ThreadId,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { Link } from "@tanstack/react-router";
 import { CheckIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
-import { useNowMinute } from "../hooks/useNowMinute";
-import { formatLocalizedRelativeTime, shortRepoName } from "./directionAFormat";
+
+import { AgentStatusRing } from "../components/shell/AgentStatusMark";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -31,14 +35,16 @@ import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import { Input } from "../components/ui/input";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { cn } from "../lib/utils";
 import { isProviderInstancePickerReady, providerInstanceEntriesFor } from "../providerInstances";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useProjects } from "../state/entities";
+import { useProjects, useQuietThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { stopGroupRoomRun } from "./groupRoomRunManager";
+import { useAssistantText } from "./i18n/assistantText";
 import { useOrchestratorRoomsText } from "./i18n/orchestratorRoomsText";
 import {
   collectOrphanedGroupRoomThreadRefs,
@@ -47,6 +53,7 @@ import {
   getGroupRoomsSnapshot,
   GROUP_ROOM_DEFAULT_ROUNDS,
   normalizeParticipantHandle,
+  parseRoomProjectKey,
   setActiveGroupRoom,
   setGroupRoomParticipantsPanelOpen,
   updateGroupRoom,
@@ -168,7 +175,7 @@ export function createDefaultGroupRoom(input: {
     maxRounds: GROUP_ROOM_DEFAULT_ROUNDS,
     participants: initialMembers,
   });
-  if (created && initialMembers.length === 0) {
+  if (created) {
     setGroupRoomParticipantsPanelOpen(true);
   }
   return created;
@@ -285,12 +292,12 @@ export function GroupRoomDeleteDialog({
 }
 
 export function GroupRoomsSidebarList() {
-  const gt = useGT();
+  const assistantText = useAssistantText();
   const { t } = useOrchestratorRoomsText();
   const roomsState = useGroupChatRoomsState();
   const projects = useProjects();
+  const threads = useQuietThreadShells();
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
-  const nowMs = Date.parse(useNowMinute());
 
   const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -302,6 +309,11 @@ export function GroupRoomsSidebarList() {
   for (const project of projects) {
     projectByKey.set(`${project.environmentId}:${project.id}`, project);
   }
+  const threadShellByKey = new Map<string, EnvironmentThreadShell>();
+  for (const thread of threads) {
+    if (thread.deletedAt != null) continue;
+    threadShellByKey.set(`${thread.environmentId}:${thread.id}`, thread);
+  }
 
   const defaultProject =
     liveProjects.find((project) => connectedSet.has(project.environmentId)) ??
@@ -312,6 +324,25 @@ export function GroupRoomsSidebarList() {
     roomsState.rooms.find((room) => room.id === roomsState.activeRoomId) ??
     roomsState.rooms[0] ??
     null;
+
+  const assistantForMember = (member: GroupRoomParticipant | undefined) => {
+    const ref = member?.assistantRef;
+    return ref ? threadShellByKey.get(`${ref.environmentId}:${ref.threadId}`) : undefined;
+  };
+  const roomMemberAvatar = (member: GroupRoomParticipant | undefined) => {
+    const profile = assistantForMember(member)?.assistantProfile;
+    return profile?.avatarPreset ?? profile?.preset;
+  };
+  const roomHost = activeRoom?.participants.find(
+    (member) => assistantForMember(member)?.assistantProfile?.kind === "butler",
+  );
+  const isRoomHost = (id: string | undefined) => roomHost !== undefined && roomHost.id === id;
+
+  const speakingParticipants = new Set(
+    activeRoom?.messages
+      .filter((message) => message.role === "assistant" && message.status === "streaming")
+      .map((message) => message.participantId),
+  );
 
   const handleCreateRoom = () => {
     const serverConfigsByEnv = appAtomRegistry.get(environmentServerConfigsAtom);
@@ -338,125 +369,207 @@ export function GroupRoomsSidebarList() {
   };
 
   return (
-    <nav aria-label={t("Rooms sidebar title")} className="a-threads">
-      <div>
-        <div className="a-group-head">
-          <span>{t("Rooms sidebar title")}</span>
-          <button
-            type="button"
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap gap-1 px-1 pb-2 text-xs">
+        <Link to="/bots" className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted">
+          {assistantText("All")}
+        </Link>
+        <Link
+          to="/bots"
+          search={{ assistantOnly: true }}
+          className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
+        >
+          {assistantText("Assistant")}
+        </Link>
+        <span aria-current="page" className="rounded-full bg-muted px-2 py-1 font-medium">
+          {assistantText("Rooms filter")}
+        </span>
+        <Link
+          to="/bots"
+          search={{ delegated: true }}
+          className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
+        >
+          {assistantText("Tasks filter")}
+        </Link>
+      </div>
+
+      <aside
+        aria-label={t("Rooms sidebar title")}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2 md:py-2.5">
+          <span className="text-xs font-semibold text-foreground">
+            {t("Rooms sidebar title")}{" "}
+            <span className="font-normal text-muted-foreground">{roomsState.rooms.length}</span>
+          </span>
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
             aria-label={t("New room")}
             onClick={handleCreateRoom}
-            className="a-icon-btn size-5.5"
           >
-            <PlusIcon aria-hidden="true" className="size-3.25" />
-          </button>
+            <PlusIcon />
+          </Button>
         </div>
 
-        {roomsState.rooms.map((room) => {
-          const selected = activeRoom?.id === room.id;
-          const isRenaming = renamingRoomId === room.id;
-          const roomProject = projectByKey.get(room.projectKey);
-          const projShort = roomProject?.title
-            ? shortRepoName(stardustDisplayText(roomProject.title))
-            : gt("Workspace");
-          const running = room.messages.some((message) => message.status === "streaming");
-          const lastMsg = room.messages.at(-1);
-          const statusOrTime = running
-            ? gt("Running")
-            : lastMsg?.createdAt
-              ? formatLocalizedRelativeTime(lastMsg.createdAt, nowMs, gt)
-              : gt("Ready to start");
-
-          if (isRenaming) {
-            return (
-              <div key={room.id} className="flex min-w-0 items-center gap-1 px-1 py-1">
-                <Input
-                  size="compact"
-                  value={renameDraft}
-                  onChange={(event) => setRenameDraft(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") handleCommitRename();
-                    if (event.key === "Escape") setRenamingRoomId(null);
-                  }}
-                  aria-label={t("Room name")}
-                />
-                <Button
-                  size="icon-micro"
-                  variant="ghost"
-                  aria-label={t("Save")}
-                  onClick={handleCommitRename}
+        {roomsState.rooms.length > 0 ? (
+          <ul className="grid gap-0.5 px-2">
+            {roomsState.rooms.map((room) => {
+              const selected = activeRoom?.id === room.id;
+              const isRenaming = renamingRoomId === room.id;
+              const roomProject = projectByKey.get(room.projectKey);
+              const completed = room.messages.at(-1)?.discussionCompleted === true;
+              const running = room.messages.some((message) => message.status === "streaming");
+              return (
+                <li
+                  key={room.id}
+                  className={cn(
+                    "group flex min-w-0 items-center gap-1 rounded-lg border px-2 py-1.25 transition-colors",
+                    selected
+                      ? "border-border bg-accent/70 text-foreground"
+                      : "border-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground",
+                  )}
                 >
-                  <CheckIcon aria-hidden />
-                </Button>
-                <Button
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  aria-label={t("Cancel")}
-                  onClick={() => setRenamingRoomId(null)}
-                >
-                  <XIcon aria-hidden />
-                </Button>
-              </div>
-            );
-          }
+                  {isRenaming ? (
+                    <div className="flex min-w-0 flex-1 items-center gap-1">
+                      <Input
+                        size="compact"
+                        value={renameDraft}
+                        onChange={(event) => setRenameDraft(event.currentTarget.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") handleCommitRename();
+                          if (event.key === "Escape") setRenamingRoomId(null);
+                        }}
+                        aria-label={t("Room name")}
+                      />
+                      <Button
+                        size="icon-micro"
+                        variant="ghost"
+                        aria-label={t("Save")}
+                        onClick={handleCommitRename}
+                      >
+                        <CheckIcon aria-hidden />
+                      </Button>
+                      <Button
+                        size="icon-micro"
+                        variant="ghost-muted"
+                        aria-label={t("Cancel")}
+                        onClick={() => setRenamingRoomId(null)}
+                      >
+                        <XIcon aria-hidden />
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="relative shrink-0">
+                        <BotGroupFaceCluster
+                          participants={room.participants}
+                          environmentId={roomProject?.environmentId}
+                          preset={roomMemberAvatar}
+                        />
+                        <AgentStatusRing status={running ? "running" : "idle"} />
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveGroupRoom(room.id)}
+                        className="min-w-0 flex-1 cursor-pointer text-left outline-none focus-visible:underline"
+                      >
+                        <span className="block truncate text-xs font-semibold text-foreground">
+                          {room.name}
+                        </span>
+                        <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
+                          {roomProject?.title
+                            ? stardustDisplayText(roomProject.title)
+                            : t("Select project")}
+                          {completed ? ` · ${assistantText("Summarized")}` : ""}
+                        </span>
+                      </button>
 
-          return (
-            <div key={room.id} className="group relative flex items-center">
-              <button
-                type="button"
-                aria-current={selected ? "true" : undefined}
-                className="a-room-list-item"
-                onClick={() => setActiveGroupRoom(room.id)}
-              >
-                <span className="a-room-list-top">
-                  <span className="truncate">{room.name}</span>
-                  <span className="a-agent-time a-tnum shrink-0">
-                    {gt("{count} members", { count: room.participants.length })}
-                  </span>
-                </span>
-                <span className="a-room-list-sub truncate">
-                  {projShort} · {statusOrTime}
-                </span>
-              </button>
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                        <SharedTooltipTrigger
+                          label={t("Rename room")}
+                          render={
+                            <Button
+                              size="icon-micro"
+                              variant="ghost-muted"
+                              aria-label={t("Rename room")}
+                              onClick={() => handleStartRename(room)}
+                            >
+                              <PencilIcon aria-hidden />
+                            </Button>
+                          }
+                        />
+                        <SharedTooltipTrigger
+                          label={t("Delete room")}
+                          render={
+                            <Button
+                              size="icon-micro"
+                              variant="ghost-destructive"
+                              aria-label={t("Delete room")}
+                              onClick={() => setRoomPendingDelete(room)}
+                            >
+                              <Trash2Icon aria-hidden />
+                            </Button>
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
 
-              <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded bg-(--a-bg-card)/90 px-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
-                <SharedTooltipTrigger
-                  label={t("Rename room")}
-                  render={
-                    <Button
-                      size="icon-micro"
-                      variant="ghost-muted"
-                      aria-label={t("Rename room")}
-                      onClick={() => handleStartRename(room)}
-                    >
-                      <PencilIcon aria-hidden />
-                    </Button>
+        {activeRoom ? (
+          <div className="px-2 pt-2">
+            <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
+              {t("Room members count", { count: activeRoom.participants.length })}
+            </h2>
+            {activeRoom.participants.map((member) => (
+              <div key={member.id} className="flex items-center gap-2.5 px-2 py-1.25">
+                <BotGroupMemberAvatar
+                  member={member}
+                  environmentId={
+                    parseRoomProjectKey(activeRoom.projectKey)?.environmentId as
+                      | EnvironmentId
+                      | undefined
                   }
+                  preset={roomMemberAvatar(member)}
+                  seed={member.id}
+                  size="sm"
+                  statusRing={speakingParticipants.has(member.id) ? "running" : "idle"}
+                  className="size-5.5"
                 />
-                <SharedTooltipTrigger
-                  label={t("Delete room")}
-                  render={
-                    <Button
-                      size="icon-micro"
-                      variant="ghost-destructive"
-                      aria-label={t("Delete room")}
-                      onClick={() => setRoomPendingDelete(room)}
-                    >
-                      <Trash2Icon aria-hidden />
-                    </Button>
-                  }
-                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex justify-between gap-1">
+                    <span className="truncate text-stardust-body font-medium">{member.name}</span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {t(
+                        speakingParticipants.has(member.id)
+                          ? "Member speaking"
+                          : isRoomHost(member.id)
+                            ? "Room host"
+                            : "Member idle",
+                      )}
+                    </span>
+                  </div>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {shortModelName(member.model)}
+                    {member.rolePrompt ? ` · ${member.rolePrompt}` : ""}
+                  </p>
+                </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            ))}
+          </div>
+        ) : null}
+      </aside>
 
       <GroupRoomDeleteDialog
         room={roomPendingDelete}
         connectedSet={connectedSet}
         onClose={() => setRoomPendingDelete(null)}
       />
-    </nav>
+    </div>
   );
 }

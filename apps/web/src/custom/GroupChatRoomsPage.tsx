@@ -1,8 +1,7 @@
 import { GroupRoomRuntimePanel } from "./GroupRoomRuntimePanel";
 import { BotGroupApprovalDock } from "./BotGroupApprovalDock";
+import { BotGroupMemberAvatar } from "./BotGroupFaceCluster";
 import { BotGroupItemsPanel } from "./BotGroupItemsPanel";
-import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
-import { inferDirectionADriverKind, shortProviderDisplayName } from "./directionAFormat";
 import { useGroupBotCatalog } from "./botGroupClient";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -35,6 +34,7 @@ import {
   AlertDialogTitle,
 } from "../components/ui/alert-dialog";
 import { Button } from "../components/ui/button";
+import { Separator } from "../components/ui/separator";
 import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -619,7 +619,7 @@ function GroupChatRoomsContent() {
   const roundsRun = isActiveRoomRunning ? currentRound : (lastCompletion?.round ?? 0);
   return (
     <SidebarInset className="h-full min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-(--a-bg-surface)">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
         <GroupChatRoomsTopBar
           activeRoom={activeRoom}
           activeProject={activeProject}
@@ -678,48 +678,56 @@ function GroupChatRoomsContent() {
           ) : (
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {activeRoom.participants.length > 0 ? (
-                <div role="group" aria-label={t("Participants panel")} className="a-room-bar">
-                  <div className="a-room-members">
-                    {activeRoom.participants.map((member) => {
-                      const speaking = speakingParticipants.has(member.id);
-                      const muted = member.muted === true;
-                      const driverKind = inferDirectionADriverKind(
-                        `${member.providerInstanceId} ${member.model} ${member.name}`,
-                      );
-                      const cleanName = member.name?.trim() || shortProviderDisplayName(driverKind);
-                      return (
-                        <button
-                          key={member.id}
-                          type="button"
-                          disabled={isActiveRoomRunning}
-                          aria-label={t("Mention member", { name: cleanName })}
-                          onClick={() => handleInsertMention(member.handle)}
-                          className={cn("a-member-pill", muted && "opacity-60")}
-                        >
-                          <ProviderInstanceIcon
-                            driverKind={driverKind}
-                            displayName={cleanName}
-                            showBadge={false}
-                            iconClassName="size-3.5"
-                            className="size-3.5 shrink-0"
-                          />
-                          <span className="max-w-28 truncate">{cleanName}</span>
-                          <span className="a-member-state">
-                            {t(
-                              speaking
-                                ? "Member speaking"
-                                : muted
-                                  ? "Member muted"
-                                  : isRoomHost(member.id)
-                                    ? "Room host"
-                                    : "Member idle",
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <span className="a-room-round-meta a-tnum">
+                <div
+                  role="group"
+                  aria-label={t("Participants panel")}
+                  className="flex min-h-10 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border px-4.5 py-1.5 [scrollbar-width:none]"
+                >
+                  {activeRoom.participants.map((member) => {
+                    const speaking = speakingParticipants.has(member.id);
+                    const muted = member.muted === true;
+                    return (
+                      <button
+                        key={member.id}
+                        type="button"
+                        disabled={isActiveRoomRunning}
+                        aria-label={t("Mention member", { name: member.name })}
+                        onClick={() => handleInsertMention(member.handle)}
+                        className={cn(
+                          "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border px-2 text-2xs text-muted-foreground outline-none enabled:cursor-pointer enabled:hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          muted && "opacity-60",
+                        )}
+                      >
+                        <BotGroupMemberAvatar
+                          member={member}
+                          environmentId={activeEnvironmentId ?? undefined}
+                          preset={roomMemberAvatar(member)}
+                          seed={member.id}
+                          size="sm"
+                          statusRing={speaking ? "running" : "idle"}
+                          className="size-5"
+                        />
+                        <span className="max-w-28 truncate text-xs font-medium text-foreground">
+                          {member.name}
+                        </span>
+                        <span className={cn(speaking && "text-primary")}>
+                          {t(
+                            speaking
+                              ? "Member speaking"
+                              : muted
+                                ? "Member muted"
+                                : isRoomHost(member.id)
+                                  ? "Room host"
+                                  : "Member idle",
+                          )}
+                        </span>
+                        <span aria-hidden className="max-w-24 truncate font-mono">
+                          @{member.handle}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-muted-foreground">
                     {t("Round progress", { max: effectiveMaxRounds, current: roundsRun })}
                   </span>
                 </div>
@@ -802,10 +810,6 @@ function GroupChatRoomsContent() {
                 handleRetryMessage={handleRetryMessage}
                 openThreadPrimary={openThreadPrimary}
                 openThreadSplit={openThreadSplit}
-                onSelectTemplate={(prompt) => {
-                  setComposerText(prompt);
-                  composerContainerRef.current?.querySelector("textarea")?.focus();
-                }}
               />
 
               {/* Floating scroll-to-bottom button when user scrolls up */}
@@ -819,6 +823,8 @@ function GroupChatRoomsContent() {
                   </div>
                 </div>
               ) : null}
+
+              <Separator />
 
               <BotGroupApprovalDock
                 key={activeRoom.id}

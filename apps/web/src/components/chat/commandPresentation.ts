@@ -199,11 +199,11 @@ export function visibleActivities<T extends { status?: string }>(activities: rea
 
 export function commandTestResult(label: string, status: string, output?: string): string {
   if (label !== uiText("Run tests")) return label;
-  if (status === "completed") return uiText("Run tests · passed");
+  if (status === "completed") return uiText("Run tests (passed)");
   const failures =
     output?.match(/\bTests\s+(\d+) failed/i)?.[1] ?? output?.match(/failures=(\d+)/)?.[1];
   return status === "failed" && failures
-    ? uiText("Run tests · {failures} failed", { failures })
+    ? uiText("Run tests (failed {failures})", { failures })
     : label;
 }
 

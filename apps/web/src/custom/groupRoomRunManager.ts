@@ -406,6 +406,20 @@ export function createGroupRoomRunManager(deps: GroupRoomRunManagerDeps = {}): G
 
 const defaultGroupRoomRunManager = createGroupRoomRunManager();
 
+export function useActiveGroupRoomCount(roomIds: readonly string[]): number {
+  const rooms = useGroupChatRoomsState().rooms;
+  return useSyncExternalStore(
+    (listener) => defaultGroupRoomRunManager.subscribe(listener),
+    () =>
+      roomIds.filter(
+        (id) =>
+          rooms.some((room) => room.id === id && room.runtime?.status === "running") ||
+          defaultGroupRoomRunManager.getRoomSnapshot(id).isRunning,
+      ).length,
+    () => 0,
+  );
+}
+
 export function useGroupRoomRunSnapshot(roomId: string | null): GroupRoomRunSnapshot {
   const state = useGroupChatRoomsState().rooms.find((room) => room.id === roomId)?.runtime;
   const local = useSyncExternalStore(

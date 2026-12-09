@@ -1,4 +1,3 @@
-import { createPortal } from "react-dom";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { ChatComposerProps } from "./ChatComposer";
@@ -6,10 +5,14 @@ import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT } from "gt-react";
-import { useUiText } from "~/i18n/useUiText";
 import { ChevronDownIcon, CircleAlertIcon } from "lucide-react";
+import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
-import { ComposerModelPicker, type RuntimeModeOption } from "./ComposerFooterControls";
+import {
+  ComposerFooterModeControls,
+  ComposerModelPicker,
+  type RuntimeModeOption,
+} from "./ComposerFooterControls";
 import {
   type EnvironmentId,
   type ModelSelection,
@@ -24,17 +27,20 @@ import { resolveComposerTraitsInput } from "./composerProviderState";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
+  ComposerEffortMenu,
   ComposerEffortColumn,
   ComposerPickerFooter,
   describeComposerEffort,
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
+import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 
 /**
- * The composer model & runtime-mode controls. In Direction A, the model picker
- * (housing permissions and run-mode options inside its popover) portals into the
- * session header or new-session model slot, keeping the composer footer minimal.
+ * The composer footer controls: separate model and parameter pickers,
+ * mode controls and the overflow menu for blocks that do not fit. Rendered in the
+ * expanded footer or the resting controls host.
  */
+// Separate model selection from effort, speed and permissions.
 const MODEL_TRIGGER_STATES = "data-popup-open:bg-accent data-popup-open:text-foreground";
 
 export function ComposerControlsBar(props: {
@@ -55,10 +61,7 @@ export function ComposerControlsBar(props: {
   /** The strip under a new thread names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
   desktopConversation?: boolean | undefined;
-  assistantComposerMode?: boolean | undefined;
   compactFooter?: boolean | undefined;
-  headerModelHost?: HTMLElement | null | undefined;
-  hideFooterControls?: boolean | undefined;
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
@@ -90,6 +93,8 @@ export function ComposerControlsBar(props: {
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
 }) {
+  // Always unify Model + Cosmic Reasoning Effort + Permissions inside one clean picker capsule.
+  const unifiedModelPicker = true;
   const {
     environmentId,
     routeKind,
@@ -104,9 +109,13 @@ export function ComposerControlsBar(props: {
     promptUltrathink,
     onPromptEdit,
     compatibleRuntimeMode,
+    defaultRuntimeMode: _defaultRuntimeMode,
     compatibleRuntimeModeOptions,
     handleRuntimeModeChange,
     composerControlsCollapsed,
+    composerControlsHidden,
+    restingHiddenBlockCount: measuredHiddenBlockCount,
+    iconOnlyBlockCount,
     showProviderUnavailable,
     providerSetupInstanceId,
     onOpenProviderSetup,
@@ -129,18 +138,25 @@ export function ComposerControlsBar(props: {
     onModelPickerOpenChange,
     modelPickerIconClassName,
     getModelDisabledReason,
-    headerModelHost,
-    hideFooterControls,
-    assistantComposerMode,
   } = props;
-  const controlSize =
-    headerModelHost || assistantComposerMode || composerControlsCollapsed ? "xs" : "sm";
+  // V9: only full access stays out of the footer; Auto and Supervised always show their capsule,
+  // whatever the user's default is.
+  const accessMatchesDefault = compatibleRuntimeMode === "full-access";
+  const {
+    accessDisplay,
+    showModeBlock,
+    hiddenBlockCount: restingHiddenBlockCount,
+    hiddenBlockIds: hiddenRestingBlockIds,
+    overflowShowsPermissions,
+    pickerOwnsModeShortcut,
+  } = resolveComposerControlsOwnership({
+    matchesDefault:
+      props.permissionsShownInStrip || (accessMatchesDefault && !props.desktopConversation),
+    collapsed: composerControlsCollapsed,
+    measuredHiddenBlockCount,
+  });
+  const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
-  const uiText = useUiText();
-  const isDirectionAModelPill = Boolean(headerModelHost || assistantComposerMode);
-  const isNewSessionModelSlot = Boolean(
-    headerModelHost?.hasAttribute("data-new-session-model-slot"),
-  );
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
@@ -157,12 +173,14 @@ export function ComposerControlsBar(props: {
     promptUltrathink,
     onPromptEdit,
   });
-  const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, true);
+  const effort = describeComposerEffort(
+    traitsInput,
+    props.effortDisplay,
+    controlSize,
+    unifiedModelPicker,
+  );
   const splitDesktopTrigger = Boolean(
-    !headerModelHost &&
-    props.desktopConversation &&
-    !composerControlsCollapsed &&
-    !props.compactFooter,
+    props.desktopConversation && !composerControlsCollapsed && !props.compactFooter,
   );
   const accounts = splitDesktopTrigger
     ? providerInstanceEntries.filter(
@@ -185,11 +203,7 @@ export function ComposerControlsBar(props: {
           <span className="max-w-20 truncate">{activeAccount.displayName}</span>
           <ChevronDownIcon aria-hidden className="size-3" />
         </MenuTrigger>
-        <MenuPopup
-          side={headerModelHost ? "bottom" : "top"}
-          align="end"
-          {...composerFloatingLayerProps}
-        >
+        <MenuPopup side="top" align="start" {...composerFloatingLayerProps}>
           {accounts.map((entry) => {
             const reason = getModelDisabledReason?.(entry.instanceId, selectedModel);
             return (
@@ -210,43 +224,53 @@ export function ComposerControlsBar(props: {
         </MenuPopup>
       </Menu>
     ) : null;
-  // Permissions and run/effort options live inside the model picker popover; no amber badge outside.
-  const directionAEffortLabel =
-    isDirectionAModelPill && !isNewSessionModelSlot && effort.effortLabel
-      ? uiText(effort.effortLabel)
-      : null;
+  const restingBlockDefs = showModeBlock
+    ? [
+        {
+          id: "mode",
+          content: (
+            <ComposerFooterModeControls
+              runtimeMode={compatibleRuntimeMode}
+              runtimeModeOptions={compatibleRuntimeModeOptions}
+              size={controlSize}
+              hidden={composerControlsHidden || restingHiddenBlockCount > 0}
+              accessDisplay={accessDisplay}
+              emphasized={!accessMatchesDefault}
+              onRuntimeModeChange={handleRuntimeModeChange}
+            />
+          ),
+        },
+      ]
+    : [];
+  // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
-      triggerSuffix={isDirectionAModelPill ? null : effort.suffix}
-      triggerDetail={effort.detail}
-      directionAPill={isDirectionAModelPill}
-      directionAEffortLabel={directionAEffortLabel}
-      {...(isDirectionAModelPill || effort.level === undefined
-        ? {}
-        : { triggerEffortLevel: effort.level })}
-      triggerShortcuts="composer.effort composer.mode"
-      effortColumn={<ComposerEffortColumn traits={traitsInput} />}
-      footer={
-        <ComposerPickerFooter
-          traits={traitsInput}
-          runtimeMode={compatibleRuntimeMode}
-          runtimeModeOptions={compatibleRuntimeModeOptions}
-          onRuntimeModeChange={handleRuntimeModeChange}
-        />
-      }
+      {...(unifiedModelPicker
+        ? {
+            triggerSuffix: effort.suffix,
+            triggerDetail: effort.detail,
+            ...(effort.level === undefined ? {} : { triggerEffortLevel: effort.level }),
+            triggerShortcuts: pickerOwnsModeShortcut
+              ? "composer.effort composer.mode"
+              : "composer.effort",
+            effortColumn: <ComposerEffortColumn traits={traitsInput} />,
+            footer: (
+              <ComposerPickerFooter
+                traits={traitsInput}
+                runtimeMode={compatibleRuntimeMode}
+                runtimeModeOptions={compatibleRuntimeModeOptions}
+                onRuntimeModeChange={handleRuntimeModeChange}
+              />
+            ),
+          }
+        : {})}
       environmentId={environmentId}
       workspaceCwd={props.workspaceCwd}
       compact={false}
       isComposerOwned
       splitComposerTrigger={splitDesktopTrigger}
-      popupSide={headerModelHost ? "bottom" : "top"}
-      popupAlign={
-        headerModelHost
-          ? "end"
-          : assistantComposerMode || composerControlsCollapsed
-            ? "start"
-            : "end"
-      }
+      // The trigger grows away from this edge when its model or effort label changes.
+      popupAlign={composerControlsCollapsed ? "start" : "end"}
       disabled={providerCatalogPending || isSendBusy}
       multipleModelsEnabled={multipleModelsEnabled}
       multipleModelSelections={multipleModelSelections}
@@ -272,20 +296,16 @@ export function ComposerControlsBar(props: {
       size={controlSize}
       triggerClassName={cn(
         "group/model-trigger",
-        headerModelHost || assistantComposerMode
-          ? "a-model-btn max-w-64"
-          : props.desktopConversation && "max-w-64",
+        props.desktopConversation && "max-w-64",
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13 shrink",
       )}
       terminalOpen={terminalOpen}
       open={modelPickerOpen}
       instanceIndicatorBackground={
-        headerModelHost
-          ? "var(--card)"
-          : composerControlsCollapsed
-            ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
-            : "var(--contrast-input)"
+        composerControlsCollapsed
+          ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
+          : "var(--contrast-input)"
       }
       {...(modelPickerIconClassName
         ? { activeProviderIconClassName: modelPickerIconClassName }
@@ -295,8 +315,7 @@ export function ComposerControlsBar(props: {
       onOpenProviderSetup={onOpenProviderSetup}
     />
   );
-
-  const controlsNode = showProviderUnavailable ? (
+  return showProviderUnavailable ? (
     <ComposerControl
       type="button"
       disabled={!providerSetupInstanceId}
@@ -313,16 +332,69 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
+      <>
+        {restingBlockDefs.map((def, index) => {
+          const hidden = index >= restingBlockDefs.length - restingHiddenBlockCount;
+          return (
+            <div
+              key={def.id}
+              data-resting-block={def.id}
+              data-composer-block-icon-only={
+                index >= restingBlockDefs.length - iconOnlyBlockCount ? "true" : "false"
+              }
+              aria-hidden={hidden || undefined}
+              inert={hidden || undefined}
+              className={cn(
+                "flex w-max min-w-max shrink-0 items-center gap-1",
+                hidden && "pointer-events-none invisible absolute",
+                index >= restingBlockDefs.length - iconOnlyBlockCount &&
+                  "[&_[data-composer-control-label]]:pointer-events-none [&_[data-composer-control-label]]:invisible [&_[data-composer-control-label]]:absolute [&_[data-composer-control-label]]:w-max [&_[data-composer-control-label]]:max-w-none [&_[data-composer-control-compact-icon]]:[visibility:inherit] [&_[data-composer-control-compact-icon]]:relative",
+              )}
+            >
+              {def.content}
+            </div>
+          );
+        })}
+        <div
+          data-resting-controls-overflow
+          aria-hidden={hiddenRestingBlockIds.length === 0 || undefined}
+          inert={hiddenRestingBlockIds.length === 0 || undefined}
+          className={cn(
+            "min-w-0 shrink-0",
+            hiddenRestingBlockIds.length === 0 && "pointer-events-none invisible absolute",
+          )}
+        >
+          <CompactComposerControlsMenu
+            runtimeMode={compatibleRuntimeMode}
+            runtimeModeOptions={compatibleRuntimeModeOptions}
+            size={controlSize}
+            hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
+            // Permissions join the overflow only when their normal home is in it.
+            showPermissions={overflowShowsPermissions}
+            onRuntimeModeChange={handleRuntimeModeChange}
+          />
+        </div>
+      </>
       {accountPicker}
       {composerModelPicker}
+      {!unifiedModelPicker && (
+        <ComposerEffortMenu
+          traits={traitsInput}
+          modelLabel={
+            selectedProviderModels.find((model) => model.slug === selectedModel)?.name ??
+            selectedModel
+          }
+          suffix={effort.suffix}
+          detail={effort.detail}
+          size={controlSize}
+          hidden={composerControlsHidden}
+          disabled={providerCatalogPending || isSendBusy}
+          ownsModeShortcut={pickerOwnsModeShortcut}
+          runtimeMode={compatibleRuntimeMode}
+          runtimeModeOptions={compatibleRuntimeModeOptions}
+          onRuntimeModeChange={handleRuntimeModeChange}
+        />
+      )}
     </>
   );
-
-  if (headerModelHost) {
-    return createPortal(controlsNode, headerModelHost);
-  }
-  if (hideFooterControls) {
-    return null;
-  }
-  return controlsNode;
 }

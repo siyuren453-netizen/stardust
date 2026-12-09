@@ -331,7 +331,7 @@ const RunContextSelector = memo(function RunContextSelector({
       <MenuTrigger
         render={
           isDraftHome ? (
-            <button type="button" className="a-btn-ghost" />
+            <button type="button" />
           ) : isPanel ? (
             <ThreadDetailsControl part="select" />
           ) : (
@@ -340,7 +340,7 @@ const RunContextSelector = memo(function RunContextSelector({
         }
         className={
           isDraftHome
-            ? "min-w-0 disabled:pointer-events-none"
+            ? "inline-flex min-w-0 items-center disabled:pointer-events-none"
             : isPanel
               ? undefined
               : "min-w-0 max-w-[48%] flex-initial justify-start"

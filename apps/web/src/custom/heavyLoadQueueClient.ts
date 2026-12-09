@@ -22,7 +22,6 @@ import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contrac
 import * as Option from "effect/Option";
 
 import { subscribeAtomChanges } from "../rpc/atomRegistry";
-import { readUiLocale, uiText } from "../i18n";
 import { readPrimaryEnvironmentId } from "../state/environments";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentSession, readPreparedConnection, sessionHasScope } from "../state/session";
@@ -152,17 +151,11 @@ export function formatQueueElapsedSeconds(enqueuedAtMs: number, nowMs: number): 
     Number.isFinite(enqueuedAtMs) && enqueuedAtMs > 0
       ? Math.max(0, Math.floor((nowMs - enqueuedAtMs) / 1_000))
       : 0;
-  const locale = readUiLocale();
   if (totalSeconds < 60) {
-    return uiText("{seconds}s", { seconds: totalSeconds }, locale);
+    return `${totalSeconds}s`;
   }
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  if (locale === "zh-CN") {
-    return seconds > 0
-      ? uiText("{minutes}m {seconds}s", { minutes, seconds }, locale)
-      : uiText("{minutes}m", { minutes }, locale);
-  }
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 

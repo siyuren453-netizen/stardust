@@ -311,10 +311,10 @@ export function AssistantAvatar({
   const shape = BOT_SHAPES[shapeId];
   const palette = BOT_PALETTES[paletteId];
   const statusTone = {
-    working: "text-muted-foreground",
+    working: "text-(--glimmer-lamp-text)",
     waiting: "text-(--glimmer-warn)",
     error: "text-(--glimmer-bad)",
-    unread: "text-muted-foreground",
+    unread: "text-primary",
     idle: null,
     happy: null,
   }[mood];

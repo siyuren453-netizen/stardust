@@ -29,6 +29,7 @@ export {
   __resetOrchestratorRoomsForTests,
 } from "./orchestratorRoomsStore";
 export {
+  GROUP_ROOM_MIN_ROUNDS,
   GROUP_ROOM_DEFAULT_ROUNDS,
   GROUP_ROOM_MAX_ROUNDS,
   GROUP_ROOM_MAX_PARTICIPANTS,

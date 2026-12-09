@@ -1685,13 +1685,12 @@ function ComposerPromptEditorTiptapInner(
   const resumeEditingFocusRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- preserves native selection focus across temporarily making the editor read-only for dictation
   useEffect(() => {
-    const view = getMountedEditorView(editor);
-    if (!editor || !view) return;
-    if (disabled && editor.isEditable) resumeEditingFocusRef.current = view.hasFocus();
+    if (!editor) return;
+    if (disabled && editor.isEditable) resumeEditingFocusRef.current = editor.view.hasFocus();
     editor.setEditable(!disabled);
     if (!resumeEditingFocusRef.current) return;
 
-    const editorDom = view.dom;
+    const editorDom = editor.view.dom;
     const ownerDocument = editorDom.ownerDocument;
     if (disabled) {
       const cancelFocusRestore = (event: FocusEvent) => {
@@ -1708,27 +1707,25 @@ function ComposerPromptEditorTiptapInner(
       ownerDocument.activeElement === ownerDocument.body ||
       ownerDocument.activeElement === editorDom
     ) {
-      view.focus();
+      editor.view.focus();
     }
   }, [disabled, editor]);
 
   // Push attributes before layout measurements; Tiptap updates them later in a passive effect.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes DOM attributes into the ProseMirror view before layout measurements read them
   useLayoutEffect(() => {
-    const view = getMountedEditorView(editor);
-    if (!view) return;
-    view.setProps({ attributes: editorAttributes });
+    if (!editor?.isInitialized) return;
+    editor.view.setProps({ attributes: editorAttributes });
   }, [editor, editorAttributes]);
 
   // Toggle data-testid directly on the DOM node so parking avoids ProseMirror view.setProps reflows.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides data-testid on parked keep-alive composers without reconfiguring ProseMirror
   useLayoutEffect(() => {
-    const view = getMountedEditorView(editor);
-    if (!view) return;
+    if (!editor?.isInitialized) return;
     if (keepAliveHidden) {
-      view.dom.removeAttribute("data-testid");
+      editor.view.dom.removeAttribute("data-testid");
     } else {
-      view.dom.setAttribute("data-testid", "composer-editor");
+      editor.view.dom.setAttribute("data-testid", "composer-editor");
     }
   }, [editor, keepAliveHidden]);
 
@@ -1820,9 +1817,7 @@ function ComposerPromptEditorTiptapInner(
       end: normalizedExpandedCursor,
     };
     setIsEmpty(value.length === 0);
-    const view = getMountedEditorView(editor);
-    if (!view) return;
-    const rootElement = view.dom;
+    const rootElement = editor.view.dom;
     const isFocused = Boolean(rootElement && document.activeElement === rootElement);
     if (!initialSelection && previousSnapshot.value === value && !isFocused) return;
 
@@ -1834,7 +1829,7 @@ function ComposerPromptEditorTiptapInner(
     if (draftChanged) {
       citationRequestRef.current = null;
       citationDraftRef.current = null;
-      view.updateState(
+      editor.view.updateState(
         EditorState.create({
           doc: editor.schema.nodeFromJSON(
             buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
@@ -1911,23 +1906,20 @@ function ComposerPromptEditorTiptapInner(
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the mounted editor's visible text anchored while its DOM width changes
   useLayoutEffect(() => {
-    const view = getMountedEditorView(editor);
-    if (view) return preserveReadingPosition(view.dom);
+    if (editor) return preserveReadingPosition(editor.view.dom);
   }, [editor]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores ProseMirror focus and caret scroll when the keyed editor remounts, capturing focus on teardown
   useLayoutEffect(() => {
-    const view = getMountedEditorView(editor);
-    if (!editor || !view) return;
+    if (!editor) return;
     if (restoreFocusRef.current) {
       restoreFocusRef.current = false;
-      view.focus();
+      editor.view.focus();
       scrollTiptapCaretIntoView(editor);
     }
     return () => {
       // Capture focus before the keyed editor's DOM is removed.
-      const currentView = getMountedEditorView(editor);
-      restoreFocusRef.current = currentView ? currentView.hasFocus() : false;
+      restoreFocusRef.current = editor.view.hasFocus();
     };
   }, [editor, restoreFocusRef]);
 
@@ -2019,7 +2011,7 @@ function ComposerPromptEditorTiptapInner(
         if (edge === "start" ? beforeCaret.includes("\n") : afterCaret.includes("\n")) {
           return false;
         }
-        const rootElement = getMountedEditorView(editor)?.dom;
+        const rootElement = editor?.view.dom;
         const selection = window.getSelection();
         if (
           !rootElement ||
@@ -2182,29 +2174,15 @@ function selectMarkdownOffset(editor: TiptapEditor, source: string, offset: numb
   }
 }
 
-function getMountedEditorView(editor: TiptapEditor | null | undefined) {
-  if (!editor || editor.isDestroyed) return null;
-  try {
-    const view = editor.view;
-    return view?.dom ? view : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Native scrolling follows only real input; explicitly reveal programmatically placed carets. */
 function scrollTiptapCaretIntoView(editor: TiptapEditor): void {
-  const view = getMountedEditorView(editor);
-  if (!view) return;
-  view.dispatch(editor.state.tr.scrollIntoView());
+  editor.view.dispatch(editor.state.tr.scrollIntoView());
 }
 
 /** Scrolls only the editor's own box: a mounting composer must not move the timeline or page. */
 function revealCaretInEditor(editor: TiptapEditor): void {
-  const view = getMountedEditorView(editor);
-  if (!view) return;
-  const scroller = view.dom;
-  const caret = view.coordsAtPos(editor.state.selection.head);
+  const scroller = editor.view.dom;
+  const caret = editor.view.coordsAtPos(editor.state.selection.head);
   const box = scroller.getBoundingClientRect();
   // Padding can be reserved for controls drawn over the box, such as mobile pending-answer actions.
   const style = getComputedStyle(scroller);

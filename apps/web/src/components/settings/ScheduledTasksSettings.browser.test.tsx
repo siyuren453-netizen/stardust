@@ -501,14 +501,14 @@ describe("ScheduledTasksSettings", () => {
 
     expect(screen.container.textContent).not.toContain("enabled");
     expect(screen.container.textContent).not.toContain("?");
-    await expect.element(screen.getByText(/Next run /)).toBeVisible();
-    await expect.element(screen.getByText(/Succeeded · Last /)).toBeVisible();
+    await expect.element(screen.getByText(/Next run at /)).toBeVisible();
+    await expect.element(screen.getByText("Last run: Succeeded")).toBeVisible();
 
-    const pausedStatus = screen.getByText(/Succeeded · Last /).element();
-    expect(pausedStatus.className).not.toContain("text-success-foreground");
-    expect(pausedStatus.getAttribute("data-slot")).not.toBe("badge");
+    const pausedBadge = screen.getByText("Last run: Succeeded").element();
+    expect(pausedBadge.className).not.toContain("text-success-foreground");
+    expect(pausedBadge.getAttribute("data-slot")).not.toBe("badge");
 
-    const threadLink = screen.getByRole("link", { name: "Open session" }).first().element();
+    const threadLink = screen.getByRole("link", { name: "Open thread" }).first().element();
     expect(threadLink.getBoundingClientRect().height).toBeGreaterThanOrEqual(20);
   });
 });

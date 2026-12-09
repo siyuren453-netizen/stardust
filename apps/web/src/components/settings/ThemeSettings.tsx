@@ -754,12 +754,6 @@ export function ThemeLibrary({
       }, new Map<string, ThemeDefinition[]>())
       .entries(),
   ];
-  const visibleEnvironmentThemes = environmentThemes.filter(
-    // Saved themes win id resolution; show only their card to avoid duplicate keys.
-    (environmentTheme) => !customThemes.some((theme) => theme.id === environmentTheme.id),
-  );
-  const totalThemeCount =
-    DESKTOP_THEMES.length + visibleEnvironmentThemes.length + customThemeCollections.length;
   const renderPairGrid = () => (
     <div
       className="grid w-full gap-2"
@@ -789,32 +783,37 @@ export function ThemeLibrary({
           />
         );
       })}
-      {visibleEnvironmentThemes.map((environmentTheme) => {
-        const card = getThemeCardDefinition(environmentTheme);
-        const activeModes = pickedModesFor(environmentTheme.id);
-        return (
-          <ThemeLibraryCard
-            activeModes={activeModes}
-            isActive={activeModes.length === card.previews.length}
-            key={environmentTheme.id}
-            onDuplicate={() =>
-              openThemeEditor({
-                editingThemeId: null,
-                seedThemeId: environmentTheme.id,
-                seedName: `${environmentTheme.label} copy`,
-                initialAppearance,
-              })
-            }
-            onUse={() => {
-              const half = singleAppearanceOf(environmentTheme);
-              if (half === null) persistTheme(environmentTheme.id);
-              else assignHalf(half, environmentTheme.id);
-            }}
-            onUseMode={handlePairPick(environmentTheme.id)}
-            theme={card}
-          />
-        );
-      })}
+      {environmentThemes
+        .filter(
+          // Saved themes win id resolution; show only their card to avoid duplicate keys.
+          (environmentTheme) => !customThemes.some((theme) => theme.id === environmentTheme.id),
+        )
+        .map((environmentTheme) => {
+          const card = getThemeCardDefinition(environmentTheme);
+          const activeModes = pickedModesFor(environmentTheme.id);
+          return (
+            <ThemeLibraryCard
+              activeModes={activeModes}
+              isActive={activeModes.length === card.previews.length}
+              key={environmentTheme.id}
+              onDuplicate={() =>
+                openThemeEditor({
+                  editingThemeId: null,
+                  seedThemeId: environmentTheme.id,
+                  seedName: `${environmentTheme.label} copy`,
+                  initialAppearance,
+                })
+              }
+              onUse={() => {
+                const half = singleAppearanceOf(environmentTheme);
+                if (half === null) persistTheme(environmentTheme.id);
+                else assignHalf(half, environmentTheme.id);
+              }}
+              onUseMode={handlePairPick(environmentTheme.id)}
+              theme={card}
+            />
+          );
+        })}
       {customThemeCollections.map(([collectionId, themes]) => (
         <CustomThemeCollectionCard
           activeModesFor={pickedModesFor}
@@ -860,7 +859,7 @@ export function ThemeLibrary({
         <div className="flex items-baseline gap-2">
           <h2 className="text-base font-semibold text-foreground">{uiText("Appearance themes")}</h2>
           <span className="text-xs text-muted-foreground">
-            {gt("{count} themes, switch anytime", { count: totalThemeCount })}
+            {uiText("Three themes, switch anytime")}
           </span>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">

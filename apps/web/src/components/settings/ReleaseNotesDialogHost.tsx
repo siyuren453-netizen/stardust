@@ -28,47 +28,6 @@ import {
 } from "../ui/dialog";
 
 const FULLWIDTH_COLON = "\uFF1A";
-const MAX_HIGHLIGHT_ITEMS = 4;
-
-interface HighlightEntryItem {
-  readonly heading: string;
-  readonly raw: string;
-}
-
-function extractEntryHighlights(entry: GlimmerReleaseNoteEntry): {
-  readonly items: ReadonlyArray<HighlightEntryItem>;
-  readonly totalCount: number;
-  readonly hasMoreDetails: boolean;
-} {
-  const queues = entry.sections.map((section) => ({
-    heading: section.heading,
-    items: [...section.items],
-  }));
-  const totalCount = queues.reduce((sum, q) => sum + q.items.length, 0);
-  const picked: HighlightEntryItem[] = [];
-  let cursor = 0;
-  while (picked.length < MAX_HIGHLIGHT_ITEMS) {
-    let advanced = false;
-    for (const queue of queues) {
-      const next = queue.items[cursor];
-      if (next !== undefined) {
-        picked.push({ heading: queue.heading, raw: next });
-        advanced = true;
-        if (picked.length >= MAX_HIGHLIGHT_ITEMS) break;
-      }
-    }
-    if (!advanced) break;
-    cursor += 1;
-  }
-  const hasMoreDetails =
-    totalCount > picked.length ||
-    entry.sections.length > 1 ||
-    picked.some((item) => {
-      const { lead, body } = splitGlimmerReleaseNoteLead(item.raw);
-      return Boolean(lead && body.length > 90);
-    });
-  return { items: picked, totalCount, hasMoreDetails };
-}
 
 function ReleaseNoteInlineText({ text }: { readonly text: string }) {
   const parts = tokenizeGlimmerReleaseNoteInline(text);
@@ -94,65 +53,6 @@ function ReleaseNoteInlineText({ text }: { readonly text: string }) {
   );
 }
 
-function ReleaseNoteEntryHighlights({
-  entry,
-  showVersionHeader,
-  showDivider,
-}: {
-  readonly entry: GlimmerReleaseNoteEntry;
-  readonly showVersionHeader: boolean;
-  readonly showDivider: boolean;
-}) {
-  const { items } = extractEntryHighlights(entry);
-  return (
-    <section
-      data-release-notes-mode="highlights"
-      className={showDivider ? "space-y-3 border-t border-border/60 pt-4" : "space-y-3"}
-    >
-      {showVersionHeader ? (
-        <div className="flex items-center gap-2">
-          <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 font-mono text-xs font-medium text-foreground">
-            {`v${entry.version}`}
-          </span>
-          {entry.date ? <span className="text-xs text-muted-foreground">{entry.date}</span> : null}
-        </div>
-      ) : null}
-
-      <ul className="space-y-2.5">
-        {items.map((item) => {
-          const { lead, body } = splitGlimmerReleaseNoteLead(item.raw);
-          return (
-            <li
-              key={`${entry.version}-${item.heading}-${item.raw}`}
-              className="flex items-start gap-2.5 text-sm leading-relaxed text-foreground/90"
-            >
-              <span
-                aria-hidden="true"
-                className="mt-2 size-1.5 shrink-0 rounded-full bg-primary/70"
-              />
-              <span className="min-w-0 flex-1 break-words">
-                {lead ? (
-                  <>
-                    <strong className="font-medium text-foreground">
-                      <ReleaseNoteInlineText text={lead} />
-                    </strong>
-                    {FULLWIDTH_COLON}
-                    <span className="text-muted-foreground">
-                      <ReleaseNoteInlineText text={body} />
-                    </span>
-                  </>
-                ) : (
-                  <ReleaseNoteInlineText text={body} />
-                )}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
 function ReleaseNoteEntryBlock({
   entry,
   showVersionHeader,
@@ -163,10 +63,7 @@ function ReleaseNoteEntryBlock({
   readonly showDivider: boolean;
 }) {
   return (
-    <section
-      data-release-notes-mode="full"
-      className={showDivider ? "space-y-3 border-t border-border/60 pt-4" : "space-y-3"}
-    >
+    <section className={showDivider ? "space-y-3 border-t border-border/60 pt-4" : "space-y-3"}>
       {showVersionHeader ? (
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 font-mono text-xs font-medium text-foreground">
@@ -239,7 +136,6 @@ export function ReleaseNotesDialogHost({
   const storeState = useReleaseNotesState();
   const desktopState = useDesktopUpdateState();
   const [showEarlier, setShowEarlier] = useState(false);
-  const [showFullNotes, setShowFullNotes] = useState(false);
 
   const activeVersion = normalizeGlimmerVersion(
     currentVersion ?? desktopState?.currentVersion ?? APP_VERSION,
@@ -266,14 +162,10 @@ export function ReleaseNotesDialogHost({
   const displayedEntries = showEarlier ? allVisibleEntries : primaryEntries;
   const latestEntry = displayedEntries[0] ?? null;
   const hasEarlierEntries = allVisibleEntries.length > primaryEntries.length;
-  const hasExpandableDetails = displayedEntries.some(
-    (entry) => extractEntryHighlights(entry).hasMoreDetails,
-  );
   const showEntryHeaders = displayedEntries.length > 1;
 
   const handleClose = () => {
     setShowEarlier(false);
-    setShowFullNotes(false);
     closeReleaseNotesDialog(activeVersion ?? latestEntry?.version ?? null);
   };
 
@@ -322,23 +214,14 @@ export function ReleaseNotesDialogHost({
         <DialogPanel>
           {displayedEntries.length > 0 ? (
             <div className="space-y-4">
-              {displayedEntries.map((entry, index) =>
-                showFullNotes ? (
-                  <ReleaseNoteEntryBlock
-                    key={entry.version}
-                    entry={entry}
-                    showVersionHeader={showEntryHeaders && index > 0}
-                    showDivider={index > 0}
-                  />
-                ) : (
-                  <ReleaseNoteEntryHighlights
-                    key={entry.version}
-                    entry={entry}
-                    showVersionHeader={showEntryHeaders && index > 0}
-                    showDivider={index > 0}
-                  />
-                ),
-              )}
+              {displayedEntries.map((entry, index) => (
+                <ReleaseNoteEntryBlock
+                  key={entry.version}
+                  entry={entry}
+                  showVersionHeader={showEntryHeaders && index > 0}
+                  showDivider={index > 0}
+                />
+              ))}
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
@@ -348,26 +231,15 @@ export function ReleaseNotesDialogHost({
         </DialogPanel>
 
         <DialogFooter>
-          {hasExpandableDetails || hasEarlierEntries ? (
-            <div className="flex flex-wrap items-center gap-1 sm:me-auto">
-              {hasExpandableDetails ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setShowFullNotes((current) => !current)}
-                >
-                  {showFullNotes ? <T>Highlights only</T> : <T>View full notes</T>}
-                </Button>
-              ) : null}
-              {hasEarlierEntries ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setShowEarlier((current) => !current)}
-                >
-                  {showEarlier ? <T>Latest only</T> : <T>Earlier versions</T>}
-                </Button>
-              ) : null}
+          {hasEarlierEntries ? (
+            <div className="flex flex-col sm:me-auto sm:block">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setShowEarlier((current) => !current)}
+              >
+                {showEarlier ? <T>Latest only</T> : <T>Earlier versions</T>}
+              </Button>
             </div>
           ) : null}
           <DialogAction onClick={handleClose}>
