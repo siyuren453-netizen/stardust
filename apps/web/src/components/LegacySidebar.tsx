@@ -4264,7 +4264,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
   const archiveEnvironmentIds = (() => [
     ...new Set(liveSidebarThreads.map((thread) => thread.environmentId)),
   ])();
-  const { snapshots: archivedSnapshots } = useArchivedThreadSnapshots(archiveEnvironmentIds);
+  const { snapshots: archivedSnapshots } = useArchivedThreadSnapshots(archiveEnvironmentIds, false);
   const sidebarThreads = (() => {
     const all = new Map(
       archivedSnapshots.flatMap(({ environmentId, snapshot }) =>

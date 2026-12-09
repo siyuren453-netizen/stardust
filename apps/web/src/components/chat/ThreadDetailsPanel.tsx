@@ -136,6 +136,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const shells = useThreadShells();
   const archived = useArchivedThreadSnapshots(
     !props.draftId && props.continuation ? [props.environmentId] : [],
+    true,
   );
   const hasHistory =
     !props.draftId &&

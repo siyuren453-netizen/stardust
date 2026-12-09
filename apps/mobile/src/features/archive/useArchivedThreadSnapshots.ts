@@ -41,7 +41,7 @@ export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentI
 
 export function useArchivedThreadSnapshots(
   environmentIds: ReadonlyArray<EnvironmentId>,
-  enabled = false,
+  enabled: boolean,
 ): {
   readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
   readonly error: string | null;
