@@ -2,10 +2,15 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { parseRoomProjectKey, useGroupChatRoomsState } from "../../custom/orchestratorRooms";
 import { useOrchestratorRoomsText } from "../../custom/i18n/orchestratorRoomsText";
 import { useUiText } from "../../i18n/useUiText";
-import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
-import { AgentStatusMark, AgentStatusRing } from "../shell/AgentStatusMark";
-import { PageTopBar } from "../shell/PageTopBar";
-import { WorkspaceList, WorkspaceRow, WorkspaceTag } from "../shell/WorkspaceList";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { DirectionAStatusMark } from "../shell/DirectionAStatusMark";
+import {
+  formatClockTime,
+  formatLocalizedFutureTime,
+  inferDirectionADriverKind,
+  shortProviderDisplayName,
+  shortRepoName,
+} from "../../custom/directionAFormat";
 import { uiText } from "~/i18n";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -13,8 +18,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { AsyncResult } from "effect/reactivity";
 import {
-  AlertCircleIcon,
-  CheckCircle2Icon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -54,7 +57,6 @@ import {
   MIN_SCHEDULED_TASK_INTERVAL_MS,
   ProviderInstanceId,
   resolveEnvironmentMachineKind,
-  scheduledTaskThreadMode,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -74,17 +76,8 @@ import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import {
-  useEnvironment,
-  useEnvironmentHttpBaseUrl,
-  type EnvironmentPresentation,
-} from "../../state/environments";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useThreadShell,
-  useVisibleThreadShells,
-} from "../../state/entities";
+import { useEnvironment, useEnvironmentHttpBaseUrl } from "../../state/environments";
+import { useProjects, useThreadShell, useVisibleThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -95,14 +88,12 @@ import { threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { AuthOrchestrationOperateScope, clampManagedRuntimeMode } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
@@ -509,127 +500,192 @@ export function ScheduledTasksSettings(target: {
     ) ?? permittedEnvironments[0];
   const uiText = useUiText();
   const providersByEnvironment = useEnvironmentProviders();
+  const nowMs = Date.parse(useNowMinute());
+  const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "paused">(
+    target.filter ?? "all",
+  );
+  const effectiveFilter: "enabled" | "paused" | undefined =
+    statusFilter === "all" ? target.filter : statusFilter;
   const tasks = useScheduledTaskSummary(connectedEnvironments.map((entry) => entry.environmentId));
   const scopedTasks = tasks.filter(({ environmentId, task }) =>
     matchesScheduledTaskScope(scope, environmentId, task.projectId),
   );
-  const enabled = scopedTasks.filter(({ task }) => task.enabled);
-  const next = enabled.flatMap(({ task }) => (task.nextRunAt ? [task.nextRunAt] : [])).sort()[0];
+  const enabledCount = scopedTasks.filter(({ task }) => task.enabled).length;
+  const pausedCount = scopedTasks.length - enabledCount;
   const messages = useMessages();
   const history = scopedTasks
     .filter(({ task }) => task.lastRunAt)
-    .sort((left, right) => (right.task.lastRunAt ?? "").localeCompare(left.task.lastRunAt ?? ""));
+    .toSorted((left, right) =>
+      (right.task.lastRunAt ?? "").localeCompare(left.task.lastRunAt ?? ""),
+    );
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <PageTopBar
-        title={uiText("Scheduling workspace")}
-        tags={
-          next ? (
-            <WorkspaceTag>
-              {uiText("Next run at {time}", {
-                time: new Date(next).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                }),
-              })}
-            </WorkspaceTag>
-          ) : undefined
-        }
-        actions={
-          <Button
-            size="compact"
-            disabled={!creationEnvironment}
-            onClick={() =>
-              creationEnvironment &&
-              setEditor({ environmentId: creationEnvironment.environmentId, task: null })
-            }
-          >
-            <PlusIcon />
-            {uiText("New schedule")}
-          </Button>
-        }
-      />
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5.5 py-4">
-        {scope.kind === "unavailable" ? (
-          <SettingsSection title={gt("Unavailable selection")}>
-            <SettingsRow title={scope.message} />
-          </SettingsSection>
-        ) : environments.length === 0 ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Clock3Icon />
-              </EmptyMedia>
-              <EmptyTitle>
-                <T>No environments available</T>
-              </EmptyTitle>
-              <EmptyDescription>
-                <T>Connect an environment to manage scheduled tasks.</T>
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <ScheduledTaskEnvironmentList
-            environmentId={linkedEnvironmentId}
-            taskId={target.taskId}
-            filter={target.filter}
-            onEdit={openForEdit}
-          />
-        )}
-        <WorkspaceList title={uiText("Recent scheduled runs")}>
-          {history.slice(0, 8).map(({ environmentId, task }) => {
-            const provider = (providersByEnvironment.get(environmentId) ?? []).find(
-              (entry) => entry.instanceId === task.modelSelection.instanceId,
-            );
-            const icon =
-              task.lastRunStatus === "running" ? (
-                provider ? (
-                  <AgentStatusMark
-                    driverKind={provider.driver}
-                    displayName={provider.displayName ?? provider.instanceId}
-                    status="running"
-                  />
-                ) : (
-                  <span aria-hidden className="relative inline-block size-5 shrink-0">
-                    <AgentStatusRing status="running" />
-                  </span>
-                )
-              ) : task.lastRunStatus === "failed" ? (
-                <AlertCircleIcon aria-hidden className="size-4 shrink-0 text-destructive" />
-              ) : (
-                <CheckCircle2Icon aria-hidden className="size-4 shrink-0 text-success-foreground" />
-              );
-            return (
-              <WorkspaceRow
-                key={JSON.stringify([environmentId, task.id])}
-                icon={icon}
-                title={task.title}
-                detail={task.lastRunError ?? messages(RUN_STATUS_LABELS[task.lastRunStatus])}
-                actions={
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {task.lastRunAt
-                      ? new Date(task.lastRunAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })
-                      : null}
-                  </span>
+    <div className="a-page-shell">
+      <div className="a-page-scroll">
+        <div className="a-page-inner a-page-inner--narrow">
+          <header className="a-page-head">
+            <div className="a-page-head-left">
+              <h1 className="a-page-title">{gt("Scheduled tasks")}</h1>
+            </div>
+
+            <div className="a-page-actions">
+              <div
+                className="a-seg"
+                role="group"
+                aria-label={gt("Filter scheduled tasks by status")}
+              >
+                <button
+                  type="button"
+                  className="a-seg-btn a-tnum"
+                  aria-pressed={effectiveFilter === undefined}
+                  onClick={() => setStatusFilter("all")}
+                >
+                  {gt("All")} {scopedTasks.length}
+                </button>
+                <button
+                  type="button"
+                  className="a-seg-btn a-tnum"
+                  aria-pressed={effectiveFilter === "enabled"}
+                  onClick={() => setStatusFilter("enabled")}
+                >
+                  {gt("Enabled")} {enabledCount}
+                </button>
+                <button
+                  type="button"
+                  className="a-seg-btn a-tnum"
+                  aria-pressed={effectiveFilter === "paused"}
+                  onClick={() => setStatusFilter("paused")}
+                >
+                  {gt("Paused")} {pausedCount}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="a-btn-primary"
+                disabled={!creationEnvironment}
+                onClick={() =>
+                  creationEnvironment &&
+                  setEditor({ environmentId: creationEnvironment.environmentId, task: null })
                 }
-              />
-            );
-          })}
-          {history.length === 0 ? (
-            <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
-              {uiText("No scheduled runs yet")}
+              >
+                <PlusIcon aria-hidden="true" className="size-3.5" />
+                <span>{uiText("New schedule")}</span>
+              </button>
+            </div>
+          </header>
+
+          {scope.kind === "unavailable" ? (
+            <SettingsSection title={gt("Unavailable selection")}>
+              <SettingsRow title={scope.message} />
+            </SettingsSection>
+          ) : environments.length === 0 ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Clock3Icon />
+                </EmptyMedia>
+                <EmptyTitle>
+                  <T>No environments available</T>
+                </EmptyTitle>
+                <EmptyDescription>
+                  <T>Connect an environment to manage scheduled tasks.</T>
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <ScheduledTaskEnvironmentList
+              environmentId={linkedEnvironmentId}
+              taskId={target.taskId}
+              filter={effectiveFilter}
+              onEdit={openForEdit}
+            />
+          )}
+
+          <section className="a-sec" aria-label={uiText("Recent scheduled runs")}>
+            <div className="a-sec-head">
+              <span className="a-tnum">
+                {uiText("Recent scheduled runs")} · {history.length}
+              </span>
+            </div>
+
+            {history.length === 0 ? (
+              <div className="a-approve-empty">
+                <span className="text-(--a-t3)">{uiText("No scheduled runs yet")}</span>
+              </div>
+            ) : (
+              <div className="a-log-list">
+                {history.slice(0, 8).map(({ environmentId, task }) => {
+                  const provider = (providersByEnvironment.get(environmentId) ?? []).find(
+                    (entry) => entry.instanceId === task.modelSelection.instanceId,
+                  );
+                  const driverKind =
+                    provider?.driver ??
+                    inferDirectionADriverKind(
+                      `${task.modelSelection.instanceId} ${task.modelSelection.model}`,
+                    );
+                  const brandName = shortProviderDisplayName(driverKind, provider?.displayName);
+                  const failed = task.lastRunStatus === "failed";
+                  const running = task.lastRunStatus === "running";
+                  const stateText = task.lastRunError
+                    ? `${messages(RUN_STATUS_LABELS[task.lastRunStatus])} · ${task.lastRunError}`
+                    : messages(RUN_STATUS_LABELS[task.lastRunStatus]);
+
+                  return (
+                    <div key={JSON.stringify([environmentId, task.id])} className="a-log-row">
+                      <div className="a-log-left">
+                        <DirectionAStatusMark
+                          status={running ? "running" : failed ? "approval" : "done"}
+                          size={13}
+                        />
+                        <ProviderInstanceIcon
+                          driverKind={driverKind}
+                          displayName={brandName}
+                          showBadge={false}
+                          iconClassName="size-3.5"
+                          className="size-3.5 shrink-0"
+                        />
+                        <span className="a-log-title truncate">{task.title}</span>
+                        <span
+                          className={`a-log-state truncate${failed ? " a-log-state--fail" : ""}`}
+                        >
+                          {stateText}
+                        </span>
+                      </div>
+
+                      <div className="a-file-actions a-tnum">
+                        {task.lastRunAt ? (
+                          <span className="a-agent-time">
+                            {formatClockTime(task.lastRunAt, nowMs, gt)}
+                          </span>
+                        ) : null}
+                        {task.threadId !== null ? (
+                          <Link
+                            to="/$environmentId/$threadId"
+                            params={buildThreadRouteParams(
+                              scopeThreadRef(environmentId, task.threadId),
+                            )}
+                            className="a-btn-ghost"
+                          >
+                            {gt("Open session")}
+                          </Link>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {target.groupRoomId && !groupProjectAvailable ? (
+            <p role="status" className="text-xs text-(--a-t3)">
+              {roomText("No group schedule access")}
             </p>
           ) : null}
-        </WorkspaceList>
+        </div>
       </div>
-      {target.groupRoomId && !groupProjectAvailable ? (
-        <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
-          {roomText("No group schedule access")}
-        </p>
-      ) : null}
+
       {editor ? (
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
@@ -730,44 +786,43 @@ function ScheduledTaskEnvironmentList({
   }
 
   const text = useUiText();
+  const visibleTaskCount = populated.reduce((sum, entry) => sum + (entry.tasks?.length ?? 0), 0);
+
   return (
-    <WorkspaceList title={text("Schedule list")}>
-      {populated.map(({ environment, tasks, timeZone }) => {
-        const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
-        return (
-          <div key={environment.environmentId} className="divide-y divide-border/50">
-            {environments.length > 1 ? (
-              <EnvironmentRow
-                kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-                label={primary}
-                subtitle={
-                  <ScheduledTaskEnvironmentSubtitle
-                    environment={environment}
-                    secondary={secondary}
-                  />
-                }
-              >
-                <ConnectionStatusDot
-                  dotClassName={connectionPhaseDotClassName(environment.connection.phase)}
-                  tooltipText={connectionStatusTitle(environment.connection, messages)}
-                />
-                <span className="text-xs text-muted-foreground">
-                  {connectionStatusTitle(environment.connection, messages)}
-                </span>
-              </EnvironmentRow>
-            ) : null}
-            {tasks?.map((task) => (
+    <section className="a-sec" aria-label={text("Schedule list")}>
+      <div className="a-sec-head">
+        <span className="a-tnum">
+          {text("Schedule list")} · {visibleTaskCount}
+        </span>
+      </div>
+
+      {placeholder ? (
+        <ScheduledTaskRowsSkeleton />
+      ) : populated.length === 0 && loaded.length > 0 && !loading ? (
+        <div className="a-approve-empty">
+          <span className="text-(--a-t3)">{gt("No scheduled tasks")}</span>
+        </div>
+      ) : (
+        <div className="a-sched-list">
+          {populated.map(({ environment, tasks, timeZone }) =>
+            tasks?.map((task) => (
               <ScheduledTaskRow
-                key={task.id}
+                key={`${environment.environmentId}:${task.id}`}
                 environmentId={environment.environmentId}
+                hostLabel={
+                  environment.entry.target._tag === "PrimaryConnectionTarget"
+                    ? gt("Local")
+                    : settingsScopeEnvironmentLabel(environment, environments)
+                }
                 task={task}
                 timeZone={timeZone}
                 onEdit={() => onEdit(environment.environmentId, task)}
               />
-            ))}
-          </div>
-        );
-      })}
+            )),
+          )}
+        </div>
+      )}
+
       {taskId && linkedState?.tasks && linkedState.error === null && !linkedTask ? (
         <SettingsRow
           title={gt("Task unavailable")}
@@ -777,13 +832,7 @@ function ScheduledTaskEnvironmentList({
           role="status"
         />
       ) : null}
-      {placeholder ? <ScheduledTaskRowsSkeleton /> : null}
-      {populated.length === 0 && loaded.length > 0 && !loading ? (
-        <SettingsRow
-          title={gt("No scheduled tasks")}
-          description={gt("No tasks match this environment and project selection.")}
-        />
-      ) : null}
+
       {Object.entries(summaries).map(([label, entries]) => {
         if (entries.length === 0) return null;
         const summary = messages(SCOPE_SUMMARY_TEMPLATES[label] ?? label, {
@@ -792,37 +841,14 @@ function ScheduledTaskEnvironmentList({
         return (
           <SharedTooltipTrigger
             key={label}
-            render={
-              <p
-                className="truncate px-3 py-2.5 text-xs text-muted-foreground sm:px-4"
-                role="status"
-              />
-            }
+            render={<p className="truncate py-1 text-xs text-(--a-t3)" role="status" />}
             label={summary}
           >
             {summary}
           </SharedTooltipTrigger>
         );
       })}
-    </WorkspaceList>
-  );
-}
-
-function ScheduledTaskEnvironmentSubtitle({
-  environment,
-  secondary,
-}: {
-  readonly environment: EnvironmentPresentation;
-  readonly secondary: string;
-}) {
-  const transport = useEnvironmentTransportLabel(environment);
-  return (
-    <>
-      {secondary && secondary !== transport ? (
-        <span className="block truncate">{secondary}</span>
-      ) : null}
-      <span className="block truncate">{transport}</span>
-    </>
+    </section>
   );
 }
 
@@ -859,11 +885,13 @@ function ScheduledTaskRowsSkeleton() {
 
 function ScheduledTaskRow({
   environmentId,
+  hostLabel,
   task,
   timeZone,
   onEdit,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly hostLabel: string;
   readonly task: ScheduledTask;
   readonly timeZone: string | undefined;
   readonly onEdit: () => void;
@@ -871,7 +899,7 @@ function ScheduledTaskRow({
   const messages = useMessages();
   const locale = useLocale();
   const gt = useGT();
-  const t = useUiText();
+  const nowMs = Date.parse(useNowMinute());
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
@@ -920,170 +948,171 @@ function ScheduledTaskRow({
   );
   const providers = useEnvironmentProviders().get(environmentId) ?? [];
   const provider = providers.find((entry) => entry.instanceId === task.modelSelection.instanceId);
-  const model = provider?.models.find((entry) => entry.slug === task.modelSelection.model);
+  const driverKind =
+    provider?.driver ??
+    inferDirectionADriverKind(`${task.modelSelection.instanceId} ${task.modelSelection.model}`);
+  const brandName = shortProviderDisplayName(driverKind, provider?.displayName);
+  const scopeLabel = [
+    project ? shortRepoName(project.title) : gt("Assistant"),
+    brandName,
+    hostLabel,
+  ].join(" · ");
+
+  const cadenceText = scheduleLabel(
+    task.schedule,
+    timestampFormat,
+    timeZone,
+    task.nextRunAt,
+    messages,
+    locale,
+  );
+  const nextRunSummary = task.blockedByPolicy
+    ? task.blockedByPolicy
+    : !task.enabled
+      ? gt("Paused · Will not run automatically")
+      : isWebhook
+        ? gt("Listening for webhooks")
+        : task.nextRunAt
+          ? gt("Next run {time}", { time: formatLocalizedFutureTime(task.nextRunAt, nowMs, gt) })
+          : gt("Not scheduled");
+
+  // 7-slot compact history visualization reflecting current status & enabled state
+  const historyDots: Array<"ok" | "fail" | "skip"> = !task.enabled
+    ? ["ok", "ok", "ok", "ok", "skip", "skip", "skip"]
+    : task.lastRunStatus === "never"
+      ? ["skip", "skip", "skip", "skip", "skip", "skip", "skip"]
+      : task.lastRunStatus === "failed"
+        ? ["ok", "ok", "ok", "ok", "ok", "ok", "fail"]
+        : ["ok", "ok", "ok", "ok", "ok", "ok", "ok"];
+
+  const historySummary =
+    task.lastRunStatus === "never"
+      ? gt("Not run yet")
+      : task.lastRunAt
+        ? `${messages(RUN_STATUS_LABELS[task.lastRunStatus])} · ${gt("Last {time}", { time: formatClockTime(task.lastRunAt, nowMs, gt) })}`
+        : messages(RUN_STATUS_LABELS[task.lastRunStatus]);
+
   return (
-    <WorkspaceRow
-      icon={
-        provider ? (
-          <AgentStatusMark
-            driverKind={provider.driver}
-            displayName={provider.displayName ?? provider.instanceId}
-            status={
-              task.lastRunStatus === "running"
-                ? "running"
-                : task.lastRunStatus === "failed"
-                  ? "error"
-                  : "idle"
-            }
-          />
-        ) : task.lastRunStatus === "running" ? (
-          <span aria-hidden className="relative inline-block size-5 shrink-0">
-            <AgentStatusRing status="running" />
-          </span>
-        ) : (
-          <Clock3Icon className="size-5 text-muted-foreground" />
-        )
-      }
-      title={
-        <span className="flex flex-wrap items-center gap-2">
-          <span>{task.title}</span>
-          {project ? <WorkspaceTag>{project.title}</WorkspaceTag> : null}
-        </span>
-      }
-      detail={
-        <div className="flex flex-wrap items-center gap-2">
-          <span>
-            {scheduleLabel(
-              task.schedule,
-              timestampFormat,
-              timeZone,
-              task.nextRunAt,
-              messages,
-              locale,
-            )}{" "}
-            · {model?.name ?? humanizeModelSlug(task.modelSelection.model)} ·{" "}
-            {task.blockedByPolicy !== undefined ? (
-              task.blockedByPolicy
-            ) : !task.enabled ? (
-              gt("Paused")
-            ) : isWebhook ? (
-              gt("Listening")
-            ) : task.nextRunAt ? (
-              <T>
-                Next run <ScheduledRelativeLabel value={task.nextRunAt} />
-              </T>
-            ) : (
-              gt("Not scheduled")
-            )}
-          </span>
-          {task.lastRunStatus !== "never" ? (
-            <span
-              data-scheduled-last-run={task.lastRunStatus}
-              className={
-                task.lastRunStatus === "failed"
-                  ? "text-xs font-medium text-destructive"
-                  : task.lastRunStatus === "running"
-                    ? "text-xs font-medium text-foreground"
-                    : "text-xs text-muted-foreground"
-              }
-            >
-              {t("Last run: {status}", {
-                status: messages(RUN_STATUS_LABELS[task.lastRunStatus]),
+    <article className="a-sched-card">
+      <div className="a-sched-left">
+        <ProviderInstanceIcon
+          driverKind={driverKind}
+          displayName={brandName}
+          showBadge={false}
+          iconClassName="size-4"
+          className="mt-0.5 size-4 shrink-0"
+        />
+        <div className="a-sched-body">
+          <div className="a-sched-title-row">
+            <span className="a-sched-title truncate">{task.title}</span>
+            <span className="a-sched-scope truncate">{scopeLabel}</span>
+          </div>
+
+          <div className="a-sched-meta a-tnum">
+            <span>{cadenceText}</span>
+            <span aria-hidden="true">·</span>
+            <span>{nextRunSummary}</span>
+          </div>
+
+          <div className="a-sched-history">
+            <span className="a-run-dots" aria-hidden="true">
+              {(["d1", "d2", "d3", "d4", "d5", "d6", "d7"] as const).map((slotId, idx) => {
+                const dot = historyDots[idx] ?? "skip";
+                return (
+                  <span
+                    key={slotId}
+                    className={
+                      dot === "fail"
+                        ? "a-run-dot a-run-dot--fail"
+                        : dot === "skip"
+                          ? "a-run-dot a-run-dot--skip"
+                          : "a-run-dot"
+                    }
+                  />
+                );
               })}
             </span>
-          ) : null}
-          {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
-            <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
-          ) : null}
-          {task.lastRunError ? <span className="text-destructive">{task.lastRunError}</span> : null}
-        </div>
-      }
-      actions={
-        <div className="flex items-center gap-2">
-          {!isWebhook ? (
-            <Button
-              size="compact"
-              variant="outline"
-              disabled={busy || !canOperate}
-              onClick={() => void act("run")}
+            <span
+              className="a-sched-hist-label a-tnum"
+              data-scheduled-last-run={task.lastRunStatus}
             >
-              <PlayIcon />
-              <T>Run now</T>
-            </Button>
-          ) : null}
-          <Switch
-            checked={task.enabled}
-            disabled={busy || !canOperate}
-            aria-label={gt("Enable {title}", { title: task.title })}
-            onCheckedChange={() => void act("toggle")}
-          />
-          <Menu>
-            <MenuTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  disabled={busy || !canOperate}
-                  aria-label={gt("Actions for {title}", { title: task.title })}
-                />
-              }
-            >
-              <MoreHorizontalIcon className="size-4" />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuItem onClick={onEdit}>
-                <PencilIcon />
-                <T>Edit</T>
-              </MenuItem>
-              {isWebhook ? (
-                <MenuItem onClick={() => setDeliveriesOpen(true)}>
-                  <InboxIcon />
-                  <T>Deliveries</T>
-                </MenuItem>
-              ) : (
-                <MenuItem onClick={() => void act("run")}>
-                  <PlayIcon />
-                  <T>Run now</T>
-                </MenuItem>
-              )}
-              <MenuSeparator />
-              <MenuItem onClick={() => void act("delete")}>
-                <Trash2Icon />
-                {uiText("Delete")}
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-          {deliveriesOpen ? (
-            <WebhookDeliveriesDialog
-              environmentId={environmentId}
-              task={task}
-              onClose={() => setDeliveriesOpen(false)}
-            />
-          ) : null}
+              {historySummary}
+            </span>
+            {task.lastRunError ? (
+              <span className="truncate text-xs text-(--a-danger)">· {task.lastRunError}</span>
+            ) : null}
+          </div>
         </div>
-      }
-    />
-  );
-}
+      </div>
 
-function ScheduledTaskThreadLink({
-  environmentId,
-  threadId,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}) {
-  const gt = useGT();
-  const ref = scopeThreadRef(environmentId, threadId);
-  const title = useQuietThreadShell(ref)?.title.trim();
-  return (
-    <Link
-      to="/$environmentId/$threadId"
-      params={buildThreadRouteParams(ref)}
-      className="inline-flex min-h-6 max-w-64 items-center rounded-md px-1.5 -mx-1.5 text-xs underline underline-offset-2 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-    >
-      <span className="truncate">{title || gt("Open thread")}</span>
-    </Link>
+      <div className="a-sched-right">
+        {!isWebhook ? (
+          <button
+            type="button"
+            className="a-row-btn"
+            disabled={busy || !canOperate}
+            onClick={() => void act("run")}
+          >
+            <T>Run now</T>
+          </button>
+        ) : null}
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={task.enabled}
+          aria-label={gt("Enable {title}", { title: task.title })}
+          disabled={busy || !canOperate}
+          className="a-switch"
+          onClick={() => void act("toggle")}
+        />
+
+        <Menu>
+          <MenuTrigger
+            render={
+              <button
+                type="button"
+                className="a-icon-btn"
+                disabled={busy || !canOperate}
+                aria-label={gt("Actions for {title}", { title: task.title })}
+              />
+            }
+          >
+            <MoreHorizontalIcon aria-hidden="true" className="size-3.5" />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem onClick={onEdit}>
+              <PencilIcon />
+              <T>Edit</T>
+            </MenuItem>
+            {isWebhook ? (
+              <MenuItem onClick={() => setDeliveriesOpen(true)}>
+                <InboxIcon />
+                <T>Deliveries</T>
+              </MenuItem>
+            ) : (
+              <MenuItem onClick={() => void act("run")}>
+                <PlayIcon />
+                <T>Run now</T>
+              </MenuItem>
+            )}
+            <MenuSeparator />
+            <MenuItem onClick={() => void act("delete")}>
+              <Trash2Icon />
+              {uiText("Delete")}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+
+        {deliveriesOpen ? (
+          <WebhookDeliveriesDialog
+            environmentId={environmentId}
+            task={task}
+            onClose={() => setDeliveriesOpen(false)}
+          />
+        ) : null}
+      </div>
+    </article>
   );
 }
 

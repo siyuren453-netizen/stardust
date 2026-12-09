@@ -53,19 +53,17 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useUiStateStore } from "../uiStateStore";
 import { Button } from "../components/ui/button";
-import { AgentStatusRing } from "../components/shell/AgentStatusMark";
-import { SecondaryFilter } from "../components/shell/secondary/SecondaryFilter";
 import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
 import { AssistantConversation } from "./AssistantConversation";
 import {
-  AssistantHubBotLibrary,
   AssistantHubCreateDialog,
-  AssistantHubPresetPopover,
   AssistantRowActions,
   QuickAddPresetRow,
 } from "./AssistantHubBotActions";
 import { BotHubWelcomeGallery } from "./BotHubWelcomeGallery";
+import { DirectionAAssistantInspector } from "./DirectionAAssistantInspector";
 import { PageTopBar } from "../components/shell/PageTopBar";
+import { DirectionAStatusMark } from "../components/shell/DirectionAStatusMark";
 import { useAssistantModels } from "./AssistantSettingsDialog";
 import {
   SPECIALIST_PRESETS,
@@ -79,8 +77,6 @@ import {
   summarizeAssistantHubStatus,
   type AssistantGroupStatusSummary,
 } from "./assistantHub.logic";
-import { useActiveGroupRoomCount } from "./groupRoomRunManager";
-import { useGroupChatRoomsState } from "./orchestratorRooms";
 import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
 import { useOverviewText } from "./i18n/overviewText";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
@@ -302,10 +298,6 @@ function formatCompactContactDate(
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(parsed);
 }
 
-function avatarStatus(mood: AssistantGroupStatusSummary["mood"]) {
-  return mood === "working" ? "running" : mood;
-}
-
 function PinnedButlerRow({
   group,
   statusSummary,
@@ -333,9 +325,15 @@ function PinnedButlerRow({
     (settings) => settings.timestampFormat,
   );
   const subtitle = t("Butler purpose");
+  const statusLabel =
+    statusSummary.waitingCount > 0 || statusSummary.delegatedWaitingCount > 0
+      ? t("Waiting")
+      : statusSummary.mood === "working"
+        ? t("Running")
+        : formatCompactContactDate(latestActivityAt, locale, format);
 
   return (
-    <div className="flex min-w-0 items-center gap-0.5">
+    <div className="group relative flex min-w-0 items-center">
       <button
         ref={rowRef}
         type="button"
@@ -345,47 +343,43 @@ function PinnedButlerRow({
         }
         onPointerLeave={() => clearBotGaze(rowRef.current)}
         aria-current={selected ? "true" : undefined}
-        className={cn(
-          "group/assistant-card relative flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.75 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          selected ? "bg-card" : "bg-transparent hover:bg-(--glimmer-hover)",
-        )}
+        className="a-bot-row"
       >
-        <AssistantAvatar
-          preset={assistant.assistantProfile?.avatarPreset ?? "butler"}
-          seed={assistant.id}
-          botAvatar={bot?.avatar}
-          avatarUrl={avatarUrl}
-          size="sm"
-          mood={statusSummary.mood}
-          statusRing={avatarStatus(statusSummary.mood)}
-          className="size-5.5"
-        />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className="min-w-0 truncate text-sm leading-5 font-semibold text-foreground">
-              {assistant.title}
-            </span>
-            <span className="ml-auto flex shrink-0 items-center">
-              <time className="text-xs text-muted-foreground">
-                {formatCompactContactDate(latestActivityAt, locale, format)}
-              </time>
+        <span className="a-bot-avatar">
+          <AssistantAvatar
+            preset={assistant.assistantProfile?.avatarPreset ?? "butler"}
+            seed={assistant.id}
+            botAvatar={bot?.avatar}
+            avatarUrl={avatarUrl}
+            size="sm"
+            mood={statusSummary.mood}
+            hideStatusDot
+            className="size-7"
+          />
+        </span>
+        <span className="a-bot-body">
+          <span className="a-bot-top">
+            <span className="a-bot-name truncate">{assistant.title}</span>
+            <span className="a-bot-status a-tnum">
+              {statusSummary.waitingCount > 0 || statusSummary.delegatedWaitingCount > 0 ? (
+                <DirectionAStatusMark status="approval" size={12} />
+              ) : null}
+              <span>{statusLabel}</span>
             </span>
           </span>
-          {subtitle ? (
-            <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
-              {subtitle}
-            </span>
-          ) : null}
+          {subtitle ? <span className="a-bot-preview truncate">{subtitle}</span> : null}
         </span>
       </button>
-      <AssistantRowActions
-        assistant={assistant}
-        history={history}
-        thread={history[0] ?? assistant}
-        botHomeId={bot?.id}
-        canOperate={canOperate}
-        onDeleted={onDeleted}
-      />
+      <div className="pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2 rounded-md bg-(--a-bg-chrome) opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+        <AssistantRowActions
+          assistant={assistant}
+          history={history}
+          thread={history[0] ?? assistant}
+          botHomeId={bot?.id}
+          canOperate={canOperate}
+          onDeleted={onDeleted}
+        />
+      </div>
     </div>
   );
 }
@@ -420,9 +414,13 @@ function AssistantRow({
   const latestReply = latestAssistantReplyPreview(history);
   const subtitle = latestReply ?? assistant.assistantProfile?.role ?? null;
   const dateLabel = formatCompactContactDate(latestActivityAt, locale, timestampFormat);
+  const isWaiting = statusSummary.waitingCount > 0 || statusSummary.delegatedWaitingCount > 0;
+  const isUnread =
+    !isWaiting && (statusSummary.unreadCount > 0 || statusSummary.delegatedUnreadCount > 0);
+  const isRunning = !isWaiting && statusSummary.mood === "working";
 
   return (
-    <div className="flex min-w-0 items-center gap-0.5">
+    <div className="group relative flex min-w-0 items-center">
       <button
         ref={rowRef}
         type="button"
@@ -432,52 +430,57 @@ function AssistantRow({
         }
         onPointerLeave={() => clearBotGaze(rowRef.current)}
         aria-current={selected ? "true" : undefined}
-        className={cn(
-          "group/assistant-card relative grid min-w-0 flex-1 cursor-pointer grid-cols-[22px_minmax(0,1fr)] items-center gap-x-2.5 rounded-lg px-2 py-1.25 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          selected ? "bg-card text-foreground" : "bg-transparent hover:bg-(--glimmer-hover)",
-        )}
+        className="a-bot-row"
       >
-        <AssistantAvatar
-          preset={
-            assistant.assistantProfile?.avatarPreset ??
-            (butler ? "butler" : assistant.assistantProfile?.preset)
-          }
-          seed={assistant.id}
-          botAvatar={bot?.avatar}
-          avatarUrl={avatarUrl}
-          size="sm"
-          mood={statusSummary.mood}
-          statusRing={avatarStatus(statusSummary.mood)}
-          className="size-5.5"
-        />
-        <span className="min-w-0">
-          <span className="flex items-center gap-1.5">
-            <span className="min-w-0 truncate text-stardust-body leading-snug font-medium text-foreground">
-              {assistant.title}
+        <span className="a-bot-avatar">
+          <AssistantAvatar
+            preset={
+              assistant.assistantProfile?.avatarPreset ??
+              (butler ? "butler" : assistant.assistantProfile?.preset)
+            }
+            seed={assistant.id}
+            botAvatar={bot?.avatar}
+            avatarUrl={avatarUrl}
+            size="sm"
+            mood={statusSummary.mood}
+            hideStatusDot
+            className="size-7"
+          />
+        </span>
+        <span className="a-bot-body">
+          <span className="a-bot-top">
+            <span className="a-bot-name truncate">{assistant.title}</span>
+            <span className={cn("a-bot-status a-tnum", isUnread && "a-bot-status--unread")}>
+              {isWaiting ? (
+                <>
+                  <DirectionAStatusMark status="approval" size={12} />
+                  <span>{t("Waiting")}</span>
+                </>
+              ) : isRunning ? (
+                <span>{t("Running")}</span>
+              ) : isUnread ? (
+                <>
+                  <span className="a-bot-unread-dot" aria-hidden="true" />
+                  <span>{t("Unread")}</span>
+                </>
+              ) : dateLabel ? (
+                <time dateTime={latestActivityAt}>{dateLabel}</time>
+              ) : null}
             </span>
-            {dateLabel ? (
-              <time
-                dateTime={latestActivityAt}
-                className="ml-auto shrink-0 text-xs text-muted-foreground"
-              >
-                {dateLabel}
-              </time>
-            ) : null}
           </span>
-          <span className="block truncate text-xs leading-4 text-muted-foreground">
-            {statusSummary.mood === "working" ? t("Running") + " · " : ""}
-            {subtitle ?? "\u00A0"}
-          </span>
+          <span className="a-bot-preview truncate">{subtitle ?? "\u00A0"}</span>
         </span>
       </button>
-      <AssistantRowActions
-        assistant={assistant}
-        history={history}
-        thread={history[0] ?? assistant}
-        botHomeId={bot?.id}
-        canOperate={canOperate}
-        onDeleted={onDeleted}
-      />
+      <div className="pointer-events-none absolute top-1/2 right-1.5 -translate-y-1/2 rounded-md bg-(--a-bg-chrome) opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+        <AssistantRowActions
+          assistant={assistant}
+          history={history}
+          thread={history[0] ?? assistant}
+          botHomeId={bot?.id}
+          canOperate={canOperate}
+          onDeleted={onDeleted}
+        />
+      </div>
     </div>
   );
 }
@@ -736,8 +739,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const botHomes = useBotHomes(!hidden && canRead && supported ? environmentId : null)?.data;
   const botHomesByThread = new Map(botHomes?.map((bot) => [bot.threadId, bot]));
   const createAssistant = useCreateBotThread();
-  const { rooms } = useGroupChatRoomsState();
-  const activeRoomCount = useActiveGroupRoomCount(secondary ? rooms.map(({ id }) => id) : []);
   const [query, setQuery] = useState("");
   const showDelegated = search.delegated === true;
   const assistantOnly = search.assistantOnly === true;
@@ -751,7 +752,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
         assistantOnly: filter === "assistant" || undefined,
       },
     });
-  const [presetsOpen, setPresetsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const quickAdding = useRef(false);
   const hubStatus = summarizeAssistantHubStatus({
@@ -774,24 +774,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
     query: "",
   }).tasks;
   const installed = new Set(groups.map(({ assistant }) => assistant.assistantProfile?.preset));
-  const availablePresetCount = SPECIALIST_PRESETS.filter((preset) => !installed.has(preset)).length;
   const taskRoots = collectAssistantFamilyRoots(groups);
   const hasQuery = query.trim().length > 0;
-
-  let delegatedAlertTone: "warning" | "error" | "running" | "unread" | null = null;
-  for (const summary of hubStatus.byAssistantKey.values()) {
-    if (summary.delegatedWaitingCount > 0) {
-      delegatedAlertTone = "warning";
-      break;
-    }
-    if (summary.delegatedErrorCount > 0) {
-      delegatedAlertTone = "error";
-    } else if (summary.delegatedRunningCount > 0 && delegatedAlertTone !== "error") {
-      delegatedAlertTone = "running";
-    } else if (summary.delegatedUnreadCount > 0 && delegatedAlertTone === null) {
-      delegatedAlertTone = "unread";
-    }
-  }
 
   const goToAssistant = (ref: ScopedThreadRef) => {
     const location = router.state.location;
@@ -830,7 +814,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
     quickAdding.current = false;
     setCreating(false);
     if (ref) {
-      setPresetsOpen(false);
       goToAssistant(ref);
     }
   };
@@ -916,63 +899,37 @@ const AssistantHubContent = memo(function AssistantHubContent({
           </div>
         ) : null}
 
-        <div className="flex flex-wrap gap-1 px-1 pb-2 text-xs">
-          <SecondaryFilter
-            selected={!assistantOnly && !showDelegated}
+        <div className="a-assistant-filter" role="tablist" aria-label={t("Assistant")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!assistantOnly && !showDelegated}
+            aria-pressed={!assistantOnly && !showDelegated}
+            className="a-filter-chip"
             onClick={() => selectFilter("all")}
           >
             {t("All")}
-          </SecondaryFilter>
-          <SecondaryFilter
-            selected={assistantOnly && !showDelegated}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={assistantOnly && !showDelegated}
+            aria-pressed={assistantOnly && !showDelegated}
+            className="a-filter-chip"
             onClick={() => selectFilter("assistant")}
           >
-            {t("Assistant")}
-          </SecondaryFilter>
-          <Link
-            to="/rooms"
-            aria-label={t("Group chat rooms")}
-            className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
+            {t("Specialist presets")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={showDelegated}
+            aria-pressed={showDelegated}
+            className="a-filter-chip a-tnum"
+            onClick={() => selectFilter("tasks")}
           >
-            <span>{t("Rooms filter")}</span>
-            {rooms.length > 0 ? (
-              <span className="glimmer-num text-2xs tabular-nums">{rooms.length}</span>
-            ) : null}
-            {activeRoomCount > 0 ? (
-              <span aria-hidden className="relative inline-block size-2.5 shrink-0">
-                <AgentStatusRing status="running" />
-              </span>
-            ) : null}
-          </Link>
-          <SecondaryFilter selected={showDelegated} onClick={() => selectFilter("tasks")}>
-            <span className="inline-flex items-center gap-1">
-              <span>{t("Tasks filter")}</span>
-              {hubStatus.delegatedCount > 0 ? (
-                <span className="glimmer-num text-2xs tabular-nums">
-                  {hubStatus.delegatedCount}
-                </span>
-              ) : null}
-              {delegatedAlertTone ? (
-                delegatedAlertTone === "running" ? (
-                  <span aria-hidden className="relative inline-block size-2.5 shrink-0">
-                    <AgentStatusRing status="running" />
-                  </span>
-                ) : (
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "shrink-0",
-                      delegatedAlertTone === "warning"
-                        ? GLIMMER_INV_DOT_CLASS
-                        : delegatedAlertTone === "error"
-                          ? "size-1.5 rounded-full bg-(--glimmer-bad)"
-                          : "size-1.5 rounded-full bg-foreground",
-                    )}
-                  />
-                )
-              ) : null}
-            </span>
-          </SecondaryFilter>
+            {t("Delegated tasks")}
+          </button>
         </div>
         <div
           className={cn(
@@ -1049,7 +1006,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
           </div>
         ) : null}
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        <div className="a-assistant-list">
           {pinned && !assistantOnly ? (
             <PinnedButlerRow
               group={pinned}
@@ -1173,41 +1130,12 @@ const AssistantHubContent = memo(function AssistantHubContent({
             </div>
           ) : null}
         </div>
-
-        {supported && (groups.length > 0 || environmentId) ? (
-          <div
-            data-slot="assistant-shortcuts"
-            className={cn(
-              "mt-auto grid shrink-0 gap-0.5 border-t border-border px-2 py-2",
-              (assistantOnly || showDelegated) && "hidden",
-            )}
-          >
-            {groups.length > 0 ? (
-              <AssistantHubPresetPopover
-                open={presetsOpen}
-                hidden={hidden}
-                onOpenChange={setPresetsOpen}
-                hasAvailablePresets={availablePresetCount > 0}
-              >
-                {presetRows(SPECIALIST_PRESETS)}
-              </AssistantHubPresetPopover>
-            ) : null}
-            {environmentId ? (
-              <AssistantHubBotLibrary
-                environmentId={environmentId}
-                hidden={hidden}
-                canCreate={canCreate}
-                layout="sidebar"
-              />
-            ) : null}
-          </div>
-        ) : null}
       </aside>
     );
 
   return (
     <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-dvh">
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-card">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-(--a-bg-surface)">
         <div className={cn("min-h-0 min-w-0 flex-1 flex-col bg-transparent", "flex")}>
           {showDesktopDelegatedMain ? (
             <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
@@ -1301,6 +1229,12 @@ const AssistantHubContent = memo(function AssistantHubContent({
             </>
           )}
         </div>
+        {!showDesktopDelegatedMain ? (
+          <DirectionAAssistantInspector
+            selectedAssistant={selectedAssistant}
+            delegatedTasks={allDelegatedTasks}
+          />
+        ) : null}
       </div>
 
       {!hidden && search.create && environmentId && canCreate && (

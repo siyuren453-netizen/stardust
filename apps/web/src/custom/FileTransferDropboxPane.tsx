@@ -1,26 +1,40 @@
-import { WorkspaceList } from "../components/shell/WorkspaceList";
+import { useGT } from "gt-react";
+import { CheckIcon, Trash2Icon, UploadIcon } from "lucide-react";
+
+import { Button } from "../components/ui/button";
+import { Spinner } from "../components/ui/spinner";
 import { useUiText } from "../i18n/useUiText";
 import { cn } from "../lib/utils";
+import { DropboxUploadQueueSection } from "./FileTransferActivity";
 import {
+  formatFileTransferBytes,
+  formatFileTransferRemainingExpiry,
+  formatFileTransferSourceLabel,
+  formatFileTransferTime,
+  type FileTransferItem,
+} from "./fileTransferClient";
+import type { FileTransferHostViewProps } from "./FileTransferHostView";
+import {
+  DROPBOX_ITEMS_LOAD_STEP,
   LONG_TEXT_EXPAND_THRESHOLD,
   renderFileTypeIcon,
-  DROPBOX_ITEMS_LOAD_STEP,
 } from "./fileTransferPagePresentation";
-import { Textarea } from "../components/ui/textarea";
-import { Spinner } from "../components/ui/spinner";
-import { SendIcon, CheckIcon, Trash2Icon, UploadIcon } from "lucide-react";
-import { DropboxUploadQueueSection } from "./FileTransferActivity";
-import { Button } from "../components/ui/button";
-import {
-  formatFileTransferRemainingExpiry,
-  formatFileTransferTime,
-  formatFileTransferSourceLabel,
-  formatFileTransferBytes,
-} from "./fileTransferClient";
 import { FileTransferImageThumb } from "./FileTransferPreviews";
-import { isElectron } from "../env";
 import { IncrementalLoadFooter } from "./FileTransferRows";
-import type { FileTransferHostViewProps } from "./FileTransferHostView";
+
+function fileKindTagLabel(item: FileTransferItem, gt: ReturnType<typeof useGT>): string {
+  if (item.kind === "text") return gt("Text");
+  if (item.isImage) return gt("Image");
+  const lower = item.name.toLowerCase();
+  if (lower.endsWith(".apk")) return gt("Android app");
+  if (lower.endsWith(".ipa")) return gt("iOS app");
+  if (/\.(xlsx|xls|csv)$/.test(lower)) return gt("Spreadsheet");
+  if (/\.(docx|doc|pdf|md|txt)$/.test(lower)) return gt("Document");
+  if (/\.(conf|json|yaml|yml|toml|ini|env)$/.test(lower)) return gt("Config");
+  if (/\.(zip|tar|gz|7z|rar)$/.test(lower)) return gt("Archive");
+  const ext = lower.includes(".") ? lower.split(".").pop()?.toUpperCase() : "";
+  return ext && ext.length <= 5 ? ext : gt("File");
+}
 
 export function FileTransferDropboxPane({
   dropboxScrollRef,
@@ -46,10 +60,6 @@ export function FileTransferDropboxPane({
   loadError,
   fetchItems,
   items,
-  retentionDays,
-  clearingScope,
-  handleClearScope,
-  setClearAllDialogOpen,
   loading,
   visibleDropboxItems,
   loadedTextById,
@@ -63,7 +73,6 @@ export function FileTransferDropboxPane({
   handleInsertItemIntoComposer,
   handleCopyTextItem,
   handleDownloadItem,
-  handleRevealItem,
   handleDeleteItem,
   handleLoadMoreDropboxItems,
   handleShowAllDropboxItems,
@@ -114,379 +123,290 @@ export function FileTransferDropboxPane({
   | "handleLoadMoreDropboxItems"
   | "handleShowAllDropboxItems"
 >) {
+  const gt = useGT();
   const text = useUiText();
+
+  if (!dropboxPaneVisible) return null;
+
   return (
-    <section
+    <div
       ref={dropboxScrollRef}
       onDragEnter={handleZoneDragEnter("dropbox")}
       onDragOver={handleZoneDragOver}
       onDragLeave={handleZoneDragLeave("dropbox")}
       onDrop={handleZoneDrop("dropbox")}
-      className={cn(
-        "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line) px-4.5 py-4 @min-[900px]/transfer:block @min-[900px]/transfer:border-l",
-        !dropboxPaneVisible && "hidden",
-      )}
+      className="relative flex flex-col gap-5"
     >
-      <div className="flex flex-col gap-3.5 pb-6">
-        <div className="hidden items-baseline gap-2.5 @min-[900px]/transfer:flex">
-          <h2 className="text-stardust-card leading-5.5 font-semibold text-foreground">
-            {t("Tab dropbox")}
-          </h2>
-          <span className="text-xs text-muted-foreground">
-            {text("Available on this computer and paired phones")}
-          </span>
-        </div>
+      <input
+        id={fileInputId}
+        ref={fileInputRef}
+        type="file"
+        multiple
+        aria-label={t("Choose files aria")}
+        className="sr-only"
+        onChange={(event) => {
+          const selected = Array.from(event.target.files ?? []);
+          if (selected.length > 0) {
+            enqueueFiles(selected);
+          }
+          event.target.value = "";
+        }}
+      />
 
-        <input
-          id={fileInputId}
-          ref={fileInputRef}
-          type="file"
-          multiple
-          aria-label={t("Choose files aria")}
-          className="sr-only"
-          onChange={(event) => {
-            const selected = Array.from(event.target.files ?? []);
-            if (selected.length > 0) {
-              enqueueFiles(selected);
-            }
-            event.target.value = "";
-          }}
-        />
-        <div
+      <form
+        className={cn(
+          "a-transfer-bar",
+          draggingZone === "dropbox" && "border-(--a-accent) ring-1 ring-(--a-accent)/30",
+        )}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void handleSendText();
+        }}
+      >
+        <button
+          type="button"
           data-dropbox-upload-zone=""
-          className={cn(
-            "rounded-rail-item border border-dashed border-input transition-colors duration-120",
-            draggingZone === "dropbox"
-              ? "bg-(--glimmer-lamp-ring) ring-1 ring-(--glimmer-lamp)"
-              : "bg-(--glimmer-seg) hover:bg-(--glimmer-seg-on)",
-          )}
+          onClick={() => fileInputRef.current?.click()}
+          className="a-transfer-drop"
+          aria-label={gt("Drop files here or click to upload")}
         >
+          <UploadIcon aria-hidden="true" className="size-3.5" />
+          <span>{gt("Drop files here")}</span>
+        </button>
+
+        <span className="a-transfer-divider" aria-hidden="true" />
+
+        <textarea
+          ref={textInputRef}
+          rows={1}
+          value={textDraft}
+          aria-label={t("Text input aria")}
+          placeholder={gt("Type or paste text to sync across devices…")}
+          onChange={(event) => setTextDraft(event.target.value)}
+          onKeyDown={handleTextKeyDown}
+          className="a-transfer-input min-h-6 max-h-20 resize-none border-0 bg-transparent py-0.5 leading-normal shadow-none outline-none ring-0 focus:outline-none focus:ring-0"
+        />
+
+        <span className="a-composer-right shrink-0">
+          <span className="hidden whitespace-nowrap sm:inline">
+            <span className="a-kbd">Enter</span> {gt("Send")}
+          </span>
           <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-rail-item px-4 py-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            type="submit"
+            aria-label={t(sendingText ? "Sending text" : "Send text")}
+            disabled={sendingText || textDraft.trim().length === 0}
+            className="a-row-btn disabled:opacity-55"
           >
-            <span className="inline-grid size-7 shrink-0 place-items-center rounded-composer-control bg-foreground/6 text-muted-foreground">
-              <UploadIcon aria-hidden className="size-3.5" />
-            </span>
-            <span className="text-stardust-body text-muted-foreground">
-              <strong className="font-medium text-foreground">{t("Upload title")}</strong>
-              {" · "}
-              {t("Upload subtitle", { limit: maxLimitLabel })}
-            </span>
+            {sendingText ? <Spinner size="xs" /> : null}
+            <span>{sendingText ? t("Sending text") : t("Send text")}</span>
           </button>
+        </span>
+      </form>
+
+      <DropboxUploadQueueSection environmentId={effectiveEnvironmentId} />
+
+      {loadError ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-(--a-danger)/30 bg-(--a-danger)/8 px-3 py-2 text-xs text-(--a-danger)">
+          <span className="min-w-0 flex-1 break-words">{loadError}</span>
+          <Button size="xs" variant="ghost-muted" onClick={() => void fetchItems("manual")}>
+            {t("Retry")}
+          </Button>
+        </div>
+      ) : null}
+
+      <section className="a-sec" aria-label={gt("Dropbox items")}>
+        <div className="a-sec-head">
+          <span className="a-tnum">
+            {gt("Files & snippets")} · {items.length}
+          </span>
+          <span>{gt("Max {limit} per file", { limit: maxLimitLabel })}</span>
         </div>
 
-        {/* Quick text snippet composer */}
-        <div
-          data-dropbox-text-composer=""
-          className="flex flex-col gap-2 rounded-rail-item border border-border/70 bg-(--glimmer-seg) p-2.5"
-        >
-          <Textarea
-            ref={textInputRef}
-            rows={2}
-            value={textDraft}
-            aria-label={t("Text input aria")}
-            placeholder={t("Text placeholder")}
-            onChange={(event) => setTextDraft(event.target.value)}
-            onKeyDown={handleTextKeyDown}
-          />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">{t("Shortcut hint")}</span>
-            <button
-              type="button"
-              aria-label={t(sendingText ? "Sending text" : "Send text")}
-              disabled={sendingText || textDraft.trim().length === 0}
-              onClick={() => void handleSendText()}
-              className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-64",
-                textDraft.trim().length > 0
-                  ? "bg-(--glimmer-inv) text-(--glimmer-inv-ink)"
-                  : "border border-border/70 bg-secondary text-secondary-foreground",
-              )}
-            >
-              {sendingText ? <Spinner size="xs" /> : <SendIcon aria-hidden className="size-3" />}
-              <span>{sendingText ? t("Sending text") : t("Send text")}</span>
-            </button>
+        {loading ? (
+          <div className="flex flex-col items-center justify-center gap-2 py-12 text-(--a-t3)">
+            <Spinner size="md" tone="muted" />
+            <p className="text-xs">{t("Loading items")}</p>
           </div>
-        </div>
-
-        {/* Isolated dropbox upload queue */}
-        <DropboxUploadQueueSection environmentId={effectiveEnvironmentId} />
-
-        {loadError ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-2.5 text-xs text-(--glimmer-bad)">
-            <span className="min-w-0 flex-1 break-words">{loadError}</span>
-            <Button size="xs" variant="ghost-muted" onClick={() => void fetchItems("manual")}>
-              {t("Retry")}
-            </Button>
+        ) : items.length === 0 ? (
+          <div className="a-approve-empty justify-center py-8">
+            <span className="text-(--a-t3)">{t("Empty title")}</span>
           </div>
-        ) : null}
+        ) : (
+          <div className="a-transfer-list">
+            {visibleDropboxItems.map((item) => {
+              const isText = item.kind === "text";
+              const resolvedFullText = isText
+                ? (item.textContent ?? loadedTextById[item.id])
+                : undefined;
+              const displayText = isText ? (resolvedFullText ?? item.textPreview ?? item.name) : "";
+              const needsFullTextFetch =
+                isText && resolvedFullText === undefined && item.hasFullText === true;
+              const isLoadingText = loadingTextIds.has(item.id);
+              const canExpand =
+                isText &&
+                (needsFullTextFetch ||
+                  displayText.length > LONG_TEXT_EXPAND_THRESHOLD ||
+                  displayText.split("\n").length > 4);
+              const isExpanded = expandedTextIds.has(item.id);
+              const expiry = formatFileTransferRemainingExpiry(item.expiresAt, nowMs, locale);
+              const createdLabel = formatFileTransferTime(item.createdAt, nowMs, locale);
+              const sourceLabel = formatFileTransferSourceLabel(
+                item.sourceClient,
+                item.sourceLabel,
+                locale,
+              );
+              const isBusy = busyItemIds.has(item.id);
+              const isCopied = copiedId === item.id;
+              const showExpiring = Boolean(expiry.label && (expiry.soon || expiry.expired));
 
-        {/* Hairline records list */}
-        <div className="mt-1">
-          <div
-            data-dropbox-list-toolbar=""
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2 mb-3"
-          >
-            <p className="glimmer-num text-xs text-muted-foreground">
-              {t("Retention policy", { days: retentionDays })}
-            </p>
-            <div className="flex items-center gap-1.5">
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                disabled={clearingScope !== null}
-                onClick={() => void handleClearScope("expired")}
-              >
-                {t("Clear expired")}
-              </Button>
-              {items.length > 0 ? (
-                <Button
-                  size="xs"
-                  variant="ghost-destructive"
-                  disabled={clearingScope !== null}
-                  onClick={() => setClearAllDialogOpen(true)}
-                >
-                  {t("Clear all")}
-                </Button>
-              ) : null}
-            </div>
-          </div>
+              const primaryTitle = isText
+                ? item.name.trim().length > 0 && item.name.trim() !== t("Text badge")
+                  ? item.name
+                  : displayText.split("\n")[0] || item.name
+                : item.name;
 
-          {loading ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-12 text-muted-foreground">
-              <Spinner size="md" tone="muted" />
-              <p className="text-xs">{t("Loading items")}</p>
-            </div>
-          ) : items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-1.5 py-12 text-center">
-              <p className="text-sm font-medium text-foreground">{t("Empty title")}</p>
-              <p className="max-w-xs text-xs text-muted-foreground">{t("Empty hint")}</p>
-            </div>
-          ) : (
-            <div>
-              {(["file", "text"] as const).map((kind) => {
-                const group = visibleDropboxItems.filter((item) =>
-                  kind === "text" ? item.kind === "text" : item.kind !== "text",
-                );
-                if (group.length === 0) return null;
-                return (
-                  <div key={kind} className="mb-3.5">
-                    <WorkspaceList
-                      title={kind === "text" ? text("Text snippets") : text("Installers and files")}
-                      count={
-                        items.filter((item) =>
-                          kind === "text" ? item.kind === "text" : item.kind !== "text",
-                        ).length
-                      }
-                    >
-                      {group.map((item) => {
-                        const isText = item.kind === "text";
-                        const resolvedFullText = isText
-                          ? (item.textContent ?? loadedTextById[item.id])
-                          : undefined;
-                        const displayText = isText
-                          ? (resolvedFullText ?? item.textPreview ?? item.name)
-                          : "";
-                        const needsFullTextFetch =
-                          isText && resolvedFullText === undefined && item.hasFullText === true;
-                        const isLoadingText = loadingTextIds.has(item.id);
-                        const canExpand =
-                          isText &&
-                          (needsFullTextFetch ||
-                            displayText.length > LONG_TEXT_EXPAND_THRESHOLD ||
-                            displayText.split("\n").length > 4);
-                        const isExpanded = expandedTextIds.has(item.id);
-                        const expiry = formatFileTransferRemainingExpiry(
-                          item.expiresAt,
-                          nowMs,
-                          locale,
-                        );
-                        const createdLabel = formatFileTransferTime(item.createdAt, nowMs, locale);
-                        const sourceLabel = formatFileTransferSourceLabel(
-                          item.sourceClient,
-                          item.sourceLabel,
-                          locale,
-                        );
-                        const isBusy = busyItemIds.has(item.id);
-                        const isCopied = copiedId === item.id;
-                        const showCustomTextTitle =
-                          isText &&
-                          item.name.trim().length > 0 &&
-                          !displayText.startsWith(item.name.trim()) &&
-                          item.name.trim() !== t("Text badge");
+              const sizeLabel = isText
+                ? resolvedFullText !== undefined
+                  ? t("{count} chars", { count: resolvedFullText.length })
+                  : formatFileTransferBytes(item.textSizeBytes ?? item.sizeBytes)
+                : formatFileTransferBytes(item.sizeBytes);
 
-                        return (
-                          <article
-                            key={item.id}
-                            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5"
-                          >
-                            {item.isImage ? (
-                              <FileTransferImageThumb
-                                item={item}
-                                environmentId={effectiveEnvironmentId}
-                                ariaLabel={t("Image preview aria", { name: item.name })}
-                                onPreview={(target, src) =>
-                                  setImagePreview({ item: target, initialSrc: src })
-                                }
-                              />
-                            ) : (
-                              <span className="inline-grid size-8 shrink-0 place-items-center rounded-lg bg-(--glimmer-seg)">
-                                {renderFileTypeIcon(item)}
-                              </span>
-                            )}
+              return (
+                <article key={item.id} className="a-file-row">
+                  <div className="a-file-left">
+                    {item.isImage ? (
+                      <FileTransferImageThumb
+                        item={item}
+                        environmentId={effectiveEnvironmentId}
+                        ariaLabel={t("Image preview aria", { name: item.name })}
+                        onPreview={(target, src) =>
+                          setImagePreview({ item: target, initialSrc: src })
+                        }
+                      />
+                    ) : (
+                      <span className="a-file-icon" aria-hidden="true">
+                        {renderFileTypeIcon(item)}
+                      </span>
+                    )}
 
-                            <div className="min-w-0 flex-1 basis-32">
-                              {isText ? (
-                                <div>
-                                  {showCustomTextTitle ? (
-                                    <p className="truncate text-xs font-medium text-muted-foreground">
-                                      {item.name}
-                                    </p>
-                                  ) : null}
-                                  <p
-                                    className={cn(
-                                      "text-stardust-body font-medium break-words whitespace-pre-wrap text-foreground select-text",
-                                      !isExpanded && "line-clamp-2",
-                                    )}
-                                  >
-                                    {displayText}
-                                  </p>
-                                  {canExpand ? (
-                                    <button
-                                      type="button"
-                                      disabled={isLoadingText}
-                                      onClick={() => toggleExpandText(item)}
-                                      className="mt-0.5 inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                                    >
-                                      {isLoadingText ? <Spinner size="xs" /> : null}
-                                      <span>
-                                        {isExpanded ? t("Collapse text") : t("Expand text")}
-                                      </span>
-                                    </button>
-                                  ) : null}
-                                </div>
-                              ) : (
-                                <p className="truncate text-stardust-body leading-4.5 font-medium text-foreground">
-                                  {item.name}
-                                </p>
-                              )}
+                    <div className="a-file-info">
+                      <div className="a-file-name-row">
+                        <span className="a-file-name truncate">{primaryTitle}</span>
+                        <span className="a-file-ext">{fileKindTagLabel(item, gt)}</span>
+                      </div>
 
-                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4 text-muted-foreground [&>*+*]:before:me-1.5 [&>*+*]:before:content-['·']">
-                                <span className="glimmer-num">
-                                  {isText
-                                    ? resolvedFullText !== undefined
-                                      ? `${t("Text badge")} ${t("{count} chars", { count: resolvedFullText.length })}`
-                                      : `${t("Text badge")} ${formatFileTransferBytes(item.textSizeBytes ?? item.sizeBytes)}`
-                                    : formatFileTransferBytes(item.sizeBytes)}
-                                </span>
-                                {createdLabel ? <span>{createdLabel}</span> : null}
-                                <span>{sourceLabel}</span>
-                                {expiry.label ? (
-                                  <span
-                                    className={cn(
-                                      expiry.expired
-                                        ? "text-(--glimmer-bad)"
-                                        : expiry.soon
-                                          ? "font-medium text-foreground"
-                                          : "text-muted-foreground",
-                                    )}
-                                  >
-                                    {expiry.label}
-                                  </span>
-                                ) : null}
-                              </div>
-                            </div>
+                      {isText && isExpanded ? (
+                        <p className="mt-1 text-xs break-words whitespace-pre-wrap text-(--a-t2) select-text">
+                          {displayText}
+                        </p>
+                      ) : null}
 
-                            <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                              <Button
-                                size="compact"
-                                variant="secondary"
-                                disabled={isLoadingText || isBusy}
-                                aria-label={t("Insert into composer")}
-                                onClick={() => void handleInsertItemIntoComposer(item)}
-                              >
-                                {text("Send to thread")}
-                              </Button>
-                              {isText ? (
-                                <Button
-                                  size="compact"
-                                  variant="outline"
-                                  disabled={isLoadingText}
-                                  onClick={() => void handleCopyTextItem(item)}
-                                >
-                                  {isLoadingText ? (
-                                    <Spinner size="xs" />
-                                  ) : isCopied ? (
-                                    <CheckIcon aria-hidden />
-                                  ) : null}
-                                  {isCopied ? t("Copied") : t("Copy text")}
-                                </Button>
-                              ) : (
-                                <>
-                                  <Button
-                                    size="compact"
-                                    variant="outline"
-                                    disabled={isBusy}
-                                    onClick={() => void handleDownloadItem(item)}
-                                  >
-                                    {isBusy ? <Spinner size="xs" /> : null}
-                                    {t("Save")}
-                                  </Button>
-                                  {isElectron ? (
-                                    <Button
-                                      size="compact"
-                                      variant="outline"
-                                      disabled={isBusy}
-                                      onClick={() => void handleRevealItem(item)}
-                                    >
-                                      {t("Open folder")}
-                                    </Button>
-                                  ) : null}
-                                </>
-                              )}
-                              <Button
-                                size="icon-xs"
-                                variant="ghost-destructive"
-                                disabled={isBusy}
-                                aria-label={t("Delete")}
-                                onClick={() => void handleDeleteItem(item)}
-                              >
-                                <Trash2Icon aria-hidden />
-                              </Button>
-                            </div>
-                          </article>
-                        );
-                      })}
-                    </WorkspaceList>
+                      <div className="a-file-meta a-tnum">
+                        <span>{sizeLabel}</span>
+                        {createdLabel ? (
+                          <>
+                            <span>·</span>
+                            <span>{createdLabel}</span>
+                          </>
+                        ) : null}
+                        <span>·</span>
+                        <span>{sourceLabel}</span>
+                        {showExpiring ? (
+                          <>
+                            <span>·</span>
+                            <span className="a-file-expiring">{expiry.label}</span>
+                          </>
+                        ) : null}
+                        {canExpand ? (
+                          <>
+                            <span>·</span>
+                            <button
+                              type="button"
+                              disabled={isLoadingText}
+                              onClick={() => toggleExpandText(item)}
+                              className="cursor-pointer text-(--a-t2) hover:text-(--a-t1)"
+                            >
+                              {isExpanded ? t("Collapse text") : t("Expand text")}
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
                   </div>
-                );
-              })}
 
-              <IncrementalLoadFooter
-                locale={locale}
-                shownCount={visibleDropboxItems.length}
-                totalCount={items.length}
-                stepSize={DROPBOX_ITEMS_LOAD_STEP}
-                enabled={dropboxPaneVisible}
-                scrollRootRef={dropboxScrollRef}
-                onLoadMore={handleLoadMoreDropboxItems}
-                onShowAll={handleShowAllDropboxItems}
-              />
-            </div>
-          )}
-        </div>
-      </div>
+                  <div className="a-file-actions">
+                    <button
+                      type="button"
+                      className="a-row-btn"
+                      disabled={isLoadingText || isBusy}
+                      aria-label={t("Insert into composer")}
+                      onClick={() => void handleInsertItemIntoComposer(item)}
+                    >
+                      {text("Send to thread")}
+                    </button>
+
+                    {isText ? (
+                      <button
+                        type="button"
+                        className="a-row-btn"
+                        disabled={isLoadingText}
+                        onClick={() => void handleCopyTextItem(item)}
+                      >
+                        {isLoadingText ? (
+                          <Spinner size="xs" />
+                        ) : isCopied ? (
+                          <CheckIcon aria-hidden="true" className="size-3" />
+                        ) : null}
+                        <span>{isCopied ? t("Copied") : t("Copy text")}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="a-row-btn"
+                        disabled={isBusy}
+                        onClick={() => void handleDownloadItem(item)}
+                      >
+                        {isBusy ? <Spinner size="xs" /> : null}
+                        <span>{t("Save")}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      className="a-icon-btn"
+                      disabled={isBusy}
+                      aria-label={t("Delete")}
+                      onClick={() => void handleDeleteItem(item)}
+                    >
+                      <Trash2Icon aria-hidden="true" className="size-3.5" />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+
+            <IncrementalLoadFooter
+              locale={locale}
+              shownCount={visibleDropboxItems.length}
+              totalCount={items.length}
+              stepSize={DROPBOX_ITEMS_LOAD_STEP}
+              enabled={dropboxPaneVisible}
+              scrollRootRef={dropboxScrollRef}
+              onLoadMore={handleLoadMoreDropboxItems}
+              onShowAll={handleShowAllDropboxItems}
+            />
+          </div>
+        )}
+      </section>
 
       {draggingZone === "dropbox" ? (
-        <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border border-(--glimmer-lamp) bg-background/92">
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border border-(--a-accent) bg-(--a-bg-card)/92">
           <div className="text-center">
-            <p className="text-sm font-semibold text-foreground">{t("Drop overlay title")}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{t("Drop overlay subtitle")}</p>
+            <p className="text-sm font-semibold text-(--a-t1)">{t("Drop overlay title")}</p>
+            <p className="mt-1 text-xs text-(--a-t3)">{t("Drop overlay subtitle")}</p>
           </div>
         </div>
       ) : null}
-    </section>
+    </div>
   );
 }
