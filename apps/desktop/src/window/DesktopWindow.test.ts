@@ -2129,7 +2129,45 @@ describe("DesktopWindow", () => {
       }),
   );
 
-  it.effect.each(["darwin", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
+  it.effect.each([
+    { fullScreen: false, hides: 1 },
+    { fullScreen: true, hides: 0 },
+  ])("hides the macOS main window on close (full screen: $fullScreen) until quitting", (input) =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      fakeWindow.isFullScreen.mockReturnValue(input.fullScreen);
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        platform: "darwin",
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        const state = yield* DesktopState.DesktopState;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const close = fakeWindow.windowListeners.get("close");
+        if (!close) return yield* Effect.die("window close listener was not registered");
+
+        const preventDefault = vi.fn();
+        close({ preventDefault });
+        assert.equal(preventDefault.mock.calls.length, 1);
+        assert.equal(fakeWindow.hide.mock.calls.length, input.hides);
+        assert.equal(fakeWindow.setFullScreen.mock.calls.length, input.fullScreen ? 1 : 0);
+
+        yield* Ref.set(state.quitting, true);
+        const preventQuitting = vi.fn();
+        close({ preventDefault: preventQuitting });
+        assert.equal(preventQuitting.mock.calls.length, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect.each(["linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
     "does not intercept main window close on %s even when tray keepalive is enabled",
     (platform) =>
       Effect.gen(function* () {

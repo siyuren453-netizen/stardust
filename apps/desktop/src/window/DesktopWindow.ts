@@ -382,6 +382,24 @@ function concealPendingQuitWindow(
   window.setOpacity(0);
 }
 
+function hideMacosWindowOnClose(
+  window: Pick<
+    Electron.BrowserWindow,
+    "hide" | "isDestroyed" | "isFullScreen" | "once" | "setFullScreen"
+  >,
+): void {
+  if (window.isDestroyed()) return;
+  // Hiding a full-screen window leaves its empty Space behind; leave full screen first.
+  if (window.isFullScreen()) {
+    window.once("leave-full-screen", () => {
+      if (!window.isDestroyed()) window.hide();
+    });
+    window.setFullScreen(false);
+    return;
+  }
+  window.hide();
+}
+
 function getWindowTitleBarOptions(
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
@@ -990,6 +1008,14 @@ export const make = Effect.gen(function* () {
     window.on("restore", sendWindowFrameState);
     window.on("close", (event) => {
       const isQuitting = runSync(Ref.get(desktopState.quitting));
+      if (environment.platform === "darwin" && !isQuitting) {
+        // macOS apps outlive their window. Hiding keeps the renderer that posts thread
+        // notifications and the Dock badge, and the Dock icon brings it back instantly.
+        event?.preventDefault?.();
+        runFork(flushBoundsPersist);
+        hideMacosWindowOnClose(window);
+        return;
+      }
       if (
         sharedWindowsTrayKeepAlive.shouldKeepAliveOnClose({
           platform: environment.platform,

@@ -288,7 +288,12 @@ export const make = Effect.gen(function* () {
           },
           // Cmd/Ctrl+W belongs to the renderer's tab close; it must never close the window.
           environment.platform === "darwin"
-            ? { label: m(msg("Close Window")), click: (_item, window) => window?.close() }
+            ? {
+                label: m(msg("Close Window")),
+                // Safari's chord: Cmd+W closes a tab here, Shift+Cmd+W closes the window.
+                accelerator: "Shift+Command+W",
+                click: (_item, window) => window?.close(),
+              }
             : {
                 role: "quit",
                 label:
