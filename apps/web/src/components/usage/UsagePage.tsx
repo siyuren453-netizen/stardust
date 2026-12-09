@@ -40,9 +40,9 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -259,7 +259,7 @@ export function UsagePage() {
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+  const refreshUsageLimitsCommand = useAtomCommand(serverEnvironment.refreshUsageLimits, {
     reportFailure: false,
   });
   const canReadDiagnostics = selectedEnvironments.some(
@@ -293,7 +293,7 @@ export function UsagePage() {
           if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
             return refreshUsageLimits(
               environmentId,
-              () => refreshProviders({ environmentId, input: {} }),
+              () => refreshUsageLimitsCommand({ environmentId, input: {} }),
               automatic,
             );
           }

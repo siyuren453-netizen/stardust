@@ -9,7 +9,7 @@ import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 export function useQuotaRefresh(onSettled?: () => void) {
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+  const refreshLimitsCommand = useAtomCommand(serverEnvironment.refreshUsageLimits, {
     reportFailure: false,
   });
   const [refreshing, setRefreshing] = useState(false);
@@ -29,7 +29,7 @@ export function useQuotaRefresh(onSettled?: () => void) {
           ? [
               refreshUsageLimits(
                 environmentId,
-                () => refreshProviders({ environmentId, input: {} }),
+                () => refreshLimitsCommand({ environmentId, input: {} }),
                 automatic,
               ),
             ]
