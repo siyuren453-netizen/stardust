@@ -93,6 +93,45 @@ describe("glimmerReleaseNotes", () => {
     });
   });
 
+  it("keeps nested bullets separate and exposes top-level highlights", () => {
+    const [entry] = parseGlimmerChangelog(
+      [
+        "## v3.1.23 (2026-12-08)",
+        "### 手机和平板",
+        "- **手机本机模型全面支持 5 档推理强度**：",
+        "  - 新对话草稿页支持切换。",
+        "  - 会话设置支持切换。",
+        "    - 默认档位与实际发送参数保持一致。",
+        "- 修复对话页顶栏文字重叠。",
+      ].join("\n"),
+    );
+
+    expect(entry?.sections[0]).toEqual({
+      heading: "手机和平板",
+      items: [
+        "**手机本机模型全面支持 5 档推理强度**：",
+        "新对话草稿页支持切换。",
+        "会话设置支持切换。",
+        "默认档位与实际发送参数保持一致。",
+        "修复对话页顶栏文字重叠。",
+      ],
+      itemDetails: [
+        {
+          text: "**手机本机模型全面支持 5 档推理强度**：",
+          children: [
+            { text: "新对话草稿页支持切换。", children: [] },
+            {
+              text: "会话设置支持切换。",
+              children: [{ text: "默认档位与实际发送参数保持一致。", children: [] }],
+            },
+          ],
+        },
+        { text: "修复对话页顶栏文字重叠。", children: [] },
+      ],
+      highlights: ["**手机本机模型全面支持 5 档推理强度**：", "修复对话页顶栏文字重叠。"],
+    });
+  });
+
   effectIt.live("parses the real repository GLIMMER_CHANGELOG.md cleanly", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -164,7 +203,7 @@ describe("glimmerReleaseNotes", () => {
     ).toEqual(["3.1.12", "3.1.11"]);
   });
 
-  it("splits lead titles on fullwidth colon outside inline code and tokenizes code spans", () => {
+  it("splits lead titles on fullwidth colon outside inline code and tokenizes inline styles", () => {
     expect(splitGlimmerReleaseNoteLead("Short title\uFF1ADetailed description")).toEqual({
       lead: "Short title",
       body: "Detailed description",
@@ -177,12 +216,16 @@ describe("glimmerReleaseNotes", () => {
       lead: null,
       body: "`code\uFF1Ainside` rest",
     });
-    expect(tokenizeGlimmerReleaseNoteInline("Use `v3.1.13` and `Glimmer.exe` now.")).toEqual([
+    expect(
+      tokenizeGlimmerReleaseNoteInline("Use `v3.1.13`, **bold**, and `Glimmer.exe` now."),
+    ).toEqual([
       { kind: "text", value: "Use ", offset: 0 },
       { kind: "code", value: "v3.1.13", offset: 4 },
-      { kind: "text", value: " and ", offset: 13 },
-      { kind: "code", value: "Glimmer.exe", offset: 18 },
-      { kind: "text", value: " now.", offset: 31 },
+      { kind: "text", value: ", ", offset: 13 },
+      { kind: "bold", value: "bold", offset: 15 },
+      { kind: "text", value: ", and ", offset: 23 },
+      { kind: "code", value: "Glimmer.exe", offset: 29 },
+      { kind: "text", value: " now.", offset: 42 },
     ]);
   });
 

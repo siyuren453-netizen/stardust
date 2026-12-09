@@ -1360,8 +1360,18 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
   providerThreadId: Schema.NullOr(ProviderThreadId),
   status: Schema.String,
   kind: Schema.String,
+  /** Timeline position used by compact omitted-history coverage. */
+  position: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2HistoricalMessage = typeof OrchestrationV2HistoricalMessage.Type;
+
+export const OrchestrationV2OmittedItemRange = Schema.Struct({
+  threadId: ThreadId,
+  count: NonNegativeInt,
+  fromPosition: NonNegativeInt,
+  toPosition: NonNegativeInt,
+});
+export type OrchestrationV2OmittedItemRange = typeof OrchestrationV2OmittedItemRange.Type;
 
 export const OrchestrationV2ContextHandoff = Schema.Struct({
   id: ContextHandoffId,
@@ -1389,6 +1399,8 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       messages: Schema.Array(OrchestrationV2HistoricalMessage),
       coverage: Schema.String,
       omittedItems: NonNegativeInt,
+      omittedItemRanges: Schema.optional(Schema.Array(OrchestrationV2OmittedItemRange)),
+      /** Legacy rows only. New rows use omittedItemRanges. */
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
     }),
   ),
@@ -1397,6 +1409,8 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
       nativeThreadId: Schema.String,
       status: Schema.Literals(["pending", "injected", "inline"]),
       itemIds: Schema.Array(TurnItemId),
+      omittedItemRanges: Schema.optional(Schema.Array(OrchestrationV2OmittedItemRange)),
+      /** Legacy rows only. New rows use omittedItemRanges. */
       omittedItemIds: Schema.optional(Schema.Array(TurnItemId)),
     }),
   ),

@@ -1,6 +1,15 @@
 export interface GlimmerReleaseNoteSection {
   readonly heading: string;
   readonly items: ReadonlyArray<string>;
+  /** Structured items preserve nested changelog bullets for clients that render them. */
+  readonly itemDetails?: ReadonlyArray<GlimmerReleaseNoteItem>;
+  /** Top-level items only, for compact update summaries. */
+  readonly highlights?: ReadonlyArray<string>;
+}
+
+export interface GlimmerReleaseNoteItem {
+  readonly text: string;
+  readonly children: ReadonlyArray<GlimmerReleaseNoteItem>;
 }
 
 export interface GlimmerReleaseNoteEntry {
@@ -14,7 +23,7 @@ export interface GlimmerReleaseNotesManifest {
 }
 
 export interface GlimmerReleaseNoteInlinePart {
-  readonly kind: "text" | "code";
+  readonly kind: "text" | "code" | "bold";
   readonly value: string;
   readonly offset: number;
 }
@@ -25,10 +34,14 @@ const VERSION_PATTERN = /^v?([1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const ENTRY_HEADING_PATTERN =
   /^##[ \t]+v([1-9]\d*\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))[ \t]*[\uFF08(](\d{4}-\d{2}-\d{2})[\uFF09)][ \t]*$/;
 const SECTION_HEADING_PATTERN = /^###[ \t]+(.+?)[ \t]*$/;
-const BULLET_LINE_PATTERN = /^[-*][ \t]+(.+?)[ \t]*$/;
+const BULLET_LINE_PATTERN = /^(?<indent>[ \t]*)[-*+][ \t]+(?<text>.+?)[ \t]*$/;
 const CONTINUATION_LINE_PATTERN = /^(?: {2,}|\t+)(.+?)[ \t]*$/;
 const HORIZONTAL_RULE_PATTERN = /^---+[ \t]*$/;
 const FULLWIDTH_COLON = "\uFF1A";
+type ParsedGlimmerReleaseNoteItem = {
+  text: string;
+  children: ParsedGlimmerReleaseNoteItem[];
+};
 
 function parseGlimmerVersion(
   version: string | null | undefined,
@@ -61,14 +74,35 @@ export function parseGlimmerChangelog(
   const entries: GlimmerReleaseNoteEntry[] = [];
   let currentVersion: string | null = null;
   let currentDate = "";
-  let currentSections: Array<{ heading: string; items: string[] }> = [];
-  let currentSection: { heading: string; items: string[] } | null = null;
+  let currentSections: Array<{
+    heading: string;
+    items: ParsedGlimmerReleaseNoteItem[];
+  }> = [];
+  let currentSection: (typeof currentSections)[number] | null = null;
 
   const flushEntry = () => {
     if (!currentVersion) return;
     const sections = currentSections
       .filter((section) => section.items.length > 0)
-      .map((section) => ({ heading: section.heading, items: [...section.items] }));
+      .map((section) => {
+        const flatten = (item: GlimmerReleaseNoteItem): ReadonlyArray<string> => [
+          item.text,
+          ...item.children.flatMap(flatten),
+        ];
+        const items = section.items.flatMap(flatten);
+        const itemDetails = section.items.map((item) => ({
+          text: item.text,
+          children: item.children,
+        }));
+        return {
+          heading: section.heading,
+          items,
+          ...(itemDetails.some((item) => item.children.length > 0) ? { itemDetails } : {}),
+          ...(itemDetails.some((item) => item.children.length > 0)
+            ? { highlights: itemDetails.map((item) => item.text) }
+            : {}),
+        };
+      });
     if (sections.length > 0) {
       entries.push({
         version: currentVersion,
@@ -112,21 +146,40 @@ export function parseGlimmerChangelog(
       continue;
     }
 
-    const bulletMatch = BULLET_LINE_PATTERN.exec(trimmed);
+    const bulletMatch = BULLET_LINE_PATTERN.exec(rawLine);
     if (bulletMatch) {
       if (!currentSection) {
         currentSection = { heading: "", items: [] };
         currentSections.push(currentSection);
       }
-      currentSection.items.push(bulletMatch[1]!.trim());
+      const indent = bulletMatch.groups?.indent?.replace(/\t/g, "  ").length ?? 0;
+      const item = { text: bulletMatch.groups?.text?.trim() ?? "", children: [] };
+      if (indent === 0 || currentSection.items.length === 0) {
+        currentSection.items.push(item);
+        continue;
+      }
+      let parent = currentSection.items.at(-1)!;
+      const levels = Math.max(1, Math.floor(indent / 2));
+      for (let level = 1; level < levels; level += 1) {
+        parent = parent.children.at(-1) ?? parent;
+      }
+      parent.children.push(item);
       continue;
     }
 
     const continuationMatch = CONTINUATION_LINE_PATTERN.exec(rawLine);
     if (continuationMatch && currentSection && currentSection.items.length > 0) {
+      const appendToLast = (item: ParsedGlimmerReleaseNoteItem): ParsedGlimmerReleaseNoteItem => {
+        if (item.children.length === 0) {
+          return { ...item, text: `${item.text} ${continuationMatch[1]!.trim()}` };
+        }
+        return {
+          ...item,
+          children: [...item.children.slice(0, -1), appendToLast(item.children.at(-1)!)],
+        };
+      };
       const lastIndex = currentSection.items.length - 1;
-      currentSection.items[lastIndex] =
-        `${currentSection.items[lastIndex]} ${continuationMatch[1]!.trim()}`;
+      currentSection.items[lastIndex] = appendToLast(currentSection.items[lastIndex]!);
     }
   }
 
@@ -208,24 +261,28 @@ export function tokenizeGlimmerReleaseNoteInline(
   const parts: GlimmerReleaseNoteInlinePart[] = [];
   let cursor = 0;
   while (cursor < text.length) {
-    const start = text.indexOf("`", cursor);
+    const codeStart = text.indexOf("`", cursor);
+    const boldStart = text.indexOf("**", cursor);
+    const start =
+      codeStart === -1 ? boldStart : boldStart === -1 ? codeStart : Math.min(codeStart, boldStart);
     if (start === -1) {
-      parts.push({ kind: "text", value: text.slice(cursor), offset: cursor });
-      break;
-    }
-    const end = text.indexOf("`", start + 1);
-    if (end === -1) {
       parts.push({ kind: "text", value: text.slice(cursor), offset: cursor });
       break;
     }
     if (start > cursor) {
       parts.push({ kind: "text", value: text.slice(cursor, start), offset: cursor });
     }
-    const code = text.slice(start + 1, end);
-    if (code.length > 0) {
-      parts.push({ kind: "code", value: code, offset: start });
+    const delimiter = text[start] === "`" ? "`" : "**";
+    const end = text.indexOf(delimiter, start + delimiter.length);
+    if (end === -1) {
+      parts.push({ kind: "text", value: text.slice(start), offset: start });
+      break;
     }
-    cursor = end + 1;
+    const value = text.slice(start + delimiter.length, end);
+    if (value.length > 0) {
+      parts.push({ kind: delimiter === "`" ? "code" : "bold", value, offset: start });
+    }
+    cursor = end + delimiter.length;
   }
   return parts.length > 0 ? parts : [{ kind: "text", value: text, offset: 0 }];
 }
@@ -257,7 +314,25 @@ export function decodeGlimmerReleaseNotesManifest(raw: unknown): GlimmerReleaseN
         (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
       );
       if (items.length > 0) {
-        sections.push({ heading, items });
+        const rawDetails = section.itemDetails;
+        const itemDetails = Array.isArray(rawDetails)
+          ? rawDetails.flatMap((detail, index) => {
+              if (!detail || typeof detail !== "object") return [];
+              const candidate = detail as Record<string, unknown>;
+              const text =
+                typeof candidate.text === "string" ? candidate.text.trim() : items[index];
+              if (!text) return [];
+              return [{ text, children: decodeGlimmerReleaseNoteItems(candidate.children) }];
+            })
+          : undefined;
+        sections.push({
+          heading,
+          items,
+          ...(itemDetails && itemDetails.length > 0 ? { itemDetails } : {}),
+          ...(itemDetails && itemDetails.length > 0
+            ? { highlights: itemDetails.map((item) => item.text) }
+            : {}),
+        });
       }
     }
     if (sections.length > 0) {
@@ -265,4 +340,14 @@ export function decodeGlimmerReleaseNotesManifest(raw: unknown): GlimmerReleaseN
     }
   }
   return { entries };
+}
+
+function decodeGlimmerReleaseNoteItems(raw: unknown): ReadonlyArray<GlimmerReleaseNoteItem> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const candidate = item as Record<string, unknown>;
+    const text = typeof candidate.text === "string" ? candidate.text.trim() : "";
+    return text ? [{ text, children: decodeGlimmerReleaseNoteItems(candidate.children) }] : [];
+  });
 }

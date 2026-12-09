@@ -1179,7 +1179,7 @@ describe("orchestration v2 provider switching", () => {
             );
           } else {
             assert.notInclude(context, "q".repeat(9_000));
-            assert.isAbove(handoff.delivery!.omittedItemIds!.length, 0);
+            assert.isAbove(handoff.delivery!.omittedItemRanges?.length ?? 0, 0);
           }
           const latestRun = projection.runs.at(-1)!;
           const latestAttempt = projection.attempts.find(
@@ -1399,7 +1399,14 @@ describe("orchestration v2 provider switching", () => {
                 (item) => item.type === "user_message" && item.text === "x".repeat(7_000),
               )!;
               const delivery = retried.contextHandoffs.at(-1)!.delivery!;
-              assert.include(delivery.omittedItemIds ?? [], missedRequest.id);
+              assert.isTrue(
+                delivery.omittedItemRanges?.some(
+                  (range) =>
+                    missedRequest.ordinal !== undefined &&
+                    missedRequest.ordinal >= range.fromPosition &&
+                    missedRequest.ordinal <= range.toPosition,
+                ) ?? false,
+              );
               assert.notInclude(delivery.itemIds, missedRequest.id);
             } else assert.include(delta, "First target request");
             assert.notInclude(delta, "Original request with constraints");
