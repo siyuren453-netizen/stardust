@@ -19,7 +19,7 @@ import {
   startShowcaseEnvironments,
   stopProcess,
 } from "./mobile-showcase.ts";
-import { SHOWCASE_ENVIRONMENTS, SHOWCASE_THREADS } from "./mobile-showcase-environment.ts";
+import { SHOWCASE_ENVIRONMENTS } from "./mobile-showcase-environment.ts";
 
 const APP_PATH = NodeProcess.env.GLIMMER_APP_PATH ?? "";
 const BUNDLE_ID = NodeProcess.env.GLIMMER_BUNDLE_ID ?? "com.siyu.glimmer";
@@ -45,14 +45,23 @@ export const GLIMMER_FIXTURE_IDS = {
   subtaskChildThreadId: "glimmer-subtask-child-v3",
   archivedThreadId: "glimmer-archived-v3",
   butlerThreadId: "glimmer-butler-v3",
+  scheduledTaskIds: ["glimmer-sched-1", "glimmer-sched-2", "glimmer-sched-3"],
 } as const;
 
 export interface GlimmerFixtureContext {
   readonly environmentId: string;
+  readonly projectId?: string;
   readonly doneThreadId: string;
   readonly approvalThreadId: string;
   readonly runningThreadId: string;
   readonly butlerThreadId: string;
+}
+
+export interface SeededGlimmerFixtures extends GlimmerFixtureContext {
+  readonly projectId: string;
+  readonly subtaskChildThreadId: string;
+  readonly archivedThreadId: string;
+  readonly scheduledTaskIds: ReadonlyArray<string>;
 }
 
 interface RunResult {
@@ -204,15 +213,16 @@ async function tapLabel(
 }
 
 const PAIRING_FAILED = /超时|timed out|无法连接|could not connect|连接失败/i;
-const NO_ENVIRONMENT = /^(未连接任何环境|No environments connected)$/;
+const NO_ENVIRONMENT =
+  /^(未连接任何环境|尚未配对电脑|未连接电脑|离线|No environments connected|No computers paired|No computer connected|Offline)$/;
+const ADD_ENVIRONMENT = /^(添加环境|Add [Ee]nvironment)$/;
 
 /** Waits until the home leaves its empty state; stops early when the pairing form shows an error. */
 async function waitForPairing(udid: string, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const nodes = await describeUi(udid);
-    const pairing =
-      findNode(nodes, NO_ENVIRONMENT) ?? findNode(nodes, /^(添加环境|Add environment)$/);
+    const pairing = findNode(nodes, NO_ENVIRONMENT) ?? findNode(nodes, ADD_ENVIRONMENT);
     if (nodes.length > 0 && !pairing) return true;
     if (nodes.some((node) => PAIRING_FAILED.test(node.label))) return false;
     await delay(2_000);
@@ -340,34 +350,211 @@ function isoOffsetMinutes(nowMs: number, deltaMinutes: number): string {
   return new Date(nowMs + deltaMinutes * 60_000).toISOString();
 }
 
-/** Augments the seeded V2 fixture SQLite DB with running/subtask, approval, archived, butler, and scheduled fixtures. */
+/** Polls the showcase server until startup migrations and V1→V2 imports finish (`200 OK`). */
+export async function waitForShowcaseServerReady(
+  port: number,
+  timeoutMs = 60_000,
+): Promise<Response> {
+  const deadline = Date.now() + timeoutMs;
+  let lastStatus = "unreachable";
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`);
+      if (response.ok) return response;
+      lastStatus = `HTTP ${response.status}`;
+    } catch (error) {
+      lastStatus = error instanceof Error ? error.message : String(error);
+    }
+    await delay(250);
+  }
+  throw new Error(
+    `Showcase server on port ${port} did not become ready within ${timeoutMs}ms (last: ${lastStatus}).`,
+  );
+}
+
+interface ExistingProjectRow {
+  readonly project_id: string;
+  readonly title: string;
+  readonly workspace_root: string;
+}
+
+interface ExistingV2ThreadRow {
+  readonly thread_id: string;
+  readonly project_id: string;
+  readonly title: string;
+  readonly archived_at: string | null;
+  readonly payload_json: string;
+}
+
+function parseJsonObject(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function isSubagentPayload(payload: Record<string, unknown> | null): boolean {
+  const lineage = payload?.lineage;
+  if (!lineage || typeof lineage !== "object") return false;
+  return (lineage as Record<string, unknown>).relationshipToParent === "subagent";
+}
+
+function defaultV2ThreadPayload(input: {
+  readonly id: string;
+  readonly projectId: string;
+  readonly title: string;
+  readonly providerInstanceId: string;
+  readonly model: string;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}): Record<string, unknown> {
+  return {
+    createdBy: "system",
+    creationSource: "server",
+    id: input.id,
+    projectId: input.projectId,
+    title: input.title,
+    providerInstanceId: input.providerInstanceId,
+    modelSelection: { instanceId: input.providerInstanceId, model: input.model },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: input.branch,
+    worktreePath: input.worktreePath,
+    activeProviderThreadId: null,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: input.id,
+    },
+    forkedFrom: null,
+    createdAt: input.createdAt,
+    updatedAt: input.updatedAt,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+  };
+}
+
+/**
+ * Inspects actual projects/threads in `statev2.sqlite` and augments (or creates from scratch)
+ * the v3 fixtures: done thread, running thread + subtasks, live command approval, archived thread,
+ * Resident Butler assistant, and 3 scheduled tasks. Never assumes fixed imported IDs exist.
+ */
 export function seedGlimmerShowcaseExtras(input: {
   readonly dbPath: string;
   readonly environmentId: string;
   readonly now?: number;
-}): void {
+}): SeededGlimmerFixtures {
   const now = input.now ?? Date.now();
   const database = new NodeSqlite.DatabaseSync(input.dbPath, { timeout: 30_000 });
   try {
     database.exec("BEGIN IMMEDIATE");
 
-    const templateRow = database
+    const existingProjects = database
       .prepare(
-        "SELECT payload_json, created_at, updated_at FROM orchestration_v2_projection_threads WHERE thread_id = ?",
+        `SELECT project_id, title, workspace_root
+         FROM projection_projects
+         WHERE deleted_at IS NULL
+         ORDER BY updated_at DESC, project_id ASC`,
       )
-      .get(GLIMMER_FIXTURE_IDS.doneThreadId) as
-      | { readonly payload_json: string; readonly created_at: string; readonly updated_at: string }
-      | undefined;
+      .all() as unknown as ExistingProjectRow[];
 
-    if (!templateRow) {
-      throw new Error(
-        `Missing V2 imported thread '${GLIMMER_FIXTURE_IDS.doneThreadId}' in ${input.dbPath}.`,
+    let targetProject =
+      existingProjects.find((project) => project.project_id === GLIMMER_FIXTURE_IDS.projectId) ??
+      existingProjects[0];
+
+    if (!targetProject) {
+      const fallbackWorkspace = NodePath.join(
+        NodePath.dirname(NodePath.dirname(input.dbPath)),
+        "workspace",
+        GLIMMER_FIXTURE_IDS.projectId,
       );
+      const createdAt = isoOffsetMinutes(now, -60 * 24 * 30);
+      const updatedAt = isoOffsetMinutes(now, -5);
+      database
+        .prepare(
+          `INSERT OR REPLACE INTO projection_projects (
+            project_id, title, workspace_root, default_model_selection_json, scripts_json,
+            created_at, updated_at, deleted_at
+          ) VALUES (?, ?, ?, ?, '[]', ?, ?, NULL)`,
+        )
+        .run(
+          GLIMMER_FIXTURE_IDS.projectId,
+          "T3 Code",
+          fallbackWorkspace,
+          JSON.stringify({ instanceId: "codex", model: "gpt-5.4" }),
+          createdAt,
+          updatedAt,
+        );
+      targetProject = {
+        project_id: GLIMMER_FIXTURE_IDS.projectId,
+        title: "T3 Code",
+        workspace_root: fallbackWorkspace,
+      };
     }
 
-    const templatePayload = JSON.parse(templateRow.payload_json) as Record<string, unknown>;
-    const workspaceRoot =
-      typeof templatePayload.worktreePath === "string" ? templatePayload.worktreePath : null;
+    const projectId = targetProject.project_id;
+    const workspaceRoot = targetProject.workspace_root || null;
+
+    const existingV2Threads = database
+      .prepare(
+        `SELECT thread_id, project_id, title, archived_at, payload_json
+         FROM orchestration_v2_projection_threads
+         WHERE deleted_at IS NULL
+         ORDER BY updated_at DESC, thread_id ASC`,
+      )
+      .all() as unknown as ExistingV2ThreadRow[];
+
+    const parsedExistingThreads = existingV2Threads.map((row) => ({
+      row,
+      payload: parseJsonObject(row.payload_json),
+    }));
+
+    const projectRootThreads = parsedExistingThreads.filter(
+      (entry) =>
+        entry.row.project_id === projectId &&
+        entry.row.archived_at === null &&
+        !isSubagentPayload(entry.payload) &&
+        entry.row.thread_id !== GLIMMER_FIXTURE_IDS.runningThreadId &&
+        entry.row.thread_id !== GLIMMER_FIXTURE_IDS.subtaskChildThreadId &&
+        entry.row.thread_id !== GLIMMER_FIXTURE_IDS.archivedThreadId &&
+        entry.row.thread_id !== GLIMMER_FIXTURE_IDS.butlerThreadId,
+    );
+
+    const templateEntry =
+      projectRootThreads.find(
+        (entry) => entry.row.thread_id === GLIMMER_FIXTURE_IDS.doneThreadId,
+      ) ??
+      projectRootThreads.find((entry) => entry.payload !== null) ??
+      parsedExistingThreads.find((entry) => entry.payload !== null);
+
+    const templatePayload =
+      templateEntry?.payload ??
+      defaultV2ThreadPayload({
+        id: GLIMMER_FIXTURE_IDS.doneThreadId,
+        projectId,
+        title: "Make remote coding feel local",
+        providerInstanceId: "codex",
+        model: "gpt-5.4",
+        branch: "feat/remote-command-center",
+        worktreePath: workspaceRoot,
+        createdAt: isoOffsetMinutes(now, -30),
+        updatedAt: isoOffsetMinutes(now, -3),
+      });
+
+    const resolvedWorkspaceRoot =
+      typeof templatePayload.worktreePath === "string"
+        ? templatePayload.worktreePath
+        : workspaceRoot;
 
     const upsertV2Thread = database.prepare(`
       INSERT OR REPLACE INTO orchestration_v2_projection_threads (
@@ -486,8 +673,6 @@ export function seedGlimmerShowcaseExtras(input: {
               attachments: [],
             }
           : {
-              createdBy: "agent",
-              creationSource: "server",
               id: turnItemId,
               threadId: params.threadId,
               runId: params.runId,
@@ -505,6 +690,7 @@ export function seedGlimmerShowcaseExtras(input: {
               type: "assistant_message",
               messageId: params.messageId,
               text: params.text,
+              streaming,
             };
       upsertV2TurnItem.run(
         turnItemId,
@@ -519,6 +705,76 @@ export function seedGlimmerShowcaseExtras(input: {
       );
     };
 
+    // 0. Resolve (or create) completed thread for phone-02-thread-done
+    const existingDoneEntry =
+      projectRootThreads.find(
+        (entry) => entry.row.thread_id === GLIMMER_FIXTURE_IDS.doneThreadId,
+      ) ??
+      projectRootThreads.find(
+        (entry) => entry.row.thread_id !== GLIMMER_FIXTURE_IDS.approvalThreadId,
+      );
+    const doneThreadId = existingDoneEntry?.row.thread_id ?? GLIMMER_FIXTURE_IDS.doneThreadId;
+    if (!existingDoneEntry) {
+      const doneCreatedAt = isoOffsetMinutes(now, -35);
+      const doneUpdatedAt = isoOffsetMinutes(now, -3);
+      const donePayload = {
+        ...templatePayload,
+        id: doneThreadId,
+        projectId,
+        title: "完成手机端第三版主题与额度详情页",
+        providerInstanceId: "codex",
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        branch: "feat/mobile-v3-theme",
+        worktreePath: resolvedWorkspaceRoot,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: doneThreadId,
+        },
+        createdAt: doneCreatedAt,
+        updatedAt: doneUpdatedAt,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        snoozedUntil: null,
+        snoozedAt: null,
+        deletedAt: null,
+      };
+      upsertV2Thread.run(
+        doneThreadId,
+        projectId,
+        "完成手机端第三版主题与额度详情页",
+        "codex",
+        "codex",
+        "full-access",
+        "default",
+        doneCreatedAt,
+        doneUpdatedAt,
+        null,
+        JSON.stringify(donePayload),
+      );
+      insertMessageAndTurnItem({
+        messageId: `${doneThreadId}-request`,
+        threadId: doneThreadId,
+        runId: null,
+        nodeId: null,
+        role: "user",
+        text: "把手机端主题变量、会话头和常驻额度条改完并跑一遍单测。",
+        ordinal: 1,
+        createdAt: isoOffsetMinutes(now, -30),
+      });
+      insertMessageAndTurnItem({
+        messageId: `${doneThreadId}-answer`,
+        threadId: doneThreadId,
+        runId: null,
+        nodeId: null,
+        role: "assistant",
+        text: "已按第三版样稿完成浅色/深色主题变量与常驻额度条改造，全部 130 条单测均已通过。",
+        ordinal: 2,
+        createdAt: doneUpdatedAt,
+      });
+    }
+
     // 1. Running thread with subtasks (phone-01-thread-running)
     const runningCreatedAt = isoOffsetMinutes(now, -18);
     const runningUpdatedAt = isoOffsetMinutes(now, -1);
@@ -526,12 +782,12 @@ export function seedGlimmerShowcaseExtras(input: {
     const runningThreadPayload = {
       ...templatePayload,
       id: GLIMMER_FIXTURE_IDS.runningThreadId,
-      projectId: GLIMMER_FIXTURE_IDS.projectId,
+      projectId,
       title: "适配手机第三版界面与抽屉导航",
       providerInstanceId: "claudeAgent",
       modelSelection: runningModel,
       branch: "feat/mobile-v3",
-      worktreePath: workspaceRoot,
+      worktreePath: resolvedWorkspaceRoot,
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
@@ -548,7 +804,7 @@ export function seedGlimmerShowcaseExtras(input: {
     };
     upsertV2Thread.run(
       GLIMMER_FIXTURE_IDS.runningThreadId,
-      GLIMMER_FIXTURE_IDS.projectId,
+      projectId,
       "适配手机第三版界面与抽屉导航",
       "claudeAgent",
       "claudeAgent",
@@ -643,12 +899,12 @@ export function seedGlimmerShowcaseExtras(input: {
     const subtaskPayload = {
       ...templatePayload,
       id: GLIMMER_FIXTURE_IDS.subtaskChildThreadId,
-      projectId: GLIMMER_FIXTURE_IDS.projectId,
+      projectId,
       title: "核对用量与性能页深浅色变量",
       providerInstanceId: "codex",
       modelSelection: { instanceId: "codex", model: "gpt-5.4" },
       branch: "feat/mobile-v3",
-      worktreePath: workspaceRoot,
+      worktreePath: resolvedWorkspaceRoot,
       delegatedFrom: {
         environmentId: input.environmentId,
         threadId: GLIMMER_FIXTURE_IDS.runningThreadId,
@@ -670,7 +926,7 @@ export function seedGlimmerShowcaseExtras(input: {
     };
     upsertV2Thread.run(
       GLIMMER_FIXTURE_IDS.subtaskChildThreadId,
-      GLIMMER_FIXTURE_IDS.projectId,
+      projectId,
       "核对用量与性能页深浅色变量",
       "codex",
       "codex",
@@ -687,9 +943,9 @@ export function seedGlimmerShowcaseExtras(input: {
       GLIMMER_FIXTURE_IDS.runningThreadId,
       runningRunId,
       runningRootNodeId,
-      "gemini",
-      "gemini",
-      "gemini",
+      "antigravity",
+      "antigravity",
+      "antigravity",
       null,
       "completed",
       isoOffsetMinutes(now, -14),
@@ -702,8 +958,8 @@ export function seedGlimmerShowcaseExtras(input: {
         parentNodeId: runningRootNodeId,
         origin: "app_owned",
         createdBy: "agent",
-        driver: "gemini",
-        providerInstanceId: "gemini",
+        driver: "antigravity",
+        providerInstanceId: "antigravity",
         providerThreadId: null,
         childThreadId: null,
         nativeTaskRef: null,
@@ -755,7 +1011,13 @@ export function seedGlimmerShowcaseExtras(input: {
       }),
     );
 
-    // 2. Live pending command approval on pocket-command-center (phone-03-approval & phone-04-overview)
+    // 2. Live pending command approval (phone-03-approval & phone-04-overview)
+    const existingApprovalEntry =
+      projectRootThreads.find(
+        (entry) => entry.row.thread_id === GLIMMER_FIXTURE_IDS.approvalThreadId,
+      ) ?? projectRootThreads.find((entry) => entry.row.thread_id !== doneThreadId);
+    const approvalThreadId =
+      existingApprovalEntry?.row.thread_id ?? GLIMMER_FIXTURE_IDS.approvalThreadId;
     const approvalCreatedAt = isoOffsetMinutes(now, -4);
     const approvalRunId = "glimmer-approval-run-1";
     const approvalRootNodeId = "glimmer-approval-root-node";
@@ -763,9 +1025,93 @@ export function seedGlimmerShowcaseExtras(input: {
     const approvalReqId = "glimmer-approval-req-1";
     const approvalModel = { instanceId: "codex", model: "gpt-5.4" };
 
+    if (!existingApprovalEntry) {
+      const approvalThreadCreatedAt = isoOffsetMinutes(now, -22);
+      const approvalThreadPayload = {
+        ...templatePayload,
+        id: approvalThreadId,
+        projectId,
+        title: "运行改动验收检查并核对手机构建",
+        providerInstanceId: "codex",
+        modelSelection: approvalModel,
+        branch: "feat/pocket-command-center",
+        worktreePath: resolvedWorkspaceRoot,
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: approvalThreadId,
+        },
+        createdAt: approvalThreadCreatedAt,
+        updatedAt: approvalCreatedAt,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        snoozedUntil: null,
+        snoozedAt: null,
+        deletedAt: null,
+      };
+      upsertV2Thread.run(
+        approvalThreadId,
+        projectId,
+        "运行改动验收检查并核对手机构建",
+        "codex",
+        "codex",
+        "full-access",
+        "default",
+        approvalThreadCreatedAt,
+        approvalCreatedAt,
+        null,
+        JSON.stringify(approvalThreadPayload),
+      );
+      insertMessageAndTurnItem({
+        messageId: `${approvalThreadId}-request`,
+        threadId: approvalThreadId,
+        runId: approvalRunId,
+        nodeId: approvalRootNodeId,
+        role: "user",
+        text: "跑一下改动验收检查，确认第三版手机界面和翻译都没有问题。",
+        ordinal: 1,
+        createdAt: isoOffsetMinutes(now, -12),
+      });
+      insertMessageAndTurnItem({
+        messageId: `${approvalThreadId}-answer`,
+        threadId: approvalThreadId,
+        runId: approvalRunId,
+        nodeId: approvalRootNodeId,
+        role: "assistant",
+        text: "已准备好验收命令，等你批准后开始运行。",
+        ordinal: 2,
+        createdAt: isoOffsetMinutes(now, -6),
+      });
+    }
+
+    const existingApprovalUserMessage = database
+      .prepare(
+        `SELECT message_id
+         FROM orchestration_v2_projection_messages
+         WHERE thread_id = ? AND role = 'user'
+         ORDER BY created_at DESC, message_id DESC
+         LIMIT 1`,
+      )
+      .get(approvalThreadId) as { readonly message_id: string } | undefined;
+    const approvalUserMessageId =
+      existingApprovalUserMessage?.message_id ?? `${approvalThreadId}-request`;
+    if (!existingApprovalUserMessage) {
+      insertMessageAndTurnItem({
+        messageId: approvalUserMessageId,
+        threadId: approvalThreadId,
+        runId: approvalRunId,
+        nodeId: approvalRootNodeId,
+        role: "user",
+        text: "跑一下改动验收检查，确认第三版手机界面和翻译都没有问题。",
+        ordinal: 1,
+        createdAt: isoOffsetMinutes(now, -12),
+      });
+    }
+
     upsertV2Run.run(
       approvalRunId,
-      GLIMMER_FIXTURE_IDS.approvalThreadId,
+      approvalThreadId,
       1,
       "codex",
       "codex",
@@ -774,12 +1120,12 @@ export function seedGlimmerShowcaseExtras(input: {
       null,
       JSON.stringify({
         id: approvalRunId,
-        threadId: GLIMMER_FIXTURE_IDS.approvalThreadId,
+        threadId: approvalThreadId,
         ordinal: 1,
         providerInstanceId: "codex",
         modelSelection: approvalModel,
         providerThreadId: null,
-        userMessageId: `${GLIMMER_FIXTURE_IDS.approvalThreadId}-request`,
+        userMessageId: approvalUserMessageId,
         rootNodeId: approvalRootNodeId,
         activeAttemptId: null,
         status: "running",
@@ -792,7 +1138,7 @@ export function seedGlimmerShowcaseExtras(input: {
     );
     upsertV2Node.run(
       approvalRootNodeId,
-      GLIMMER_FIXTURE_IDS.approvalThreadId,
+      approvalThreadId,
       approvalRunId,
       null,
       approvalRootNodeId,
@@ -803,7 +1149,7 @@ export function seedGlimmerShowcaseExtras(input: {
       null,
       JSON.stringify({
         id: approvalRootNodeId,
-        threadId: GLIMMER_FIXTURE_IDS.approvalThreadId,
+        threadId: approvalThreadId,
         runId: approvalRunId,
         parentNodeId: null,
         rootNodeId: approvalRootNodeId,
@@ -821,7 +1167,7 @@ export function seedGlimmerShowcaseExtras(input: {
     );
     upsertV2Node.run(
       approvalReqNodeId,
-      GLIMMER_FIXTURE_IDS.approvalThreadId,
+      approvalThreadId,
       approvalRunId,
       approvalRootNodeId,
       approvalRootNodeId,
@@ -832,7 +1178,7 @@ export function seedGlimmerShowcaseExtras(input: {
       null,
       JSON.stringify({
         id: approvalReqNodeId,
-        threadId: GLIMMER_FIXTURE_IDS.approvalThreadId,
+        threadId: approvalThreadId,
         runId: approvalRunId,
         parentNodeId: approvalRootNodeId,
         rootNodeId: approvalRootNodeId,
@@ -850,7 +1196,7 @@ export function seedGlimmerShowcaseExtras(input: {
     );
     upsertRuntimeRequest.run(
       approvalReqId,
-      GLIMMER_FIXTURE_IDS.approvalThreadId,
+      approvalThreadId,
       approvalReqNodeId,
       "command",
       "pending",
@@ -872,7 +1218,7 @@ export function seedGlimmerShowcaseExtras(input: {
     );
     upsertV2TurnItem.run(
       "glimmer-approval-turn-item-1",
-      GLIMMER_FIXTURE_IDS.approvalThreadId,
+      approvalThreadId,
       approvalRunId,
       approvalReqNodeId,
       99,
@@ -881,7 +1227,7 @@ export function seedGlimmerShowcaseExtras(input: {
       approvalCreatedAt,
       JSON.stringify({
         id: "glimmer-approval-turn-item-1",
-        threadId: GLIMMER_FIXTURE_IDS.approvalThreadId,
+        threadId: approvalThreadId,
         runId: approvalRunId,
         nodeId: approvalReqNodeId,
         providerThreadId: null,
@@ -907,10 +1253,11 @@ export function seedGlimmerShowcaseExtras(input: {
     const archivedPayload = {
       ...templatePayload,
       id: GLIMMER_FIXTURE_IDS.archivedThreadId,
-      projectId: GLIMMER_FIXTURE_IDS.projectId,
+      projectId,
       title: "旧版底部标签栏归档记录",
       providerInstanceId: "codex",
       modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      worktreePath: resolvedWorkspaceRoot,
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
@@ -927,7 +1274,7 @@ export function seedGlimmerShowcaseExtras(input: {
     };
     upsertV2Thread.run(
       GLIMMER_FIXTURE_IDS.archivedThreadId,
-      GLIMMER_FIXTURE_IDS.projectId,
+      projectId,
       "旧版底部标签栏归档记录",
       "codex",
       "codex",
@@ -945,10 +1292,11 @@ export function seedGlimmerShowcaseExtras(input: {
     const butlerPayload = {
       ...templatePayload,
       id: GLIMMER_FIXTURE_IDS.butlerThreadId,
-      projectId: GLIMMER_FIXTURE_IDS.projectId,
+      projectId,
       title: "常驻管家",
       providerInstanceId: "claudeAgent",
       modelSelection: runningModel,
+      worktreePath: resolvedWorkspaceRoot,
       assistantProfile: {
         kind: "butler",
         preset: "butler",
@@ -973,7 +1321,7 @@ export function seedGlimmerShowcaseExtras(input: {
     };
     upsertV2Thread.run(
       GLIMMER_FIXTURE_IDS.butlerThreadId,
-      GLIMMER_FIXTURE_IDS.projectId,
+      projectId,
       "常驻管家",
       "claudeAgent",
       "claudeAgent",
@@ -1005,7 +1353,7 @@ export function seedGlimmerShowcaseExtras(input: {
       createdAt: butlerUpdatedAt,
     });
 
-    // 5. Scheduled tasks (phone-12-schedule)
+    // 5. Scheduled tasks (phone-12-schedule); nextRunAt stays hours ahead so the fixture server won't fire mid-capture.
     const upsertScheduledTask = database.prepare(`
       INSERT OR REPLACE INTO scheduled_tasks (
         task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
@@ -1017,33 +1365,33 @@ export function seedGlimmerShowcaseExtras(input: {
 
     const scheduledFixtures = [
       {
-        id: "glimmer-sched-1",
+        id: GLIMMER_FIXTURE_IDS.scheduledTaskIds[0],
         title: "微光项目巡检守望",
         prompt: "检查各分支构建状态与未处理告警",
         enabled: 1,
         schedule: { type: "interval", everyMs: 15 * 60_000 },
-        modelSelection: { instanceId: "gemini", model: "gemini-4-neon" },
-        nextRunAt: isoOffsetMinutes(now, 5),
+        modelSelection: { instanceId: "antigravity", model: "gemini-4-neon" },
+        nextRunAt: isoOffsetMinutes(now, 180),
         lastRunAt: isoOffsetMinutes(now, -10),
         lastRunStatus: "succeeded",
         lastRunError: null,
         runCount: 7,
       },
       {
-        id: "glimmer-sched-2",
+        id: GLIMMER_FIXTURE_IDS.scheduledTaskIds[1],
         title: "晚间论文进度与文献简报",
         prompt: "整理今日实验笔记与新增参考文献摘要",
         enabled: 1,
         schedule: { type: "fixed_time", timeOfDay: "21:00" },
         modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" },
-        nextRunAt: isoOffsetMinutes(now, 180),
+        nextRunAt: isoOffsetMinutes(now, 360),
         lastRunAt: isoOffsetMinutes(now, -24 * 60),
         lastRunStatus: "failed",
         lastRunError: "网络超时",
         runCount: 7,
       },
       {
-        id: "glimmer-sched-3",
+        id: GLIMMER_FIXTURE_IDS.scheduledTaskIds[2],
         title: "依赖更新与安全检查",
         prompt: "检查过时依赖与已知安全漏洞",
         enabled: 0,
@@ -1064,7 +1412,7 @@ export function seedGlimmerShowcaseExtras(input: {
         task.prompt,
         task.enabled,
         JSON.stringify(task.schedule),
-        GLIMMER_FIXTURE_IDS.projectId,
+        projectId,
         JSON.stringify({ type: "root" }),
         JSON.stringify(task.modelSelection),
         isoOffsetMinutes(now, -7 * 24 * 60),
@@ -1078,6 +1426,17 @@ export function seedGlimmerShowcaseExtras(input: {
     }
 
     database.exec("COMMIT");
+    return {
+      environmentId: input.environmentId,
+      projectId,
+      doneThreadId,
+      approvalThreadId,
+      runningThreadId: GLIMMER_FIXTURE_IDS.runningThreadId,
+      subtaskChildThreadId: GLIMMER_FIXTURE_IDS.subtaskChildThreadId,
+      archivedThreadId: GLIMMER_FIXTURE_IDS.archivedThreadId,
+      butlerThreadId: GLIMMER_FIXTURE_IDS.butlerThreadId,
+      scheduledTaskIds: [...GLIMMER_FIXTURE_IDS.scheduledTaskIds],
+    };
   } catch (error) {
     try {
       database.exec("ROLLBACK");
@@ -1095,22 +1454,32 @@ export type DrawerMoreTarget =
   | "fileTransfer"
   | "scheduledTasks"
   | "workflows"
-  | "systemMetrics";
+  | "systemMetrics"
+  | "pullRequests"
+  | "issues";
 
-const DRAWER_BUTTON_LABEL = /^(打开侧栏导航|Open sidebar drawer)$/;
-const DRAWER_MORE_TOGGLE_LABEL = /^(更多|More)$/;
-const DRAWER_PRIMARY_LABELS: Record<DrawerPrimaryTarget, RegExp> = {
-  overview: /^(总览|Overview)(\s+\d+)?$/,
-  assistants: /^(助手|Assistants)$/,
-};
-const DRAWER_MORE_LABELS: Record<DrawerMoreTarget, RegExp> = {
-  discussionRoom: /^(群聊|Group chat)$/,
-  usage: /^(用量|Usage)$/,
-  fileTransfer: /^(互传|Transfer)$/,
-  scheduledTasks: /^(定时|Schedule)$/,
-  workflows: /^(工作流|Workflows)$/,
-  systemMetrics: /^(性能|Metrics)$/,
-};
+export const DRAWER_UI_LABELS = {
+  drawerButton: /^(打开侧栏抽屉|打开侧栏导航|显示侧边栏|Open sidebar drawer|Show sidebar)$/,
+  moreToggle: /^(更多|More)$/,
+  primary: {
+    overview: /^(总览|Overview)(?:[，,\s].*)?$/,
+    assistants: /^(助手|Assistants)$/,
+  } satisfies Record<DrawerPrimaryTarget, RegExp>,
+  more: {
+    discussionRoom: /^(群聊|Group chat)$/,
+    usage: /^(用量|Usage)$/,
+    fileTransfer: /^(互传|Transfer)$/,
+    scheduledTasks: /^(定时|Schedule)$/,
+    workflows: /^(工作流|Workflows)$/,
+    systemMetrics: /^(性能|Metrics)$/,
+    pullRequests: /^(拉取请求|Pull requests)$/,
+    issues: /^(议题|Issues)$/,
+  } satisfies Record<DrawerMoreTarget, RegExp>,
+  quotaBar: /订阅额度|Subscription quota/i,
+  quotaClose: /关闭订阅额度|Close subscription quota|^(关闭|Close)$/i,
+  modelPill: /^(切换模型|Switch model)/i,
+  butlerEntry: /常驻管家|Resident Butler|Butler/i,
+} as const;
 
 export interface GlimmerScreenSpec {
   readonly name: string;
@@ -1124,17 +1493,18 @@ export interface GlimmerScreenSpec {
   readonly url?: string;
   /** Extra screenshots after scrolling the page up this many times. */
   readonly scrolls?: number;
-  readonly then?: (udid: string, capture: (name: string) => Promise<void>) => Promise<void>;
+  readonly afterCapture?: (udid: string, capture: (name: string) => Promise<void>) => Promise<void>;
 }
 
 const inTopLeftBand = (node: UiNode, size: { width: number; height: number }) =>
   node.frame.y < size.height * 0.22 && node.frame.x < size.width * 0.35;
+const inTopBand = (node: UiNode, size: { height: number }) => node.frame.y < size.height * 0.22;
 const inBottomBand = (node: UiNode, size: { height: number }) => node.frame.y > size.height * 0.6;
 
 async function openDrawerFromCurrentScreen(udid: string): Promise<boolean> {
   const tapped =
-    (await tapLabel(udid, DRAWER_BUTTON_LABEL, inTopLeftBand)) ||
-    (await tapLabel(udid, DRAWER_BUTTON_LABEL));
+    (await tapLabel(udid, DRAWER_UI_LABELS.drawerButton, inTopLeftBand)) ||
+    (await tapLabel(udid, DRAWER_UI_LABELS.drawerButton));
   if (!tapped) return false;
   await delay(1_500);
   return true;
@@ -1160,12 +1530,12 @@ export function buildGlimmerScreens(
     {
       name: "phone-05-drawer",
       home: true,
-      then: async (udid, capture) => {
+      afterCapture: async (udid, capture) => {
         if (!(await openDrawerFromCurrentScreen(udid))) {
           throw new Error("could not find drawer menu button on overview");
         }
         await capture("phone-05-drawer");
-        const expanded = await tapLabel(udid, DRAWER_MORE_TOGGLE_LABEL);
+        const expanded = await tapLabel(udid, DRAWER_UI_LABELS.moreToggle);
         if (!expanded) {
           throw new Error("could not find '更多 / More' toggle inside sidebar drawer");
         }
@@ -1182,20 +1552,19 @@ export function buildGlimmerScreens(
       name: "phone-02-thread-done",
       url: `threads/${environmentId}/${doneThreadId}`,
       scrolls: 1,
-      then: async (udid, capture) => {
+      afterCapture: async (udid, capture) => {
         // Tap permanent quota bar to open the subscription quota detail sheet (手机-额度详情).
-        const openedQuota = await tapLabel(udid, /订阅额度|Subscription quota/i);
+        const openedQuota = await tapLabel(udid, DRAWER_UI_LABELS.quotaBar);
         if (openedQuota) {
           await delay(1_800);
           await capture("phone-quota-detail");
-          await tapLabel(udid, /关闭订阅额度|Close subscription quota|^(关闭|Close)$/i);
+          await tapLabel(udid, DRAWER_UI_LABELS.quotaClose);
           await delay(1_000);
         }
-        // Tap model pill in header (or composer) to open model picker.
-        const openedModel = await tapLabel(
-          udid,
-          /GPT|Claude|Codex|Gemini|Sol|Opus|Sonnet|模型|Model/,
-        );
+        // Tap model pill in header to open model picker without accidentally tapping message text.
+        const openedModel =
+          (await tapLabel(udid, DRAWER_UI_LABELS.modelPill)) ||
+          (await tapLabel(udid, /GPT|Claude|Codex|Gemini|Sol|Opus|Sonnet/, inTopBand));
         if (openedModel) {
           await delay(2_000);
           await capture("model-picker");
@@ -1220,18 +1589,11 @@ export function buildGlimmerScreens(
       drawer: "assistants",
       url: "assistants",
       scrolls: 1,
-      then: async (udid, capture) => {
-        const openedButler = await tapLabel(udid, /常驻管家|Resident Butler|总控管家|Butler/i);
-        if (openedButler) {
-          await delay(2_500);
-          await capture("phone-08-assistant-chat");
-          return;
-        }
-        await openApp(udid, `assistants/chat/${environmentId}/${butlerThreadId}/${butlerThreadId}`);
-        await delay(5_500);
-        await dismissSystemPrompts(udid);
-        await capture("phone-08-assistant-chat");
-      },
+    },
+    {
+      name: "phone-08-assistant-chat",
+      url: `assistants/chat/${environmentId}/${butlerThreadId}/${butlerThreadId}`,
+      scrolls: 1,
     },
     {
       name: "phone-09-group-chat",
@@ -1270,7 +1632,7 @@ export function buildGlimmerScreens(
     {
       name: "thread-composer",
       url: `threads/${environmentId}/${doneThreadId}`,
-      then: async (udid, capture) => {
+      afterCapture: async (udid, capture) => {
         const nodes = await describeUi(udid);
         const size = screenSize(nodes);
         const field = nodes
@@ -1305,16 +1667,16 @@ async function navigateToScreen(udid: string, screen: GlimmerScreenSpec): Promis
     const openedDrawer = await openDrawerFromCurrentScreen(udid);
     if (openedDrawer) {
       if (screen.drawer) {
-        const tapped = await tapLabel(udid, DRAWER_PRIMARY_LABELS[screen.drawer]);
+        const tapped = await tapLabel(udid, DRAWER_UI_LABELS.primary[screen.drawer]);
         if (tapped) {
           await delay(3_500);
           return;
         }
       } else if (screen.drawerMore) {
-        const expanded = await tapLabel(udid, DRAWER_MORE_TOGGLE_LABEL);
+        const expanded = await tapLabel(udid, DRAWER_UI_LABELS.moreToggle);
         if (expanded) {
           await delay(1_200);
-          const tapped = await tapLabel(udid, DRAWER_MORE_LABELS[screen.drawerMore]);
+          const tapped = await tapLabel(udid, DRAWER_UI_LABELS.more[screen.drawerMore]);
           if (tapped) {
             await delay(3_500);
             return;
@@ -1368,7 +1730,7 @@ async function captureAppearance(
   for (const screen of list) {
     try {
       await navigateToScreen(udid, screen);
-      // phone-05-drawer captures both drawer states inside `then` after opening the drawer.
+      // phone-05-drawer captures both drawer states inside `afterCapture` after opening the drawer.
       if (screen.name !== "phone-05-drawer") {
         await capture(screen.name);
       }
@@ -1378,7 +1740,7 @@ async function captureAppearance(
         await delay(1_500);
         await capture(`${screen.name}-scroll${scroll}`);
       }
-      if (screen.then) await screen.then(udid, capture);
+      if (screen.afterCapture) await screen.afterCapture(udid, capture);
     } catch (error) {
       const message = `${appearance}/${screen.name}: ${error instanceof Error ? error.message : String(error)}`;
       log(`FAILED ${message}`);
@@ -1468,36 +1830,28 @@ async function main(): Promise<void> {
       SHOWCASE_ENVIRONMENTS.slice(0, 1),
     );
     if (!environment) throw new Error("The fixture server did not start.");
-    const doneThread = SHOWCASE_THREADS.find((candidate) => candidate.projectId === "t3code");
-    if (!doneThread) throw new Error("The fixture has no thread in its first project.");
+
+    // Wait until startup migrations and legacy V1→V2 imports finish before reading/seeding statev2.sqlite.
+    const warmStarted = Date.now();
+    const warm = await waitForShowcaseServerReady(environment.port);
+    log(`fixture endpoint answered ${warm.status} in ${Date.now() - warmStarted} ms`);
 
     const dbPath = NodePath.join(environment.baseDir, "userdata", "statev2.sqlite");
-    seedGlimmerShowcaseExtras({ dbPath, environmentId: environment.environmentId });
+    const fixtures = seedGlimmerShowcaseExtras({
+      dbPath,
+      environmentId: environment.environmentId,
+    });
     log(
-      "seeded Glimmer v3 extra fixtures (running, subtask, approval, archived, butler, scheduled)",
+      `seeded Glimmer v3 extra fixtures in project=${fixtures.projectId} (done=${fixtures.doneThreadId}, running=${fixtures.runningThreadId}, approval=${fixtures.approvalThreadId}, archived=${fixtures.archivedThreadId}, butler=${fixtures.butlerThreadId}, scheduled=${fixtures.scheduledTaskIds.length})`,
     );
 
-    // Warm the endpoint the app checks first, so its 10 s timeout does not cover a cold start.
-    const warmStarted = Date.now();
-    const warm = await fetch(
-      `http://127.0.0.1:${environment.port}/.well-known/t3/environment`,
-    ).catch((error: unknown) => error);
-    log(
-      `fixture endpoint answered ${warm instanceof Response ? warm.status : String(warm)} in ${Date.now() - warmStarted} ms`,
-    );
     const pairingUrl = async (host: string) =>
       buildShowcasePairingUrl(
         host,
         environment.port,
         await issuePairingCredential(environment.baseDir),
       );
-    const list = buildGlimmerScreens({
-      environmentId: environment.environmentId,
-      doneThreadId: doneThread.id,
-      approvalThreadId: GLIMMER_FIXTURE_IDS.approvalThreadId,
-      runningThreadId: GLIMMER_FIXTURE_IDS.runningThreadId,
-      butlerThreadId: GLIMMER_FIXTURE_IDS.butlerThreadId,
-    });
+    const list = buildGlimmerScreens(fixtures);
     for (const model of DEVICES) {
       try {
         await captureDevice(model, pairingUrl, list, failures);
