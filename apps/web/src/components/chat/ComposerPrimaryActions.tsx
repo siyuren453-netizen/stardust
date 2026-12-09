@@ -439,6 +439,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
+      data-composer-send=""
       className={cn(
         "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full transition-opacity duration-120 enabled:cursor-pointer disabled:pointer-events-none sm:size-[30px] sm:rounded-lg [&_svg]:pointer-events-none",
         stageBackdropVariant

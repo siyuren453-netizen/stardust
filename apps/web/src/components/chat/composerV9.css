@@ -902,8 +902,12 @@ html:root [data-slot="voice-input-pill"] [data-v9-voice-recording-pill] {
 }
 
 /* Solid Cobalt circular send button (stardust theme only; apple owns its submit styling in apple.css). */
-html:root[data-theme-id="stardust"] [data-chat-composer-form] button[type="submit"],
-html:root[data-theme-id="stardust"].dark [data-chat-composer-form] button[type="submit"] {
+html:root[data-theme-id="stardust"]
+  [data-chat-composer-form]
+  button[type="submit"][data-composer-send],
+html:root[data-theme-id="stardust"].dark
+  [data-chat-composer-form]
+  button[type="submit"][data-composer-send] {
   width: 30px;
   height: 30px;
   min-width: 30px;
@@ -920,16 +924,20 @@ html:root[data-theme-id="stardust"].dark [data-chat-composer-form] button[type="
 
 html:root[data-theme-id="stardust"]
   [data-chat-composer-form]
-  button[type="submit"]:hover:not(:disabled),
+  button[type="submit"][data-composer-send]:hover:not(:disabled),
 html:root[data-theme-id="stardust"].dark
   [data-chat-composer-form]
-  button[type="submit"]:hover:not(:disabled) {
+  button[type="submit"][data-composer-send]:hover:not(:disabled) {
   filter: brightness(1.06);
   opacity: 1;
 }
 
-html:root[data-theme-id="stardust"] [data-chat-composer-form] button[type="submit"]:disabled,
-html:root[data-theme-id="stardust"].dark [data-chat-composer-form] button[type="submit"]:disabled {
+html:root[data-theme-id="stardust"]
+  [data-chat-composer-form]
+  button[type="submit"][data-composer-send]:disabled,
+html:root[data-theme-id="stardust"].dark
+  [data-chat-composer-form]
+  button[type="submit"][data-composer-send]:disabled {
   background: var(--v9-fill);
   color: var(--v9-fg-3);
   opacity: 0.7;
@@ -938,7 +946,7 @@ html:root[data-theme-id="stardust"].dark [data-chat-composer-form] button[type="
 
 html:root[data-theme-id="stardust"]
   [data-chat-composer-form]
-  button[type="submit"]:active:not(:disabled) {
+  button[type="submit"][data-composer-send]:active:not(:disabled) {
   transform: scale(0.93);
 }
 
@@ -1095,7 +1103,7 @@ html:root [data-context-handoff][data-v9-ctx-tone="bad"]:hover {
     gap: 4px;
   }
 
-  html:root [data-chat-composer-form] button[type="submit"] {
+  html:root [data-chat-composer-form] button[type="submit"][data-composer-send] {
     width: 30px;
     height: 30px;
     min-width: 30px;

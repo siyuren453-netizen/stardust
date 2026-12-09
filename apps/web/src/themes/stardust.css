@@ -724,19 +724,19 @@ html:root[data-theme-id="stardust"] {
     --chat-composer-outline: var(--glimmer-line-strong);
   }
 
-  [data-chat-composer-form] button[type="submit"] {
+  [data-chat-composer-form] button[type="submit"][data-composer-send] {
     background: var(--glimmer-accent);
     color: var(--glimmer-accent-fg);
     border-radius: 999px;
     box-shadow: none;
   }
 
-  [data-chat-composer-form] button[type="submit"]:hover:not(:disabled) {
+  [data-chat-composer-form] button[type="submit"][data-composer-send]:hover:not(:disabled) {
     filter: none;
     opacity: 0.92;
   }
 
-  [data-chat-composer-form] button[type="submit"]:disabled {
+  [data-chat-composer-form] button[type="submit"][data-composer-send]:disabled {
     background: var(--glimmer-seg);
     color: var(--glimmer-t3);
     opacity: 0.7;

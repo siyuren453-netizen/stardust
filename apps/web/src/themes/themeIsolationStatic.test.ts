@@ -27,6 +27,19 @@ describe("Glimmer v2.7 theme isolation and contrast guards", () => {
     expect(limitsCss).not.toMatch(sharedSelector);
   });
 
+  it("sizes only the icon send button, never every composer submit button", () => {
+    for (const file of [
+      "themes/apple.css",
+      "themes/stardust.css",
+      "components/chat/composerV9.css",
+    ]) {
+      expect(
+        readWebFile(file),
+        `${file}: add [data-composer-send] after button[type="submit"]; the bare selector also matches the labelled "Submit" answer pill and squeezes it into a 30px circle`,
+      ).not.toMatch(/button\[type="submit"\](?!\[data-composer-send\])/);
+    }
+  });
+
   it("removes hardcoded legacy bright orange #ff5a1f from all Usage stylesheets", () => {
     for (const file of [
       "components/usage/limitsV9.css",
