@@ -308,8 +308,8 @@ it.each([
       keys: ["⌃", "⌥", "["],
     },
     editQueued: {
-      ariaLabel: "Edit shortcut for Queue: Edit Last Queued Message: ⌥Up",
-      keys: ["⌥", "Up"],
+      ariaLabel: "Edit shortcut for Queue: Edit Last Queued Message: ⌥↑",
+      keys: ["⌥", "↑"],
     },
     focusNext: { ariaLabel: "Edit shortcut for Focus Next Workspace Area: F6", keys: ["F6"] },
   },

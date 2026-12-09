@@ -329,7 +329,11 @@ import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppState";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
+import {
+  formatShortcutKeyLabel,
+  resolveShortcutCommand,
+  threadJumpIndexFromCommand,
+} from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -3039,13 +3043,13 @@ function OpenCommandPaletteDialog(props: {
     : willCreateProjectPath
       ? "Create & Add"
       : uiText("Add");
-  const addShortcutLabel = hasHighlightedBrowseItem
-    ? uiText("{0} Enter", { "0": submitModifierLabel })
-    : "Enter";
+  const enterKeyLabel = formatShortcutKeyLabel("enter", platformProfile.platform);
+  const modEnterLabel = useMetaForMod
+    ? `${submitModifierLabel}${enterKeyLabel}`
+    : uiText("{0} Enter", { "0": submitModifierLabel });
+  const addShortcutLabel = hasHighlightedBrowseItem ? modEnterLabel : enterKeyLabel;
   const hasHighlightedNewProjectItem = newProjectFlow !== null && highlightedItemValue !== null;
-  const createShortcutLabel = hasHighlightedNewProjectItem
-    ? uiText("{0} Enter", { "0": submitModifierLabel })
-    : "Enter";
+  const createShortcutLabel = hasHighlightedNewProjectItem ? modEnterLabel : enterKeyLabel;
   const remoteProjectButtonLabel = addProjectCloneFlow
     ? addProjectCloneFlow.source === "url"
       ? gt("Continue")
@@ -3436,7 +3440,7 @@ function OpenCommandPaletteDialog(props: {
       <CommandPaletteSubmitButton
         id={submitButtonId}
         label={isRemoteProjectPending ? gt("Working") : remoteProjectButtonLabel}
-        shortcutLabel="Enter"
+        shortcutLabel={enterKeyLabel}
         ariaLabel={gt("{action} (Enter)", { action: remoteProjectButtonLabel ?? gt("Continue") })}
         tooltip={gt("{action} (Enter)", { action: remoteProjectButtonLabel ?? gt("Continue") })}
         disabled={!canSubmitRemoteProjectFlow}

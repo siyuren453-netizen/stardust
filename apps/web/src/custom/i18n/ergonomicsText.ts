@@ -2,6 +2,7 @@ import { useLocale } from "gt-react";
 
 import { readUiLocale, type UiLocale } from "~/i18n";
 import { isChineseLocale } from "~/i18n/customLocale";
+import { platformShortcutText } from "~/lib/platformShortcutText";
 
 const ERGONOMICS_ZH_CN = {
   // Workspace spaces (Code / Chat)
@@ -191,7 +192,7 @@ export function ergonomicsText(
 ): string {
   const template =
     locale === "zh-CN" ? ERGONOMICS_ZH_CN[key] : (ERGONOMICS_EN_OVERRIDES[key] ?? key);
-  return interpolate(template, values);
+  return platformShortcutText(interpolate(template, values));
 }
 
 export function useErgonomicsText() {

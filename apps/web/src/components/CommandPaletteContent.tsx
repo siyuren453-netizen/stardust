@@ -2,6 +2,8 @@ import { T } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, type RefObject } from "react";
 
+import { formatShortcutKeyLabel } from "../keybindings";
+import { platformProfile } from "../lib/PlatformProfile";
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
 
@@ -106,13 +108,13 @@ export function CommandPaletteContent({
             </KbdGroup>
             {footerActionLabel !== undefined ? (
               <KbdGroup>
-                <Kbd>Enter</Kbd>
+                <Kbd>{formatShortcutKeyLabel("enter", platformProfile.platform)}</Kbd>
                 <span>{footerActionLabel}</span>
               </KbdGroup>
             ) : null}
             {showBackHint ? (
               <KbdGroup>
-                <Kbd>Backspace</Kbd>
+                <Kbd>{formatShortcutKeyLabel("backspace", platformProfile.platform)}</Kbd>
                 <span>
                   <T>Back</T>
                 </span>

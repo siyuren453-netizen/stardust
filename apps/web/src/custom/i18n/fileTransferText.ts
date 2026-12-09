@@ -2,6 +2,7 @@ import { useLocale } from "gt-react";
 
 import { readUiLocale, type UiLocale } from "~/i18n";
 import { isChineseLocale } from "~/i18n/customLocale";
+import { platformShortcutText } from "~/lib/platformShortcutText";
 
 const FILE_TRANSFER_ZH_CN = {
   // Entry & header
@@ -345,7 +346,7 @@ export function fileTransferText(
 ): string {
   const template =
     locale === "zh-CN" ? FILE_TRANSFER_ZH_CN[key] : (FILE_TRANSFER_EN_OVERRIDES[key] ?? key);
-  return interpolate(template, values);
+  return platformShortcutText(interpolate(template, values));
 }
 
 export function useFileTransferText() {
