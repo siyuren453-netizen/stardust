@@ -1909,6 +1909,8 @@ export function deriveMessagesTimelineRows(
     expandedRunIds?: ReadonlySet<RunId>;
     collapsedRunIds?: ReadonlySet<RunId> | undefined;
     expandProcessByDefault?: boolean;
+    /** Keep active running turns unfolded into flat step rows instead of collapsing them into a fold box. */
+    unfoldActiveRun?: boolean;
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
     isWorking: boolean;
@@ -1974,6 +1976,7 @@ export function deriveMessagesTimelineRows(
     isWorking: input.isWorking,
   });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
+  const unfoldActive = input.unfoldActiveRun === true && input.isWorking;
   const foldsByAnchorEntryId =
     input.toolCallVisibility === "zen"
       ? new Map<string, TurnFold>()
@@ -1981,11 +1984,12 @@ export function deriveMessagesTimelineRows(
           timelineEntries: timelineEntries,
           terminalAssistantMessageIds,
           latestRun: input.latestRun ?? null,
-          unfoldedRunIds: input.isWorking
-            ? failedRunIds
-            : new Set([...activeVisualResponseRunIds, ...failedRunIds]),
-          activeRunIds: input.isWorking ? activeVisualResponseRunIds : new Set(),
-          runlessWorkActive,
+          unfoldedRunIds:
+            input.isWorking && !unfoldActive
+              ? failedRunIds
+              : new Set([...activeVisualResponseRunIds, ...failedRunIds]),
+          activeRunIds: input.isWorking && !unfoldActive ? activeVisualResponseRunIds : new Set(),
+          runlessWorkActive: unfoldActive ? false : runlessWorkActive,
           liveSubagentEntryIds,
           retainedAssistantReplyEntryIds: retainedAssistantReplyIds,
           turnDiffSummaries: input.turnDiffSummaries,
@@ -2040,7 +2044,7 @@ export function deriveMessagesTimelineRows(
     : timelineEntries.length;
 
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
-  if (input.isWorking && (unsettledRunId !== null || runlessWorkActive)) {
+  if (!unfoldActive && input.isWorking && (unsettledRunId !== null || runlessWorkActive)) {
     let tailAttemptId: string | null | undefined;
     for (let index = timelineEntries.length - 1; index >= activeTurnHeaderIndex; index -= 1) {
       const entry = timelineEntries[index]!;
@@ -2440,7 +2444,10 @@ export function deriveMessagesTimelineRows(
       );
       if (visibleGroupedEntries.length > 0) {
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
-        if (openedProcessEntryIds.has(timelineEntry.id)) {
+        if (
+          openedProcessEntryIds.has(timelineEntry.id) ||
+          (unfoldActive && runIdIsActiveResponse(timelineEntry.entry.runId))
+        ) {
           nextRows.push(
             expandedWorkGroupRow(
               workGroupId(timelineEntry.id),
@@ -2448,6 +2455,9 @@ export function deriveMessagesTimelineRows(
               visibleGroupedEntries,
             ),
           );
+          if (activeInProgressToolEntries.length > 0) {
+            hasActivityRow = true;
+          }
         } else if (activeInProgressToolEntries.length > 0) {
           const groupId = workGroupId(timelineEntry.id);
           const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;

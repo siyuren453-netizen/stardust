@@ -144,10 +144,10 @@ export function describeComposerEffort(
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
   compactTrack = false,
-): { suffix: ReactNode; detail: string | null; level?: number } {
-  if (!traits) return { suffix: null, detail: null };
+): { suffix: ReactNode; detail: string | null; level?: number; effortLabel: string | null } {
+  if (!traits) return { suffix: null, detail: null, effortLabel: null };
   const visibility = getTraitsSectionVisibility(traits);
-  if (!visibility.hasAnyControls) return { suffix: null, detail: null };
+  if (!visibility.hasAnyControls) return { suffix: null, detail: null, effortLabel: null };
   const modelSelection =
     traits.instanceId && traits.model
       ? { instanceId: traits.instanceId, model: traits.model, options: traits.modelOptions ?? [] }
@@ -219,6 +219,21 @@ export function describeComposerEffort(
     const index = choices.findIndex((choice) => choice.id === current);
     return index < 0 ? undefined : galaxyEffortStops(choices)[index];
   })();
+  const effortLabel = glyph
+    ? (glyph.special ?? glyph.label)
+    : !reasoning
+      ? null
+      : booleanReasoning
+        ? booleanReasoning.currentValue === true
+          ? booleanReasoning.label
+          : null
+        : ultrathink
+          ? "Ultrathink"
+          : (getProviderOptionCurrentLabel(
+              reasoning,
+              modelSelection,
+              traits.reportedModelSelection,
+            ) ?? null);
   const fast = display.speedLabel === "Fast" || display.speedLabel === "Ultrafast";
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindow =
@@ -229,9 +244,10 @@ export function describeComposerEffort(
       traits.reportedModelSelection,
     );
   if (!word && !glyph && sliderRatio === null && !fast && !display.ultracode && !contextWindow)
-    return { suffix: null, detail: display.label };
+    return { suffix: null, detail: display.label, effortLabel };
   return {
     detail: display.label,
+    effortLabel,
     ...(level === undefined ? {} : { level }),
     suffix: (
       <span

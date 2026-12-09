@@ -6,6 +6,7 @@ import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT } from "gt-react";
+import { useUiText } from "~/i18n/useUiText";
 import { ChevronDownIcon, CircleAlertIcon } from "lucide-react";
 import { ComposerControl } from "./ComposerControl";
 import { ComposerModelPicker, type RuntimeModeOption } from "./ComposerFooterControls";
@@ -132,6 +133,11 @@ export function ComposerControlsBar(props: {
   } = props;
   const controlSize = headerModelHost || composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
+  const uiText = useUiText();
+  const isDirectionAModelPill = Boolean(headerModelHost);
+  const isNewSessionModelSlot = Boolean(
+    headerModelHost?.hasAttribute("data-new-session-model-slot"),
+  );
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
@@ -202,11 +208,19 @@ export function ComposerControlsBar(props: {
       </Menu>
     ) : null;
   // Permissions and run/effort options live inside the model picker popover; no amber badge outside.
+  const directionAEffortLabel =
+    isDirectionAModelPill && !isNewSessionModelSlot && effort.effortLabel
+      ? uiText(effort.effortLabel)
+      : null;
   const composerModelPicker = (
     <ComposerModelPicker
-      triggerSuffix={effort.suffix}
+      triggerSuffix={isDirectionAModelPill ? null : effort.suffix}
       triggerDetail={effort.detail}
-      {...(effort.level === undefined ? {} : { triggerEffortLevel: effort.level })}
+      directionAPill={isDirectionAModelPill}
+      directionAEffortLabel={directionAEffortLabel}
+      {...(isDirectionAModelPill || effort.level === undefined
+        ? {}
+        : { triggerEffortLevel: effort.level })}
       triggerShortcuts="composer.effort composer.mode"
       effortColumn={<ComposerEffortColumn traits={traitsInput} />}
       footer={

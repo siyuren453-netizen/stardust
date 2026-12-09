@@ -163,7 +163,7 @@ it("keeps failed normalized commands failed even if the provider marked the item
     exitCode: 1,
     output: "Tests 3 failed | 7 passed",
   };
-  expect(trailActivity(item)[0]).toMatchObject({ label: "跑测试（失败 3）", status: "failed" });
+  expect(trailActivity(item)[0]).toMatchObject({ label: "跑测试 · 失败 3 项", status: "failed" });
 });
 
 it("uses the same failed-test result for Claude Bash with nested tool output", () => {
@@ -178,7 +178,7 @@ it("uses the same failed-test result for Claude Bash with nested tool output", (
       output: { stdout: "Tests 4 failed | 8 passed", exit_code: 1 },
     })[0],
   ).toMatchObject({
-    label: "跑测试（失败 4）",
+    label: "跑测试 · 失败 4 项",
     status: "failed",
     command: "cd /work && vp test",
     path: "/work",

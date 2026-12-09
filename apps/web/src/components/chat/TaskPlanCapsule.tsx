@@ -145,7 +145,7 @@ export function TaskPlanCapsule({
   const currentName =
     current?.name === "Workspace ready" ? uiText("Workspace ready") : current?.name;
   const title = complete
-    ? completedTitle(milestones.length, details?.durationMs, uiText)
+    ? completedTitle(milestones.length, undefined, uiText)
     : liveFallback && completedFallbackOps > 0 && currentName
       ? `${currentName} · ${uiText("{count} calls completed", { count: completedFallbackOps })}`
       : (currentName ?? uiText("Task steps"));

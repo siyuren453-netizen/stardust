@@ -1182,42 +1182,6 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
 .a-changes-trigger:hover:not(:disabled) {
   background: var(--a-bg-hover);
 }
-.a-narrow-live-wrap {
-  display: none;
-  border-bottom: 1px solid var(--a-divider);
-  background: var(--a-bg-inspector);
-}
-@media (max-width: 1080px) {
-  .a-narrow-live-wrap {
-    display: block;
-  }
-}
-.a-narrow-live-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 14px;
-  border: 0;
-  background: transparent;
-  color: var(--a-t2);
-  font-size: var(--a-text-meta);
-  cursor: pointer;
-  text-align: left;
-}
-.a-narrow-live-bar:hover {
-  background: var(--a-bg-hover);
-  color: var(--a-t1);
-}
-.a-narrow-live-drawer {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 8px 14px 12px;
-  border-top: 1px solid var(--a-divider-soft);
-}
 
 /* Approval dock & buttons (gray bg + red text reject, sole Glimmer blue primary) */
 .a-approval-card {
@@ -1427,38 +1391,107 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   background: var(--glimmer-line);
 }
 
-/* A finished plan reads like the mockup's tool rows: one thin bordered 30px line. */
+/* Completed process summary row: borderless single line matching Direction A .a-process-summary. */
 [data-glimmer-shell] .plan-summary {
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--glimmer-line);
+  box-shadow: none;
+  border: 0;
 }
 [data-glimmer-shell] .plan-summary-bar {
-  height: 30px;
+  min-height: 30px;
+  height: auto;
   gap: 8px;
-  padding: 0 12px;
+  padding: 6px 4px;
+  border-radius: 7px;
 }
 [data-glimmer-shell] .plan-summary-bar:hover {
-  background: var(--glimmer-hover);
+  background: var(--a-bg-hover);
 }
 [data-glimmer-shell] .plan-summary-check {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   background: transparent;
-  color: var(--glimmer-ok);
+  color: var(--a-ok);
 }
 [data-glimmer-shell] .plan-summary-check svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   stroke-width: 1.8;
 }
 [data-glimmer-shell] .plan-summary-title {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 400;
-  color: var(--glimmer-t2);
+  color: var(--a-t2);
+}
+[data-glimmer-shell] .plan-summary-bar:hover .plan-summary-title {
+  color: var(--a-t1);
 }
 [data-glimmer-shell] .plan-summary-chevron {
-  color: var(--glimmer-t3);
+  color: var(--a-t3);
+}
+.a-process-summary {
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--a-t2);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color var(--a-dur-fast) var(--a-ease-out),
+    background var(--a-dur-fast) var(--a-ease-out);
+}
+.a-process-summary:hover {
+  color: var(--a-t1);
+  background: var(--a-bg-hover);
+}
+.a-process-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.a-process-summary-check {
+  color: var(--a-ok);
+}
+.a-process-summary-chevron {
+  color: var(--a-t3);
+}
+/* Flat borderless step rows in the conversation timeline (matches Direction A .step-list / .step-row). */
+[data-glimmer-shell] [data-work-log-list] {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  gap: 2px;
+}
+[data-glimmer-shell] [data-work-log-list] > div + div {
+  border-top: 0;
+}
+[data-glimmer-shell] [data-work-log-row] {
+  border: 0;
+  padding-inline: 2px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--a-t2);
+}
+[data-glimmer-shell] [data-work-log-row]:hover {
+  background: var(--a-bg-hover);
+  color: var(--a-t1);
+}
+[data-glimmer-shell] [data-work-log-details] {
+  margin-top: 4px;
+  border-radius: 8px;
+  background: var(--a-bg-card);
+  padding: 8px 10px;
 }
 [data-glimmer-shell] .plan-card {
   border-radius: 10px;
@@ -1900,6 +1933,41 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   border-top: 1px solid var(--a-divider-soft);
   font-size: 12.5px;
   color: var(--a-t3);
+}
+.a-insp-card {
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--a-bg-inspector-card);
+  border: 1px solid transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.a-insp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.a-insp-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--a-divider-soft);
+}
+.a-insp-step-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--a-t2);
+  min-width: 0;
+}
+.a-insp-step-row--running {
+  color: var(--a-t1);
+  font-weight: 500;
 }
 .a-insp-summary-box {
   padding: 11px 12px;
@@ -2353,18 +2421,32 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
 .a-start-session-btn[aria-busy="true"]:disabled {
   opacity: 0.6;
 }
-.a-model-btn {
+.a-model-btn,
+[data-chat-header-model-slot] button[data-chat-provider-model-picker="true"],
+[data-chat-header-model-slot] [data-chat-provider-model-picker="true"] button {
   height: 28px !important;
-  padding: 0 9px !important;
+  min-height: 28px !important;
+  padding: 0 10px !important;
   border-radius: 7px !important;
-  background: var(--a-bg-card) !important;
-  border: 1px solid var(--a-divider-soft) !important;
-  color: var(--a-t1) !important;
-  font-size: 12.5px !important;
-  font-weight: 500 !important;
-}
-.a-model-btn:hover:not(:disabled) {
   background: var(--a-bg-subtle) !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--a-t1) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  gap: 6px !important;
+}
+.a-model-btn:hover:not(:disabled),
+[data-chat-header-model-slot] button[data-chat-provider-model-picker="true"]:hover:not(:disabled),
+[data-chat-header-model-slot] [data-chat-provider-model-picker="true"] button:hover:not(:disabled) {
+  background: var(--a-bg-subtle-hover) !important;
+}
+.a-model-dim {
+  color: var(--a-t3);
+  font-weight: 400;
+}
+.a-model-chevron {
+  color: var(--a-t3);
 }
 
 /* New Session Page (exact Direction A structure) */
@@ -2697,7 +2779,7 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
 /* Narrow 906 compact live bar matching a-compact-parallel */
 .a-narrow-live-wrap {
   display: none;
-  margin: 10px 18px 0;
+  margin: 10px 20px 0;
   flex-shrink: 0;
 }
 .a-narrow-live-bar {
@@ -2714,9 +2796,59 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   color: var(--a-t2);
   text-align: left;
   cursor: pointer;
+  transition: background var(--a-dur-fast) var(--a-ease-out);
 }
 .a-narrow-live-bar:hover {
   background: var(--a-bg-subtle);
+}
+.a-compact-parallel-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.a-compact-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--a-t1);
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.a-compact-sub-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.a-compact-sub-item .a-compact-agent {
+  flex-shrink: 1;
+}
+.a-compact-meta {
+  color: var(--a-t3);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.a-compact-sep {
+  color: var(--a-divider);
+  flex-shrink: 0;
+}
+.a-compact-parallel-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--a-t3);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.a-narrow-live-drawer {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--a-bg-inspector);
+  border: 1px solid var(--a-divider-soft);
 }
 
 /* Responsive 3-tier widths (906 / 1280 / 1920) */

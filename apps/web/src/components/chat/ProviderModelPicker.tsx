@@ -114,6 +114,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   compact?: boolean;
   isComposerOwned?: boolean;
   splitComposerTrigger?: boolean;
+  /** Direction A flat gray pill: icon + full model name + optional muted effort + chevron. */
+  directionAPill?: boolean;
+  directionAEffortLabel?: string | null;
   disabled?: boolean;
   terminalOpen?: boolean;
   open?: boolean;
@@ -185,6 +188,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       : selectedInstanceOptions[0]);
   const useChip = Boolean(
     props.isComposerOwned &&
+    !props.directionAPill &&
     !props.splitComposerTrigger &&
     !props.selectedModels &&
     !props.triggerLabel,
@@ -442,8 +446,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               .join(", ")}
             size={size}
             data-chat-provider-model-picker="true"
+            data-direction-a-model-pill={props.directionAPill ? "true" : undefined}
             data-v9-unified-model-btn={
-              props.isComposerOwned && !props.splitComposerTrigger ? "true" : undefined
+              props.isComposerOwned && !props.splitComposerTrigger && !props.directionAPill
+                ? "true"
+                : undefined
             }
             data-composer-shortcut={props.triggerShortcuts}
             onClick={(event) => {
@@ -469,7 +476,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         }
       >
         <span
-          className={cn("flex min-w-0 flex-1 items-center", size === "xs" ? "gap-1" : "gap-1.5")}
+          className={cn(
+            "flex min-w-0 flex-1 items-center",
+            props.directionAPill ? "gap-1.5" : size === "xs" ? "gap-1" : "gap-1.5",
+          )}
         >
           {selectedEntries && props.triggerLabel === undefined ? (
             <span
@@ -503,9 +513,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             // Narrow compacted composers hide the provider icon before truncating the name.
             <span
               data-chat-provider-model-picker-icon
-              data-v9-logo-chip={props.isComposerOwned ? "" : undefined}
-              data-size={props.isComposerOwned ? "trigger" : undefined}
-              className={props.isComposerOwned ? undefined : "contents"}
+              data-v9-logo-chip={props.isComposerOwned && !props.directionAPill ? "" : undefined}
+              data-size={props.isComposerOwned && !props.directionAPill ? "trigger" : undefined}
+              className={
+                props.isComposerOwned && !props.directionAPill
+                  ? undefined
+                  : "inline-flex shrink-0 items-center"
+              }
             >
               {useChip && ChipIcon ? (
                 <ChipIcon className="size-[15px]" />
@@ -516,14 +530,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                   accentColor={activeEntry.accentColor}
                   acpRegistryAgentId={activeEntry.acpRegistryAgentId}
                   acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
-                  showBadge={showInstanceBadge && !useChip}
+                  showBadge={showInstanceBadge && !useChip && !props.directionAPill}
                   className={props.isComposerOwned ? "size-3.5" : "size-4"}
                   iconClassName={cn(
                     props.isComposerOwned ? "size-3.5" : "size-4",
                     props.activeProviderIconClassName,
                   )}
                   indicatorBackground={
-                    props.isComposerOwned
+                    props.isComposerOwned && !props.directionAPill
                       ? "var(--v9-logo-bg)"
                       : (props.instanceIndicatorBackground ?? "var(--contrast-input)")
                   }
@@ -569,14 +583,25 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               {triggerText}
             </SharedTooltipTrigger>
           )}
-          {props.splitComposerTrigger && props.triggerDetail ? (
-            <span className="min-w-0 flex-1 truncate">· {props.triggerDetail}</span>
+          {props.directionAPill ? (
+            <>
+              {props.directionAEffortLabel ? (
+                <span className="a-model-dim shrink-0">· {props.directionAEffortLabel}</span>
+              ) : null}
+              <ChevronDownIcon aria-hidden className="a-model-chevron size-3 shrink-0" />
+            </>
           ) : (
-            props.triggerSuffix
+            <>
+              {props.splitComposerTrigger && props.triggerDetail ? (
+                <span className="min-w-0 flex-1 truncate">· {props.triggerDetail}</span>
+              ) : (
+                props.triggerSuffix
+              )}
+              {props.splitComposerTrigger ? (
+                <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+              ) : null}
+            </>
           )}
-          {props.splitComposerTrigger ? (
-            <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
-          ) : null}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               {uiText("Unavailable")}

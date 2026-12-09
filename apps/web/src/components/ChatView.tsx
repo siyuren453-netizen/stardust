@@ -163,6 +163,7 @@ import {
   NarrowSessionLiveBar,
   NewSessionContextInspector,
   SessionContextInspector,
+  summarizeTurnDiffStats,
 } from "./chat/DirectionAContextInspector";
 import { TurnCompletedSummary } from "./chat/TurnCompletedSummary";
 import {
@@ -3840,12 +3841,25 @@ export default function ChatView(props: ChatViewProps) {
   const planKey = `${routeThreadKey}:${serverLatestRun?.runId ?? ""}`;
   // Direction A removes the floating task capsule above the composer and shows task steps inside the right inspector.
   const taskTrail = null;
+  // Avoid duplicating the completed-steps disclosure below the reply when the turn already shows a folded process row above it.
+  const latestTurnHasFoldedWork =
+    serverLatestRun !== null &&
+    (serverProjection?.turnItems ?? []).some(
+      (item) =>
+        item.runId === serverLatestRun.runId &&
+        item.type !== "user_message" &&
+        item.type !== "assistant_message",
+    );
   const taskSummary =
-    taskTrailProgress && taskTrailProgress.state === "complete" && !isWorking ? (
+    taskTrailProgress &&
+    taskTrailProgress.state === "complete" &&
+    !isWorking &&
+    !latestTurnHasFoldedWork ? (
       <TaskPlanSummary
         key={planKey}
         progress={taskTrailProgress}
         details={taskTrailDetailsValue ?? taskTrailDetails(taskTrailProgress, serverProjection)}
+        changedFileCount={summarizeTurnDiffStats(turnDiffSummaries).files}
         onOpenFile={openFileSurfaceStable}
       />
     ) : null;
@@ -5229,8 +5243,9 @@ export default function ChatView(props: ChatViewProps) {
         isDraftHeroState ? (
           <NewSessionContextInspector
             activeProject={activeProject ?? null}
-            branch={activeThreadBranch}
+            branch={activeThreadBranch ?? gitStatusQuery.data?.refName ?? null}
             machineLabel={activeMachineLabel}
+            isLocalMachine={environmentId === primaryEnvironment?.environmentId}
             environmentControl={canChangeEnvironment ? draftEnvironmentControl : undefined}
           />
         ) : isServerThread ? (

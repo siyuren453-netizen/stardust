@@ -37,6 +37,7 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import type { TaskProgressSnapshot } from "../../taskProgress";
 import type { TurnDiffSummary } from "../../types";
 import { uiText } from "~/i18n";
+import { platformProfile } from "~/lib/PlatformProfile";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { DirectionAStatusMark, type DirectionAStatus } from "../shell/DirectionAStatusMark";
 import { formatShortRepoName } from "../sidebar/SidebarArchivedView";
@@ -45,6 +46,24 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
 const compactPath = (path: string) =>
   path.replace(/^(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^/\\]+(?=[/\\]|$)/, "~");
+
+function localOsDisplayName(): string {
+  switch (platformProfile.id) {
+    case "windows":
+      return "Windows";
+    case "mac":
+      return "macOS";
+    case "linux":
+      return "Linux";
+  }
+}
+
+function formatInspectorStepText(text: string): string {
+  return stardustDisplayText(text).replace(
+    /\s*[\uFF08(]([^\uFF08\uFF09()]{1,16})[\uFF09)]\s*$/,
+    " · $1",
+  );
+}
 
 export function formatDirectionADuration(ms: number | null, locale: string): string | null {
   if (ms === null || !Number.isFinite(ms) || ms < 0) return null;
@@ -436,30 +455,37 @@ function SessionInspectorBody({
         </div>
 
         {visibleTaskSteps.length > 0 ? (
-          <div className="a-insp-summary-box" aria-label={gt("Task steps")}>
-            <div className="a-insp-sec-label">
-              <span>{gt("Task steps")}</span>
-              <span className="tabular-nums">
+          <div className="a-insp-card" aria-label={gt("Task steps")}>
+            <div className="a-insp-card-head">
+              <span className="a-changes-title">{gt("Task steps")}</span>
+              <span className="a-agent-time tabular-nums">
                 {props.taskProgress?.completed ?? 0}/
                 {props.taskProgress?.total ?? visibleTaskSteps.length}
               </span>
             </div>
-            {visibleTaskSteps.map((step) => {
-              const stepStatus: DirectionAStatus =
-                step.status === "completed"
-                  ? "done"
-                  : step.status === "running"
-                    ? "running"
-                    : "idle";
-              return (
-                <div key={step.id} className="a-insp-summary-row">
-                  <span className="inline-flex min-w-0 items-center gap-1.5">
+            <div className="a-insp-steps-list">
+              {visibleTaskSteps.map((step) => {
+                const stepStatus: DirectionAStatus =
+                  step.status === "completed"
+                    ? "done"
+                    : step.status === "running"
+                      ? "running"
+                      : "idle";
+                return (
+                  <div
+                    key={step.id}
+                    className={
+                      stepStatus === "running"
+                        ? "a-insp-step-row a-insp-step-row--running"
+                        : "a-insp-step-row"
+                    }
+                  >
                     <DirectionAStatusMark status={stepStatus} size={12} />
-                    <span className="truncate">{stardustDisplayText(step.text)}</span>
-                  </span>
-                </div>
-              );
-            })}
+                    <span className="truncate">{formatInspectorStepText(step.text)}</span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         ) : null}
 
@@ -526,33 +552,20 @@ export function SessionContextInspector(props: SessionContextInspectorProps) {
 
 export function NarrowSessionLiveBar(props: SessionContextInspectorProps) {
   const gt = useGT();
+  const locale = useLocale();
   const [expanded, setExpanded] = useState(false);
   const { parentRef, rows } = useInspectorSubagentRows(props);
   const diffStats = summarizeTurnDiffStats(props.turnDiffSummaries);
-  const runningSubagents = rows.filter(
-    (row) => row.statusKind === "running" || row.statusKind === "needs_user",
-  ).length;
   const shouldShow =
     props.isWorking || props.hasPendingApproval || rows.length > 0 || diffStats.files > 0;
   if (!shouldShow) return null;
 
-  const markStatus: DirectionAStatus = props.hasPendingApproval
-    ? "approval"
-    : props.isWorking || runningSubagents > 0
-      ? "running"
-      : "done";
-
-  const summaryParts: string[] = [];
-  if (props.hasPendingApproval) {
-    summaryParts.push(gt("Waiting for approval"));
-  } else if (props.isWorking) {
-    summaryParts.push(gt("{count} in progress", { count: Math.max(1, 1 + runningSubagents) }));
-  } else {
-    summaryParts.push(gt("This turn"));
-  }
-  if (diffStats.files > 0) {
-    summaryParts.push(gt("{count} files changed", { count: diffStats.files }));
-  }
+  const mainProviderName = props.mainProvider?.displayName ?? props.mainProvider?.driver ?? "Agent";
+  const mainDuration = formatDirectionADuration(props.latestRunElapsedMs ?? null, locale);
+  const liveSubagents = rows.filter(
+    (row) => row.statusKind === "running" || row.statusKind === "needs_user",
+  );
+  const shownSubagents = (liveSubagents.length > 0 ? liveSubagents : rows).slice(0, 2);
 
   return (
     <div className="a-narrow-live-wrap" data-a-narrow-live-bar="">
@@ -562,16 +575,102 @@ export function NarrowSessionLiveBar(props: SessionContextInspectorProps) {
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
       >
-        <span className="flex min-w-0 items-center gap-2">
-          <DirectionAStatusMark status={markStatus} />
-          <span className="truncate">{summaryParts.join(" · ")}</span>
+        <span className="a-compact-parallel-left">
+          <span className="a-compact-agent">
+            {props.mainProvider ? (
+              <ProviderInstanceIcon
+                driverKind={props.mainProvider.driver}
+                displayName={mainProviderName}
+                accentColor={props.mainProvider.accentColor}
+                acpRegistryIconUrl={props.mainProvider.iconUrl}
+                showBadge={false}
+                size="compact"
+                iconClassName="size-3.5"
+              />
+            ) : null}
+            <span>{gt("Main session")}</span>
+          </span>
+          <span className="a-compact-meta tabular-nums">
+            {props.hasPendingApproval ? (
+              <>
+                <span>{gt("Waiting to run")}</span>
+                {props.activeTurnStartedAt ? (
+                  <>
+                    {" · "}
+                    <AgentElapsed
+                      agent={{
+                        startedAt: props.activeTurnStartedAt,
+                        completedAt: null,
+                        status: "running",
+                      }}
+                    />
+                  </>
+                ) : mainDuration ? (
+                  ` · ${mainDuration}`
+                ) : null}
+              </>
+            ) : props.isWorking ? (
+              props.activeTurnStartedAt ? (
+                <AgentElapsed
+                  agent={{
+                    startedAt: props.activeTurnStartedAt,
+                    completedAt: null,
+                    status: "running",
+                  }}
+                />
+              ) : (
+                gt("In progress")
+              )
+            ) : (
+              (mainDuration ?? gt("Completed"))
+            )}
+          </span>
+
+          {shownSubagents.map((row) => (
+            <span key={row.id} className="a-compact-sub-item">
+              <span aria-hidden="true" className="a-compact-sep">
+                |
+              </span>
+              <span className="a-compact-agent min-w-0">
+                <ProviderInstanceIcon
+                  driverKind={row.driver}
+                  displayName={row.providerDisplayName}
+                  accentColor={row.accentColor}
+                  acpRegistryAgentId={row.acpRegistryAgentId}
+                  acpRegistryIconUrl={row.providerIconUrl}
+                  showBadge={false}
+                  size="compact"
+                  iconClassName="size-3.5"
+                />
+                <span className="truncate">{stardustDisplayText(row.title)}</span>
+              </span>
+              <span className="a-compact-meta tabular-nums">
+                <AgentElapsed agent={row.elapsedAgent} />
+              </span>
+            </span>
+          ))}
+
+          {shownSubagents.length === 0 &&
+          !props.isWorking &&
+          !props.hasPendingApproval &&
+          diffStats.files > 0 ? (
+            <span className="a-compact-sub-item">
+              <span aria-hidden="true" className="a-compact-sep">
+                |
+              </span>
+              <span className="a-compact-meta tabular-nums">
+                {gt("Edited {count} files", { count: diffStats.files })}
+              </span>
+            </span>
+          ) : null}
         </span>
-        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-          <span>{expanded ? gt("Hide live status") : gt("Live status")}</span>
+
+        <span className="a-compact-parallel-right">
+          <span>{expanded ? gt("Collapse") : gt("Expand")}</span>
           {expanded ? (
-            <ChevronDownIcon aria-hidden className="size-3.5" />
+            <ChevronDownIcon aria-hidden="true" className="size-3" />
           ) : (
-            <ChevronRightIcon aria-hidden className="size-3.5" />
+            <ChevronRightIcon aria-hidden="true" className="size-3" />
           )}
         </span>
       </button>
@@ -679,11 +778,13 @@ export function NewSessionContextInspector({
   activeProject,
   branch,
   machineLabel,
+  isLocalMachine = true,
   environmentControl,
 }: {
   readonly activeProject: EnvironmentProject | null;
   readonly branch: string | null;
   readonly machineLabel: string | null;
+  readonly isLocalMachine?: boolean;
   readonly environmentControl?: ReactNode;
 }) {
   const gt = useGT();
@@ -691,6 +792,9 @@ export function NewSessionContextInspector({
   const threads = useVisibleThreadShells();
   const { environments } = useEnvironments();
   const openProjectDraft = useNewThreadHandler();
+  const resolvedMachineLabel = isLocalMachine
+    ? gt("Local {os}", { os: localOsDisplayName() })
+    : (machineLabel ?? gt("Local {os}", { os: localOsDisplayName() }));
 
   const scratchRootFor = (environmentId: string) =>
     environments.find((e) => e.environmentId === environmentId)?.serverConfig?.scratchWorkspaceRoot;
@@ -741,7 +845,7 @@ export function NewSessionContextInspector({
               {environmentControl ? (
                 <div className="min-w-0 truncate">{environmentControl}</div>
               ) : (
-                <span className="a-proj-v truncate">{machineLabel ?? gt("Local machine")}</span>
+                <span className="a-proj-v truncate">{resolvedMachineLabel}</span>
               )}
             </div>
           </div>
