@@ -1153,6 +1153,8 @@ export const DesktopNotificationBadgeSchema = Schema.Struct({
   progress: Schema.optional(
     Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
   ),
+  /** Threads waiting for the user (approvals, questions). The macOS Dock badge shows this. */
+  waiting: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 }))),
 });
 export type DesktopNotificationBadge = typeof DesktopNotificationBadgeSchema.Type;
 
