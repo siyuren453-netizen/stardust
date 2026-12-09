@@ -156,9 +156,14 @@ import {
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
-import { ThreadSubagentsBar } from "./chat/ThreadSubagentsBar";
-import { ThreadSubagentsPopover } from "./chat/ThreadSubagentsPopover";
-import { selectEligibleThreadSubagents } from "@t3tools/client-runtime/state/thread-subagent-rows";
+import type { DirectionAStatus } from "./shell/DirectionAStatusMark";
+import {
+  NarrowSessionLiveBar,
+  NewSessionContextInspector,
+  SessionContextInspector,
+} from "./chat/DirectionAContextInspector";
+import { TurnCompletedSummary } from "./chat/TurnCompletedSummary";
+import { openCommandPalette } from "../commandPaletteBus";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
@@ -2755,11 +2760,9 @@ export default function ChatView(props: ChatViewProps) {
     workNow,
     childInputNow,
     goalNow,
-    handleStopBackgroundWorkStable,
     handleSwitchCheckoutToThread,
     handleSwitchCheckoutToThreadStable,
     isRestoringThreadBranch,
-    isStoppingBackgroundWork,
     onOpenRelatedThreadStable,
     sendStandaloneCommand,
     setBranchMismatchDismissTick,
@@ -3889,6 +3892,50 @@ export default function ChatView(props: ChatViewProps) {
     timelineWork !== null ||
     goalNow !== null ||
     shownThreadSyncPhase !== null;
+  const [contextInspectorOpen, setContextInspectorOpen] = useState(true);
+  const toggleContextInspectorStable = useStableCallback(() =>
+    setContextInspectorOpen((open) => !open),
+  );
+  const openCommandPaletteStable = useStableCallback(() => openCommandPalette());
+  const activeMachineLabel =
+    environmentId === primaryEnvironment?.environmentId
+      ? uiText("Local machine")
+      : (activeEnvironment?.label ?? serverConfig?.environment.label ?? null);
+  const latestRunElapsedMs = (() => {
+    const startedAt = activeLatestRun?.startedAt ?? null;
+    const completedAt = activeLatestRun?.completedAt ?? null;
+    if (!startedAt || !completedAt) return null;
+    const diff = Date.parse(completedAt) - Date.parse(startedAt);
+    return Number.isFinite(diff) && diff >= 0 ? diff : null;
+  })();
+  const activeHeaderStatus: DirectionAStatus = activePendingApproval
+    ? "approval"
+    : isWorking
+      ? "running"
+      : activeLatestRun?.status === "failed"
+        ? "error"
+        : activeLatestRun?.status === "completed"
+          ? "done"
+          : "idle";
+  const completedTurnSummary =
+    isServerThread &&
+    !isWorking &&
+    !activePendingApproval &&
+    !assistantConversation &&
+    !isDraftHeroState &&
+    activeThread ? (
+      <TurnCompletedSummary
+        environmentId={activeThread.environmentId}
+        threadId={activeThread.id}
+        mainProvider={activeProviderStatus}
+        subagents={serverProjection?.subagents ?? []}
+        runs={serverProjection?.runs ?? EMPTY_RUNS}
+        turnItems={serverProjection?.turnItems}
+        turnDiffSummaries={turnDiffSummaries}
+        latestRunElapsedMs={latestRunElapsedMs}
+        onOpenChanges={isGitRepo ? openChangesFromThreadPanelStable : undefined}
+      />
+    ) : null;
   const timelineFooter =
     pendingSendFeedback === null &&
     taskSummary === null &&
@@ -3896,7 +3943,8 @@ export default function ChatView(props: ChatViewProps) {
     !hasThreadNow &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
-    !hasQueuedTurns ? null : (
+    !hasQueuedTurns &&
+    completedTurnSummary === null ? null : (
       <>
         {pendingSendFeedback}
         {taskSummary}
@@ -3920,6 +3968,7 @@ export default function ChatView(props: ChatViewProps) {
           />
         ) : null}
         {threadStatusLine}
+        {completedTurnSummary}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
             threadRef={scopeThreadRef(activeThread.environmentId, activeThread.id)}
@@ -4296,6 +4345,15 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
               activeProject={activeProject ?? null}
               branch={activeThreadBranch}
+              headerStatus={activeHeaderStatus}
+              machineLabel={activeMachineLabel}
+              onOpenCommandPalette={openCommandPaletteStable}
+              contextInspectorOpen={contextInspectorOpen}
+              onToggleContextInspector={
+                !embedded && !assistantConversation && parentPanel === undefined
+                  ? toggleContextInspectorStable
+                  : undefined
+              }
               waiting={
                 activePendingApproval ? "approval" : activePendingUserInput ? "input" : undefined
               }
@@ -4316,22 +4374,6 @@ export default function ChatView(props: ChatViewProps) {
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
-              subagentsControl={
-                !isMobile &&
-                isServerThread &&
-                serverProjection &&
-                selectEligibleThreadSubagents(serverProjection.subagents, serverProjection.runs)
-                  .length > 0 ? (
-                  <ThreadSubagentsPopover
-                    environmentId={activeThread.environmentId}
-                    threadId={activeThread.id}
-                    subagents={serverProjection.subagents}
-                    runs={serverProjection.runs}
-                    turnItems={serverProjection.turnItems}
-                    onOpenThread={onOpenRelatedThreadStable}
-                  />
-                ) : undefined
-              }
               swarmBoardControl={swarmBoardControl}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
@@ -4340,6 +4382,33 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         )}
+        {isServerThread && !assistantConversation && !embedded && parentPanel === undefined ? (
+          <NarrowSessionLiveBar
+            environmentId={activeThread.environmentId}
+            threadId={activeThread.id}
+            isWorking={isWorking}
+            hasPendingApproval={activePendingApproval !== null}
+            pendingApprovalDetail={
+              activePendingApproval?.detail ?? activePendingApproval?.reason ?? null
+            }
+            mainProvider={activeProviderStatus}
+            mainModelLabel={activeUsageModel ?? null}
+            mainActivityText={
+              workNow?.titleText ?? (typeof workNow?.title === "string" ? workNow.title : null)
+            }
+            activeTurnStartedAt={activeWorkStartedAt}
+            latestRunElapsedMs={latestRunElapsedMs}
+            subagents={serverProjection?.subagents ?? []}
+            runs={serverProjection?.runs ?? EMPTY_RUNS}
+            turnItems={serverProjection?.turnItems}
+            pendingBackgroundTasks={pendingBackgroundTasks}
+            runIsLive={backgroundWorkRunIsLive}
+            canOperateThread={canOperateThread}
+            turnDiffSummaries={turnDiffSummaries}
+            onOpenThread={onOpenRelatedThreadStable}
+            onOpenChanges={isGitRepo ? openChangesFromThreadPanelStable : undefined}
+          />
+        ) : null}
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
@@ -4417,9 +4486,9 @@ export default function ChatView(props: ChatViewProps) {
                 assistantConversation ? "bg-card" : "bg-background",
               )}
             >
-              {embedded || assistantConversation ? null : (
+              {isDraftHeroState && !embedded && !assistantConversation ? (
                 <StardustParticles busy={isWorking || isHiddenThread} />
-              )}
+              ) : null}
               {timelineEmpty && !threadDetailLoading ? assistantConversation?.greeting : null}
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
@@ -4687,26 +4756,6 @@ export default function ChatView(props: ChatViewProps) {
                           >
                             {taskTrail}
                           </ComposerFloatAnchor>
-                        </div>
-                      ) : null}
-                      {!isDraftHeroState &&
-                      isServerThread &&
-                      serverProjection &&
-                      !pendingSendFeedback ? (
-                        <div inert={queuedRunEdit.isSaving}>
-                          <ThreadSubagentsBar
-                            environmentId={activeThread.environmentId}
-                            threadId={activeThread.id}
-                            subagents={serverProjection.subagents}
-                            runs={serverProjection.runs}
-                            turnItems={serverProjection.turnItems}
-                            pendingBackgroundTasks={pendingBackgroundTasks}
-                            runIsLive={backgroundWorkRunIsLive}
-                            canOperateThread={canOperateThread}
-                            isStoppingBackgroundWork={isStoppingBackgroundWork}
-                            onStopBackgroundWork={handleStopBackgroundWorkStable}
-                            onOpenThread={onOpenRelatedThreadStable}
-                          />
                         </div>
                       ) : null}
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
@@ -5208,6 +5257,46 @@ export default function ChatView(props: ChatViewProps) {
           />
         ) : null}
       </div>
+
+      {!rightPanelPresent &&
+      !embedded &&
+      !assistantConversation &&
+      parentPanel === undefined &&
+      contextInspectorOpen ? (
+        isDraftHeroState ? (
+          <NewSessionContextInspector
+            activeProject={activeProject ?? null}
+            branch={activeThreadBranch}
+            machineLabel={activeMachineLabel}
+          />
+        ) : isServerThread ? (
+          <SessionContextInspector
+            environmentId={activeThread.environmentId}
+            threadId={activeThread.id}
+            isWorking={isWorking}
+            hasPendingApproval={activePendingApproval !== null}
+            pendingApprovalDetail={
+              activePendingApproval?.detail ?? activePendingApproval?.reason ?? null
+            }
+            mainProvider={activeProviderStatus}
+            mainModelLabel={activeUsageModel ?? null}
+            mainActivityText={
+              workNow?.titleText ?? (typeof workNow?.title === "string" ? workNow.title : null)
+            }
+            activeTurnStartedAt={activeWorkStartedAt}
+            latestRunElapsedMs={latestRunElapsedMs}
+            subagents={serverProjection?.subagents ?? []}
+            runs={serverProjection?.runs ?? EMPTY_RUNS}
+            turnItems={serverProjection?.turnItems}
+            pendingBackgroundTasks={pendingBackgroundTasks}
+            runIsLive={backgroundWorkRunIsLive}
+            canOperateThread={canOperateThread}
+            turnDiffSummaries={turnDiffSummaries}
+            onOpenThread={onOpenRelatedThreadStable}
+            onOpenChanges={isGitRepo ? openChangesFromThreadPanelStable : undefined}
+          />
+        ) : null
+      ) : null}
 
       {rightPanelPresent && activeThreadRef && parentPanel === undefined ? (
         <ChatRightPanel

@@ -2,11 +2,12 @@ import { formatModelSelectionEffort } from "@t3tools/client-runtime/state/thread
 import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
 import { getTriggerDisplayModelName, stripLeadingQualifier } from "./providerIconUtils";
-import { AgentStatusMark } from "../shell/AgentStatusMark";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { formatDirectionADuration } from "./DirectionAContextInspector";
 import type { ModelSelection } from "@t3tools/contracts";
 import { useUiText } from "~/i18n/useUiText";
 import { timelineLabel } from "~/i18n/timelineLabel";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
@@ -888,7 +889,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ),
   );
   const turnHeaders = new Map<string, (typeof runs)[number]>();
-  if (approvalsInComposer) {
+  if (!assistantConversationMode) {
     const runsById = new Map(runs.map((run) => [run.id, run]));
     for (const row of rows) {
       const runId =
@@ -2251,14 +2252,46 @@ function WorkHistorySkeleton() {
 }
 
 function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {
+  const gt = useGT();
+  const locale = useLocale();
   const uiText = useUiText();
   const ctx = use(TimelineRowCtx);
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
     ctx.onToggleTurnFold(row.runId),
   );
 
+  const isZh = locale.toLowerCase().startsWith("zh");
+  const actionParts: string[] = [];
+  if (row.stats) {
+    if (row.stats.filesRead > 0) {
+      actionParts.push(gt("Read {count} files", { count: row.stats.filesRead }));
+    }
+    if (row.stats.linesChanged > 0) {
+      actionParts.push(gt("changed {count} lines", { count: row.stats.linesChanged }));
+    } else if (row.stats.filesEdited > 0) {
+      actionParts.push(gt("edited {count} files", { count: row.stats.filesEdited }));
+    }
+    if (row.stats.commandsRun > 0) {
+      actionParts.push(gt("ran {count} commands", { count: row.stats.commandsRun }));
+    }
+  }
+  const durationText = formatDirectionADuration(row.elapsedMs ?? null, locale);
+  const concreteSummary =
+    actionParts.length > 0
+      ? [
+          actionParts.join(isZh ? "、" : ", "),
+          row.active
+            ? gt("In progress")
+            : durationText
+              ? gt("took {duration}", { duration: durationText })
+              : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : null;
+
   return (
-    <div className="group/timeline-row mb-2 rounded-lg border border-border">
+    <div className="group/timeline-row mb-2 rounded-lg border border-border/80 bg-(--a-bg-inspector,transparent)">
       <div className="relative flex items-center gap-1">
         <button
           type="button"
@@ -2266,22 +2299,25 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           data-scroll-anchor-ignore
           onClick={toggle}
           aria-busy={loading}
-          className="flex min-h-[30px] flex-1 cursor-pointer select-none items-center gap-2 rounded-md px-3 text-stardust-body leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className="flex min-h-[30px] flex-1 cursor-pointer select-none items-center gap-2 rounded-md px-3 text-xs leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
           {row.active ? <LiveActivitySpinner className="size-3.5" /> : null}
-          <span>
-            {ctx.approvalsInComposer && row.steps
-              ? uiText(row.steps === 1 ? "{count} step" : "{count} steps", { count: row.steps }) +
-                " · "
-              : ""}
-            {timelineLabel(row.label, uiText)}
+          <span className="min-w-0 truncate">
+            {concreteSummary ??
+              `${
+                ctx.approvalsInComposer && row.steps
+                  ? `${uiText(row.steps === 1 ? "{count} step" : "{count} steps", { count: row.steps })} · `
+                  : ""
+              }${timelineLabel(row.label, uiText)}`}
             {error ? ` · ${error}` : ""}
           </span>
-          {row.expanded ? (
-            <ChevronDownIcon className="size-3.5" />
-          ) : (
-            <ChevronRightIcon className="size-3.5" />
-          )}
+          <span className="ms-auto shrink-0 opacity-70">
+            {row.expanded ? (
+              <ChevronDownIcon className="size-3.5" />
+            ) : (
+              <ChevronRightIcon className="size-3.5" />
+            )}
+          </span>
         </button>
       </div>
       {!row.expanded && row.preview && !mentionsInternalBrand(row.preview) ? (
@@ -2367,19 +2403,31 @@ function TurnHeader({
       data-chat-turn-heading=""
     >
       {provider ? (
-        <AgentStatusMark driverKind={provider.driver} displayName={name} status="idle" />
-      ) : null}
-      <span className="shrink-0 text-sm font-medium">{name}</span>
-      <span className="min-w-0 truncate">
-        {displayModelName}
-        {effort ? ` · ${uiText(effort)}` : ""}
-      </span>
-      {createdAt ? (
-        <TimelineRowTimestamp
-          createdAt={createdAt}
-          timestampFormat={timestampFormat}
-          alwaysVisible
+        <ProviderInstanceIcon
+          driverKind={provider.driver}
+          displayName={name}
+          accentColor={provider.accentColor}
+          acpRegistryIconUrl={provider.iconUrl}
+          showBadge={false}
+          size="compact"
+          iconClassName="size-[15px]"
         />
+      ) : null}
+      <span className="shrink-0 text-stardust-body font-semibold text-foreground">{name}</span>
+      {displayModelName ? (
+        <span className="min-w-0 truncate text-xs text-muted-foreground">
+          {displayModelName}
+          {effort ? ` · ${uiText(effort)}` : ""}
+        </span>
+      ) : null}
+      {createdAt ? (
+        <span className="ms-auto shrink-0">
+          <TimelineRowTimestamp
+            createdAt={createdAt}
+            timestampFormat={timestampFormat}
+            alwaysVisible
+          />
+        </span>
       ) : null}
     </div>
   );

@@ -12,7 +12,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT } from "gt-react";
 import { FolderPlusIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { type ReactNode, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -48,7 +48,7 @@ import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
-import { StardustHeroMark } from "./StardustHeroMark";
+import { PixelFoxIcon } from "../shell/DirectionAStatusMark";
 
 import { TriageDraftHero } from "./TriageDraftHero";
 
@@ -57,19 +57,6 @@ const ADD_PROJECT_VALUE = "add-project";
 interface PickerItem {
   readonly value: string;
   readonly label: string;
-}
-
-const PROJECT_SLOT = "\u0000project\u0000";
-
-function withProjectNode(sentence: string, project: ReactNode): ReactNode {
-  const [before = "", after = ""] = sentence.split(PROJECT_SLOT);
-  return (
-    <>
-      {before}
-      {project}
-      {after}
-    </>
-  );
 }
 
 interface DraftHeroHeadlineProps {
@@ -377,21 +364,16 @@ export function DraftHeroHeadline({
       className="mx-auto flex w-full max-w-5xl flex-col items-center px-2 sm:px-0"
       data-stardust-heading
     >
-      <StardustHeroMark />
+      <div className="mb-2.5 flex items-center justify-center" aria-hidden="true">
+        <PixelFoxIcon pose="idle" scale={2} />
+      </div>
       <h1 className="text-center text-xl leading-snug font-semibold tracking-tight sm:text-2xl">
         <span className="block">
           {uiText("{greeting}, Stardust is ready.", { greeting: uiText(greeting) })}
         </span>
-        <span className="block">
-          {hasResolvedProject && !isScratchDraft
-            ? withProjectNode(
-                uiText("What will you light up in {project} today?", {
-                  project: PROJECT_SLOT,
-                }),
-                <span className="stardust-project-name mx-1.5">{projectSelector}</span>,
-              )
-            : uiText("Which star shall we start from?")}
-        </span>
+        {!hasResolvedProject || isScratchDraft ? (
+          <span className="block">{uiText("Which star shall we start from?")}</span>
+        ) : null}
       </h1>
       <p className="mt-1.5 text-center text-xs text-muted-foreground sm:mt-2 sm:text-sm">
         {hasContinuation
@@ -401,9 +383,17 @@ export function DraftHeroHeadline({
       {!hasResolvedProject && !isScratchDraft ? (
         <div className="mt-2">{projectSelector}</div>
       ) : null}
-      {!hasContinuation && scratchWorkspaceRoot !== null ? (
+      {!hasContinuation && scratchWorkspaceRoot !== null && isScratchDraft ? (
         <p className="mt-1.5 flex h-6 w-full items-center justify-center text-xs sm:mt-2 sm:text-sm">
-          {isScratchDraft ? projectSelector : orStartWithoutProject}
+          {projectSelector}
+        </p>
+      ) : null}
+      {!hasContinuation &&
+      scratchWorkspaceRoot !== null &&
+      !isScratchDraft &&
+      !hasResolvedProject ? (
+        <p className="mt-1.5 flex h-6 w-full items-center justify-center text-xs sm:mt-2 sm:text-sm">
+          {orStartWithoutProject}
         </p>
       ) : null}
     </div>

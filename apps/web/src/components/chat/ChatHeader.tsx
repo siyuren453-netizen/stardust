@@ -18,7 +18,14 @@ import { T, useGT, useLocale, Var } from "gt-react";
 import { QuotaTopbar } from "../usage/QuotaTopbar";
 import { PageTopBar } from "../shell/PageTopBar";
 import { useHasShellStatusBar } from "../shell/ShellStatusBar";
-import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
+import { DirectionAStatusMark, type DirectionAStatus } from "../shell/DirectionAStatusMark";
+import {
+  ChevronDownIcon,
+  GitBranchIcon,
+  MonitorIcon,
+  PanelRightIcon,
+  SearchIcon,
+} from "lucide-react";
 import {
   memo,
   use,
@@ -71,6 +78,11 @@ interface ChatHeaderProps {
   swarmBoardControl?: ReactNode | undefined;
   branch?: string | null;
   waiting?: "approval" | "input" | undefined;
+  headerStatus?: DirectionAStatus | undefined;
+  machineLabel?: string | null | undefined;
+  onOpenCommandPalette?: (() => void) | undefined;
+  contextInspectorOpen?: boolean | undefined;
+  onToggleContextInspector?: (() => void) | undefined;
   actions?: ReactNode;
 }
 
@@ -100,7 +112,12 @@ export const ChatHeader = memo(function ChatHeader({
   subagentsControl,
   swarmBoardControl,
   branch,
-  waiting,
+  waiting: _waiting,
+  headerStatus,
+  machineLabel,
+  onOpenCommandPalette,
+  contextInspectorOpen,
+  onToggleContextInspector,
   actions,
 }: ChatHeaderProps) {
   const gt = useGT();
@@ -357,7 +374,13 @@ export const ChatHeader = memo(function ChatHeader({
                     }
                     label={localizedThreadTitle}
                   >
-                    <span className="min-w-0" dir={textDirection(activeThreadTitle)}>
+                    <span
+                      className="inline-flex min-w-0 items-center gap-2"
+                      dir={textDirection(activeThreadTitle)}
+                    >
+                      {headerStatus && headerStatus !== "idle" ? (
+                        <DirectionAStatusMark status={headerStatus} />
+                      ) : null}
                       <WorkspaceBreadcrumbText className="text-sm font-semibold text-foreground">
                         {localizedThreadTitle}
                       </WorkspaceBreadcrumbText>
@@ -408,71 +431,72 @@ export const ChatHeader = memo(function ChatHeader({
         tags={
           <>
             {subagentsControl}
-            {activeProject && !(botHeader && activeProject.isScratch) ? (
-              <>
-                <div
-                  className={cn(
-                    "min-w-0 shrink-0 [-webkit-app-region:no-drag]",
-                    activeProject.isScratch ? "max-sm:hidden" : isServerThread && "max-sm:shrink-0",
-                  )}
-                >
-                  <SharedTooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        data-project-breadcrumb-trigger=""
-                        aria-label={gt("New thread in {project}", { project: activeProjectName })}
-                        onClick={onNewThreadInProject}
-                        className="inline-flex h-5.5 min-w-0 max-w-32 cursor-pointer items-center gap-1.25 rounded-md px-1.75 text-xs font-normal text-muted-foreground transition-colors hover:bg-(--chat-fill-strong) hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center"
-                      />
-                    }
-                    label={
-                      <>
-                        <T>
-                          New thread in <Var>{activeProjectName}</Var>
-                        </T>
-                      </>
-                    }
-                  >
-                    <ProjectFavicon
-                      project={activeProject}
-                      className={cn(
-                        "size-3.25 shrink-0 rounded-xs",
-                        !activeProject.projectIcon && "text-primary",
-                      )}
+            {isServerThread && activeProject && !(botHeader && activeProject.isScratch) ? (
+              <div
+                className={cn(
+                  "inline-flex min-w-0 shrink-0 items-center gap-1 [-webkit-app-region:no-drag]",
+                  activeProject.isScratch ? "max-sm:hidden" : "max-sm:shrink-0",
+                )}
+              >
+                <SharedTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-project-breadcrumb-trigger=""
+                      aria-label={gt("New thread in {project}", { project: activeProjectName })}
+                      onClick={onNewThreadInProject}
+                      className="inline-flex h-5.5 min-w-0 max-w-36 cursor-pointer items-center gap-1.25 rounded-md px-1.5 text-xs font-normal text-muted-foreground transition-colors hover:bg-(--chat-fill-strong) hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center"
                     />
-                    <span
-                      className={cn(
-                        "min-w-0 truncate",
-                        isServerThread && "max-sm:hidden @max-[40rem]/quota-header:hidden",
-                      )}
-                    >
-                      {activeProjectName}
+                  }
+                  label={
+                    <>
+                      <T>
+                        New thread in <Var>{activeProjectName}</Var>
+                      </T>
+                    </>
+                  }
+                >
+                  <ProjectFavicon
+                    project={activeProject}
+                    className={cn(
+                      "size-3.25 shrink-0 rounded-xs",
+                      !activeProject.projectIcon && "text-primary",
+                    )}
+                  />
+                  <span className="min-w-0 truncate max-sm:hidden">{activeProjectName}</span>
+                </SharedTooltipTrigger>
+                {machineLabel ? (
+                  <span
+                    data-chat-header-machine=""
+                    className="inline-flex h-5.5 shrink-0 items-center gap-1 text-xs text-muted-foreground max-sm:hidden"
+                  >
+                    <span aria-hidden className="opacity-50">
+                      ·
                     </span>
-                  </SharedTooltipTrigger>
-                </div>
-              </>
+                    <MonitorIcon aria-hidden className="size-3 shrink-0 opacity-75" />
+                    <span className="whitespace-nowrap">{machineLabel}</span>
+                  </span>
+                ) : null}
+              </div>
+            ) : isServerThread && machineLabel ? (
+              <span
+                data-chat-header-machine=""
+                className="inline-flex h-5.5 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground max-sm:hidden"
+              >
+                <MonitorIcon aria-hidden className="size-3 shrink-0 opacity-75" />
+                <span className="whitespace-nowrap">{machineLabel}</span>
+              </span>
             ) : null}
             {branch ? (
               <SharedTooltipTrigger
                 label={branch}
                 render={
-                  <span className="hidden h-5.5 min-w-0 shrink items-center gap-1 rounded-md bg-(--chat-fill-strong) px-1.75 font-mono text-xs text-muted-foreground @min-[44rem]/quota-header:inline-flex" />
+                  <span className="hidden h-5.5 min-w-0 shrink items-center gap-1 rounded-md bg-(--chat-fill-strong) px-1.75 font-mono text-xs text-muted-foreground @min-[48rem]/quota-header:inline-flex" />
                 }
               >
                 <GitBranchIcon aria-hidden className="size-3 shrink-0" />
                 <span className="min-w-0 max-w-24 truncate">{branch}</span>
               </SharedTooltipTrigger>
-            ) : null}
-            {waiting ? (
-              <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-warning-foreground">
-                <span aria-hidden className="size-1.5 rounded-full bg-warning" />
-                {waiting === "approval" ? (
-                  <T>Waiting for your approval</T>
-                ) : (
-                  <T>Waiting for your answer</T>
-                )}
-              </span>
             ) : null}
           </>
         }
@@ -487,9 +511,40 @@ export const ChatHeader = memo(function ChatHeader({
                 <QuotaTopbar />
               </div>
             ) : null}
+            {onOpenCommandPalette ? (
+              <button
+                type="button"
+                data-chat-header-search=""
+                aria-label={gt("Search conversations")}
+                onClick={onOpenCommandPalette}
+                className="hidden h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground @min-[42rem]/quota-header:inline-flex"
+              >
+                <SearchIcon aria-hidden className="size-3.5 shrink-0" />
+                <span>{gt("Search")}</span>
+              </button>
+            ) : null}
             {swarmBoardControl}
             {botHeader?.actions}
             {actions}
+            {onToggleContextInspector && !rightPanelOpen ? (
+              <SharedTooltipTrigger
+                label={contextInspectorOpen ? gt("Hide context panel") : gt("Show context panel")}
+                render={
+                  <button
+                    type="button"
+                    data-context-inspector-toggle=""
+                    aria-pressed={Boolean(contextInspectorOpen)}
+                    aria-label={
+                      contextInspectorOpen ? gt("Hide context panel") : gt("Show context panel")
+                    }
+                    onClick={onToggleContextInspector}
+                    className="hidden size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground min-[1081px]:inline-flex"
+                  />
+                }
+              >
+                <PanelRightIcon aria-hidden className="size-4" />
+              </SharedTooltipTrigger>
+            ) : null}
           </>
         }
       />

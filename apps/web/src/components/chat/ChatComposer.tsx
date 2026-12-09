@@ -3984,6 +3984,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerSurface.Main
           ref={composerMainSurfaceRef}
           data-inline-resting-controls="true"
+          data-approval-pending={dockedApproval ? "true" : undefined}
           className={composerProviderState.composerFrameClassName}
         >
           <div

@@ -6,9 +6,9 @@ import { Atom } from "effect/reactivity";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef, ServerProvider } from "@t3tools/contracts";
 import { BotIcon } from "lucide-react";
-import { useVisibleThreadShells, useQuietThreadProjection } from "~/state/entities";
+import { useProjects, useVisibleThreadShells, useQuietThreadProjection } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { environmentThreadDetails } from "~/state/threads";
 import { useTaskBoard } from "~/taskBoard";
@@ -23,12 +23,11 @@ import {
 import { useResumeCardStore } from "~/resumeCardStore";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { BoardTask } from "~/taskBoard.logic";
-import { formatShortcutLabel } from "~/keybindings";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
 import {
-  continueWorkShortcut,
   matchesContinueWorkShortcut,
   recentProjectThreads,
   skillFrequency,
@@ -52,14 +51,16 @@ const recentMessages = Atom.family((key: string) =>
 );
 function ResumeTile({
   thread,
-  index,
+  projectName,
+  provider,
   status,
   board,
   now,
   onOpen,
 }: {
   readonly thread: EnvironmentThreadShell;
-  readonly index: number;
+  readonly projectName: string | null;
+  readonly provider: ServerProvider | null;
   readonly status: string;
   readonly board: BoardTask | undefined;
   readonly now: number;
@@ -83,29 +84,54 @@ function ResumeTile({
   const tone = startThreadStatusTone(status);
   const total = model.steps.length;
   const done = model.steps.filter((step) => step.status === "completed").length;
+  const currentStep =
+    model.currentIndex >= 0 ? model.steps[model.currentIndex] : model.steps.at(-1);
+  const latestStepText =
+    currentStep?.text ??
+    (total > 0 ? uiText("Step {done}/{total}", { done: Math.min(total, done + 1), total }) : null);
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="stardust-resume-tile min-w-0 rounded-xl bg-card p-3 text-left shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="stardust-resume-tile flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl border border-border/60 bg-card p-3 text-left shadow-sm outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      <strong className="block truncate text-xs font-semibold">
+      <span className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+        {provider ? (
+          <ProviderInstanceIcon
+            driverKind={provider.driver}
+            displayName={provider.displayName ?? provider.driver}
+            accentColor={provider.accentColor}
+            acpRegistryIconUrl={provider.iconUrl}
+            showBadge={false}
+            size="compact"
+            iconClassName="size-3.5"
+          />
+        ) : (
+          <BotIcon aria-hidden className="size-3.5 shrink-0 opacity-75" />
+        )}
+        {projectName ? (
+          <span className="min-w-0 truncate font-medium text-foreground/80">
+            {stardustDisplayText(projectName)}
+          </span>
+        ) : null}
+        <span className="ms-auto shrink-0 tabular-nums">
+          {startRelativeTime(thread.updatedAt, now, uiText)}
+        </span>
+      </span>
+      <strong className="block truncate text-stardust-body font-semibold text-foreground">
         {stardustDisplayText(board?.title ?? thread.title)}
       </strong>
-      <small className="mt-1 block text-2xs text-muted-foreground">
-        {startRelativeTime(thread.updatedAt, now, uiText)}
-        {total > 0
-          ? ` · ${uiText("Step {done}/{total}", { done: Math.min(total, done + 1), total })}`
-          : ""}
-      </small>
-      <span className="mt-2 flex items-center gap-2">
+      {latestStepText ? (
+        <span className="block truncate text-xs text-muted-foreground">
+          {stardustDisplayText(latestStepText)}
+        </span>
+      ) : null}
+      <span className="mt-0.5 flex items-center gap-2">
         <span
           className={`rounded-full px-2 py-0.5 text-3xs font-medium ${
             tone === "destructive"
               ? "bg-destructive/10 text-destructive"
-              : tone === "warning"
-                ? "bg-warning/10 text-warning"
-                : "bg-muted text-muted-foreground"
+              : "bg-muted text-muted-foreground"
           }`}
         >
           {status === "running" ? uiText("In progress") : inboxLabel(status)}
@@ -119,17 +145,14 @@ function ResumeTile({
             aria-valuemin={0}
             aria-valuemax={total}
           >
-            {model.steps.map((step, index) => (
+            {model.steps.map((step, stepIndex) => (
               <span
                 key={step.id}
-                className={`h-full flex-1 ${step.status === "completed" ? "bg-sidebar-foreground" : index === model.currentIndex ? "bg-sidebar-foreground/50" : "bg-sidebar-border"}`}
+                className={`h-full flex-1 ${step.status === "completed" ? "bg-sidebar-foreground" : stepIndex === model.currentIndex ? "bg-sidebar-foreground/50" : "bg-sidebar-border"}`}
               />
             ))}
           </span>
         ) : null}
-        <kbd className="ml-auto flex items-center text-3xs text-muted-foreground">
-          {formatShortcutLabel(continueWorkShortcut(index, platformProfile.platform))}
-        </kbd>
       </span>
     </button>
   );
@@ -142,6 +165,7 @@ export function StardustStart({
   readonly target: ComposerThreadTarget;
 }) {
   const uiText = useUiText();
+  const projects = useProjects();
   const threads = useVisibleThreadShells();
   const boardData = useTaskBoard((s) => (s.error ? undefined : s.data?.tasks));
   const hidden = useResumeCardStore((s) => s.hidden);
@@ -226,17 +250,32 @@ export function StardustStart({
             {uiText("Continue working")}
           </h2>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {candidates.map(({ thread, status, board }, index) => (
-              <ResumeTile
-                key={thread.id}
-                thread={thread}
-                status={status}
-                board={board}
-                index={index}
-                now={now}
-                onOpen={() => open(thread)}
-              />
-            ))}
+            {candidates.map(({ thread, status, board }) => {
+              const envProviders = providers.get(thread.environmentId) ?? [];
+              const instanceId =
+                thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+              const matchedProvider =
+                envProviders.find((entry) => entry.instanceId === instanceId) ??
+                envProviders[0] ??
+                null;
+              const matchedProject =
+                projects.find(
+                  (entry) =>
+                    entry.environmentId === thread.environmentId && entry.id === thread.projectId,
+                ) ?? null;
+              return (
+                <ResumeTile
+                  key={thread.id}
+                  thread={thread}
+                  projectName={matchedProject?.title ?? null}
+                  provider={matchedProvider}
+                  status={status}
+                  board={board}
+                  now={now}
+                  onOpen={() => open(thread)}
+                />
+              );
+            })}
           </div>
         </section>
       ) : null}
@@ -297,17 +336,35 @@ export function StardustSky() {
       className="pointer-events-none absolute inset-0 overflow-hidden"
     >
       <div className="stardust-nebula absolute inset-0" />
-      {Array.from({ length: 28 }, (_, i) => (
-        <span
-          key={i}
-          className="stardust-star absolute size-0.5 rounded-full bg-primary"
-          style={{
-            left: `${12 + ((i * 31) % 77)}%`,
-            top: `${15 + ((i * 17) % 65)}%`,
-            animationDelay: `${(i % 6) * 0.04}s`,
-          }}
-        />
-      ))}
+      <div className="absolute inset-x-0 top-0 h-9 opacity-80">
+        <svg
+          className="h-full w-full"
+          viewBox="0 0 760 36"
+          preserveAspectRatio="none"
+          fill="none"
+          shapeRendering="crispEdges"
+        >
+          <path
+            d="M0 8 Q95 24 190 12 Q285 26 380 12 Q475 26 570 12 Q665 24 760 8"
+            stroke="var(--a-divider, var(--border))"
+            strokeWidth="1.2"
+            fill="none"
+          />
+          <g opacity="0.62">
+            <rect x="64" y="16" width="5" height="5" fill="var(--a-fairy-bulb-1, currentColor)" />
+            <rect x="132" y="16" width="5" height="5" fill="var(--a-fairy-bulb-2, currentColor)" />
+            <rect x="190" y="11" width="5" height="5" fill="var(--a-fairy-bulb-3, currentColor)" />
+            <rect x="254" y="18" width="5" height="5" fill="var(--a-fairy-bulb-1, currentColor)" />
+            <rect x="318" y="17" width="5" height="5" fill="var(--a-fairy-bulb-4, currentColor)" />
+            <rect x="380" y="11" width="5" height="5" fill="var(--a-fairy-bulb-1, currentColor)" />
+            <rect x="442" y="17" width="5" height="5" fill="var(--a-fairy-bulb-3, currentColor)" />
+            <rect x="506" y="18" width="5" height="5" fill="var(--a-fairy-bulb-2, currentColor)" />
+            <rect x="570" y="11" width="5" height="5" fill="var(--a-fairy-bulb-1, currentColor)" />
+            <rect x="634" y="16" width="5" height="5" fill="var(--a-fairy-bulb-4, currentColor)" />
+            <rect x="698" y="16" width="5" height="5" fill="var(--a-fairy-bulb-3, currentColor)" />
+          </g>
+        </svg>
+      </div>
     </div>
   );
 }
