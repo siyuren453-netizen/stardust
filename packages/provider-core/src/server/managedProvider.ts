@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -44,6 +45,8 @@ function withUsageLimits(
 }
 
 const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
+// Provider model catalogs change at hour-scale. Avoid re-fetching them more often than this.
+const SNAPSHOT_ENRICHMENT_COOLDOWN = Duration.minutes(30);
 
 /**
  * True inside a `checkProvider` whose failure over a ready provider is discarded for a recheck.
@@ -96,7 +99,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
+  const lastSuccessfulEnrichmentAtRef = yield* Ref.make<number | null>(null);
   const scope = yield* Effect.scope;
+
+  const hasRunningEnrichment = Effect.fnUntraced(function* () {
+    const fiber = yield* Ref.get(enrichmentFiberRef);
+    if (fiber === null) return false;
+    if (fiber.pollUnsafe() === undefined) return true;
+    yield* Ref.set(enrichmentFiberRef, null);
+    return false;
+  });
 
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
     generation: number,
@@ -135,23 +147,35 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     snapshot: ServerProvider,
     generation: number,
   ) {
-    const previousFiber = yield* Ref.getAndSet(enrichmentFiberRef, null);
-    if (previousFiber) {
-      yield* Fiber.interrupt(previousFiber).pipe(Effect.ignore);
-    }
-
     if (!input.enrichSnapshot || !snapshot.enabled) {
       return;
     }
+    if (yield* hasRunningEnrichment()) return;
+    const lastSuccessfulAt = yield* Ref.get(lastSuccessfulEnrichmentAtRef);
+    if (
+      lastSuccessfulAt !== null &&
+      (yield* Clock.currentTimeMillis) - lastSuccessfulAt <
+        Duration.toMillis(SNAPSHOT_ENRICHMENT_COOLDOWN)
+    ) {
+      return;
+    }
 
-    const fiber = yield* input
+    const enrichment = input
       .enrichSnapshot({
         settings,
         snapshot,
         getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
         publishSnapshot: (nextSnapshot) => publishEnrichedSnapshot(generation, nextSnapshot),
       })
-      .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
+      .pipe(
+        Effect.tap(() =>
+          Effect.flatMap(Clock.currentTimeMillis, (now) =>
+            Ref.set(lastSuccessfulEnrichmentAtRef, now),
+          ),
+        ),
+        Effect.ignoreCause({ log: true }),
+      );
+    const fiber = yield* Effect.forkIn(enrichment, scope);
 
     yield* Ref.set(enrichmentFiberRef, fiber);
   });
@@ -168,6 +192,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const forceRefresh =
       options?.forceRefresh === true ||
       (currentSnapshot.enabled && currentSnapshot.auth.status === "unauthenticated");
+    const enrichmentRunning = yield* hasRunningEnrichment();
     if (!forceRefresh && !settingsChanged) {
       yield* Ref.set(settingsRef, nextSettings);
       return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
@@ -178,7 +203,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       input.checkProviderOnSettingsChange?.(previousSettings, nextSettings) === false
     ) {
       const state = yield* Ref.get(snapshotStateRef);
-      const nextGeneration = state.enrichmentGeneration + 1;
+      const nextGeneration = enrichmentRunning
+        ? state.enrichmentGeneration
+        : state.enrichmentGeneration + 1;
       yield* Ref.set(snapshotStateRef, {
         ...state,
         enrichmentGeneration: nextGeneration,
@@ -208,9 +235,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const { snapshot: nextSnapshot, generation: nextGeneration } = yield* Ref.modify(
       snapshotStateRef,
       (state) => {
-        const generation = input.enrichSnapshot
-          ? state.enrichmentGeneration + 1
-          : state.enrichmentGeneration;
+        const generation =
+          input.enrichSnapshot && !enrichmentRunning
+            ? state.enrichmentGeneration + 1
+            : state.enrichmentGeneration;
         // Failed reads retain limits only for the same account and original workspace.
         const previous = state.snapshot.auth;
         const differs = (a: string | undefined, b: string | undefined) =>
