@@ -103,6 +103,8 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
      * and skills with their `catalogDigest`. Sent by a client whose held lists are not current.
      */
     machineCatalog: Schema.optional(Schema.Boolean),
+    /** Return model arrays for clients that keep provider models on demand. */
+    providerModelsOnDemand: Schema.optional(Schema.Boolean),
   }),
   success: ServerProviderUpdatedPayload,
   error: Schema.Union([EnvironmentAuthorizationError, ProviderSetupError]),
