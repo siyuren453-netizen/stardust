@@ -23,6 +23,7 @@ import {
   useWorkspaceTabs,
 } from "./WorkspaceTabsContext";
 import { V3PageTopBar } from "./WorkspaceDrawerContext";
+import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 
@@ -30,6 +31,7 @@ function WorkspaceRootContent() {
   const gt = useGT();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const { layout } = useAdaptiveWorkspaceLayout();
+  const selectTab = useSelectWorkspaceTab();
   const primaryColumn = use(NativePrimaryColumnContext);
   const nativeMetrics = useNativeLayoutMetrics();
   const deviceType = useDeviceType();
@@ -47,8 +49,8 @@ function WorkspaceRootContent() {
   const bottomClearance = Math.max(insets.bottom, keyboardHeight) + 16;
   const context = { ...workspace, bottomClearance };
 
-  // On iPad / Duo split views, the primary column renders the exact same unified v3 sidebar as the phone drawer.
-  if (sidebarNavigation && !settingsOpen) {
+  // On iPad / Duo split views, the primary column renders the unified v3 sidebar for threads.
+  if (sidebarNavigation && !settingsOpen && state.selectedTab === "threads") {
     return (
       <WorkspaceTabsContext value={context}>
         <View className="flex-1 bg-drawer">
@@ -80,7 +82,17 @@ function WorkspaceRootContent() {
             headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED
               ? { backgroundColor: "transparent" }
               : undefined,
-            unstable_headerLeftItems: () => [],
+            unstable_headerLeftItems: () =>
+              settingsOpen && sidebarNavigation
+                ? [
+                    {
+                      type: "button",
+                      label: gt("Back"),
+                      icon: { type: "sfSymbol", name: "chevron.left" },
+                      onPress: () => selectTab("threads"),
+                    },
+                  ]
+                : [],
           }}
         />
         <SafeAreaInsetsContext value={insets}>

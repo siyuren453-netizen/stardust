@@ -233,7 +233,15 @@ public final class T3NativeControlsModule: Module {
   @JS
   @MainActor
   func setInterfaceAppearance(appearance: String) async {
-    let style: UIUserInterfaceStyle = appearance == "dark" ? .dark : .light
+    let style: UIUserInterfaceStyle
+    switch appearance {
+    case "dark":
+      style = .dark
+    case "light":
+      style = .light
+    default:
+      style = .unspecified
+    }
     for case let windowScene as UIWindowScene in UIApplication.shared.connectedScenes {
       for window in windowScene.windows {
         if window.overrideUserInterfaceStyle != style {

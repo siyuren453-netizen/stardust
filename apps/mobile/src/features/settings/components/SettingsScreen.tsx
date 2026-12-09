@@ -7,7 +7,7 @@ import { AppBar } from "../../../components/ui/AppBar";
 import { GlimmerHeaderTitle } from "../../../components/ui/GlimmerHeaderTitle";
 import { usePaneRole } from "../../../components/ui/Pane";
 import { ScreenContent as SettingsScreenContent } from "../../../components/ui/ScreenContent";
-import { useWorkspaceTabs } from "../../layout/workspace/WorkspaceTabsContext";
+import { useSelectWorkspaceTab } from "../../layout/workspace/useSelectWorkspaceTab";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { useCompactWorkspaceTabs } from "../../layout/workspace/useSystemWorkspaceTabBar";
 import { RainyWindowBackground } from "../../threads/RainyWindowBackground";
@@ -38,15 +38,14 @@ export function SettingsScreen(
   },
 ) {
   const route = useRoute();
-  const workspace = useWorkspaceTabs();
+  const selectTab = useSelectWorkspaceTab();
   const deviceType = useDeviceType();
   const compactTabs = useCompactWorkspaceTabs();
   const back = useSettingsPageBack();
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isSidebar = usePaneRole() === "sidebar";
   const cover = deviceType === "duo-folded";
-  // Opened as a workspace tab, the Settings list has nothing to go back to.
-  const workspaceRoot = props.workspaceRoot || (workspace !== null && route.name === "Settings");
+  const workspaceRoot = props.workspaceRoot === true;
   const isRainyWindow = !isSidebar && themeId === "rainy-window";
   const useRainyHeaderTitle = isRainyWindow && workspaceRoot && props.title.length > 0;
   const rainyHeaderTitleNode = useRainyHeaderTitle ? (
@@ -74,6 +73,9 @@ export function SettingsScreen(
         trailing={props.trailing}
         menus={props.menus}
         onBack={workspaceRoot ? undefined : back}
+        onBackToList={
+          !workspaceRoot && route.name === "Settings" ? () => selectTab("threads") : undefined
+        }
         guardBack={props.guardBack}
         hideBottomBorder
       />

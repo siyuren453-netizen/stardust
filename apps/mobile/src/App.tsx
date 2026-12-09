@@ -303,15 +303,15 @@ export default function App() {
 }
 
 function AppContent() {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeMode } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs UIKit window appearance and status bar style alongside screen options
   useEffect(() => {
     StatusBar.setBarStyle(themeAppearance === "dark" ? "light-content" : "dark-content", true);
     if (Platform.OS !== "ios") return;
-    syncIosInterfaceAppearance(themeAppearance);
-  }, [themeAppearance]);
+    syncIosInterfaceAppearance(themeMode === "system" ? "system" : themeAppearance);
+  }, [themeAppearance, themeMode]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -362,7 +362,7 @@ function AppContent() {
   );
 }
 
-function syncIosInterfaceAppearance(appearance: "light" | "dark") {
+function syncIosInterfaceAppearance(appearance: "light" | "dark" | "system") {
   try {
     const nativeControls = requireNativeModule<{
       setInterfaceAppearance?: (nextAppearance: string) => Promise<void>;
