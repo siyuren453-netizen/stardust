@@ -30,6 +30,10 @@ function ReleaseNoteInlineText({ text }: { readonly text: string }) {
           <Text key={`${part.kind}-${part.offset}`} className="font-mono text-xs text-foreground">
             {part.value}
           </Text>
+        ) : part.kind === "bold" ? (
+          <Text key={`${part.kind}-${part.offset}`} className="font-t3-medium text-foreground">
+            {part.value}
+          </Text>
         ) : (
           <Fragment key={`${part.kind}-${part.offset}`}>{part.value}</Fragment>
         ),
