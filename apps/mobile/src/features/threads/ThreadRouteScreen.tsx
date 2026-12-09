@@ -1222,6 +1222,9 @@ function ThreadRouteContent(
         onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
         onSubmitUserInput={requests.onSubmitUserInput}
         onDismissUserInput={requests.onDismissUserInput}
+        gitWorkingTree={gitStatus.data?.workingTree ?? null}
+        onOpenGitInspector={handleOpenGitInspector}
+        onOpenFilesInspector={selectedThreadCwd !== null ? handleOpenFilesInspector : undefined}
       />
     </>
   );

@@ -1,5 +1,6 @@
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
+import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
@@ -1683,13 +1684,17 @@ export function ThreadWorkGroupToggle(props: {
             ) : (
               <>
                 <WorkLogIconSlot>
-                  <ToolActivityIconView
-                    environmentId={props.environmentId}
-                    icon={props.toolIcon}
-                    fallback={icon}
-                    fallbackColor={props.iconSubtleColor}
-                    themeAppearance={props.themeAppearance}
-                  />
+                  {!props.hasFailure && !props.expanded ? (
+                    <NeutralStatusMark kind="done" appearance={props.themeAppearance} size={14} />
+                  ) : (
+                    <ToolActivityIconView
+                      environmentId={props.environmentId}
+                      icon={props.toolIcon}
+                      fallback={icon}
+                      fallbackColor={props.iconSubtleColor}
+                      themeAppearance={props.themeAppearance}
+                    />
+                  )}
                 </WorkLogIconSlot>
                 <WorkLogLabel>{props.summary}</WorkLogLabel>
               </>

@@ -2,6 +2,7 @@ import { useGT, useMessages } from "gt-react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -27,10 +28,15 @@ export function ThreadHeader(props: {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
-  const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
+  const { layout, toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
+
+  // On phone live threads, ThreadDetailScreen draws the v3 44px floating header + quota bar itself.
+  if (!layout.usesSplitView && !props.draft && !props.onReturnToThread) {
+    return <NativeStackScreenOptions options={{ headerShown: false }} />;
+  }
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = props.hasThreadCwd
     ? [
