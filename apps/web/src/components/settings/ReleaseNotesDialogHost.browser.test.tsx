@@ -1,5 +1,9 @@
 import "~/index.css";
-import type { GlimmerReleaseNoteEntry } from "@t3tools/shared/glimmerReleaseNotes";
+import {
+  decodeGlimmerReleaseNotesManifest,
+  type GlimmerReleaseNoteEntry,
+} from "@t3tools/shared/glimmerReleaseNotes";
+import { glimmerReleaseNotes } from "virtual:glimmer-release-notes";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -118,13 +122,15 @@ describe("ReleaseNotesDialogHost", () => {
     using _seen = useReleaseNotesSeenVersion(null);
     await page.viewport(1280, 800);
     document.documentElement.classList.add("dark");
+    // The bundle keeps only the newest releases, so pin the test to whatever ships now.
+    const [latest, previous] = decodeGlimmerReleaseNotesManifest(glimmerReleaseNotes).entries;
 
     await using screen = await render(
-      <ReleaseNotesDialogHost allowAutoOpen currentVersion="3.1.10" />,
+      <ReleaseNotesDialogHost allowAutoOpen currentVersion={latest!.version} />,
     );
 
     await expect
-      .element(screen.getByText("\u5FAE\u5149\u5DF2\u66F4\u65B0\u81F3 v3.1.10"))
+      .element(screen.getByText(`\u5FAE\u5149\u5DF2\u66F4\u65B0\u81F3 v${latest!.version}`))
       .toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "\u67E5\u770B\u66F4\u65E9\u7248\u672C" }))
@@ -136,7 +142,7 @@ describe("ReleaseNotesDialogHost", () => {
     }
 
     await screen.getByRole("button", { name: "\u67E5\u770B\u66F4\u65E9\u7248\u672C" }).click();
-    await expect.element(screen.getByText("v3.1.9")).toBeVisible();
+    await expect.element(screen.getByText(`v${previous!.version}`)).toBeVisible();
 
     const popup = document.querySelector<HTMLElement>('[data-slot="dialog-popup"]');
     expect(popup).not.toBeNull();
