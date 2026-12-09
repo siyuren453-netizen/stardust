@@ -44,6 +44,17 @@ function withUsageLimits(
   return usageLimits ? { ...rest, usageLimits } : rest;
 }
 
+function authIdentityChanged(
+  previous: ServerProvider["auth"],
+  next: ServerProvider["auth"],
+): boolean {
+  return (
+    previous.status !== next.status ||
+    previous.email?.toLowerCase() !== next.email?.toLowerCase() ||
+    previous.workspaceId !== next.workspaceId
+  );
+}
+
 const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
 // Provider model catalogs change at hour-scale. Avoid re-fetching them more often than this.
 const SNAPSHOT_ENRICHMENT_COOLDOWN = Duration.minutes(30);
@@ -146,13 +157,22 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     settings: Settings,
     snapshot: ServerProvider,
     generation: number,
+    options?: { readonly forceRestart?: boolean; readonly bypassCooldown?: boolean },
   ) {
     if (!input.enrichSnapshot || !snapshot.enabled) {
       return;
     }
-    if (yield* hasRunningEnrichment()) return;
+    if (options?.forceRestart === true) {
+      const previousFiber = yield* Ref.getAndSet(enrichmentFiberRef, null);
+      if (previousFiber !== null && previousFiber.pollUnsafe() === undefined) {
+        yield* Fiber.interrupt(previousFiber).pipe(Effect.ignore);
+      }
+    } else if (yield* hasRunningEnrichment()) {
+      return;
+    }
     const lastSuccessfulAt = yield* Ref.get(lastSuccessfulEnrichmentAtRef);
     if (
+      options?.bypassCooldown !== true &&
       lastSuccessfulAt !== null &&
       (yield* Clock.currentTimeMillis) - lastSuccessfulAt <
         Duration.toMillis(SNAPSHOT_ENRICHMENT_COOLDOWN)
@@ -182,11 +202,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const applySnapshotBase = Effect.fn("applySnapshot")(function* (
     nextSettings: Settings,
-    options?: { readonly forceRefresh?: boolean; readonly deferFailure?: boolean },
+    options?: {
+      readonly forceRefresh?: boolean;
+      readonly deferFailure?: boolean;
+      readonly detectSettingsChange?: boolean;
+    },
   ) {
     const previousSettings = yield* Ref.get(settingsRef);
     const settingsChanged =
-      options?.forceRefresh === true || input.haveSettingsChanged(previousSettings, nextSettings);
+      options?.detectSettingsChange === true || options?.forceRefresh !== true
+        ? input.haveSettingsChanged(previousSettings, nextSettings)
+        : false;
     // Nothing watches credential files, so any settings apply rechecks a failed sign-in.
     const { snapshot: currentSnapshot } = yield* Ref.get(snapshotStateRef);
     const forceRefresh =
@@ -204,14 +230,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     ) {
       const state = yield* Ref.get(snapshotStateRef);
       const nextGeneration = enrichmentRunning
-        ? state.enrichmentGeneration
+        ? state.enrichmentGeneration + (settingsChanged ? 1 : 0)
         : state.enrichmentGeneration + 1;
       yield* Ref.set(snapshotStateRef, {
         ...state,
         enrichmentGeneration: nextGeneration,
       });
       yield* Ref.set(settingsRef, nextSettings);
-      yield* restartSnapshotEnrichment(nextSettings, state.snapshot, nextGeneration);
+      yield* restartSnapshotEnrichment(nextSettings, state.snapshot, nextGeneration, {
+        forceRestart: settingsChanged,
+        bypassCooldown: settingsChanged,
+      });
       return state.snapshot;
     }
 
@@ -236,7 +265,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       snapshotStateRef,
       (state) => {
         const generation =
-          input.enrichSnapshot && !enrichmentRunning
+          input.enrichSnapshot && (!enrichmentRunning || settingsChanged)
             ? state.enrichmentGeneration + 1
             : state.enrichmentGeneration;
         // Failed reads retain limits only for the same account and original workspace.
@@ -285,13 +314,30 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         ] as const;
       },
     );
+    const enrichmentMustRestart =
+      settingsChanged || authIdentityChanged(currentSnapshot.auth, nextSnapshot.auth);
+    const generation =
+      !settingsChanged && enrichmentMustRestart && enrichmentRunning
+        ? nextGeneration + 1
+        : nextGeneration;
+    if (generation !== nextGeneration) {
+      yield* Ref.update(snapshotStateRef, (state) => ({
+        ...state,
+        enrichmentGeneration: generation,
+      }));
+    }
     yield* Ref.set(settingsRef, nextSettings);
     yield* PubSub.publish(changesPubSub, nextSnapshot);
-    yield* restartSnapshotEnrichment(nextSettings, nextSnapshot, nextGeneration);
+    yield* restartSnapshotEnrichment(nextSettings, nextSnapshot, generation, {
+      forceRestart: enrichmentMustRestart,
+      bypassCooldown: enrichmentMustRestart,
+    });
     return nextSnapshot;
   });
-  const applySnapshot = (nextSettings: Settings, options?: { readonly forceRefresh?: boolean }) =>
-    refreshSemaphore.withPermits(1)(applySnapshotBase(nextSettings, options));
+  const applySnapshot = (
+    nextSettings: Settings,
+    options?: { readonly forceRefresh?: boolean; readonly detectSettingsChange?: boolean },
+  ) => refreshSemaphore.withPermits(1)(applySnapshotBase(nextSettings, options));
 
   // Providers call this on every token-usage tick, usually without changing the snapshot.
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
@@ -335,7 +381,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const refreshSnapshot = Effect.fn("refreshSnapshot")(function* () {
     const nextSettings = yield* input.getSettings;
-    return yield* applySnapshot(nextSettings, { forceRefresh: true });
+    return yield* applySnapshot(nextSettings, { forceRefresh: true, detectSettingsChange: true });
   });
 
   const refreshUsage = Effect.fn("ManagedServerProvider.refreshUsage")(function* () {
@@ -360,7 +406,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                     Effect.andThen(input.invalidateUsageCache ?? Effect.void),
                     Effect.andThen(input.getSettings),
                     Effect.flatMap((settings) =>
-                      applySnapshotBase(settings, { forceRefresh: true }),
+                      applySnapshotBase(settings, {
+                        forceRefresh: true,
+                        detectSettingsChange: true,
+                      }),
                     ),
                   ),
                 ),

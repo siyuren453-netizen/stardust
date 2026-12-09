@@ -129,7 +129,7 @@ function layerProviderHost(input: {
 
 const layerAlwaysRunTest = layerProviderHost({ runBackgroundWork: true });
 
-const _enrichedSnapshotSecond: ServerProvider = {
+const enrichedSnapshotSecond: ServerProvider = {
   ...refreshedSnapshotSecond,
   checkedAt: "2026-04-10T00:00:04.000Z",
   models: [
@@ -709,6 +709,86 @@ describe("makeManagedServerProvider", () => {
         yield* TestClock.adjust("31 minutes");
         yield* provider.refresh;
         yield* Effect.yieldNow;
+        assert.equal(yield* Ref.get(enrichmentCalls), 2);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("restarts enrichment immediately when provider settings change", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const settingsRef = yield* Ref.make<TestSettings>({ enabled: true });
+        const enrichmentCalls = yield* Ref.make(0);
+        const firstStarted = yield* Deferred.make<void>();
+        const secondStarted = yield* Deferred.make<void>();
+        const secondApplied = yield* Deferred.make<void>();
+        const releaseFirst = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Ref.get(settingsRef),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed(refreshedSnapshot),
+          enrichSnapshot: ({ publishSnapshot }) =>
+            Effect.gen(function* () {
+              const call = yield* Ref.updateAndGet(enrichmentCalls, (count) => count + 1);
+              if (call === 1) {
+                yield* Deferred.succeed(firstStarted, undefined);
+                yield* Deferred.await(releaseFirst);
+              } else {
+                yield* Deferred.succeed(secondStarted, undefined);
+                yield* publishSnapshot(enrichedSnapshotSecond);
+                yield* Deferred.succeed(secondApplied, undefined);
+              }
+            }),
+          refreshInterval: "1 hour",
+        });
+
+        yield* Effect.yieldNow;
+        yield* Deferred.await(firstStarted);
+        yield* Ref.set(settingsRef, { enabled: false });
+        yield* provider.refresh;
+        yield* Deferred.await(secondStarted);
+        yield* Deferred.await(secondApplied);
+        assert.equal(yield* Ref.get(enrichmentCalls), 2);
+        assert.deepStrictEqual((yield* provider.getSnapshot).models, enrichedSnapshotSecond.models);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("bypasses enrichment cooldown when the authenticated account changes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const probeSnapshot = yield* Ref.make<ServerProvider>(refreshedSnapshot);
+        const enrichmentCalls = yield* Ref.make(0);
+        const enrichmentStarted = yield* Deferred.make<void>();
+        const secondStarted = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(probeSnapshot),
+          enrichSnapshot: ({ publishSnapshot }) =>
+            Effect.gen(function* () {
+              const call = yield* Ref.updateAndGet(enrichmentCalls, (count) => count + 1);
+              yield* publishSnapshot(call === 1 ? enrichedSnapshot : enrichedSnapshotSecond);
+              yield* Deferred.succeed(call === 1 ? enrichmentStarted : secondStarted, undefined);
+            }),
+          refreshInterval: "1 hour",
+        });
+
+        yield* Effect.yieldNow;
+        yield* Deferred.await(enrichmentStarted);
+        assert.equal(yield* Ref.get(enrichmentCalls), 1);
+        yield* Ref.set(probeSnapshot, {
+          ...refreshedSnapshot,
+          auth: { status: "authenticated", email: "different@example.com" },
+        });
+        yield* provider.refresh;
+        yield* Deferred.await(secondStarted);
         assert.equal(yield* Ref.get(enrichmentCalls), 2);
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
