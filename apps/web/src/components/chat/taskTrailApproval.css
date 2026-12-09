@@ -156,31 +156,7 @@
   }
 }
 
-/* Fable 5.2 shared chat primitives: living compositor-only lamp dot, elevated composer shadow, inverted focus cards. */
-@keyframes fable-lamp-breathe {
-  0%,
-  100% {
-    transform: scale(0.92);
-    opacity: 0.86;
-  }
-  50% {
-    transform: scale(1.08);
-    opacity: 1;
-  }
-}
-
-@keyframes fable-lamp-ripple {
-  0% {
-    transform: scale(1);
-    opacity: 0.52;
-  }
-  75%,
-  100% {
-    transform: scale(2.55);
-    opacity: 0;
-  }
-}
-
+/* Fable 5.2 shared chat primitives: static halo lamp dot, elevated composer shadow, inverted focus cards. */
 .fable-lamp-dot,
 .fable-lamp-dot-sm {
   position: relative;
@@ -212,9 +188,6 @@
     color-mix(in srgb, #fff 36%, var(--fable-lamp)),
     var(--fable-lamp) 72%
   );
-  animation: fable-lamp-breathe 2.1s cubic-bezier(0.37, 0, 0.63, 1) infinite;
-  animation-play-state: var(--visible-animation-state, running);
-  will-change: var(--visible-animation-will-change, transform, opacity);
 }
 
 .fable-lamp-dot::after,
@@ -225,23 +198,8 @@
   border-radius: 9999px;
   background: var(--fable-lamp);
   pointer-events: none;
-  animation: fable-lamp-ripple 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-  animation-play-state: var(--visible-animation-state, running);
-  will-change: var(--visible-animation-will-change, transform, opacity);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fable-lamp-dot::before,
-  .fable-lamp-dot-sm::before {
-    animation: none;
-    transform: none;
-    opacity: 1;
-  }
-
-  .fable-lamp-dot::after,
-  .fable-lamp-dot-sm::after {
-    display: none;
-  }
+  transform: scale(1.75);
+  opacity: 0.24;
 }
 
 .fable-lamp-text {

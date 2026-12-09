@@ -8,7 +8,7 @@ import { getThemeDefinition, resolveThemeHalf } from "../../themePalette";
 import { mountStardustParticles } from "./stardustParticlesCanvas";
 
 export function useStardustMotionPreference() {
-  return useLocalStorage("stardust:background-motion", true, Schema.Boolean);
+  return useLocalStorage("stardust:background-motion", false, Schema.Boolean);
 }
 
 export function StardustParticles({ busy }: { busy: boolean }) {

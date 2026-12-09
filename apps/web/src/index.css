@@ -2187,6 +2187,7 @@ code {
    where macOS would otherwise force a 15px legacy gutter). */
 html[data-platform="mac"] {
   --app-scrollbar-width: 9px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
 }
 
 html[data-platform="mac"] :where(:not(iframe))::-webkit-scrollbar {
@@ -3586,26 +3587,8 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   border-radius: 9999px;
   background: var(--glimmer-accent);
   pointer-events: none;
-  animation: glimmer-lamp-ripple 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-@keyframes glimmer-lamp-ripple {
-  0% {
-    transform: scale(1);
-    opacity: 0.48;
-  }
-  75%,
-  100% {
-    transform: scale(2.45);
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .glimmer-lamp::after,
-  .glimmer-lamp-sm::after {
-    display: none;
-  }
+  transform: scale(1.75);
+  opacity: 0.24;
 }
 
 .glimmer-num {
