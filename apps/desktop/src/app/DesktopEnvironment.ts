@@ -106,8 +106,6 @@ function resolveDesktopAppStageLabel(input: {
   return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Beta";
 }
 
-const STARDUST_DISPLAY_NAME = "Stardust";
-
 export function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
@@ -116,10 +114,12 @@ export function resolveDesktopAppBranding(input: {
   return {
     baseName: APP_BASE_NAME,
     stageLabel,
-    // Stardust custom build: shown in the menu bar, About panel and Hide/Quit items.
+    // Glimmer custom build: shown in the menu bar, About panel, splash and Hide/Quit items.
     // The macOS safeStorage name is retained for decrypting existing profiles.
     displayName:
-      stageLabel === "Dev" ? `${STARDUST_DISPLAY_NAME} (${stageLabel})` : STARDUST_DISPLAY_NAME,
+      stageLabel === "Dev"
+        ? `${STARDUST_WINDOWS_BRAND.displayName} (${stageLabel})`
+        : STARDUST_WINDOWS_BRAND.displayName,
   };
 }
 

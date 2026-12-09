@@ -1825,7 +1825,7 @@ describe("DesktopWindow", () => {
           yield* TestClock.adjust("1 second");
           assert.include(
             splashHtml(),
-            locale === "zh-CN" ? "正在启动Stardust (Dev)…" : "Starting Stardust (Dev)…",
+            locale === "zh-CN" ? "正在启动微光 (Dev)…" : "Starting 微光 (Dev)…",
           );
           const initialLoads = splash.loadURL.mock.calls.length;
           yield* TestClock.adjust("1 second");
@@ -1855,7 +1855,7 @@ describe("DesktopWindow", () => {
           yield* TestClock.adjust("1 second");
           assert.include(
             splashHtml(),
-            locale === "zh-CN" ? "正在启动Stardust (Dev)…" : "Starting Stardust (Dev)…",
+            locale === "zh-CN" ? "正在启动微光 (Dev)…" : "Starting 微光 (Dev)…",
           );
           assert.notInclude(splashHtml(), "Upgrading database");
 
