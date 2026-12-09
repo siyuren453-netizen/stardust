@@ -246,6 +246,9 @@ import {
 import { isChineseLocale } from "../../custom/codexQuotaPool";
 import { ThreadQuotaBar } from "../../custom/ThreadQuotaBar";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { buildMobileMachineContext, resolveSingleMachineLabel } from "../../lib/machineLabels";
+import { useEnvironments } from "../../state/environments";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -1622,6 +1625,7 @@ function ThreadDetailBody(
   const { themeAppearance, themeId } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
   const isRainyWindow = themeId === "rainy-window";
+  const depthTokens = getGlimmerDepthTokens(themeAppearance);
   const isPhoneLocalSession = String(props.environmentId) === PHONE_LOCAL_ENV_ID;
   const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
@@ -1634,9 +1638,16 @@ function ThreadDetailBody(
     readonly threadKey: string;
     readonly height: number;
   }>({ threadKey: selectedThreadKey, height: 0 });
+  const topOverlayCoversTop = !isSplitLayout && !props.draftMode && !isProviderSubagent;
+  const estimatedTopOverlayHeight = topOverlayCoversTop
+    ? Math.max(insets.top, 8) + 4 + 44 + 4 + 34 + 6
+    : 0;
   const measuredTopOverlayHeight =
     topOverlayLayout.threadKey === selectedThreadKey ? topOverlayLayout.height : 0;
-  const topOverlayInset = measuredTopOverlayHeight > 0 ? measuredTopOverlayHeight + 8 : 0;
+  const topOverlayInset =
+    measuredTopOverlayHeight > 0
+      ? measuredTopOverlayHeight + (topOverlayCoversTop ? 4 : 8)
+      : estimatedTopOverlayHeight;
   const quietThreadStructure = useQuietThreadStructure(props.selectedThreadDetailRef);
   const backgroundWorkRunIsLive =
     (props.activeThreadBusy && props.selectedThread.runtime?.status !== "waiting") ||
@@ -1900,12 +1911,16 @@ function ThreadDetailBody(
     props.selectedThread.modelSelection.model,
   );
   const compactEffortShortLabel = formatCompactEffortLabel(activeThreadEffortLabel, zh);
-  const compactHostLabel =
-    props.environmentLabel &&
-    props.environmentLabel.trim().length > 0 &&
-    props.environmentLabel.trim().length <= 6
-      ? props.environmentLabel.trim()
-      : gt("Computer");
+  const { environments } = useEnvironments();
+  const machineContext = buildMobileMachineContext(environments, [props.environmentId]);
+  const compactHostLabel = resolveSingleMachineLabel(
+    {
+      environmentId: props.environmentId,
+      environmentLabel: props.environmentLabel,
+      context: machineContext,
+    },
+    messages,
+  );
   const primaryActiveDetail = (() => {
     if (!props.activeThreadBusy) return gt("Completed");
     for (let i = selectedThreadFeed.length - 1; i >= 0; i -= 1) {
@@ -2232,6 +2247,7 @@ function ThreadDetailBody(
                   sendingWithKeyboard={sendingWithKeyboard}
                   fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
                   topOverlayInset={topOverlayInset}
+                  topOverlayCoversTop={topOverlayCoversTop}
                   contentBottomInset={
                     questionInFlow
                       ? 0
@@ -2290,15 +2306,29 @@ function ThreadDetailBody(
           }}
           style={{
             position: "absolute",
-            top:
-              !isSplitLayout && !props.draftMode
+            top: topOverlayCoversTop
+              ? 0
+              : !isSplitLayout && !props.draftMode
                 ? Math.max(insets.top, 8) + 4
                 : navigationHeaderHeight + 4,
             left: 0,
             right: 0,
             zIndex: 25,
+            paddingTop: topOverlayCoversTop ? Math.max(insets.top, 8) + 4 : 0,
+            paddingBottom: topOverlayCoversTop ? 6 : 0,
             paddingHorizontal: 14,
             gap: 4,
+            ...(topOverlayCoversTop
+              ? {
+                  backgroundColor: isRainyWindow
+                    ? isDarkMode
+                      ? "rgba(18, 22, 30, 0.78)"
+                      : "rgba(242, 242, 247, 0.84)"
+                    : depthTokens.bgCanvas,
+                  borderBottomWidth: StyleSheet.hairlineWidth,
+                  borderBottomColor: depthTokens.line,
+                }
+              : null),
           }}
         >
           {!props.draftMode && !isProviderSubagent ? (
@@ -2311,6 +2341,7 @@ function ThreadDetailBody(
                     props.selectedThread.assistantProfile ||
                     props.selectedThread.assistantConversationOf
                       ? [
+                          compactHostLabel,
                           props.selectedThread.assistantConversationOf
                             ? gt("Conversation")
                             : gt("Main chat"),

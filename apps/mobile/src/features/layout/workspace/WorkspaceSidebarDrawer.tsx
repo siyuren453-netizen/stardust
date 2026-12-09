@@ -34,6 +34,11 @@ import { useReduceMotionEnabled } from "../../../lib/appState";
 import { useHardwareBack } from "../../../lib/backHandler";
 import { useNowMinuteMs } from "../../../lib/clock";
 import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../../lib/glimmerDepthSurface";
+import {
+  buildMobileMachineContext,
+  resolveProjectGroupMachineLabel,
+  resolveRemoteThreadMachineLabel,
+} from "../../../lib/machineLabels";
 import { useProjects, useThreadShells } from "../../../state/entities";
 import { useEnvironments } from "../../../state/environments";
 import { environmentPresentations } from "../../../state/presentation";
@@ -208,10 +213,16 @@ export function WorkspaceSidebarContent(props: {
       .map((thread) => scopeThreadShell(entry.environmentId, thread));
   });
 
+  const machineContext = buildMobileMachineContext(
+    environments,
+    threads.map((thread) => thread.environmentId),
+  );
+
   const summary = buildDrawerThreadSummary({
     threads,
     archivedThreads: archivedThreadsFromSnapshots,
     projectByKey,
+    environmentLabelById: machineContext.environmentLabelById,
     noProjectLabel: gt("No project"),
     timeBucketLabels: {
       today: gt("Today"),
@@ -234,16 +245,21 @@ export function WorkspaceSidebarContent(props: {
       ? `${decodeURIComponent(activeThreadMatch[1]!)}:${decodeURIComponent(activeThreadMatch[2]!)}`
       : null);
 
-  const connectedEnvironments = environments.filter((env) => env.connection.phase === "connected");
+  const connectedEnvironments = machineContext.connectedComputerEnvironments;
   const primaryEnvironmentId =
-    connectedEnvironments[0]?.environmentId ?? environments[0]?.environmentId ?? null;
-  const hostSubtitle = environments
+    machineContext.primaryEnvironmentId ?? environments[0]?.environmentId ?? null;
+  const displayedHostEnvironments =
+    machineContext.computerEnvironments.length > 0
+      ? machineContext.computerEnvironments
+      : environments;
+  const hostSubtitle = displayedHostEnvironments
     .slice(0, 2)
-    .map((env) =>
-      env.connection.phase === "connected"
-        ? gt("{name} online", { name: env.label })
-        : gt("{name} offline", { name: env.label }),
-    )
+    .map((env) => {
+      const name = env.label ?? "";
+      return env.connection?.phase === "connected"
+        ? gt("{name} online", { name })
+        : gt("{name} offline", { name });
+    })
     .join(" · ");
 
   const navigateAndClose = (action: () => void) => {
@@ -835,87 +851,170 @@ export function WorkspaceSidebarContent(props: {
             </Text>
           </View>
         ) : (
-          summary.groups.map((group) => (
-            <View key={group.id}>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  paddingHorizontal: 10,
-                  paddingBottom: 3,
-                }}
-              >
-                <Text style={{ fontSize: 12.5, fontWeight: "500", color: tokens.t3 }}>
-                  {group.title}
-                </Text>
-                <Text
-                  style={[
-                    GLIMMER_TABULAR_NUM_STYLE,
-                    { fontSize: 12.5, fontWeight: "500", color: tokens.t3 },
-                  ]}
+          summary.groups.map((group) => {
+            const projectMachineLabel =
+              groupMode === "project"
+                ? resolveProjectGroupMachineLabel(
+                    {
+                      environmentIds: group.items.map((item) => item.thread.environmentId),
+                      context: machineContext,
+                    },
+                    m,
+                  )
+                : null;
+            return (
+              <View key={group.id}>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    paddingHorizontal: 10,
+                    paddingBottom: 4,
+                  }}
                 >
-                  {group.items.length}
-                </Text>
-              </View>
-
-              {group.items.map((item) => {
-                const selected = activeThreadKey === item.key;
-                const providers =
-                  presentationsWithProviders.get(item.thread.environmentId)?.serverConfig
-                    ?.providers ?? [];
-                const visual = resolveOverviewThreadProviderVisual(providers, item.thread);
-                return (
-                  <Pressable
-                    key={item.key}
-                    testID={`drawer-thread-row-${item.key}`}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => handleSelectThread(item)}
-                    style={({ pressed }) => ({
-                      minHeight: 44,
-                      paddingHorizontal: 10,
-                      paddingVertical: 7,
-                      borderRadius: 13,
+                  <View
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
                       flexDirection: "row",
                       alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                      backgroundColor: selected
-                        ? tokens.selectedBg
-                        : pressed
-                          ? tokens.sheet2
-                          : "transparent",
-                    })}
+                      gap: 6,
+                    }}
                   >
-                    <View
+                    <Text
+                      numberOfLines={1}
                       style={{
-                        flex: 1,
-                        minWidth: 0,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 8,
+                        fontSize: 12.5,
+                        fontWeight: "600",
+                        color: tokens.t3,
+                        flexShrink: 1,
                       }}
                     >
-                      <NeutralStatusMark kind={item.statusKind} appearance={themeAppearance} />
-                      <Text
-                        numberOfLines={1}
+                      {group.title}
+                    </Text>
+                    {projectMachineLabel ? (
+                      <View
+                        testID={`drawer-group-machine-${group.id}`}
                         style={{
-                          flex: 1,
-                          fontSize: 14.5,
-                          fontWeight: selected ? "500" : "400",
-                          color: tokens.t1,
+                          flexShrink: 1,
+                          paddingHorizontal: 6,
+                          paddingVertical: 1,
+                          borderRadius: 9999,
+                          backgroundColor: tokens.sheet2,
                         }}
                       >
-                        {displayThreadTitle(item.thread.title, m)}
-                      </Text>
-                    </View>
-                    <ProviderIcon provider={visual.provider} iconUrl={visual.iconUrl} size={16} />
-                  </Pressable>
-                );
-              })}
-            </View>
-          ))
+                        <Text
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={1.25}
+                          style={{ fontSize: 11, fontWeight: "500", color: tokens.t2 }}
+                        >
+                          {projectMachineLabel}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text
+                    style={[
+                      GLIMMER_TABULAR_NUM_STYLE,
+                      { fontSize: 12.5, fontWeight: "500", color: tokens.t3, flexShrink: 0 },
+                    ]}
+                  >
+                    {group.items.length}
+                  </Text>
+                </View>
+
+                {group.items.map((item) => {
+                  const selected = activeThreadKey === item.key;
+                  const providers =
+                    presentationsWithProviders.get(item.thread.environmentId)?.serverConfig
+                      ?.providers ?? [];
+                  const visual = resolveOverviewThreadProviderVisual(providers, item.thread);
+                  const remoteMachineLabel = resolveRemoteThreadMachineLabel(
+                    { environmentId: item.thread.environmentId, context: machineContext },
+                    m,
+                  );
+                  return (
+                    <Pressable
+                      key={item.key}
+                      testID={`drawer-thread-row-${item.key}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => handleSelectThread(item)}
+                      style={({ pressed }) => ({
+                        minHeight: 44,
+                        paddingHorizontal: 10,
+                        paddingVertical: 7,
+                        borderRadius: 13,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        backgroundColor: selected
+                          ? tokens.selectedBg
+                          : pressed
+                            ? tokens.sheet2
+                            : "transparent",
+                      })}
+                    >
+                      <View
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <NeutralStatusMark kind={item.statusKind} appearance={themeAppearance} />
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            flex: 1,
+                            fontSize: 14.5,
+                            fontWeight: selected ? "500" : "400",
+                            color: tokens.t1,
+                          }}
+                        >
+                          {displayThreadTitle(item.thread.title, m)}
+                        </Text>
+                      </View>
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6,
+                          flexShrink: 0,
+                          maxWidth: 126,
+                        }}
+                      >
+                        {remoteMachineLabel ? (
+                          <Text
+                            testID={`drawer-thread-machine-${item.key}`}
+                            numberOfLines={1}
+                            maxFontSizeMultiplier={1.25}
+                            style={{
+                              fontSize: 11.5,
+                              color: tokens.t3,
+                              flexShrink: 1,
+                            }}
+                          >
+                            {remoteMachineLabel}
+                          </Text>
+                        ) : null}
+                        <ProviderIcon
+                          provider={visual.provider}
+                          iconUrl={visual.iconUrl}
+                          size={16}
+                        />
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            );
+          })
         )}
       </ScrollView>
 

@@ -170,6 +170,9 @@ export function buildDrawerThreadSummary(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly archivedThreads?: readonly EnvironmentThreadShell[] | undefined;
   readonly projectByKey: ReadonlyMap<string, OverviewProjectLike>;
+  readonly environmentLabelById?:
+    | ReadonlyMap<EnvironmentThreadShell["environmentId"], string>
+    | undefined;
   readonly noProjectLabel: string;
   readonly timeBucketLabels: Readonly<Record<DrawerTimeBucketKey, string>>;
   readonly filter: DrawerFilterId;
@@ -286,11 +289,15 @@ export function buildDrawerThreadSummary(input: {
   const filteredList =
     normalizedQuery.length === 0
       ? baseList
-      : baseList.filter(
-          (item) =>
+      : baseList.filter((item) => {
+          const machineLabel =
+            input.environmentLabelById?.get(item.thread.environmentId)?.toLowerCase() ?? "";
+          return (
             item.thread.title.toLowerCase().includes(normalizedQuery) ||
-            item.projectGroupTitle.toLowerCase().includes(normalizedQuery),
-        );
+            item.projectGroupTitle.toLowerCase().includes(normalizedQuery) ||
+            machineLabel.includes(normalizedQuery)
+          );
+        });
 
   const groups: DrawerThreadGroup[] = [];
   if (input.groupMode === "project") {

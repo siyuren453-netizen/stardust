@@ -86,7 +86,9 @@ vi.mock("../../../components/ui/AppSymbol", () => ({
   SymbolView: (props: { name: string }) => <span data-testid={`sym-${props.name}`} />,
 }));
 vi.mock("../../../components/ui/AppText", () => ({
-  AppText: (props: { children?: ReactNode }) => <span>{props.children}</span>,
+  AppText: (props: { testID?: string; children?: ReactNode }) => (
+    <span data-testid={props.testID}>{props.children}</span>
+  ),
 }));
 vi.mock("../../../components/ui/NeutralStatusMark", () => ({
   GlimmerBrandStar: () => <span data-testid="brand-star" />,
@@ -103,11 +105,40 @@ vi.mock("../../../lib/clock", () => ({
 vi.mock("../../../state/presentation", () => ({
   environmentPresentations: { valueAtom: {} },
 }));
+const mockEnvironmentsRef: {
+  current: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly relayManaged?: boolean;
+    readonly connection: { readonly phase: string };
+  }>;
+} = {
+  current: [
+    {
+      environmentId: EnvironmentId.make("env-1"),
+      label: "Local PC",
+      relayManaged: false,
+      connection: { phase: "connected" },
+    },
+  ],
+};
+
+const mockExtraThreadsRef: {
+  current: Array<Record<string, unknown>>;
+} = {
+  current: [],
+};
+
 vi.mock("../../../state/entities", () => ({
   useProjects: () => [
     {
       environmentId: EnvironmentId.make("env-1"),
       id: ProjectId.make("proj-1"),
+      title: "stardust",
+    },
+    {
+      environmentId: EnvironmentId.make("env-2"),
+      id: ProjectId.make("proj-2"),
       title: "stardust",
     },
   ],
@@ -128,6 +159,7 @@ vi.mock("../../../state/entities", () => ({
       runtime: { status: "running", providerName: "claudeAgent", lastError: null },
       source: { lineage: { parentThreadId: null, relationshipToParent: null } },
     },
+    ...mockExtraThreadsRef.current,
   ],
 }));
 vi.mock("../../archive/useArchivedThreadSnapshots", () => ({
@@ -196,14 +228,11 @@ vi.mock("../../archive/useArchivedThreadSnapshots", () => ({
 }));
 vi.mock("../../../state/environments", () => ({
   useEnvironments: () => ({
-    environments: [
-      {
-        environmentId: EnvironmentId.make("env-1"),
-        label: "Local PC",
-        connection: { phase: "connected" },
-      },
-    ],
+    environments: mockEnvironmentsRef.current,
   }),
+}));
+vi.mock("./WorkspaceTabsContext", () => ({
+  useWorkspaceTabs: () => null,
 }));
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light" }),
@@ -299,6 +328,10 @@ describe("WorkspaceSidebarDrawer", () => {
       expect(container.querySelector("input")).not.toBeNull();
       expect(container.querySelector('[data-testid="drawer-settings-button"]')).not.toBeNull();
 
+      // Single computer connected -> no machine tags shown
+      expect(container.querySelector('[data-testid^="drawer-group-machine-"]')).toBeNull();
+      expect(container.querySelector('[data-testid^="drawer-thread-machine-"]')).toBeNull();
+
       // Pinned tablet/landscape mode shares the exact same unified navigation
       act(() => {
         root.render(
@@ -312,6 +345,74 @@ describe("WorkspaceSidebarDrawer", () => {
       expect(container.querySelector('[data-testid="drawer-nav-more-toggle"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="drawer-settings-button"]')).not.toBeNull();
     } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows merged project machine tag and remote thread trailing machine name when 2+ computers are connected", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    mockEnvironmentsRef.current = [
+      {
+        environmentId: EnvironmentId.make("env-1"),
+        label: "Local PC",
+        relayManaged: false,
+        connection: { phase: "connected" },
+      },
+      {
+        environmentId: EnvironmentId.make("env-2"),
+        label: "rensiyu的Mac Mini",
+        relayManaged: true,
+        connection: { phase: "connected" },
+      },
+    ];
+    mockExtraThreadsRef.current = [
+      {
+        environmentId: EnvironmentId.make("env-2"),
+        id: ThreadId.make("t-remote"),
+        projectId: ProjectId.make("proj-2"),
+        title: "Build iOS screenshots",
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        createdAt: "2026-12-09T10:30:00.000Z",
+        updatedAt: "2026-12-09T12:15:00.000Z",
+        archivedAt: null,
+        deletedAt: null,
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+        pendingBackgroundTasks: [],
+        runtime: { status: "completed", providerName: "codex", lastError: null },
+        source: { lineage: { parentThreadId: null, relationshipToParent: null } },
+      },
+    ];
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      act(() => {
+        root.render(
+          <WorkspaceDrawerProvider>
+            <WorkspaceSidebarContent mode="pinned" />
+          </WorkspaceDrawerProvider>,
+        );
+      });
+      const groupTag = container.querySelector(
+        '[data-testid="drawer-group-machine-project:stardust"]',
+      );
+      expect(groupTag?.textContent).toBe("Local + rensiyu的Mac Mini");
+      expect(container.querySelector('[data-testid="drawer-thread-machine-env-1:t-1"]')).toBeNull();
+      const remoteTag = container.querySelector(
+        '[data-testid="drawer-thread-machine-env-2:t-remote"]',
+      );
+      expect(remoteTag?.textContent).toBe("rensiyu的Mac Mini");
+    } finally {
+      mockEnvironmentsRef.current = [
+        {
+          environmentId: EnvironmentId.make("env-1"),
+          label: "Local PC",
+          relayManaged: false,
+          connection: { phase: "connected" },
+        },
+      ];
+      mockExtraThreadsRef.current = [];
       act(() => root.unmount());
       vi.unstubAllGlobals();
     }

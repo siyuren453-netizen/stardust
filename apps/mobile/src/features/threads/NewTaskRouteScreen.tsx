@@ -31,6 +31,11 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { useProjects, useServerConfigs } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
+import {
+  buildMobileMachineContext,
+  resolveProjectGroupMachineLabel,
+} from "../../lib/machineLabels";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
@@ -218,6 +223,11 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           project.id === incomingShare.destination?.projectId,
       ) ?? null)
     : null;
+  const { environments: allEnvironments } = useEnvironments();
+  const machineContext = buildMobileMachineContext(
+    allEnvironments,
+    projects.map((project) => project.environmentId),
+  );
   const { connectedEnvironments } = useRemoteConnectionStatus();
   const connectedEnvironmentIds = new Set(
     connectedEnvironments
@@ -545,19 +555,28 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   selectedEnvironmentId,
                   connectedEnvironmentIds,
                 );
+                const scopeMachineLabel = resolveProjectGroupMachineLabel(
+                  {
+                    environmentIds: scope.projects.map((project) => project.environmentId),
+                    context: machineContext,
+                  },
+                  m,
+                );
+                const baseSubtitle = hasMultipleProjects
+                  ? gt("{count, plural, other {{count} workspaces}}", {
+                      count: scope.projects.length,
+                    })
+                  : selectionTarget.workspaceRoot;
+                const scopeSubtitle = scopeMachineLabel
+                  ? `${scopeMachineLabel} · ${baseSubtitle}`
+                  : baseSubtitle;
                 if (Platform.OS === "android") {
                   return (
                     <NavigationRow
                       className="bg-grouped-card"
                       key={scope.key}
                       title={scope.title}
-                      subtitle={
-                        hasMultipleProjects
-                          ? gt("{count, plural, other {{count} workspaces}}", {
-                              count: scope.projects.length,
-                            })
-                          : selectionTarget.workspaceRoot
-                      }
+                      subtitle={scopeSubtitle}
                       subtitleNumberOfLines={1}
                       subtitleEllipsizeMode="middle"
                       disabled={reservedDestinationProject !== null}
@@ -606,11 +625,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                           ellipsizeMode="middle"
                           numberOfLines={1}
                         >
-                          {hasMultipleProjects
-                            ? gt("{count, plural, other {{count} workspaces}}", {
-                                count: scope.projects.length,
-                              })
-                            : selectionTarget.workspaceRoot}
+                          {scopeSubtitle}
                         </Text>
                       </View>
                       <SymbolView

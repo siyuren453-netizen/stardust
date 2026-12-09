@@ -35,6 +35,7 @@ import { SubscriptionQuotaTrackList } from "../../custom/ThreadQuotaBar";
 import { buildThreadQuotaOverview } from "../../custom/threadQuota";
 import { useNowMinuteMs } from "../../lib/clock";
 import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { buildMobileMachineContext, resolveSingleMachineLabel } from "../../lib/machineLabels";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import { useProjects, useThreadShells } from "../../state/entities";
@@ -82,6 +83,7 @@ function formatCompactRunningTimer(elapsedMs: number): string {
 function OverviewInlineApprovalCard(props: {
   readonly item: OverviewMainSessionItem;
   readonly projectLabel: string;
+  readonly machineLabel?: string | null | undefined;
   readonly providerVisual: OverviewThreadProviderVisual;
   readonly productName: string;
   readonly appearance: MobileThemeAppearance;
@@ -124,7 +126,7 @@ function OverviewInlineApprovalCard(props: {
       props.onOpen();
       return;
     }
-    void Haptics.selectionAsync();
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setBusy(true);
     setErrorText(null);
     await respond({
@@ -167,8 +169,10 @@ function OverviewInlineApprovalCard(props: {
               iconUrl={props.providerVisual.iconUrl}
               size={14}
             />
-            <Text numberOfLines={1} style={{ fontSize: 12.5, color: tokens.t2 }}>
-              {`${props.projectLabel} · ${props.productName}`}
+            <Text numberOfLines={1} style={{ fontSize: 12.5, color: tokens.t2, flexShrink: 1 }}>
+              {[props.projectLabel, props.machineLabel, props.productName]
+                .filter(Boolean)
+                .join(" · ")}
             </Text>
           </View>
           <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}>
@@ -350,9 +354,16 @@ export function OverviewScreen(props: OverviewScreenProps) {
     return map;
   }, [projects]);
 
-  const connectedEnvironments = environments.filter((env) => env.connection.phase === "connected");
-  const enabledEnvironments = environments.filter((env) => env.entry.enabled);
-  const primaryConnectedEnv = connectedEnvironments[0] ?? environments[0] ?? null;
+  const machineContext = buildMobileMachineContext(
+    environments,
+    shells.map((thread) => thread.environmentId),
+  );
+  const connectedEnvironments = machineContext.connectedComputerEnvironments;
+  const enabledEnvironments = machineContext.computerEnvironments.filter(
+    (env) => env.entry?.enabled !== false,
+  );
+  const primaryConnectedEnv =
+    connectedEnvironments[0] ?? machineContext.computerEnvironments[0] ?? environments[0] ?? null;
   const primaryServerConfig: ServerConfig | null = primaryConnectedEnv
     ? (presentationsWithProviders.get(primaryConnectedEnv.environmentId)?.serverConfig ?? null)
     : null;
@@ -368,11 +379,13 @@ export function OverviewScreen(props: OverviewScreenProps) {
   });
   const quotaSummary = buildQuotaPaceSummary(quotaOverview);
 
-  const openThread = (thread: EnvironmentThreadShell) =>
+  const openThread = (thread: EnvironmentThreadShell) => {
+    void Haptics.selectionAsync();
     select({
       name: "Thread",
       params: { environmentId: String(thread.environmentId), threadId: String(thread.id) },
     });
+  };
 
   const providerInfoFor = (thread: EnvironmentThreadShell) => {
     const providers =
@@ -390,6 +403,9 @@ export function OverviewScreen(props: OverviewScreenProps) {
     const project = projectByKey.get(`${String(thread.environmentId)}:${String(thread.projectId)}`);
     return resolveOverviewProjectLabel(project, m);
   };
+
+  const machineLabelFor = (thread: EnvironmentThreadShell): string | null =>
+    resolveSingleMachineLabel({ environmentId: thread.environmentId, context: machineContext }, m);
 
   const heroTitle =
     snapshot.counts.running > 0 && snapshot.counts.waiting > 0
@@ -676,6 +692,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
                       key={item.key}
                       item={item}
                       projectLabel={projectLabelFor(item.thread)}
+                      machineLabel={machineLabelFor(item.thread)}
                       providerVisual={visual}
                       productName={productName}
                       appearance={themeAppearance}
@@ -782,7 +799,9 @@ export function OverviewScreen(props: OverviewScreenProps) {
                           </Text>
                         </View>
                         <Text numberOfLines={1} style={{ fontSize: 13, color: tokens.t2 }}>
-                          {[projectLabel, productName, subAgentsNote].filter(Boolean).join(" · ")}
+                          {[projectLabel, machineLabelFor(item.thread), productName, subAgentsNote]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </Text>
                       </View>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -907,9 +926,18 @@ export function OverviewScreen(props: OverviewScreenProps) {
                       </View>
                       <Text
                         numberOfLines={1}
-                        style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t3 }]}
+                        style={[
+                          GLIMMER_TABULAR_NUM_STYLE,
+                          { fontSize: 13, color: tokens.t3, maxWidth: "52%" },
+                        ]}
                       >
-                        {`${projectLabel} · ${formatNaturalRelativeTime(item.updatedAtMs, nowMs, zh)}`}
+                        {[
+                          projectLabel,
+                          machineLabelFor(item.thread),
+                          formatNaturalRelativeTime(item.updatedAtMs, nowMs, zh),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </Text>
                     </Pressable>
                   );
@@ -1062,8 +1090,13 @@ export function OverviewScreen(props: OverviewScreenProps) {
                           style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}
                         >
                           <NeutralStatusMark kind={statusKind} appearance={themeAppearance} />
-                          <Text numberOfLines={1} style={{ fontSize: 12.5, color: tokens.t2 }}>
-                            {`${projectLabel} · ${productName}`}
+                          <Text
+                            numberOfLines={1}
+                            style={{ fontSize: 12.5, color: tokens.t2, flexShrink: 1 }}
+                          >
+                            {[projectLabel, machineLabelFor(item.thread), productName]
+                              .filter(Boolean)
+                              .join(" · ")}
                           </Text>
                         </View>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
