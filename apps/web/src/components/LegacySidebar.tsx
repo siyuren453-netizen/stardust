@@ -15,7 +15,7 @@ import { TaskBoardDot } from "./TaskBoardIndicators";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { hasUnseenCompletion } from "./Sidebar.logic";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { m } from "~/i18n/messages";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { platformProfile } from "~/lib/PlatformProfile";
@@ -97,6 +97,7 @@ import {
   AuthPreviewOperateScope,
   type ContextMenuItem,
   type EnvironmentId,
+  type EnvironmentMachineKind,
   ProjectId,
   ProviderDriverKind,
   type ScopedThreadRef,
@@ -242,7 +243,10 @@ import {
   isContextMenuPointerDown,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
+  projectHasMultipleEnvironments,
+  resolveProjectMachineLabel,
   resolveProjectStatusIndicator,
+  resolveRemoteMachineFallbackLabel,
   resolveThreadLastVisitedAt,
   resolveThreadStatusPill,
   orderItemsByPreferredIds,
@@ -303,6 +307,7 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import {
   buildSidebarProjectSnapshots,
+  projectGroupsSpanEnvironments,
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
   resolveSidebarProjectScopeKey,
@@ -492,6 +497,7 @@ interface SidebarThreadRowProps {
   indent?: number;
   projectCwd: string | null;
   showProjectName?: boolean;
+  showMachineLabel?: boolean;
   thread: SidebarThreadSummary;
   orderedProjectThreadKeys: readonly string[];
   isActive: boolean;
@@ -569,6 +575,23 @@ const ThreadProviderEntriesContext = createContext<ReadonlyMap<
   ReadonlyMap<string, ThreadListProviderEntry>
 > | null>(null);
 const ThreadProjectNameContext = createContext<ReadonlyMap<string, string> | null>(null);
+interface SidebarEnvironmentDisplay {
+  readonly hasMultipleEnvironments: boolean;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly primaryEnvironmentLabel: string | null;
+  readonly environmentLabelById: ReadonlyMap<EnvironmentId, string>;
+  readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
+}
+const EMPTY_SIDEBAR_ENVIRONMENT_DISPLAY: SidebarEnvironmentDisplay = {
+  hasMultipleEnvironments: false,
+  primaryEnvironmentId: null,
+  primaryEnvironmentLabel: null,
+  environmentLabelById: new Map(),
+  environmentMachineById: new Map(),
+};
+const SidebarEnvironmentDisplayContext = createContext<SidebarEnvironmentDisplay>(
+  EMPTY_SIDEBAR_ENVIRONMENT_DISPLAY,
+);
 const MORE_PROJECTS_EXPANSION_KEY = "project-first:more";
 
 function workspaceBasename(workspacePath: string | null): string | null {
@@ -580,6 +603,8 @@ function workspaceBasename(workspacePath: string | null): string | null {
 }
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const uiText = useUiText();
+  const resolveMessage = useMessages();
+  const envDisplay = useContext(SidebarEnvironmentDisplayContext);
   const {
     orderedProjectThreadKeys,
     isActive,
@@ -663,15 +688,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const environment = useEnvironment(thread.environmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   // No primary (the hosted app) means every thread is remote, and the machine
-  // glyph is what tells the environments apart.
+  // label is what tells the environments apart.
   const isRemoteThread = thread.environmentId !== primaryEnvironmentId;
-  const remoteEnvLabel = environment?.label ?? null;
-  const remoteMachine = resolveEnvironmentMachineKind(environment?.serverConfig ?? null);
-  // Desktop-local secondary backends use the local glyph rather than a cloud.
-  const isDesktopLocalThread =
-    environment !== null && isDesktopLocalConnectionTarget(environment.entry.target);
+  const remoteEnvLabel = environment?.label?.trim() || null;
+  const remoteMachine =
+    environment?.serverConfig != null
+      ? resolveEnvironmentMachineKind(environment.serverConfig)
+      : (envDisplay.environmentMachineById.get(thread.environmentId) ??
+        resolveEnvironmentMachineKind(null));
   const threadEnvironmentLabel = isRemoteThread
-    ? (remoteEnvLabel ?? (isDesktopLocalThread ? "Local" : uiText("Remote")))
+    ? (remoteEnvLabel ??
+      (envDisplay.environmentLabelById.get(thread.environmentId)?.trim() || null) ??
+      resolveRemoteMachineFallbackLabel(resolveMessage))
     : null;
   const isHighlighted = isActive || isSelected;
   const handleOpenDiscoveredPort = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -1180,24 +1208,32 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 onThreadActivate={navigateToThread}
               />
             </span>
-            {isRemoteThread && !isDesktopLocalThread && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <span
-                      aria-label={threadEnvironmentLabel ?? uiText("Remote")}
-                      className="inline-flex items-center justify-center"
-                    />
-                  }
-                >
-                  <EnvironmentMachineIcon
-                    kind={remoteMachine}
-                    className="size-3 text-secondary-label"
+            {props.showMachineLabel && isRemoteThread && threadEnvironmentLabel ? (
+              <SharedTooltipTrigger
+                render={
+                  <span
+                    data-thread-machine=""
+                    aria-label={threadEnvironmentLabel}
+                    className={cn(
+                      "inline-flex max-w-[clamp(3.75rem,34cqi,7.5rem)] min-w-0 shrink-0 items-center gap-0.5 text-2xs leading-none",
+                      isHighlighted
+                        ? "text-sidebar-foreground/75"
+                        : "text-(--glimmer-t3,var(--muted-foreground))",
+                    )}
                   />
-                </TooltipTrigger>
-                <TooltipPopup side="top">{threadEnvironmentLabel}</TooltipPopup>
-              </Tooltip>
-            )}
+                }
+                label={threadEnvironmentLabel}
+              >
+                <EnvironmentMachineIcon
+                  kind={remoteMachine}
+                  aria-hidden
+                  className="size-3 shrink-0"
+                />
+                <span className="shell-thread-machine-label min-w-0 truncate">
+                  {threadEnvironmentLabel}
+                </span>
+              </SharedTooltipTrigger>
+            ) : null}
             <span
               className={cn(
                 "min-w-fit shrink-0 tabular-nums",
@@ -1314,6 +1350,7 @@ interface SidebarProjectThreadListProps {
   projectKey: string;
   projectCwd: string | null;
   projectExpanded: boolean;
+  showThreadMachineLabel: boolean;
   hasOverflowingThreads: boolean;
   hiddenThreadStatus: ThreadStatusPill | null;
   hiddenThreadCount: number;
@@ -1375,6 +1412,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
     projectKey,
     projectCwd,
     projectExpanded,
+    showThreadMachineLabel,
     hasOverflowingThreads,
     hiddenThreadStatus,
     hiddenThreadCount,
@@ -1474,6 +1512,7 @@ const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
               key={threadKey}
               projectCwd={projectCwd}
               showProjectName={isCategoryProjectKey(projectKey)}
+              showMachineLabel={showThreadMachineLabel}
               thread={thread}
               indent={depth}
               subtaskControl={
@@ -1573,6 +1612,8 @@ interface SidebarProjectItemProps {
 }
 const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjectItemProps) {
   const uiText = useUiText();
+  const resolveMessage = useMessages();
+  const envDisplay = useContext(SidebarEnvironmentDisplayContext);
   const {
     project,
     isThreadListExpanded,
@@ -1592,11 +1633,6 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     isManualProjectSorting,
     dragHandleProps,
   } = props;
-  const environmentMachine = project.allRemoteMembersAreWsl
-    ? "linux"
-    : project.allRemoteMembersAreDesktopLocal
-      ? "laptop"
-      : "cloud";
   const threadSortOrder = useClientSettings<SidebarThreadSortOrder>(
     (settings) => settings.sidebarThreadSortOrder,
   );
@@ -2927,12 +2963,40 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     !/(workspace|automation)-collection/.test(project.projectKey)
       ? `${projectDisplayName} · ${project.groupedProjectCount} ${uiText("projects")}`
       : projectDisplayName;
+  const isCategoryRow = isCategoryProjectKey(project.projectKey);
+  const projectMachineLabel =
+    envDisplay.hasMultipleEnvironments && !isCategoryRow
+      ? resolveProjectMachineLabel(
+          {
+            project,
+            primaryEnvironmentId: envDisplay.primaryEnvironmentId,
+            primaryEnvironmentLabel: envDisplay.primaryEnvironmentLabel,
+            environmentLabelById: envDisplay.environmentLabelById,
+          },
+          resolveMessage,
+        )
+      : null;
+  const showThreadMachineLabel =
+    envDisplay.hasMultipleEnvironments &&
+    (isCategoryRow || projectHasMultipleEnvironments(project, projectThreads));
   const categoryGlyphStatus: SidebarGlyphStatus =
     projectAttentionReason === "运行失败"
       ? "error"
       : projectAttentionReason
         ? "waiting"
         : "running";
+  const projectNameNode = (
+    <span
+      data-project-name=""
+      className={
+        projectMachineLabel ? "min-w-0 shrink overflow-hidden" : "min-w-0 flex-1 overflow-hidden"
+      }
+      // oxlint-disable-next-line t3code/no-native-title-tooltip -- The legacy sidebar exposes truncated names through a native hover title.
+      title={projectTitleTooltip}
+    >
+      <MiddleTruncate value={projectDisplayName} showTitle={false} />
+    </span>
+  );
   return (
     <>
       <ThreadProjectDropTarget project={project}>
@@ -2949,19 +3013,35 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
             onContextMenu={handleProjectButtonContextMenu}
           >
             <ProjectFolderMark project={project} name={project.displayName} />
+            {projectMachineLabel ? (
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                {projectNameNode}
+                <SharedTooltipTrigger
+                  render={
+                    <span
+                      data-project-machine=""
+                      aria-label={projectMachineLabel.tooltip}
+                      className="inline-flex h-4 min-w-9 max-w-[58%] shrink-[4] items-center justify-center rounded bg-(--glimmer-seg,var(--muted)) px-1.5 text-2xs leading-none font-normal text-(--glimmer-t3,var(--muted-foreground))"
+                    />
+                  }
+                  label={projectMachineLabel.tooltip}
+                >
+                  <span className="min-w-0 truncate">{projectMachineLabel.text}</span>
+                </SharedTooltipTrigger>
+              </span>
+            ) : (
+              projectNameNode
+            )}
             <span
-              data-project-name=""
-              className="min-w-0 flex-1 overflow-hidden"
-              // oxlint-disable-next-line t3code/no-native-title-tooltip -- The legacy sidebar exposes truncated names through a native hover title.
-              title={projectTitleTooltip}
+              className={cn(
+                "ml-auto inline-flex shrink-0 items-center gap-1 transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/project-header:opacity-0 group-focus-within/project-header:opacity-0 max-sm:group-hover/project-header:opacity-100 max-sm:group-focus-within/project-header:opacity-100",
+                projectMachineLabel && "min-w-5 justify-end",
+              )}
             >
-              <MiddleTruncate value={projectDisplayName} showTitle={false} />
-            </span>
-            <span className="ml-auto inline-flex shrink-0 items-center gap-1 transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/project-header:opacity-0 group-focus-within/project-header:opacity-0 max-sm:group-hover/project-header:opacity-100 max-sm:group-focus-within/project-header:opacity-100">
               {activeThreadCount > 0 ? (
                 <span className="shell-folder-count">{activeThreadCount}</span>
               ) : null}
-              {isCategoryProjectKey(project.projectKey) ? (
+              {isCategoryRow ? (
                 // A folded category shows the most urgent state with a shape-coded status glyph.
                 !projectExpanded && (categoryRunning || projectAttentionReason) ? (
                   <span
@@ -2997,44 +3077,8 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
               ) : null}
             </span>
             {/* Reserves trailing slots on touch devices where overlay buttons stay visible. */}
-            <span
-              aria-hidden
-              className={cn(
-                "hidden shrink-0 max-sm:block",
-                project.environmentPresence === "remote-only" ? "w-10" : "w-7",
-              )}
-            />
+            <span aria-hidden className="hidden w-7 shrink-0 max-sm:block" />
           </SidebarMenuButton>
-          {/* Environment badge – visible by default, crossfades with the
-        "new thread" button on hover using the same pointer-events +
-        opacity pattern as the thread row archive/timestamp swap. */}
-          {project.environmentPresence === "remote-only" && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <span
-                    aria-label={
-                      project.allRemoteMembersAreDesktopLocal
-                        ? uiText("Local sandbox project")
-                        : uiText("Remote project")
-                    }
-                    className="pointer-events-none absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded-md text-icon-muted transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none max-sm:right-7 group-hover/project-header:opacity-0 group-focus-within/project-header:opacity-0 max-sm:group-hover/project-header:opacity-100 max-sm:group-focus-within/project-header:opacity-100"
-                  />
-                }
-              >
-                <EnvironmentMachineIcon kind={environmentMachine} className="size-3" />
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                {project.allRemoteMembersAreDesktopLocal
-                  ? uiText("Local sandbox: {0}", {
-                      "0": project.remoteEnvironmentLabels.join(", "),
-                    })
-                  : uiText("Remote environment: {0}", {
-                      "0": project.remoteEnvironmentLabels.join(", "),
-                    })}
-              </TooltipPopup>
-            </Tooltip>
-          )}
           <Tooltip>
             <TooltipTrigger
               render={
@@ -3059,6 +3103,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         projectKey={project.projectKey}
         projectCwd={project.workspaceRoot}
         projectExpanded={projectExpanded}
+        showThreadMachineLabel={showThreadMachineLabel}
         hasOverflowingThreads={hasOverflowingThreads}
         hiddenThreadStatus={hiddenThreadStatus}
         hiddenThreadCount={hiddenThreadCount}
@@ -4331,6 +4376,16 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     new Map(
       environments.map((environment) => [environment.environmentId, environment.label] as const),
     ))();
+  const environmentMachineById = (() =>
+    new Map(
+      environments.map(
+        (environment) =>
+          [
+            environment.environmentId,
+            resolveEnvironmentMachineKind(environment.serverConfig ?? null),
+          ] as const,
+      ),
+    ))();
   const desktopLocalEnvironmentIds = (() =>
     new Set(
       environments
@@ -4375,6 +4430,20 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
       uiText("No project"),
     );
   })();
+  const enabledEnvironmentCount = environments.filter(
+    (environment) => environment.entry.enabled,
+  ).length;
+  const sidebarEnvironmentDisplay: SidebarEnvironmentDisplay = {
+    hasMultipleEnvironments:
+      enabledEnvironmentCount > 1 || projectGroupsSpanEnvironments(sidebarProjects),
+    primaryEnvironmentId,
+    primaryEnvironmentLabel:
+      primaryEnvironmentId !== null
+        ? (environmentLabelById.get(primaryEnvironmentId) ?? null)
+        : null,
+    environmentLabelById,
+    environmentMachineById,
+  };
   const sidebarProjectByKey = (() =>
     new Map(sidebarProjects.map((project) => [project.projectKey, project] as const)))();
   const projectKeyByScopedRef = (() =>
@@ -5164,89 +5233,91 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
           threads={sidebarThreads}
           revealProject={expandThreadListForProject}
         >
-          <ThreadProjectNameContext.Provider value={projectDisplayNameByScopedId}>
-            <ThreadProviderLabelContext.Provider value={threadProviderLabels}>
-              <ThreadProviderEntriesContext.Provider value={providerEntriesByEnv}>
-                <ThreadSubagentSummaryContext.Provider value={subagentSummaryByKey}>
-                  <SidebarProjectsContent
-                    threadCount={
-                      activeFilteredThreads.filter((thread) => !thread.archivedAt).length
-                    }
-                    attachInteraction={categoryOrder.attachInteraction}
-                    workbenchInbox={
-                      <WorkbenchInbox
-                        threads={sidebarThreads}
-                        projects={allProviderSortedProjects}
-                        activeKey={routeThreadKey}
-                        navigate={navigateFromOverview}
-                        collapsibleActiveWork
-                      />
-                    }
-                    openArchivedHistory={openArchivedHistory}
-                    showArm64IntelBuildWarning={showArm64IntelBuildWarning}
-                    arm64IntelBuildWarningDescription={arm64IntelBuildWarningDescription}
-                    desktopUpdateButtonAction={desktopUpdateButtonAction}
-                    desktopUpdateButtonDisabled={desktopUpdateButtonDisabled}
-                    desktopUpdateActionPending={desktopUpdateActionPending}
-                    handleDesktopUpdateButtonClick={handleDesktopUpdateButtonClick}
-                    projectSortOrder={sidebarProjectSortOrder}
-                    threadSortOrder={sidebarThreadSortOrder}
-                    threadPreviewCount={sidebarThreadPreviewCount}
-                    updateSettings={updateSettings}
-                    openAddProject={openAddProjectCommandPalette}
-                    isManualProjectSorting={isManualProjectSorting}
-                    projectDnDSensors={projectDnDSensors}
-                    projectCollisionDetection={projectCollisionDetection}
-                    handleProjectDragStart={handleProjectDragStart}
-                    handleProjectDragEnd={handleProjectDragEnd}
-                    handleProjectDragCancel={handleProjectDragCancel}
-                    handleNewThread={handleNewThread}
-                    archiveThread={archiveThread}
-                    deleteThread={deleteThread}
-                    markThreadUnread={markThreadUnread}
-                    sortedProjects={sortedProjects}
-                    projectSections={projectSections}
-                    categorySections={categorySections}
-                    emptyCategories={emptyCategories}
-                    categorySuggestions={categorySuggestions}
-                    sidebarGrouping={sidebarGrouping}
-                    onSidebarGroupingChange={(grouping) => {
-                      if (grouping === "category" && categorySettings.preset === "project") {
-                        void updateClientSettings({
-                          sidebarCategories: { ...categorySettings, preset: "general" },
-                        });
+          <SidebarEnvironmentDisplayContext.Provider value={sidebarEnvironmentDisplay}>
+            <ThreadProjectNameContext.Provider value={projectDisplayNameByScopedId}>
+              <ThreadProviderLabelContext.Provider value={threadProviderLabels}>
+                <ThreadProviderEntriesContext.Provider value={providerEntriesByEnv}>
+                  <ThreadSubagentSummaryContext.Provider value={subagentSummaryByKey}>
+                    <SidebarProjectsContent
+                      threadCount={
+                        activeFilteredThreads.filter((thread) => !thread.archivedAt).length
                       }
-                      setSidebarGrouping(grouping);
-                    }}
-                    expandedThreadListsByProject={expandedThreadListsByProject}
-                    routeThreadKey={routeThreadKey}
-                    openPullRequestsInRightPanel={routeThreadRef !== null}
-                    newThreadShortcutLabel={newThreadShortcutLabel}
-                    threadJumpLabelByKey={visibleThreadJumpLabelByKey}
-                    attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
-                    expandThreadListForProject={expandThreadListForProject}
-                    collapseThreadListForProject={collapseThreadListForProject}
-                    dragInProgressRef={dragInProgressRef}
-                    suppressProjectClickAfterDragRef={suppressProjectClickAfterDragRef}
-                    suppressProjectClickForContextMenuRef={suppressProjectClickForContextMenuRef}
-                    attachProjectListAutoAnimateRef={attachProjectListAutoAnimateRef}
-                    projectsLength={projects.length}
-                    sidebarProjects={sidebarProjects}
-                    threadsByProjectKey={threadsByProjectKey}
-                    activeProjectKey={activeProjectKey}
-                    navigateToThread={navigateToThread}
-                    handleLocateProject={handleLocateProject}
-                    activeOnlyFilter={activeOnlyFilter}
-                    activeOnlyEmpty={
-                      activeOnlyFilter &&
-                      (activeFilteredThreads.length === 0 || sortedProjects.length === 0)
-                    }
-                    isMobile={isMobile}
-                  />
-                </ThreadSubagentSummaryContext.Provider>
-              </ThreadProviderEntriesContext.Provider>
-            </ThreadProviderLabelContext.Provider>
-          </ThreadProjectNameContext.Provider>
+                      attachInteraction={categoryOrder.attachInteraction}
+                      workbenchInbox={
+                        <WorkbenchInbox
+                          threads={sidebarThreads}
+                          projects={allProviderSortedProjects}
+                          activeKey={routeThreadKey}
+                          navigate={navigateFromOverview}
+                          collapsibleActiveWork
+                        />
+                      }
+                      openArchivedHistory={openArchivedHistory}
+                      showArm64IntelBuildWarning={showArm64IntelBuildWarning}
+                      arm64IntelBuildWarningDescription={arm64IntelBuildWarningDescription}
+                      desktopUpdateButtonAction={desktopUpdateButtonAction}
+                      desktopUpdateButtonDisabled={desktopUpdateButtonDisabled}
+                      desktopUpdateActionPending={desktopUpdateActionPending}
+                      handleDesktopUpdateButtonClick={handleDesktopUpdateButtonClick}
+                      projectSortOrder={sidebarProjectSortOrder}
+                      threadSortOrder={sidebarThreadSortOrder}
+                      threadPreviewCount={sidebarThreadPreviewCount}
+                      updateSettings={updateSettings}
+                      openAddProject={openAddProjectCommandPalette}
+                      isManualProjectSorting={isManualProjectSorting}
+                      projectDnDSensors={projectDnDSensors}
+                      projectCollisionDetection={projectCollisionDetection}
+                      handleProjectDragStart={handleProjectDragStart}
+                      handleProjectDragEnd={handleProjectDragEnd}
+                      handleProjectDragCancel={handleProjectDragCancel}
+                      handleNewThread={handleNewThread}
+                      archiveThread={archiveThread}
+                      deleteThread={deleteThread}
+                      markThreadUnread={markThreadUnread}
+                      sortedProjects={sortedProjects}
+                      projectSections={projectSections}
+                      categorySections={categorySections}
+                      emptyCategories={emptyCategories}
+                      categorySuggestions={categorySuggestions}
+                      sidebarGrouping={sidebarGrouping}
+                      onSidebarGroupingChange={(grouping) => {
+                        if (grouping === "category" && categorySettings.preset === "project") {
+                          void updateClientSettings({
+                            sidebarCategories: { ...categorySettings, preset: "general" },
+                          });
+                        }
+                        setSidebarGrouping(grouping);
+                      }}
+                      expandedThreadListsByProject={expandedThreadListsByProject}
+                      routeThreadKey={routeThreadKey}
+                      openPullRequestsInRightPanel={routeThreadRef !== null}
+                      newThreadShortcutLabel={newThreadShortcutLabel}
+                      threadJumpLabelByKey={visibleThreadJumpLabelByKey}
+                      attachThreadListAutoAnimateRef={attachThreadListAutoAnimateRef}
+                      expandThreadListForProject={expandThreadListForProject}
+                      collapseThreadListForProject={collapseThreadListForProject}
+                      dragInProgressRef={dragInProgressRef}
+                      suppressProjectClickAfterDragRef={suppressProjectClickAfterDragRef}
+                      suppressProjectClickForContextMenuRef={suppressProjectClickForContextMenuRef}
+                      attachProjectListAutoAnimateRef={attachProjectListAutoAnimateRef}
+                      projectsLength={projects.length}
+                      sidebarProjects={sidebarProjects}
+                      threadsByProjectKey={threadsByProjectKey}
+                      activeProjectKey={activeProjectKey}
+                      navigateToThread={navigateToThread}
+                      handleLocateProject={handleLocateProject}
+                      activeOnlyFilter={activeOnlyFilter}
+                      activeOnlyEmpty={
+                        activeOnlyFilter &&
+                        (activeFilteredThreads.length === 0 || sortedProjects.length === 0)
+                      }
+                      isMobile={isMobile}
+                    />
+                  </ThreadSubagentSummaryContext.Provider>
+                </ThreadProviderEntriesContext.Provider>
+              </ThreadProviderLabelContext.Provider>
+            </ThreadProjectNameContext.Provider>
+          </SidebarEnvironmentDisplayContext.Provider>
         </ThreadMoveProvider>
       </SidebarSubtasksContext.Provider>
       <ThreadCategoryPickerDialog />

@@ -688,6 +688,9 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   .shell-thread-detail > .shell-thread-subagents .shell-thread-subagents-count {
     display: none;
   }
+  .shell-thread-machine-label {
+    display: none;
+  }
 }
 [data-shell-thread="running"] .shell-thread-status {
   color: var(--glimmer-ok);

@@ -128,9 +128,15 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   ProviderInteractionMode,
+  resolveEnvironmentMachineKind,
   resolveIdleCompaction,
   RuntimeMode,
 } from "@t3tools/contracts";
+import {
+  resolveLocalMachineLabel,
+  resolveLocalMachineTooltip,
+  resolveRemoteMachineFallbackLabel,
+} from "./LegacySidebar.logic";
 import {
   canResumeThread,
   deriveProviderSubagentStatus,
@@ -1438,6 +1444,22 @@ export default function ChatView(props: ChatViewProps) {
 
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
+  const showMachineLabel =
+    environments.filter((environment) => environment.entry.enabled).length > 1;
+  const isLocalActiveEnvironment =
+    activeThread != null && activeThread.environmentId === primaryEnvironment?.environmentId;
+  const activeMachineLabel = !showMachineLabel
+    ? null
+    : isLocalActiveEnvironment
+      ? resolveLocalMachineLabel(messages)
+      : activeEnvironment?.label?.trim() || resolveRemoteMachineFallbackLabel(messages);
+  const activeMachineTooltip = isLocalActiveEnvironment
+    ? resolveLocalMachineTooltip(primaryEnvironment?.label ?? null, messages)
+    : activeMachineLabel;
+  const activeMachineKind =
+    activeMachineLabel !== null && !isLocalActiveEnvironment
+      ? resolveEnvironmentMachineKind(activeEnvironment?.serverConfig ?? null)
+      : undefined;
   const activeEnvironmentUnavailable =
     activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
   const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
@@ -4296,6 +4318,9 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
               activeProject={activeProject ?? null}
               branch={activeThreadBranch}
+              machineLabel={activeMachineLabel}
+              machineTooltip={activeMachineTooltip}
+              machineKind={activeMachineKind}
               waiting={
                 activePendingApproval ? "approval" : activePendingUserInput ? "input" : undefined
               }

@@ -2377,6 +2377,11 @@
     " を開く"
   ],
   "8fffd1cf07b7fbc6": "キーボードショートカットの構成が無効です",
+  "afd2392314dd4ef1": "Local · {machine}",
+  "fee23e2f95b5c4b2": "Local + {machine}",
+  "905b69e136e1ea58": "Local +{count}",
+  "4ce0d39855a69082": "{first} + {second}",
+  "a30380b3139a0483": "{first} +{count}",
   "5b9264438cf5dae2": "The preview could not be opened.",
   "3ab6691a024c5d4d": "Unknown error removing project.",
   "51afa46ca07c002e": "更新の確認に失敗しました。",

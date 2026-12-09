@@ -4,6 +4,7 @@ import { displayThreadTitle } from "~/i18n";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type EnvironmentMachineKind,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -52,6 +53,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -70,6 +72,9 @@ interface ChatHeaderProps {
   subagentsControl?: ReactNode | undefined;
   swarmBoardControl?: ReactNode | undefined;
   branch?: string | null;
+  machineLabel?: string | null | undefined;
+  machineTooltip?: string | null | undefined;
+  machineKind?: EnvironmentMachineKind | undefined;
   waiting?: "approval" | "input" | undefined;
   actions?: ReactNode;
 }
@@ -100,6 +105,9 @@ export const ChatHeader = memo(function ChatHeader({
   subagentsControl,
   swarmBoardControl,
   branch,
+  machineLabel,
+  machineTooltip,
+  machineKind,
   waiting,
   actions,
 }: ChatHeaderProps) {
@@ -452,6 +460,26 @@ export const ChatHeader = memo(function ChatHeader({
                   </SharedTooltipTrigger>
                 </div>
               </>
+            ) : null}
+            {machineLabel ? (
+              <SharedTooltipTrigger
+                label={machineTooltip ?? machineLabel}
+                render={
+                  <span
+                    data-chat-header-machine=""
+                    className="inline-flex h-5.5 min-w-0 max-w-36 shrink items-center gap-1 rounded-md bg-(--chat-fill-strong) px-1.75 text-xs text-muted-foreground"
+                  />
+                }
+              >
+                {machineKind ? (
+                  <EnvironmentMachineIcon
+                    kind={machineKind}
+                    aria-hidden
+                    className="size-3 shrink-0"
+                  />
+                ) : null}
+                <span className="min-w-0 truncate">{machineLabel}</span>
+              </SharedTooltipTrigger>
             ) : null}
             {branch ? (
               <SharedTooltipTrigger

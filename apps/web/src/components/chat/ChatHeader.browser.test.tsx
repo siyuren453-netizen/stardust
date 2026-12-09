@@ -176,3 +176,50 @@ it("omits duplicate header quota on wide desktop when ShellStatusBar is mounted"
 
   expect(screen.container.querySelector("[data-chat-header-quota]")).toBeNull();
 });
+
+it("renders machine labels and remote machine icon in the chat header metadata", async () => {
+  await using screen = await render(
+    <div style={{ width: 640 }}>
+      <ChatHeader
+        activeThreadEnvironmentId={EnvironmentId.make("mac")}
+        activeThreadId={ThreadId.make("thread")}
+        activeThreadTitle="远程联调任务"
+        isServerThread
+        activeProject={null}
+        machineLabel="rensiyu的Mac Mini"
+        machineTooltip="rensiyu的Mac Mini"
+        machineKind="mac-mini"
+        parentThreadLink={null}
+        onOpenThread={() => {}}
+        rightPanelOpen={false}
+        onNewThreadInProject={() => {}}
+      />
+    </div>,
+  );
+
+  const machineEl = screen.container.querySelector<HTMLElement>("[data-chat-header-machine]");
+  expect(machineEl?.textContent).toBe("rensiyu的Mac Mini");
+  expect(machineEl?.querySelector("svg")).not.toBeNull();
+
+  await screen.rerender(
+    <div style={{ width: 640 }}>
+      <ChatHeader
+        activeThreadEnvironmentId={EnvironmentId.make("local")}
+        activeThreadId={ThreadId.make("thread")}
+        activeThreadTitle="本机联调任务"
+        isServerThread
+        activeProject={null}
+        machineLabel="本机"
+        machineTooltip="本机 · DESKTOP-GKL51MT"
+        parentThreadLink={null}
+        onOpenThread={() => {}}
+        rightPanelOpen={false}
+        onNewThreadInProject={() => {}}
+      />
+    </div>,
+  );
+
+  const localMachineEl = screen.container.querySelector<HTMLElement>("[data-chat-header-machine]");
+  expect(localMachineEl?.textContent).toBe("本机");
+  expect(localMachineEl?.querySelector("svg")).toBeNull();
+});
