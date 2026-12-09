@@ -45,7 +45,7 @@ export function ArchivedThreadsRouteScreen() {
       ),
     [environments],
   );
-  const { error, isLoading, refresh, snapshots } = useArchivedThreadSnapshots(environmentIds);
+  const { error, isLoading, refresh, snapshots } = useArchivedThreadSnapshots(environmentIds, true);
   const groups = useMemo(
     () =>
       buildArchivedThreadGroups({
