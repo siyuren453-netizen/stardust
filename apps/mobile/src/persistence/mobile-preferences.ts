@@ -154,6 +154,9 @@ export interface Preferences {
   readonly codeFontSize?: number | null;
   readonly codeWordBreak?: boolean;
   readonly mathRenderingEnabled?: boolean;
+  readonly keepScreenAwake?: boolean;
+  readonly statusFoxEnabled?: boolean;
+  readonly reduceMotionMode?: "system" | "on" | "off";
   /** Unset means on: crash reports are sent unless the user turns them off. */
   readonly crashReportsEnabled?: boolean;
   /** Unset means on: connection traces are sent unless the user turns them off. */
@@ -255,6 +258,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     codeFontSize?: number | null;
     codeWordBreak?: boolean;
     mathRenderingEnabled?: boolean;
+    keepScreenAwake?: boolean;
+    statusFoxEnabled?: boolean;
+    reduceMotionMode?: "system" | "on" | "off";
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
@@ -357,6 +363,19 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.codeWordBreak === "boolean") preferences.codeWordBreak = parsed.codeWordBreak;
   if (typeof parsed.mathRenderingEnabled === "boolean")
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;
+  if (typeof parsed.keepScreenAwake === "boolean") {
+    preferences.keepScreenAwake = parsed.keepScreenAwake;
+  }
+  if (typeof parsed.statusFoxEnabled === "boolean") {
+    preferences.statusFoxEnabled = parsed.statusFoxEnabled;
+  }
+  if (
+    parsed.reduceMotionMode === "system" ||
+    parsed.reduceMotionMode === "on" ||
+    parsed.reduceMotionMode === "off"
+  ) {
+    preferences.reduceMotionMode = parsed.reduceMotionMode;
+  }
   if (typeof parsed.crashReportsEnabled === "boolean") {
     preferences.crashReportsEnabled = parsed.crashReportsEnabled;
   }

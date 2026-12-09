@@ -16,8 +16,95 @@ import { getProviderClient, openRouterIcon } from "@t3tools/client-runtime/provi
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
   readonly iconUrl?: string | null | undefined;
+  readonly displayName?: string | null | undefined;
   readonly size?: number;
 };
+
+function DevinMarkIcon(props: { readonly color: string; readonly size: number }) {
+  return (
+    <Svg width={props.size} height={props.size} viewBox="0 0 263 300" fill="none">
+      <Path
+        fill={props.color}
+        d="M1.84577e-10 100.797V38.6224C1.88813e-05 35.8899 1.45777 33.365 3.82414 31.9988L57.6539 0.920185C60.0203 -0.446051 62.9358 -0.446051 65.3022 0.920185L119.132 31.9988C121.498 33.3651 122.956 35.8899 122.956 38.6224V70.375C123.192 80.9262 128.769 91.103 138.577 96.7655C148.384 102.428 159.986 102.169 169.242 97.0979L196.74 81.2217C199.107 79.8554 202.022 79.8554 204.388 81.2217L258.218 112.3C260.585 113.667 262.042 116.191 262.042 118.924V181.081C262.042 183.814 260.585 186.339 258.218 187.705L204.388 218.783C202.022 220.15 199.107 220.15 196.74 218.783L169.464 203.036C160.173 197.847 148.465 197.536 138.579 203.244C128.772 208.906 123.195 219.083 122.959 229.634V261.378C122.959 264.111 121.501 266.635 119.135 268.002L65.3048 299.08C62.9384 300.447 60.0229 300.447 57.6566 299.08L3.82673 268.002C1.46036 266.635 0.00260562 264.111 0.00260562 261.378V199.221C0.0026245 196.488 1.46038 193.963 3.82675 192.597L57.6565 161.519C60.0229 160.152 62.9384 160.152 65.3048 161.519L92.8656 177.431C102.11 182.467 113.679 182.711 123.463 177.062C133.349 171.355 138.934 161.06 139.086 150.419C138.85 139.868 133.274 128.601 123.466 122.938C113.658 117.276 102.056 117.534 92.8007 122.606L65.1758 138.645C62.7991 140.025 59.8649 140.024 57.4894 138.642L3.80216 107.407C1.44816 106.038 -1.88809e-05 103.52 1.84577e-10 100.797Z"
+      />
+    </Svg>
+  );
+}
+
+function GeminiMarkIcon(props: { readonly gradientId: string; readonly size: number }) {
+  return (
+    <Svg width={props.size} height={props.size} viewBox="0 0 24 24" fill="none">
+      <Defs>
+        <LinearGradient
+          id={props.gradientId}
+          x1={0}
+          y1={0}
+          x2={24}
+          y2={24}
+          gradientUnits="userSpaceOnUse"
+        >
+          <Stop offset="0%" stopColor="#4285F4" />
+          <Stop offset="52%" stopColor="#9B72CB" />
+          <Stop offset="100%" stopColor="#D96570" />
+        </LinearGradient>
+      </Defs>
+      <Path
+        d="M12 1.5C12.8 7.6 16.4 11.2 22.5 12C16.4 12.8 12.8 16.4 12 22.5C11.2 16.4 7.6 12.8 1.5 12C7.6 11.2 11.2 7.6 12 1.5Z"
+        fill={`url(#${props.gradientId})`}
+      />
+    </Svg>
+  );
+}
+
+export function isDevinProviderHint(input: {
+  readonly provider?: string | null | undefined;
+  readonly iconUrl?: string | null | undefined;
+  readonly displayName?: string | null | undefined;
+}): boolean {
+  const joined = [input.provider, input.iconUrl, input.displayName]
+    .filter((value): value is string => typeof value === "string" && value.length > 0)
+    .join(" ")
+    .toLowerCase();
+  return joined.includes("devin");
+}
+
+export function resolveAgentProductName(input: {
+  readonly provider?: string | null | undefined;
+  readonly iconUrl?: string | null | undefined;
+  readonly displayName?: string | null | undefined;
+  readonly modelSlug?: string | null | undefined;
+}): string {
+  if (isDevinProviderHint(input)) return "Devin";
+  const normalized = (input.provider ?? "").trim().toLowerCase();
+  if (normalized === "claudeagent" || normalized.includes("claude")) return "Claude";
+  if (normalized === "codex" || normalized.includes("openai")) return "Codex";
+  if (normalized === "antigravity" || normalized.includes("gemini")) return "Gemini";
+  if (normalized === "cursor") return "Cursor";
+  if (normalized === "grok") return "Grok";
+  if (normalized === "opencode") return "OpenCode";
+  if (normalized === "kiro") return "Kiro";
+  const model = (input.modelSlug ?? "").trim().toLowerCase();
+  if (
+    model.includes("claude") ||
+    model.includes("opus") ||
+    model.includes("sonnet") ||
+    model.includes("haiku")
+  ) {
+    return "Claude";
+  }
+  if (model.includes("gemini") || model.includes("neon") || model.includes("carbon")) {
+    return "Gemini";
+  }
+  if (
+    model.includes("gpt") ||
+    model.includes("codex") ||
+    model.includes("o1") ||
+    model.includes("o3")
+  ) {
+    return "Codex";
+  }
+  return input.displayName?.trim() || "Codex";
+}
 
 function AcpRegistryFallbackIcon(props: { readonly color: string; readonly size: number }) {
   return (
@@ -71,24 +158,28 @@ function AcpRegistryProviderIcon(props: {
 export function ProviderIcon(props: ProviderIconProps) {
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
-  const gradientId = useId();
+  const gradientId = useId().replaceAll(":", "");
   const size = props.size ?? 16;
-  const mono = isDarkMode ? "#e5e5e5" : "#171717";
+  const mono = isDarkMode ? "#FFFFFF" : "#121822";
+  const normalizedProvider = props.provider?.trim().toLowerCase() ?? "";
 
-  if (props.provider?.trim().toLowerCase() === "antigravity") {
-    return (
-      <Image
-        source={require("../../assets/antigravity.png")}
-        style={{ width: size, height: size }}
-        contentFit="contain"
-      />
-    );
+  if (normalizedProvider === "antigravity" || normalizedProvider === "gemini") {
+    return <GeminiMarkIcon gradientId={`gemini-${gradientId}`} size={size} />;
+  }
+  if (
+    isDevinProviderHint({
+      provider: props.provider,
+      iconUrl: props.iconUrl,
+      displayName: props.displayName,
+    })
+  ) {
+    return <DevinMarkIcon color={mono} size={size} />;
   }
   if (props.provider === "acpRegistry") {
     return <AcpRegistryProviderIcon color={mono} iconUrl={props.iconUrl} size={size} />;
   }
 
-  if (props.provider === "claudeAgent") {
+  if (props.provider === "claudeAgent" || normalizedProvider === "claude") {
     return (
       <Svg width={size} height={size} viewBox="0 0 256 257" fill="none">
         <Path

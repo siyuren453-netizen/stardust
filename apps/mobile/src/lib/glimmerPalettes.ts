@@ -1,4 +1,70 @@
+export interface GlimmerPaletteColors {
+  readonly bg: string;
+  readonly drawer?: string;
+  readonly surface: string;
+  readonly fill: string;
+  readonly "fill-2": string;
+  readonly selected?: string;
+  readonly border: string;
+  readonly "border-2": string;
+  readonly text: string;
+  readonly "text-muted": string;
+  readonly "text-3": string;
+  readonly accent: string;
+  readonly "accent-text": string;
+  readonly "accent-bg": string;
+  readonly "accent-fg-text"?: string;
+  readonly warning: string;
+  readonly "warning-text": string;
+  readonly danger: string;
+  readonly done: string;
+}
+
 export const glimmerPalettes = {
+  "rainy-window": {
+    light: {
+      bg: "#F4F6F9",
+      drawer: "#F7F8FA",
+      surface: "#FFFFFF",
+      fill: "#EAECEF",
+      "fill-2": "#E6EDF6",
+      selected: "#E8EEF7",
+      border: "#E1E5EC",
+      "border-2": "#CBD3DF",
+      text: "#121822",
+      "text-muted": "#4B5668",
+      "text-3": "#586477",
+      accent: "#0071E3",
+      "accent-text": "#FFFFFF",
+      "accent-bg": "#E3EFFC",
+      "accent-fg-text": "#005BB8",
+      warning: "#92400E",
+      "warning-text": "#92400E",
+      danger: "#C22727",
+      done: "#157A42",
+    },
+    dark: {
+      bg: "#0F131A",
+      drawer: "#141A24",
+      surface: "#171D27",
+      fill: "#1F2735",
+      "fill-2": "#1E283A",
+      selected: "#202A3C",
+      border: "#252E3C",
+      "border-2": "#344156",
+      text: "#F1F5FA",
+      "text-muted": "#B4C0D2",
+      "text-3": "#9BA8BE",
+      accent: "#0A6FD6",
+      "accent-text": "#FFFFFF",
+      "accent-bg": "#1A2E47",
+      "accent-fg-text": "#66B4FF",
+      warning: "#F0B44C",
+      "warning-text": "#F4C670",
+      danger: "#F87171",
+      done: "#4CC38A",
+    },
+  },
   stardust: {
     dark: {
       bg: "#18191C",

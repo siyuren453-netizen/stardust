@@ -2,6 +2,7 @@ import { createContext, startTransition, use, useMemo, type ReactNode } from "re
 import { AppState, Appearance, Platform, useColorScheme } from "react-native";
 
 import { manufacturer } from "expo-device";
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import {
   resolveAndroidNavigationStyle,
   type AndroidNavigationStyle,
@@ -73,6 +74,12 @@ interface AppearancePreferencesContextValue {
   readonly setCodeWordBreak: (value: boolean) => void;
   readonly mathRenderingEnabled: boolean;
   readonly setMathRenderingEnabled: (value: boolean) => void;
+  readonly keepScreenAwake: boolean;
+  readonly setKeepScreenAwake: (value: boolean) => void;
+  readonly statusFoxEnabled: boolean;
+  readonly setStatusFoxEnabled: (value: boolean) => void;
+  readonly reduceMotionMode: "system" | "on" | "off";
+  readonly setReduceMotionMode: (value: "system" | "on" | "off") => void;
 }
 
 const AppearancePreferencesContext = createContext<AppearancePreferencesContextValue | null>(null);
@@ -170,6 +177,20 @@ function currentRuntimeState() {
   return appliedRuntimeState ?? appAtomRegistry.get(themeRuntimeStateAtom);
 }
 
+const KEEP_AWAKE_TAG = "glimmer-keep-awake";
+
+const keepScreenAwakeAtom = Atom.make(
+  (get) => storedPreferencesOf(get(mobilePreferencesAtom))?.keepScreenAwake !== false,
+).pipe(Atom.withLabel("mobile:keep-screen-awake"));
+
+function applyKeepScreenAwake(enabled: boolean) {
+  if (enabled) {
+    void activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => undefined);
+  } else {
+    void deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => undefined);
+  }
+}
+
 /**
  * App-lifetime: applies theme preferences to the native runtime and holds the
  * system palette listeners. Holding them here instead of `keepAlive` lets the
@@ -179,9 +200,16 @@ export function installAppearanceRuntime(): () => void {
   const unsubscribeRuntime = appAtomRegistry.subscribe(themeRuntimeStateAtom, applyThemeRuntime, {
     immediate: true,
   });
+  const unsubscribeKeepAwake = appAtomRegistry.subscribe(
+    keepScreenAwakeAtom,
+    applyKeepScreenAwake,
+    { immediate: true },
+  );
   const releasePalettes = appAtomRegistry.mount(systemColorPalettesAtom);
   return () => {
     unsubscribeRuntime();
+    unsubscribeKeepAwake();
+    applyKeepScreenAwake(false);
     releasePalettes();
   };
 }
@@ -296,6 +324,19 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const setMathRenderingEnabled = (value: boolean) =>
     updatePreferences({ mathRenderingEnabled: value });
 
+  const keepScreenAwake = storedPreferences?.keepScreenAwake !== false;
+  const setKeepScreenAwake = (value: boolean) => {
+    applyKeepScreenAwake(value);
+    updatePreferences({ keepScreenAwake: value });
+  };
+
+  const statusFoxEnabled = storedPreferences?.statusFoxEnabled !== false;
+  const setStatusFoxEnabled = (value: boolean) => updatePreferences({ statusFoxEnabled: value });
+
+  const reduceMotionMode = storedPreferences?.reduceMotionMode ?? "system";
+  const setReduceMotionMode = (value: "system" | "on" | "off") =>
+    updatePreferences({ reduceMotionMode: value });
+
   const value = useMemo(
     (): AppearancePreferencesContextValue => ({
       appearance,
@@ -320,6 +361,12 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setCodeWordBreak,
       mathRenderingEnabled,
       setMathRenderingEnabled,
+      keepScreenAwake,
+      setKeepScreenAwake,
+      statusFoxEnabled,
+      setStatusFoxEnabled,
+      reduceMotionMode,
+      setReduceMotionMode,
     }),
     [
       appearance,
@@ -343,6 +390,12 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setCodeWordBreak,
       mathRenderingEnabled,
       setMathRenderingEnabled,
+      keepScreenAwake,
+      setKeepScreenAwake,
+      statusFoxEnabled,
+      setStatusFoxEnabled,
+      reduceMotionMode,
+      setReduceMotionMode,
     ],
   );
 
