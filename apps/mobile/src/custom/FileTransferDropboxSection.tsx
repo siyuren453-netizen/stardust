@@ -6,7 +6,7 @@ import { AppText } from "../components/ui/AppText";
 import { Notice } from "../components/ui/Notice";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
-import type { fileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
+import type { useFileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
 import type { useFileTransferScreenData } from "./useFileTransferScreenData";
 
 function InboxEmpty({ loading }: { loading: boolean }) {
@@ -77,7 +77,9 @@ export function fileTransferDropboxSectionContent({
   currentSync,
   initialLoading,
 }: Pick<ReturnType<typeof useFileTransferScreenData>, "currentSync" | "initialLoading"> & {
-  readonly sharedTopHeader: ReturnType<typeof fileTransferScreenHeaderContent>["sharedTopHeader"];
+  readonly sharedTopHeader: ReturnType<
+    typeof useFileTransferScreenHeaderContent
+  >["sharedTopHeader"];
 }) {
   return {
     dropboxHeaderElement: (

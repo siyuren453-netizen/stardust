@@ -1,6 +1,4 @@
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-import { act, type ReactNode } from "react";
+import { act, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -23,8 +21,7 @@ function flattenStyle(style: unknown): Record<string, string | number> | undefin
 }
 
 vi.mock("react-native", () => ({
-  Modal: (props: { visible?: boolean; children?: ReactNode }) =>
-    props.visible ? <div data-testid="modal-root">{props.children}</div> : null,
+  Platform: { OS: "ios" },
   Pressable: (props: {
     testID?: string;
     accessibilityLabel?: string;
@@ -45,7 +42,9 @@ vi.mock("react-native", () => ({
       </button>
     );
   },
-  ScrollView: (props: { children?: ReactNode }) => <div>{props.children}</div>,
+  ScrollView: (props: { children?: ReactNode; testID?: string }) => (
+    <div data-testid={props.testID}>{props.children}</div>
+  ),
   StyleSheet: { absoluteFill: {}, hairlineWidth: 1 },
   View: (props: { testID?: string; children?: ReactNode; style?: unknown }) => (
     <div data-testid={props.testID} style={flattenStyle(props.style)}>
@@ -95,13 +94,36 @@ vi.mock("./codexQuotaPool", async (importOriginal) => {
   };
 });
 
+vi.mock("../components/ui/PaneSheet", () => ({
+  PaneSheet: (props: {
+    isOpen: boolean;
+    onDismiss: () => void;
+    onNativeDismiss: () => void;
+    children?: ReactNode;
+  }) => {
+    useEffect(() => {
+      if (!props.isOpen) props.onDismiss();
+    }, [props.isOpen, props.onDismiss]);
+    return props.isOpen ? (
+      <div role="dialog">
+        {props.children}
+        <button data-testid="simulate-native-dismiss" onClick={props.onNativeDismiss} />
+      </div>
+    ) : null;
+  },
+}));
+vi.mock("../components/ui/SheetHeader", () => ({
+  SheetHeader: (props: { title: string }) => <h2>{props.title}</h2>,
+}));
+
 import { ThreadQuotaBar } from "./ThreadQuotaBar";
 
 describe("ThreadQuotaBar", () => {
-  it("always renders on thread screen even without host limits and opens detail sheet on tap", () => {
+  it("opens native quota details without host limits, handles dismissal and switches models", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");
     const root = createRoot(container);
+    const onOpenModelPicker = vi.fn();
     try {
       act(() => {
         root.render(
@@ -110,6 +132,7 @@ describe("ThreadQuotaBar", () => {
             serverConfig={null}
             activeSelection={null}
             connected={false}
+            onOpenModelPicker={onOpenModelPicker}
             appearance="light"
           />,
         );
@@ -124,19 +147,33 @@ describe("ThreadQuotaBar", () => {
       act(() => {
         (bar as HTMLButtonElement).click();
       });
-      const sheet = container.querySelector('[data-testid="quota-detail-sheet"]');
+      const sheet = container.querySelector('[role="dialog"]');
       expect(sheet).not.toBeNull();
       expect(sheet?.textContent).toContain("Subscription quota");
       expect(sheet?.textContent).toContain("Claude");
       expect(sheet?.textContent).toContain("Codex");
       expect(sheet?.textContent).toContain("Gemini");
+      const nativeDismiss = container.querySelector<HTMLButtonElement>(
+        '[data-testid="simulate-native-dismiss"]',
+      )!;
+      act(() => nativeDismiss.click());
+      expect(container.querySelector('[role="dialog"]')).toBeNull();
+      expect(onOpenModelPicker).not.toHaveBeenCalled();
+      act(() => (bar as HTMLButtonElement).click());
+      act(() =>
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="quota-detail-switch-model"]')!
+          .click(),
+      );
+      expect(container.querySelector('[role="dialog"]')).toBeNull();
+      expect(onOpenModelPicker).toHaveBeenCalledOnce();
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();
     }
   });
 
-  it("highlights over-pace providers in red and renders permanent bar directly in ThreadDetailScreen", () => {
+  it("highlights over-pace providers in red", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -209,16 +246,6 @@ describe("ThreadQuotaBar", () => {
       const spans = Array.from(bar.querySelectorAll("span"));
       const claudePctSpan = spans.find((s) => s.textContent?.includes("78%"));
       expect(claudePctSpan?.style.color).toBe("rgb(185, 28, 28)");
-
-      // Verify ThreadDetailScreen always mounts ThreadQuotaBar directly beneath ThreadFloatingHeader
-      const detailSource = NodeFS.readFileSync(
-        NodePath.resolve(__dirname, "../features/threads/ThreadDetailScreen.tsx"),
-        "utf8",
-      );
-      const headerIdx = detailSource.indexOf("<ThreadFloatingHeader");
-      const quotaIdx = detailSource.indexOf("<ThreadQuotaBar");
-      expect(headerIdx).toBeGreaterThan(-1);
-      expect(quotaIdx).toBeGreaterThan(headerIdx);
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();

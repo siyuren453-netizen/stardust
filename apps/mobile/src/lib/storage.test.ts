@@ -121,7 +121,7 @@ describe("mobile connection storage", () => {
     });
   });
 
-  it("ignores deprecated navigation-tab preferences without dropping other saved preferences", async () => {
+  it("filters invalid navigation-tab entries without dropping other saved preferences", async () => {
     mocks.setPreferencesJson(
       JSON.stringify({
         navigationTabOrder: ["usage", null, 4, "threads"],
@@ -132,6 +132,8 @@ describe("mobile connection storage", () => {
     );
     await expect(loadPreferences()).resolves.toEqual({
       baseFontSize: 18,
+      navigationTabOrder: ["usage", "threads"],
+      hiddenNavigationTabs: ["home"],
     });
   });
 

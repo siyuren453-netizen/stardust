@@ -392,8 +392,9 @@ export function TransferItemCard(props: {
           accessibilityRole="button"
           disabled={props.deleting || busy}
           onPress={() => (text ? props.onCopyText(item) : props.onDownloadFile(item))}
+          hitSlop={4}
           style={({ pressed }) => ({
-            height: 30,
+            minHeight: 40,
             paddingHorizontal: 11,
             borderRadius: 9999,
             backgroundColor: tokens.surfaceSubtle,

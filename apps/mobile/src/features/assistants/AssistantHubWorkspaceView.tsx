@@ -1,3 +1,4 @@
+import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { useMobileBotClient, useMobileBotDirectory } from "../../custom/use-mobile-bots";
 import { AssistantHubBotSheets } from "./AssistantHubBotSheets";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -88,6 +89,7 @@ import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 import { AssistantConversationView } from "./AssistantConversationView";
 import { AssistantActionsMenu, AssistantPresetPicker } from "./AssistantHubMenus";
 import {
+  buildAssistantCardMenu,
   buildAssistantHubLookupMaps,
   formatPreparedConnectionKey,
   resolveActiveAssistantEnvironment,
@@ -136,11 +138,46 @@ export {
   type AssistantConversationStatus,
 };
 
+function markAssistantVisited(environmentId: EnvironmentId, threadIds: readonly string[]) {
+  const { changedWatermarks } = recordMobileAssistantVisits(
+    environmentId,
+    threadIds,
+    new Date().toISOString(),
+  );
+  if (Object.keys(changedWatermarks).length === 0 || isPhoneLocalEnvironmentId(environmentId)) {
+    return;
+  }
+  const targetPrepared = Option.getOrNull(
+    appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
+  );
+  const targetConnection = resolveCustomServerConnectionFromPrepared(targetPrepared);
+  if (targetConnection) {
+    void pushMobileAssistantReadWatermarks({
+      connection: targetConnection,
+      watermarks: changedWatermarks,
+    });
+  }
+}
+
 export function MobileAssistantConversationView(props: MobileAssistantConversationViewProps) {
   const { onBack } = props;
   const insets = useSafeAreaInsets();
   const isFocused = useIsFocused();
-  const conversation = useAssistantConversation(props, isFocused);
+  const navigation = useNavigation();
+  const switchAssistantConversation = (conversationThreadId: string) => {
+    if (conversationThreadId === props.chat.conversationThreadId) return;
+    const { environmentId, assistantThreadId } = props.chat;
+    Keyboard.dismiss();
+    markAssistantVisited(environmentId, [assistantThreadId, conversationThreadId]);
+    startOpeningEnvironmentThread(environmentId, ThreadId.make(conversationThreadId));
+    navigation.setParams({ conversationThreadId });
+  };
+  const conversation = useAssistantConversation(
+    props.mode === "route"
+      ? { ...props, onSwitchConversation: switchAssistantConversation }
+      : props,
+    isFocused,
+  );
   const { pendingScrollFrameRef, stickToBottomRef, scheduleScrollToBottom } = conversation.scroll;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending auto-scroll animation frame when losing focus or unmounting
@@ -235,10 +272,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const createThread = useAtomCommand(threadEnvironment.create, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
 
-  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(() =>
-    props.initialEnvironmentId && !isPhoneLocalEnvironmentId(props.initialEnvironmentId)
-      ? props.initialEnvironmentId
-      : null,
+  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(
+    () => props.initialEnvironmentId ?? null,
   );
   const [botSheet, setBotSheet] = useState<"templates" | "import" | null>(null);
   const [creatingPreset, setCreatingPreset] = useState<AssistantPreset | null>(null);
@@ -346,30 +381,9 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     }
   }, [familyRootsKey, screenActive]);
 
-  const markVisited = (environmentId: EnvironmentId, threadIds: ReadonlyArray<string>) => {
-    const { changedWatermarks } = recordMobileAssistantVisits(
-      environmentId,
-      threadIds,
-      new Date().toISOString(),
-    );
-    if (Object.keys(changedWatermarks).length === 0 || isPhoneLocalEnvironmentId(environmentId)) {
-      return;
-    }
-    const targetPrepared = Option.getOrNull(
-      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
-    );
-    const targetConnection = resolveCustomServerConnectionFromPrepared(targetPrepared);
-    if (targetConnection) {
-      void pushMobileAssistantReadWatermarks({
-        connection: targetConnection,
-        watermarks: changedWatermarks,
-      });
-    }
-  };
-
   const openFullThread = (environmentId: EnvironmentId, threadId: string) => {
     Keyboard.dismiss();
-    markVisited(environmentId, [threadId]);
+    markAssistantVisited(environmentId, [threadId]);
     startOpeningEnvironmentThread(environmentId, ThreadId.make(threadId));
     if (props.mode === "workspace" || layout.usesSplitView) {
       selectDetail({
@@ -389,9 +403,25 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     );
   };
 
+  const openAssistantChat = (
+    environmentId: EnvironmentId,
+    assistantThreadId: string,
+    conversationThreadId: string,
+  ) => {
+    Keyboard.dismiss();
+    markAssistantVisited(environmentId, [assistantThreadId, conversationThreadId]);
+    startOpeningEnvironmentThread(environmentId, ThreadId.make(conversationThreadId));
+    navigation.dispatch(
+      StackActions.push("AssistantChat", {
+        environmentId: String(environmentId),
+        assistantThreadId,
+        conversationThreadId,
+      }),
+    );
+  };
+
   const handleOpenAssistant = (payload: OpenAssistantPayload) => {
-    markVisited(payload.environmentId, [payload.threadId]);
-    openFullThread(payload.environmentId, payload.latestConversationId);
+    openAssistantChat(payload.environmentId, payload.threadId, payload.latestConversationId);
   };
 
   const historySheetOperateDenied = useEnvironmentScopeDenied(
@@ -454,8 +484,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       return;
     }
     setHistorySheetTarget(null);
-    markVisited(assistant.environmentId, [String(assistant.id)]);
-    openFullThread(assistant.environmentId, String(nextThreadId));
+    openAssistantChat(assistant.environmentId, String(assistant.id), String(nextThreadId));
   };
 
   const handleDeleteHubConversation = (item: AssistantConversationItem) => {
@@ -538,32 +567,38 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     });
   };
 
-  const buildLongPressOptions = (payload: OpenAssistantPayload<EnvironmentThreadShell>) => {
+  const buildLongPressOptions = (
+    payload: OpenAssistantPayload<EnvironmentThreadShell>,
+    assistantThreads: readonly EnvironmentThreadShell[],
+  ) => {
     const assistantConversations = buildAssistantConversationItems({
-      threads,
+      threads: assistantThreads,
       environmentId: payload.environmentId,
       assistantThreadId: payload.threadId,
       assistantName: payload.assistant.title,
       nowMs,
     });
-    const historyIcon = resolveConversationHistoryIcon();
     return [
       ...(assistantConversations.length > 1
         ? [
             {
               id: "switch-conversation",
               label: gt("Switch conversation ({count})", { count: assistantConversations.length }),
-              icon: historyIcon,
-              destructive: false,
+              icon: resolveConversationHistoryIcon(),
               onPress: () => openAssistantHistorySheet(payload.environmentId, payload.threadId),
             },
           ]
         : []),
       {
+        id: "open-full-thread",
+        label: gt("Open in full workspace"),
+        icon: "arrow.up.right" as AppSymbolName,
+        onPress: () => openFullThread(payload.environmentId, payload.latestConversationId),
+      },
+      {
         id: "assistant-settings",
         label: gt("Bot settings"),
         icon: "gearshape" as AppSymbolName,
-        destructive: false,
         onPress: () =>
           navigation.navigate("AssistantSettings", {
             environmentId: payload.environmentId,
@@ -574,7 +609,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
         id: "new-conversation",
         label: gt("Start a new conversation"),
         icon: "square.and.pencil" as AppSymbolName,
-        destructive: false,
         onPress: () => void handleStartNewAssistantConversation(payload.assistant),
       },
       {
@@ -587,24 +621,8 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     ];
   };
 
-  const handleLongPressAssistant = (payload: OpenAssistantPayload<EnvironmentThreadShell>) => {
-    if (Platform.OS === "android") {
-      setAndroidLongPressPayload(payload);
-      return;
-    }
-    const options = buildLongPressOptions(payload);
-    Dialog.alert(payload.assistant.title, gt("Choose an action"), [
-      ...options.map((option) => ({
-        text: option.label,
-        ...(option.destructive ? { style: "destructive" as const } : {}),
-        onPress: option.onPress,
-      })),
-      { text: gt("Cancel"), style: "cancel" },
-    ]);
-  };
-
   const handleOpenDelegatedTask = (payload: OpenDelegatedTaskPayload) => {
-    markVisited(payload.environmentId, [payload.threadId]);
+    markAssistantVisited(payload.environmentId, [payload.threadId]);
     openFullThread(payload.environmentId, payload.threadId);
   };
 
@@ -675,7 +693,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     }
 
     setPresetPickerOpen(false);
-    openFullThread(environmentId, String(threadId));
+    openAssistantChat(environmentId, String(threadId), String(threadId));
   };
 
   const bottomPadding =
@@ -684,7 +702,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       : Math.max(insets.bottom + 28, 36);
 
   const toggleSearch = () => {
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     setSearchOpen((current) => {
       if (current) setSearchQuery("");
       return !current;
@@ -692,12 +710,12 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   };
 
   const openPresetPicker = () => {
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     setPresetPickerOpen(true);
   };
 
   const closePresetPicker = () => {
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     setPresetPickerOpen(false);
   };
 
@@ -712,29 +730,104 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   return (
     <View
       className={isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}
-      style={{ paddingTop: Math.max(insets.top, 8) }}
+      style={{ paddingTop: Platform.OS === "ios" ? 0 : Math.max(insets.top, 8) }}
     >
       {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
-      <View
-        style={{
-          paddingHorizontal: 16,
-          paddingTop: 4,
-          paddingBottom: 6,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 10,
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
-          {props.mode === "route" && props.onBack ? (
+      {Platform.OS === "ios" ? (
+        <WorkspacePageBar
+          title={gt("Assistants")}
+          onBack={props.onBack}
+          actions={[
+            { icon: "magnifyingglass", accessibilityLabel: gt("Search"), onPress: toggleSearch },
+            {
+              icon: "plus",
+              accessibilityLabel: gt("Add a specialist assistant"),
+              onPress: openPresetPicker,
+            },
+          ]}
+        />
+      ) : (
+        <View
+          style={{
+            paddingHorizontal: 16,
+            paddingTop: 4,
+            paddingBottom: 6,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+          }}
+        >
+          <View
+            style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}
+          >
+            {props.mode === "route" && props.onBack ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt("Back")}
+                onPress={() => {
+                  void Haptics.selectionAsync().catch(() => undefined);
+                  props.onBack?.();
+                }}
+                style={({ pressed }) => ({
+                  width: 44,
+                  height: 44,
+                  borderRadius: 22,
+                  backgroundColor: depthTokens.surfacePill,
+                  borderWidth: 1,
+                  borderColor: depthTokens.pillEdge,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.72 : 1,
+                })}
+              >
+                <SymbolView name="chevron.left" size={18} tintColor={depthTokens.t1} />
+              </Pressable>
+            ) : (
+              <DrawerMenuButton />
+            )}
+            <AppText
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={{
+                fontSize: 22,
+                lineHeight: 28,
+                fontWeight: "600",
+                letterSpacing: -0.44,
+                color: depthTokens.t1,
+                flexShrink: 1,
+              }}
+            >
+              {gt("Assistants")}
+            </AppText>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Back")}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                props.onBack?.();
-              }}
+              accessibilityLabel={gt("Search")}
+              onPress={toggleSearch}
+              style={({ pressed }) => ({
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: searchOpen ? depthTokens.chipActiveBg : depthTokens.surfacePill,
+                borderWidth: 1,
+                borderColor: depthTokens.pillEdge,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.72 : 1,
+              })}
+            >
+              <SymbolView
+                name="magnifyingglass"
+                size={18}
+                tintColor={searchOpen ? depthTokens.chipActiveFg : depthTokens.t1}
+              />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Add a specialist assistant")}
+              onPress={openPresetPicker}
               style={({ pressed }) => ({
                 width: 44,
                 height: 44,
@@ -747,69 +840,18 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 opacity: pressed ? 0.72 : 1,
               })}
             >
-              <SymbolView name="chevron.left" size={18} tintColor={depthTokens.t1} />
+              <SymbolView name="plus" size={18} tintColor={depthTokens.t1} />
             </Pressable>
-          ) : (
-            <DrawerMenuButton />
-          )}
-          <AppText
-            accessibilityRole="header"
-            numberOfLines={1}
-            style={{
-              fontSize: 22,
-              lineHeight: 28,
-              fontWeight: "600",
-              letterSpacing: -0.44,
-              color: depthTokens.t1,
-              flexShrink: 1,
-            }}
-          >
-            {gt("Assistants")}
-          </AppText>
+          </View>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Search")}
-            onPress={toggleSearch}
-            style={({ pressed }) => ({
-              width: 44,
-              height: 44,
-              borderRadius: 22,
-              backgroundColor: searchOpen ? depthTokens.chipActiveBg : depthTokens.surfacePill,
-              borderWidth: 1,
-              borderColor: depthTokens.pillEdge,
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: pressed ? 0.72 : 1,
-            })}
-          >
-            <SymbolView
-              name="magnifyingglass"
-              size={18}
-              tintColor={searchOpen ? depthTokens.chipActiveFg : depthTokens.t1}
-            />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Add a specialist assistant")}
-            onPress={openPresetPicker}
-            style={({ pressed }) => ({
-              width: 44,
-              height: 44,
-              borderRadius: 22,
-              backgroundColor: depthTokens.surfacePill,
-              borderWidth: 1,
-              borderColor: depthTokens.pillEdge,
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: pressed ? 0.72 : 1,
-            })}
-          >
-            <SymbolView name="plus" size={18} tintColor={depthTokens.t1} />
-          </Pressable>
-        </View>
-      </View>
+      )}
+      {!activeEnvironment || activeEnvironment.connection.phase !== "connected" ? (
+        <AppText className="px-4 py-2 text-foreground-muted">
+          {activeEnvironment
+            ? gt("{name} offline", { name: activeEnvironment.label })
+            : gt("Select a connected environment.")}
+        </AppText>
+      ) : null}
       <View className="flex-1">
         <AssistantHubPanel
           threads={threads}
@@ -829,7 +871,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           onQueryChange={setSearchQuery}
           creatingPreset={creatingPreset}
           titleHeader={
-            hostEnvironments.length > 1 ? (
+            hostEnvironments.length > 0 && (hostEnvironments.length > 1 || !activeEnvironment) ? (
               <View className="pb-1 pt-1">
                 <ScrollView
                   horizontal
@@ -845,10 +887,14 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                   {hostEnvironments.map((entry) => (
                     <Chip
                       key={entry.environmentId}
-                      label={entry.label}
+                      label={
+                        entry.connection.phase === "connected"
+                          ? entry.label
+                          : gt("{name} offline", { name: entry.label })
+                      }
                       selected={entry.environmentId === activeEnvironmentId}
                       onPress={() => {
-                        void Haptics.selectionAsync();
+                        void Haptics.selectionAsync().catch(() => undefined);
                         setSelectedEnvironmentId(entry.environmentId);
                       }}
                     />
@@ -876,7 +922,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           bottomPadding={bottomPadding}
           onOpenPresets={openPresetPicker}
           onOpenAssistant={handleOpenAssistant}
-          onLongPressAssistant={handleLongPressAssistant}
+          onLongPressAssistant={Platform.OS === "android" ? setAndroidLongPressPayload : undefined}
+          getAssistantMenu={(payload, history) =>
+            buildAssistantCardMenu(buildLongPressOptions(payload, history))
+          }
           onCreateAssistant={(payload) => void handleCreateAssistant(payload)}
           onOpenDelegatedTask={handleOpenDelegatedTask}
         />
@@ -922,8 +971,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           const assistant = historySheetAssistant;
           setHistorySheetTarget(null);
           if (!assistant) return;
-          markVisited(assistant.environmentId, [String(assistant.id)]);
-          openFullThread(assistant.environmentId, conversationId);
+          openAssistantChat(assistant.environmentId, String(assistant.id), conversationId);
         }}
         onStartNewConversation={() => {
           if (historySheetAssistant) {
@@ -941,7 +989,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           presetScrimColor={presetScrimColor}
           bottomInset={insets.bottom}
           title={androidLongPressPayload.assistant.title}
-          options={buildLongPressOptions(androidLongPressPayload)}
+          options={buildLongPressOptions(androidLongPressPayload, threads)}
           onClose={() => setAndroidLongPressPayload(null)}
         />
       ) : null}

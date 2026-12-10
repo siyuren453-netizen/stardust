@@ -1,3 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts";
+import type { CustomServerConnection } from "./customHttp";
 import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 
@@ -57,4 +59,21 @@ export function resolveChartColors(
     crit: tokens.paceOver,
     trackBg: tokens.trackBg,
   };
+}
+
+export interface SystemMetricsEnvironmentOption {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly connected: boolean;
+}
+
+export interface SystemMetricsScreenProps {
+  readonly connection: CustomServerConnection | null;
+  readonly environmentLabel?: string | null | undefined;
+  readonly environments?: ReadonlyArray<SystemMetricsEnvironmentOption> | undefined;
+  readonly selectedEnvironmentId?: EnvironmentId | null | undefined;
+  readonly onSelectEnvironment?: ((environmentId: EnvironmentId) => void) | undefined;
+  readonly appearance: MobileThemeAppearance;
+  readonly isRainyWindow?: boolean | undefined;
+  readonly onBack?: (() => void) | undefined;
 }

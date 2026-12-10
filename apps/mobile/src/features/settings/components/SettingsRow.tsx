@@ -1,4 +1,4 @@
-import { CommonActions, useNavigation, useRoute } from "@react-navigation/native";
+import { useNavigation, useRoute } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform } from "react-native";
 
@@ -10,7 +10,9 @@ import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
 import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import type { SettingsLegalDocumentTarget, SettingsPageTarget } from "./settings-page-targets";
 import { SettingsSidebarContext } from "./SettingsSection";
-import { openSettings } from "../settings-navigation";
+import { resetRootStack } from "../../../lib/root-stack-reset";
+import { settingsNavigationState } from "../settings-navigation";
+import { pushSettings } from "../push-settings";
 
 export function SettingsRow(props: {
   readonly disabled?: boolean;
@@ -41,8 +43,10 @@ export function SettingsRow(props: {
   };
   const onPress = () => {
     if (props.target) {
-      if (inList) openSettings(navigation, props.target);
-      else navigation.dispatch(CommonActions.navigate({ name: props.target }));
+      const page = props.target;
+      if (inList && sidebar)
+        resetRootStack(navigation, (state) => settingsNavigationState(state, page));
+      else pushSettings(navigation, page);
     } else if (props.fullScreenTarget) {
       navigation.navigate(props.fullScreenTarget);
     } else {

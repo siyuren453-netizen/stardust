@@ -6,6 +6,7 @@ import { View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { ScreenContent } from "../../../components/ui/ScreenContent";
+import { OverviewScreen } from "../../home/OverviewScreen";
 import { HomeRouteScreen } from "../../home/HomeRouteScreen";
 import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { IssuesScreen } from "../../issues/IssuesScreen";
@@ -56,7 +57,11 @@ function WorkspaceRoot() {
               selected={tab}
               renderTab={(activeTab) =>
                 activeTab === "threads" ? (
-                  <HomeRouteScreen />
+                  layout.usesSplitView ? (
+                    <HomeRouteScreen />
+                  ) : (
+                    <OverviewScreen />
+                  )
                 ) : isSinglePageWorkspaceTab(activeTab) ? (
                   <WorkspacePageFrame width={workspacePageWidth ?? null}>
                     <WorkspaceExtraTab tab={activeTab} />

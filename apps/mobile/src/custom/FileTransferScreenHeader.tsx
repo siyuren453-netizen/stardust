@@ -1,6 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { msg, useGT, useMessages } from "gt-react-native";
 
 import { View, ScrollView, Pressable } from "react-native";
 import { AppText, AppTextInput } from "../components/ui/AppText";
@@ -13,7 +12,7 @@ import { ActiveTransferProgressCard } from "./FileTransferScreenOverlays";
 import type { useFileTransferScreenData } from "./useFileTransferScreenData";
 import type { createFileTransferScreenActions } from "./createFileTransferScreenActions";
 
-export function fileTransferScreenHeaderContent({
+export function useFileTransferScreenHeaderContent({
   isConnected,
   props,
   activeTab,
@@ -31,7 +30,6 @@ export function fileTransferScreenHeaderContent({
   handleClear,
   handleSendText,
   transferLifecycle,
-  gt,
   transferBusy,
   connection,
   maxFileBytes,
@@ -51,7 +49,6 @@ export function fileTransferScreenHeaderContent({
   | "isRainyWindow"
   | "surface"
   | "transferLifecycle"
-  | "gt"
   | "transferBusy"
   | "connection"
   | "maxFileBytes"
@@ -60,16 +57,18 @@ export function fileTransferScreenHeaderContent({
     ReturnType<typeof createFileTransferScreenActions>,
     "handleCancelActiveTransfer" | "handleClear" | "handleSendText"
   >) {
+  const gt = useGT();
+  const m = useMessages();
   const depthTokens = getGlimmerDepthTokens(props.appearance);
   const maxSizeCopy = formatFileTransferSize(maxFileBytes);
   const canSendPaste = isConnected && textDraft.trim().length > 0 && !sendingText;
 
   const sharedTopHeader = (
     <View style={{ gap: 12, paddingBottom: 10 }}>
-      {/* Toolbar: [中转箱 N | 电脑文件]  |  清空过期 */}
       <View
         style={{
           flexDirection: "row",
+          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
           gap: 8,
@@ -80,6 +79,7 @@ export function fileTransferScreenHeaderContent({
           accessibilityRole="tablist"
           style={{
             flexDirection: "row",
+            maxWidth: "100%",
             padding: 3,
             gap: 3,
             borderRadius: 13,
@@ -96,6 +96,10 @@ export function fileTransferScreenHeaderContent({
                 id: "host-fs" as const,
                 label: m(msg("Computer files")),
               },
+              {
+                id: "downloads" as const,
+                label: gt("Downloads"),
+              },
             ] as const
           ).map((tab) => {
             const active = activeTab === tab.id;
@@ -107,13 +111,14 @@ export function fileTransferScreenHeaderContent({
                 accessibilityState={{ selected: active }}
                 hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
                 onPress={() => {
-                  void Haptics.selectionAsync();
+                  void Haptics.selectionAsync().catch(() => undefined);
                   setActiveTab(tab.id);
                   setFeedback(null);
                 }}
                 style={({ pressed }) => ({
                   minHeight: 34,
-                  paddingHorizontal: 12,
+                  flexShrink: 1,
+                  paddingHorizontal: 10,
                   paddingVertical: 6,
                   borderRadius: 10,
                   alignItems: "center",
@@ -161,7 +166,7 @@ export function fileTransferScreenHeaderContent({
             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             disabled={!isConnected || clearing}
             onPress={() => {
-              void Haptics.selectionAsync();
+              void Haptics.selectionAsync().catch(() => undefined);
               handleClear("expired");
             }}
             style={({ pressed }) => ({
@@ -178,7 +183,17 @@ export function fileTransferScreenHeaderContent({
         ) : null}
       </View>
 
-      {props.environments && props.environments.length > 1 && props.onSelectEnvironment ? (
+      {!isConnected && activeTab !== "downloads" && (
+        <AppText className="text-foreground-muted">
+          {props.selectedEnvironmentId && props.environmentLabel
+            ? gt("{name} offline", { name: props.environmentLabel })
+            : gt("Select a connected environment.")}
+        </AppText>
+      )}
+      {props.environments &&
+      props.environments.length > 0 &&
+      (props.environments.length > 1 || !props.selectedEnvironmentId) &&
+      props.onSelectEnvironment ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -195,7 +210,6 @@ export function fileTransferScreenHeaderContent({
         </ScrollView>
       ) : null}
 
-      {/* Inline single-line paste bar matching 手机-11-互传.html (m-paste-bar) */}
       {activeTab === "dropbox" ? (
         <>
           <View
@@ -217,17 +231,18 @@ export function fileTransferScreenHeaderContent({
               onChangeText={setTextDraft}
               placeholder={m(msg("Type or paste text to sync with computer…"))}
               accessibilityLabel={m(msg("Type or paste text"))}
-              returnKeyType="send"
-              onSubmitEditing={() => {
-                if (canSendPaste) void handleSendText();
-              }}
+              multiline
+              submitBehavior="newline"
               className="min-h-0 border-0 bg-transparent px-0 py-0"
               style={{
                 flex: 1,
-                height: 34,
+                minHeight: 34,
+                maxHeight: 104,
                 fontSize: 14,
+                lineHeight: 18,
+                textAlignVertical: "top",
                 color: depthTokens.t1,
-                paddingVertical: 0,
+                paddingVertical: 8,
                 borderWidth: 0,
                 backgroundColor: "transparent",
               }}

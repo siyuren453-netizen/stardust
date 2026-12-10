@@ -1,5 +1,4 @@
 import { useGT } from "gt-react-native";
-/* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
 import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
@@ -11,11 +10,10 @@ import { AppText } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Notice } from "../components/ui/Notice";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
-import { V3PageTopBar } from "../features/layout/workspace/WorkspaceDrawerContext";
+import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar";
 import { cn } from "../lib/cn";
 import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
-import { NativeStackScreenOptions } from "../native/StackHeader";
 import { clearFileTransferNotice } from "./fileTransferManager";
 import {
   TransferListPaginationFooter,
@@ -28,7 +26,7 @@ import { TransferItemCard } from "./FileTransferItemCard";
 import { type FileTransferScreenProps } from "./fileTransferScreenPresentation";
 import { useFileTransferScreenData } from "./useFileTransferScreenData";
 import { createFileTransferScreenActions } from "./createFileTransferScreenActions";
-import { fileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
+import { useFileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
 import { fileTransferDownloadsSectionContent } from "./FileTransferDownloadsSection";
 import { fileTransferHostSectionContent } from "./FileTransferHostSection";
 import { fileTransferDropboxSectionContent } from "./FileTransferDropboxSection";
@@ -44,7 +42,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const data = useFileTransferScreenData(props);
   const actions = createFileTransferScreenActions(data);
   const depthTokens = getGlimmerDepthTokens(props.appearance);
-  const { sharedTopHeader } = fileTransferScreenHeaderContent({
+  const { sharedTopHeader } = useFileTransferScreenHeaderContent({
     ...data,
     ...actions,
   });
@@ -96,7 +94,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     visibleDropboxItems,
     downloadsActionBusy,
     visibleDownloadedFiles,
-    iosBottomContentInset,
     listRefreshControl,
     listContentContainerStyle,
     downloadsHasMore,
@@ -125,6 +122,17 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const dropboxListExtraData = `${connectionKey ?? ""}:${copiedId ?? ""}:${loadingTextId ?? ""}:${activeDownloadItemId ?? ""}:${deletingId ?? ""}:${transferBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDropboxItems.length}`;
 
   const downloadsListExtraData = `${openingDownloadId ?? ""}:${deletingDownloadId ?? ""}:${downloadsActionBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDownloadedFiles.length}`;
+
+  const downloadsLabel =
+    downloadedFiles.length > 0
+      ? gt("View downloads ({count})", { count: downloadedFiles.length })
+      : gt("View downloads");
+  const openDownloads = () => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    setActiveTab("downloads");
+    setFeedback(null);
+    void refreshDownloadedFilesNow();
+  };
 
   const sortedItems = [...visibleDropboxItems].sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt),
@@ -180,8 +188,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
   return (
     <View collapsable={false} style={{ flex: 1, backgroundColor: depthTokens.bgCanvas }}>
-      <NativeStackScreenOptions options={{ headerShown: false }} />
-      <V3PageTopBar title={gt("File Transfer")} trailing={uploadPill} />
+      <WorkspacePageBar onBack={props.onBack} title={gt("File Transfer")} trailing={uploadPill} />
 
       {displayFeedback ? (
         <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 6 }}>
@@ -204,8 +211,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           key="downloads-list"
           renderScrollComponent={NativeScrollView}
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
-          contentInsetAdjustmentBehavior="automatic"
-          contentInset={iosBottomContentInset}
+          contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -243,7 +249,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
                 isRainyWindow={isRainyWindow}
                 surface={surface}
                 onPreviewImage={(target) => {
-                  void Haptics.selectionAsync();
+                  void Haptics.selectionAsync().catch(() => undefined);
                   setPreviewImage(target);
                 }}
                 onOpenOrShare={(target) => void handleOpenDownloadedFile(target)}
@@ -255,7 +261,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         />
       ) : !isConnected ? (
         <ScreenScrollView
-          contentInsetAdjustmentBehavior="automatic"
+          contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -287,50 +293,34 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               className={cn("font-t3-semibold text-base", !tokens && "text-foreground")}
               style={tokens ? { color: tokens.t1 } : undefined}
             >
-              未连接任何环境
+              {gt("No computer connected")}
             </AppText>
             <AppText
               textRole="caption"
               className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
               style={tokens ? { color: tokens.t3 } : undefined}
             >
-              添加环境后即可浏览、下载电脑文件或使用中转箱；已下载的文件仍可在「已下载」中离线查看。
+              {gt("Connect a computer to transfer files. Downloads are available offline.")}
             </AppText>
             {tokens ? (
               <Pressable
                 accessibilityRole="button"
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  setActiveTab("downloads");
-                  setFeedback(null);
-                  void refreshDownloadedFilesNow();
-                }}
+                onPress={openDownloads}
                 className="flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-75"
                 style={surface.invertedButtonStyle}
               >
                 <SymbolView name="tray.and.arrow.down" size={14} tintColor={tokens.invInk} />
                 <AppText style={{ fontSize: 13, fontWeight: "600", color: tokens.invInk }}>
-                  {downloadedFiles.length > 0
-                    ? `查看已下载文件（${downloadedFiles.length}）`
-                    : "前往「已下载」"}
+                  {downloadsLabel}
                 </AppText>
               </Pressable>
             ) : (
               <Button
-                label={
-                  downloadedFiles.length > 0
-                    ? `查看已下载文件（${downloadedFiles.length}）`
-                    : "前往「已下载」"
-                }
+                label={downloadsLabel}
                 icon="tray.and.arrow.down"
                 tone="secondary"
                 size="compact"
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  setActiveTab("downloads");
-                  setFeedback(null);
-                  void refreshDownloadedFilesNow();
-                }}
+                onPress={openDownloads}
               />
             )}
           </View>
@@ -340,8 +330,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           key="host-fs-list"
           renderScrollComponent={NativeScrollView}
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
-          contentInsetAdjustmentBehavior="automatic"
-          contentInset={iosBottomContentInset}
+          contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -391,8 +380,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           key="dropbox-list"
           renderScrollComponent={NativeScrollView}
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
-          contentInsetAdjustmentBehavior="automatic"
-          contentInset={iosBottomContentInset}
+          contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}

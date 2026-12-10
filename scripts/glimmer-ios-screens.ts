@@ -2344,7 +2344,7 @@ export const DRAWER_UI_LABELS = {
     issues: /(?:^|,\s*)(议题|Issues)$/,
   } satisfies Record<DrawerMoreTarget, RegExp>,
   quotaBar: /订阅额度|Subscription quota/i,
-  quotaClose: /关闭订阅额度|Close subscription quota|^(关闭|Close)$/i,
+  quotaClose: /^(关闭|Close)$/i,
   modelPill: /^(切换模型|Switch model)/i,
   butlerEntry: /常驻管家|Resident Butler|Butler/i,
 } as const;

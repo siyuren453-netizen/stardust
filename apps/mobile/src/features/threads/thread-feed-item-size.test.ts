@@ -87,7 +87,36 @@ describe("thread-feed-item-size", () => {
     expect(detailSource).toContain("resolveThreadFeedOverlayCoverage({");
     expect(detailSource).toContain("Math.max(FEED_END_GAP, floatingCoverageTarget)");
     expect(detailSource).toContain("inlineTrailingAccessory={");
-    expect(detailSource).toContain("compactRail");
+    expect(detailSource).toContain("hideCompactModelControl={false}");
     expect(detailSource).not.toContain("stepsButtonAnimatedStyle");
+  });
+  it("clears the top bar in both placeholders and lets iOS dismiss the keyboard interactively", () => {
+    const feed = NodeFS.readFileSync(
+      NodePath.resolve(import.meta.dirname, "./ThreadFeed.tsx"),
+      "utf8",
+    );
+    expect(feed.match(/<ThreadFeedPlaceholder\b[^>]*?topInset=\{anchorTopInset\}/gs)).toHaveLength(
+      2,
+    );
+    expect(feed).toMatch(/const anchorTopInset = baseTopInset \+ extraTopOverlayInset/);
+    expect(feed).toContain('keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}');
+  });
+
+  it("scopes the summary to the last completed run and keeps reply actions visible with a summary", () => {
+    const read = (name: string) =>
+      NodeFS.readFileSync(NodePath.resolve(import.meta.dirname, name), "utf8");
+    const detail = read("ThreadDetailScreen.tsx");
+    expect(detail).not.toContain("gitWorkingTree");
+    expect(detail).toMatch(
+      /run.status === "completed" && \(latest === null \|\| run.ordinal > latest.ordinal\)/,
+    );
+    expect(detail).toContain("summary.runId === completedRun.id");
+    expect(detail).toContain("item.runId !== completedRun.id");
+    const feed = read("ThreadFeed.tsx");
+    expect(feed).not.toMatch(/hasChangesSummaryCard|hideDuplicateFooterForChangesCard/);
+    const replyFooter = feed.slice(feed.indexOf("{showAssistantMeta ? ("));
+    expect(replyFooter).toMatch(
+      /<AssistantShareButton[\s\S]+<AssistantForkButton[\s\S]+<AssistantRetryButton/,
+    );
   });
 });

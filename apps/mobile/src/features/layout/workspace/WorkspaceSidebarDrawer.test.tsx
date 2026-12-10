@@ -12,6 +12,14 @@ const mockOpenSettings = vi.fn();
 
 vi.mock("@react-navigation/native", () => ({
   CommonActions: { navigate: (payload: unknown) => ({ type: "NAV", payload }) },
+  useRoute: () => ({ key: "tool" }),
+  useNavigationState: (selector: (state: object) => unknown) =>
+    selector({
+      routes: [
+        { key: "session", name: "Thread", params: { environmentId: "env-2" } },
+        { key: "tool", name: "FileTransfer" },
+      ],
+    }),
   useNavigation: () => ({ dispatch: mockDispatch, navigate: vi.fn() }),
 }));
 vi.mock("@effect/atom-react", () => ({
@@ -27,13 +35,29 @@ vi.mock("react-native-svg", () => ({
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 20, left: 0, right: 0 }),
 }));
+const panProbe = vi.hoisted(() => ({
+  translation: { value: 0 },
+  update: (_event: { translationX: number }) => {},
+  finish: (_event: { translationX: number; velocityX: number }, _success: boolean) => {},
+  activation: 0,
+}));
 vi.mock("react-native-gesture-handler", () => {
   const pan = () => {
     const chain = {
-      activeOffsetX: () => chain,
+      activeOffsetX: (offset: number) => {
+        panProbe.activation = offset;
+        return chain;
+      },
+      failOffsetX: () => chain,
       failOffsetY: () => chain,
-      onUpdate: () => chain,
-      onEnd: () => chain,
+      onUpdate: (update: typeof panProbe.update) => {
+        panProbe.update = update;
+        return chain;
+      },
+      onFinalize: (finish: typeof panProbe.finish) => {
+        panProbe.finish = finish;
+        return chain;
+      },
     };
     return chain;
   };
@@ -57,7 +81,7 @@ vi.mock("react-native-reanimated", () => {
     SlideOutLeft: chain(),
     runOnJS: (fn: unknown) => fn,
     useAnimatedStyle: () => ({}),
-    useSharedValue: (initial: number) => ({ value: initial }),
+    useSharedValue: () => panProbe.translation,
     withSpring: (value: number) => value,
     withTiming: (value: number) => value,
   };
@@ -66,7 +90,7 @@ vi.mock("react-native", () => ({
   ActivityIndicator: () => null,
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
   Keyboard: { dismiss: () => {} },
-  Platform: { OS: "ios" },
+  Platform: { OS: "android" },
   Pressable: (props: {
     testID?: string;
     accessibilityLabel?: string;
@@ -275,6 +299,26 @@ vi.mock("./useSelectWorkspaceTab", () => ({
   useSelectWorkspaceTab: () => mockSelectTab,
 }));
 
+vi.mock("./WorkspacePageBar", () => ({ WorkspacePageBar: () => null }));
+vi.mock("../../../components/ui/ListRow", () => ({
+  ListRow: ({
+    label,
+    disabled,
+    onPress,
+  }: {
+    label: string;
+    disabled: boolean;
+    onPress: () => void;
+  }) => (
+    <button disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
+vi.mock("../../../components/ui/ScreenScrollView", () => ({
+  ScreenScrollView: ({ children }: { children?: ReactNode }) => children,
+}));
+import { ToolHost } from "./ToolHost";
 import { DrawerMenuButton, WorkspaceDrawerProvider } from "./WorkspaceDrawerContext";
 import { WorkspaceSidebarContent, WorkspaceSidebarDrawer } from "./WorkspaceSidebarDrawer";
 
@@ -297,6 +341,12 @@ describe("WorkspaceSidebarDrawer", () => {
       act(() => {
         (trigger as HTMLButtonElement).click();
       });
+
+      expect(panProbe.activation).toBeLessThan(0);
+      panProbe.update({ translationX: -180 });
+      expect(panProbe.translation.value).toBe(-180);
+      panProbe.finish({ translationX: -180, velocityX: -700 }, false);
+      expect(panProbe.translation.value).toBe(0);
 
       // Top navigation: Overview (with pending badge "1"), Assistants, More toggle
       const overviewBtn = container.querySelector('[data-testid="drawer-nav-overview"]')!;
@@ -370,7 +420,7 @@ describe("WorkspaceSidebarDrawer", () => {
     }
   });
 
-  it("shows merged project machine tag and remote thread trailing machine name when 2+ computers are connected", () => {
+  it("keeps identically named projects on separate machines and remote thread trailing machine name when 2+ computers are connected", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     mockEnvironmentsRef.current = [
       {
@@ -415,9 +465,13 @@ describe("WorkspaceSidebarDrawer", () => {
         );
       });
       const groupTag = container.querySelector(
-        '[data-testid="drawer-group-machine-project:stardust"]',
+        '[data-testid="drawer-group-machine-project:env-1:proj-1"]',
       );
-      expect(groupTag?.textContent).toBe("Local + rensiyu的Mac Mini");
+      expect(groupTag?.textContent).toBe("Local");
+      expect(
+        container.querySelector('[data-testid="drawer-group-machine-project:env-2:proj-2"]')
+          ?.textContent,
+      ).toBe("rensiyu的Mac Mini");
       expect(container.querySelector('[data-testid="drawer-thread-machine-env-1:t-1"]')).toBeNull();
       const remoteTag = container.querySelector(
         '[data-testid="drawer-thread-machine-env-2:t-remote"]',
@@ -437,4 +491,40 @@ describe("WorkspaceSidebarDrawer", () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("follows the route or calling thread without redirecting an unavailable host", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const original = mockEnvironmentsRef.current;
+  const local = original[0]!;
+  const remote = { ...local, environmentId: EnvironmentId.make("env-2"), label: "Remote PC" };
+  mockEnvironmentsRef.current = [local, remote];
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const show = (requested?: string) =>
+    act(() =>
+      root.render(
+        <ToolHost title="Tool" requested={requested}>
+          {(host) => <span>{host.environmentId}</span>}
+        </ToolHost>,
+      ),
+    );
+  try {
+    show();
+    expect(container.textContent).toBe("env-2");
+    show("env-1");
+    expect(container.textContent).toBe("env-1");
+    mockEnvironmentsRef.current = [local, { ...remote, connection: { phase: "offline" } }];
+    show("env-2");
+    expect(container.textContent).toContain("Remote PC offline");
+    mockEnvironmentsRef.current = [local];
+    show("env-2");
+    expect(container.textContent).toContain("Select a connected environment.");
+    act(() => container.querySelector("button")!.click());
+    expect(container.textContent).toBe("env-1");
+  } finally {
+    act(() => root.unmount());
+    mockEnvironmentsRef.current = original;
+    vi.unstubAllGlobals();
+  }
 });

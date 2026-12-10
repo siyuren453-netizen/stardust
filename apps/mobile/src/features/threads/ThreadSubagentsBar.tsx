@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   buildThreadSubagentRows,
-  formatThreadSubagentBarSummary,
   type ThreadSubagentDisplayStatus,
   type ThreadSubagentModelLabelFormatter,
   type ThreadSubagentRowModel,
@@ -24,13 +23,12 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Keyboard, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Keyboard, Pressable, StyleSheet, View } from "react-native";
 
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { cn } from "../../lib/cn";
 import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
@@ -45,8 +43,6 @@ import { subagentThreadTarget, type SubagentThreadTarget } from "./threadAgentsP
 import { isBoostThreadSubagent } from "./threadSubagentSummary";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
-
-const EXPANDED_LIST_MAX_HEIGHT = 224;
 
 const STATUS_TEXT_CLASS: Readonly<Record<ThreadSubagentDisplayStatus, string>> = {
   running: "text-foreground",
@@ -82,26 +78,6 @@ function formatCompactMmSs(elapsedMs: number): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`;
   return `${minutes}:${pad(seconds)}`;
-}
-
-function PrimarySessionElapsed(props: {
-  readonly startedAt: string | null | undefined;
-  readonly active: boolean;
-  readonly color: string;
-}) {
-  const nowMs = useVisibleSecondClock(props.active && Boolean(props.startedAt));
-  if (!props.startedAt) return null;
-  const startMs = Date.parse(props.startedAt);
-  if (!Number.isFinite(startMs)) return null;
-  const elapsedMs = Math.max(0, nowMs - startMs);
-  return (
-    <AppText
-      textRole="micro"
-      style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 11.5, color: props.color }]}
-    >
-      {formatCompactMmSs(elapsedMs)}
-    </AppText>
-  );
 }
 
 function CompactSubagentTimer(props: {
@@ -481,7 +457,7 @@ export function useThreadSubagentsController(
   const openRow = (row: ThreadSubagentRowModel) => {
     const target = resolveRowTarget(row);
     if (target === null) return;
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     Keyboard.dismiss();
     if (input.onOpenTarget) {
       input.onOpenTarget(target, row.title, row);
@@ -501,7 +477,7 @@ export function useThreadSubagentsController(
 
   const stopRow = async (row: ThreadSubagentRowModel) => {
     if (stoppingRowId !== null) return;
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     if (input.onStopSubagent) {
       setStoppingRowId(row.id);
       await input.onStopSubagent(row);
@@ -554,253 +530,66 @@ export function useThreadSubagentsController(
 }
 
 export interface ThreadSubagentsBarProps {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
   readonly appearance: MobileThemeAppearance;
-  readonly primaryProvider?: string | null | undefined;
-  readonly primaryIconUrl?: string | null | undefined;
-  readonly primaryStatusLabel?: string | null | undefined;
-  readonly primaryElapsedStartedAt?: string | null | undefined;
-  readonly primaryActive?: boolean | undefined;
   readonly rows: ReadonlyArray<ThreadSubagentRowModel>;
-  readonly depthBySubagentId?: ReadonlyMap<string, number> | undefined;
-  readonly boostSubagentIds?: ReadonlySet<string> | undefined;
-  readonly resolveRowTarget: (row: ThreadSubagentRowModel) => SubagentThreadTarget | null;
-  readonly onOpenRow: (row: ThreadSubagentRowModel) => void;
-  readonly onStopRow: (row: ThreadSubagentRowModel) => void;
-  readonly isRowStopping: (row: ThreadSubagentRowModel) => boolean;
+  readonly onOpenAgents: () => void;
 }
 
 export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
   const gt = useGT();
-  const resolveMessages = useMessages();
   const tokens = getGlimmerDepthTokens(props.appearance);
-  const threadKey = `${props.environmentId}:${props.threadId}`;
-  const [expandedForKey, setExpandedForKey] = useState<string | null>(null);
+  const running = props.rows.filter((row) => row.statusKind === "running");
+  const current = running[0] ?? props.rows.find((row) => row.isActive) ?? props.rows[0];
+  if (!current) return null;
 
-  if (props.rows.length === 0) return null;
-
-  const expanded = expandedForKey === threadKey;
-  const primarySubtask = props.rows[0]!;
-  const barSummary = formatThreadSubagentBarSummary(props.rows, resolveMessages);
-  const hasBoost = props.rows.some((row) => {
-    const rowIdKey = row.subagentId !== null ? String(row.subagentId) : row.id;
-    return (
-      props.boostSubagentIds?.has(rowIdKey) === true ||
-      props.boostSubagentIds?.has(row.id) === true ||
-      isBoostThreadSubagent({ origin: row.origin, title: row.title })
-    );
-  });
-
-  const listContent = expanded
-    ? props.rows.map((row, index) => {
-        const target = props.resolveRowTarget(row);
-        const rowIdKey = row.subagentId !== null ? String(row.subagentId) : row.id;
-        const depth =
-          props.depthBySubagentId?.get(rowIdKey) ?? props.depthBySubagentId?.get(row.id) ?? 1;
-        const isBoost =
-          props.boostSubagentIds?.has(rowIdKey) === true ||
-          props.boostSubagentIds?.has(row.id) === true;
-        const openHint =
-          target === null
-            ? undefined
-            : target.linked === undefined
-              ? gt("Opens this agent's thread")
-              : gt("Opens a read-only view of this agent's thread on {label}", {
-                  label: target.linked.label,
-                });
-        return (
-          <View key={row.id}>
-            {index > 0 ? <View style={{ height: 1, backgroundColor: tokens.line }} /> : null}
-            <ThreadSubagentRowCard
-              row={row}
-              appearance={props.appearance}
-              depth={depth}
-              isBoost={isBoost}
-              canOpen={target !== null}
-              openHint={openHint}
-              onOpen={() => props.onOpenRow(row)}
-              onStop={props.onStopRow}
-              isStopping={props.isRowStopping(row)}
-            />
-          </View>
-        );
-      })
-    : null;
-
-  const subtaskDetailText =
-    props.rows.length === 1 && primarySubtask.activityText
-      ? primarySubtask.statusKind === "running"
-        ? primarySubtask.activityText
-        : `${barSummary.statusSummary} · ${primarySubtask.activityText}`
-      : barSummary.statusSummary;
-
+  const summary =
+    running.length > 0
+      ? gt("Subagents {total} · {running} running", {
+          total: props.rows.length,
+          running: running.length,
+        })
+      : gt("Subagents {total}", { total: props.rows.length });
   return (
-    <View
+    <Pressable
       testID="thread-subagents-bar"
-      accessibilityLabel={gt("Active subagents", { $context: "subagent list region aria-label" })}
-      style={{
-        borderRadius: 16,
-        backgroundColor: tokens.dispatchTray,
-        padding: 4,
-        gap: 5,
+      accessibilityRole="button"
+      accessibilityLabel={`${summary} · ${current.title}`}
+      onPress={() => {
+        void Haptics.selectionAsync().catch(() => undefined);
+        props.onOpenAgents();
       }}
+      style={({ pressed }) => ({
+        alignSelf: "stretch",
+        minHeight: 44,
+        borderRadius: 16,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: tokens.line,
+        backgroundColor: tokens.dispatchTray,
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        opacity: pressed ? 0.78 : 1,
+      })}
     >
-      {/* 2-slot v3 dispatch bar: active 主会话 slot (bright bg + blue 1px border) + subtask slot */}
-      <View style={{ flexDirection: "row", gap: 5 }}>
-        <View
-          testID="dispatch-slot-main"
-          style={{
-            flex: 1,
-            minWidth: 0,
-            borderRadius: 12,
-            backgroundColor: tokens.dispatchSlotActiveBg,
-            borderWidth: 1,
-            borderColor: tokens.dispatchSlotActiveBorder,
-            paddingHorizontal: 10,
-            paddingVertical: 7,
-            gap: 2,
-          }}
-        >
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 6,
-            }}
-          >
-            <View
-              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}
-            >
-              <ProviderIcon
-                provider={props.primaryProvider}
-                iconUrl={props.primaryIconUrl}
-                size={15}
-              />
-              <AppText
-                numberOfLines={1}
-                style={{ flex: 1, fontSize: 13, fontWeight: "600", color: tokens.t1 }}
-              >
-                {gt("Main session")}
-              </AppText>
-            </View>
-            {props.primaryElapsedStartedAt ? (
-              <PrimarySessionElapsed
-                startedAt={props.primaryElapsedStartedAt}
-                active={props.primaryActive !== false}
-                color={tokens.t3}
-              />
-            ) : (
-              <NeutralStatusMark kind="running" appearance={props.appearance} size={12} />
-            )}
-          </View>
-          <AppText numberOfLines={1} style={{ fontSize: 11.5, color: tokens.t2 }}>
-            {props.primaryStatusLabel ?? gt("In progress")}
-          </AppText>
-        </View>
-
-        <Pressable
-          testID="thread-subagents-toggle"
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setExpandedForKey(expanded ? null : threadKey);
-          }}
-          style={({ pressed }) => ({
-            flex: 1,
-            minWidth: 0,
-            borderRadius: 12,
-            backgroundColor: tokens.dispatchSlotIdle,
-            borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-            borderColor: tokens.line,
-            paddingHorizontal: 10,
-            paddingVertical: 7,
-            gap: 2,
-            opacity: pressed ? 0.78 : 1,
-          })}
-        >
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 6,
-            }}
-          >
-            <View
-              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 5 }}
-            >
-              <ProviderIcon
-                provider={primarySubtask.driver}
-                iconUrl={primarySubtask.providerIconUrl}
-                displayName={primarySubtask.providerDisplayName}
-                size={15}
-              />
-              {hasBoost ? (
-                <AppText
-                  textRole="micro"
-                  style={{
-                    fontSize: 10.5,
-                    fontWeight: "600",
-                    color: tokens.accentText,
-                    backgroundColor: tokens.accentSoft,
-                    paddingHorizontal: 4,
-                    paddingVertical: 1,
-                    borderRadius: 4,
-                  }}
-                >
-                  {"/boost"}
-                </AppText>
-              ) : null}
-              <AppText
-                numberOfLines={1}
-                style={{ flex: 1, fontSize: 13, fontWeight: "500", color: tokens.t1 }}
-              >
-                {barSummary.title}
-              </AppText>
-            </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-              {barSummary.elapsedAgent ? (
-                <CompactSubagentTimer elapsedAgent={barSummary.elapsedAgent} color={tokens.t3} />
-              ) : null}
-              <SymbolView
-                name={expanded ? "chevron.up" : "chevron.right"}
-                size={10}
-                tintColor={tokens.t3}
-                type="monochrome"
-              />
-            </View>
-          </View>
-          <AppText
-            numberOfLines={1}
-            style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 11.5, color: tokens.t2 }]}
-          >
-            {subtaskDetailText}
-          </AppText>
-        </Pressable>
+      <ProviderIcon
+        provider={current.driver}
+        iconUrl={current.providerIconUrl}
+        displayName={current.providerDisplayName}
+        size={16}
+      />
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <AppText style={{ fontSize: 13, fontWeight: "600", color: tokens.t1 }}>
+          {current.title}
+        </AppText>
+        <AppText style={{ fontSize: 11.5, color: tokens.t2 }}>
+          {summary}
+          {running.length === 0 ? ` · ${current.statusLabel}` : ""}
+        </AppText>
       </View>
-
-      {expanded ? (
-        <View
-          style={{
-            borderRadius: 12,
-            backgroundColor: tokens.sheet,
-            borderWidth: 1,
-            borderColor: tokens.line,
-            overflow: "hidden",
-          }}
-        >
-          <ScrollView
-            nestedScrollEnabled
-            keyboardShouldPersistTaps="handled"
-            style={{ maxHeight: EXPANDED_LIST_MAX_HEIGHT }}
-          >
-            {listContent}
-          </ScrollView>
-        </View>
-      ) : null}
-    </View>
+      <CompactSubagentTimer elapsedAgent={current.elapsedAgent} color={tokens.t3} />
+      <SymbolView name="chevron.right" size={11} tintColor={tokens.t3} type="monochrome" />
+    </Pressable>
   );
 }

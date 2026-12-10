@@ -259,12 +259,17 @@ export function workspaceTabNavigationState<
   selections: WorkspaceSelections,
   options: {
     readonly columns: boolean;
+    readonly retainedRoutes?: readonly RouteLike[];
     readonly check: WorkspaceSelectionCheck;
     readonly overlays?: readonly RouteLike[];
     readonly seedPullRequest?: (identity: Omit<PullRequestSelection, "key">) => object;
   },
 ) {
   const overlays = options.overlays ?? [];
+  if (options.retainedRoutes?.length) {
+    const routes = [...options.retainedRoutes, ...overlays];
+    return { ...state, index: routes.length - 1, routes };
+  }
   if (tab === "settings") {
     const page = options.columns ? rememberedSettingsPage(selections) : undefined;
     const settings = settingsNavigationState(

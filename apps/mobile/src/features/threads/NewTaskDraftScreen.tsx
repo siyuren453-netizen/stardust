@@ -44,7 +44,7 @@ import {
 
 import { Button } from "../../components/ui/Button";
 import { usePhoneControlCopy } from "../../custom/phoneControl/phoneControlCopy";
-import { openSettings } from "../settings/settings-navigation";
+import { pushSettings } from "../settings/push-settings";
 
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
 import { useAutoGrowComposerEditor } from "../../components/composerAutoGrow";
@@ -1146,7 +1146,7 @@ export function NewTaskDraftScreen(props: {
                   icon="plus"
                   tone="primary"
                   fullWidth
-                  onPress={() => openSettings(navigation, "SettingsPhoneLocalControl")}
+                  onPress={() => pushSettings(navigation, "SettingsPhoneLocalControl")}
                 />
                 <Button
                   label={phoneCopy("Switch Environment")}

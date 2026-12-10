@@ -1,3 +1,4 @@
+import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
@@ -8,18 +9,21 @@ import {
 import { approvalTextParts } from "@t3tools/client-runtime/state/thread-requests";
 import {
   AuthOrchestrationOperateScope,
+  isPhoneLocalEnvironmentId,
+  type EnvironmentId,
   type ProviderApprovalDecision,
   type ServerConfig,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 
 import { ProviderIcon, resolveAgentProductName } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { Chip } from "../../components/ui/Chip";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlimmerPixelFox } from "../../components/ui/GlimmerPixelFox";
 import { GlimmerBrandStar, NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
@@ -48,10 +52,10 @@ import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import type { OverviewViewMode } from "../layout/workspace/workspace-drawer-model";
-import { DrawerMenuButton, useWorkspaceDrawer } from "../layout/workspace/WorkspaceDrawerContext";
+import { DrawerMenuButton } from "../layout/workspace/WorkspaceDrawerContext";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { openSettings } from "../settings/settings-navigation";
+import { pushSettings } from "../settings/push-settings";
 import {
   resolveOverviewProjectLabel,
   resolveOverviewThreadProviderVisual,
@@ -69,6 +73,8 @@ export interface OverviewScreenProps {
 }
 
 type BoardFilterKey = "all" | OverviewBucketKind;
+
+const INLINE_APPROVAL_DETAIL_LIMIT = 320;
 
 function formatCompactRunningTimer(elapsedMs: number): string {
   const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
@@ -103,9 +109,11 @@ function OverviewInlineApprovalCard(props: {
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const approval = requests?.approvals[0] ?? null;
-  const parsedDetail = approval?.detail ? approvalTextParts(approval.detail) : null;
+  const detail = approval?.detail?.trim();
+  const parsedDetail =
+    detail && detail.length <= INLINE_APPROVAL_DETAIL_LIMIT ? approvalTextParts(detail) : null;
   const commandText =
-    approval?.detail?.trim() ||
+    detail?.slice(0, INLINE_APPROVAL_DETAIL_LIMIT) ||
     approval?.reason?.trim() ||
     targetThread.runtime?.lastError?.trim() ||
     null;
@@ -114,7 +122,9 @@ function OverviewInlineApprovalCard(props: {
     allowed &&
     approval !== null &&
     approval.responseCapability === "live" &&
-    !parsedDetail?.hiddenLength &&
+    parsedDetail !== null &&
+    parsedDetail.hiddenLength === 0 &&
+    !parsedDetail.parts.some((part) => part.named) &&
     !approval.fullAccessOverride &&
     !approval.pushHooks;
 
@@ -122,11 +132,8 @@ function OverviewInlineApprovalCard(props: {
     !approval?.options || approval.options.some((option) => option.decision === "acceptForSession");
 
   const handleDecision = async (decision: ProviderApprovalDecision) => {
-    if (!canInlineApprove || busy || !approval) {
-      props.onOpen();
-      return;
-    }
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (!canInlineApprove || busy || !approval) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     setBusy(true);
     setErrorText(null);
     await respond({
@@ -154,7 +161,7 @@ function OverviewInlineApprovalCard(props: {
         ...tokens.cardShadow,
       }}
     >
-      <Pressable accessibilityRole="button" onPress={props.onOpen} style={{ gap: 6 }}>
+      <View style={{ gap: 6 }}>
         <View
           style={{
             flexDirection: "row",
@@ -197,7 +204,7 @@ function OverviewInlineApprovalCard(props: {
             }}
           >
             <Text
-              numberOfLines={2}
+              numberOfLines={canInlineApprove ? undefined : 2}
               className="font-mono"
               style={{ fontSize: 13, color: tokens.t1 }}
             >
@@ -205,13 +212,14 @@ function OverviewInlineApprovalCard(props: {
             </Text>
           </View>
         ) : null}
-      </Pressable>
+      </View>
 
       {errorText ? <Text style={{ fontSize: 12, color: tokens.delText }}>{errorText}</Text> : null}
 
-      {props.item.hasError && !approval ? (
+      {!canInlineApprove ? (
         <View style={{ flexDirection: "row", gap: 8 }}>
           <Pressable
+            testID="overview-approval-review"
             accessibilityRole="button"
             onPress={props.onOpen}
             style={({ pressed }) => ({
@@ -225,7 +233,7 @@ function OverviewInlineApprovalCard(props: {
             })}
           >
             <Text style={{ fontSize: 14, fontWeight: "600", color: tokens.accentFg }}>
-              {gt("Open session")}
+              {gt("Open to review")}
             </Text>
           </Pressable>
         </View>
@@ -294,7 +302,7 @@ function OverviewInlineApprovalCard(props: {
               numberOfLines={1}
               style={{ fontSize: 14, fontWeight: "600", color: tokens.accentFg }}
             >
-              {canInlineApprove ? gt("Run once") : gt("Review")}
+              {gt("Run once")}
             </Text>
           </Pressable>
         </View>
@@ -309,7 +317,6 @@ export function OverviewScreen(props: OverviewScreenProps) {
   const zh = isChineseLocale(locale);
   const m = useMessages();
   const navigation = useNavigation();
-  const drawer = useWorkspaceDrawer();
   const { startNewTask } = useAdaptiveWorkspaceLayout();
   const { themeAppearance, statusFoxEnabled } = useAppearancePreferences();
   const tokens = getGlimmerDepthTokens(themeAppearance);
@@ -320,20 +327,14 @@ export function OverviewScreen(props: OverviewScreenProps) {
   const retryEnvironment = useRetryEnvironment();
   const [retryingConnections, setRetryingConnections] = useState(false);
 
-  const [localViewMode, setLocalViewMode] = useState<OverviewViewMode>(
-    props.initialViewMode ?? drawer?.overviewViewMode ?? "list",
-  );
-  const viewMode: OverviewViewMode =
-    props.initialViewMode !== undefined
-      ? localViewMode
-      : (drawer?.overviewViewMode ?? localViewMode);
+  const [viewMode, setViewMode] = useState<OverviewViewMode>(props.initialViewMode ?? "list");
   const handleChangeViewMode = (mode: OverviewViewMode) => {
-    void Haptics.selectionAsync();
-    setLocalViewMode(mode);
-    drawer?.setOverviewViewMode(mode);
+    void Haptics.selectionAsync().catch(() => undefined);
+    setViewMode(mode);
   };
 
   const [boardFilter, setBoardFilter] = useState<BoardFilterKey>("all");
+  const [quotaEnvironmentId, setQuotaEnvironmentId] = useState<EnvironmentId | null>(null);
 
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
@@ -359,19 +360,28 @@ export function OverviewScreen(props: OverviewScreenProps) {
     shells.map((thread) => thread.environmentId),
   );
   const connectedEnvironments = machineContext.connectedComputerEnvironments;
+  const phoneLocal = environments.find((env) => isPhoneLocalEnvironmentId(env.environmentId));
+  const hasPairedComputers = machineContext.computerEnvironments.length > 0;
+  const computerStatus =
+    connectedEnvironments.length > 0
+      ? gt("Connected {count} computers", { count: connectedEnvironments.length })
+      : hasPairedComputers
+        ? gt("Computers offline")
+        : gt("No computers paired");
   const enabledEnvironments = machineContext.computerEnvironments.filter(
     (env) => env.entry?.enabled !== false,
   );
-  const primaryConnectedEnv =
-    connectedEnvironments[0] ?? machineContext.computerEnvironments[0] ?? environments[0] ?? null;
-  const primaryServerConfig: ServerConfig | null = primaryConnectedEnv
-    ? (presentationsWithProviders.get(primaryConnectedEnv.environmentId)?.serverConfig ?? null)
+  const quotaEnvironment =
+    connectedEnvironments.find((env) => env.environmentId === quotaEnvironmentId) ??
+    connectedEnvironments[0];
+  const quotaServerConfig: ServerConfig | null = quotaEnvironment
+    ? (presentationsWithProviders.get(quotaEnvironment.environmentId)?.serverConfig ?? null)
     : null;
 
   const quotaOverview = buildThreadQuotaOverview({
-    providers: primaryServerConfig?.providers ?? [],
-    settings: primaryServerConfig?.settings,
-    usageLimitSources: primaryServerConfig?.usageLimitSources,
+    providers: quotaServerConfig?.providers ?? [],
+    settings: quotaServerConfig?.settings,
+    usageLimitSources: quotaServerConfig?.usageLimitSources,
     activeSelection: null,
     now: nowMs,
     connected: connectedEnvironments.length > 0,
@@ -380,7 +390,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
   const quotaSummary = buildQuotaPaceSummary(quotaOverview);
 
   const openThread = (thread: EnvironmentThreadShell) => {
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     select({
       name: "Thread",
       params: { environmentId: String(thread.environmentId), threadId: String(thread.id) },
@@ -422,14 +432,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
   const heroFoxPose =
     snapshot.counts.waiting > 0 ? "approval" : snapshot.counts.running > 0 ? "work" : "idle";
 
-  const visibleBoardItems =
-    boardFilter === "all"
-      ? snapshot.all
-      : boardFilter === "waiting"
-        ? snapshot.waiting
-        : boardFilter === "running"
-          ? snapshot.running
-          : snapshot.completed;
+  const visibleBoardItems = snapshot[boardFilter];
 
   const handleRetryConnections = () => {
     if (retryingConnections || enabledEnvironments.length === 0) return;
@@ -439,100 +442,101 @@ export function OverviewScreen(props: OverviewScreenProps) {
     ).finally(() => setRetryingConnections(false));
   };
 
-  return (
+  const body = (
     <ScreenScrollView
       className="flex-1 bg-screen"
       contentInsetAdjustmentBehavior="never"
       contentContainerStyle={{
         paddingHorizontal: 16,
-        paddingTop: Math.max(insets.top, 8) + 6,
+        paddingTop: Platform.OS === "ios" ? 6 : Math.max(insets.top, 8) + 6,
         gap: 16,
         paddingBottom: Math.max(workspace?.bottomClearance ?? 24, insets.bottom + 24),
       }}
     >
-      {/* Top header: [Drawer] [Brand + Connected Computers] [New Thread] */}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 10,
-        }}
-      >
-        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <DrawerMenuButton />
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => openSettings(navigation, "SettingsEnvironments")}
-            style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 }}
+      {Platform.OS !== "ios" && (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+          }}
+        >
+          <View
+            style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10 }}
           >
-            <GlimmerBrandStar size={20} color={tokens.accent} />
-            <Text
-              style={{ fontSize: 17, fontWeight: "700", color: tokens.t1, letterSpacing: -0.2 }}
+            <DrawerMenuButton />
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => pushSettings(navigation, "SettingsEnvironments")}
+              style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7 }}
             >
-              {gt("Glimmer", { $context: "app brand name" })}
-            </Text>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 4,
-                marginLeft: 2,
-                flexShrink: 1,
-              }}
-            >
-              <NeutralStatusMark kind="device" appearance={themeAppearance} size={13} />
+              <GlimmerBrandStar size={20} color={tokens.accent} />
               <Text
-                numberOfLines={1}
-                style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}
+                style={{ fontSize: 17, fontWeight: "700", color: tokens.t1, letterSpacing: -0.2 }}
               >
-                {connectedEnvironments.length > 0
-                  ? gt("Connected {count} computers", { count: connectedEnvironments.length })
-                  : gt("Offline")}
+                {gt("Glimmer", { $context: "app brand name" })}
               </Text>
-            </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  marginLeft: 2,
+                  flexShrink: 1,
+                }}
+              >
+                <NeutralStatusMark kind="device" appearance={themeAppearance} size={13} />
+                <Text
+                  numberOfLines={1}
+                  style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}
+                >
+                  {phoneLocal && !hasPairedComputers ? gt("Phone Local") : computerStatus}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+
+          <Pressable
+            testID="overview-new-thread-btn"
+            accessibilityRole="button"
+            accessibilityLabel={gt("New thread")}
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              startNewTask();
+            }}
+            style={({ pressed }) => ({
+              width: 44,
+              height: 44,
+              borderRadius: 9999,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: tokens.pillBg,
+              borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
+              borderColor: tokens.line,
+              opacity: pressed ? 0.78 : 1,
+              ...tokens.cardShadow,
+            })}
+          >
+            <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+              <Path
+                d="M11 3.5H5.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9"
+                stroke={tokens.t1}
+                strokeWidth={1.55}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <Path
+                d="M15.4 2.8a1.6 1.6 0 0 1 2.2 2.2L10.3 12.3 7.5 13l.7-2.8 7.2-7.4Z"
+                stroke={tokens.t1}
+                strokeWidth={1.55}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
           </Pressable>
         </View>
-
-        <Pressable
-          testID="overview-new-thread-btn"
-          accessibilityRole="button"
-          accessibilityLabel={gt("New thread")}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            startNewTask();
-          }}
-          style={({ pressed }) => ({
-            width: 44,
-            height: 44,
-            borderRadius: 9999,
-            alignItems: "center",
-            justifyContent: "center",
-            backgroundColor: tokens.pillBg,
-            borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-            borderColor: tokens.line,
-            opacity: pressed ? 0.78 : 1,
-            ...tokens.cardShadow,
-          })}
-        >
-          <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
-            <Path
-              d="M11 3.5H5.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9"
-              stroke={tokens.t1}
-              strokeWidth={1.55}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <Path
-              d="M15.4 2.8a1.6 1.6 0 0 1 2.2 2.2L10.3 12.3 7.5 13l.7-2.8 7.2-7.4Z"
-              stroke={tokens.t1}
-              strokeWidth={1.55}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        </Pressable>
-      </View>
+      )}
 
       {/* Hero summary + 2x pixel fox + List / Board view switcher */}
       <View style={{ gap: 10 }}>
@@ -609,6 +613,16 @@ export function OverviewScreen(props: OverviewScreenProps) {
         </View>
       </View>
 
+      {isReady && phoneLocal ? (
+        <View
+          testID="overview-phone-local"
+          style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+        >
+          <SymbolView name="iphone" size={15} tintColor={tokens.t2} />
+          <Text style={{ fontSize: 14, color: tokens.t2 }}>{gt("Phone Local")}</Text>
+        </View>
+      ) : null}
+
       {/* Offline / empty connection strip */}
       {isReady && connectedEnvironments.length === 0 ? (
         <View
@@ -625,7 +639,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <NeutralStatusMark kind="device" appearance={themeAppearance} size={15} />
             <Text style={{ fontSize: 14, fontWeight: "600", color: tokens.t1 }}>
-              {environments.length === 0 ? gt("No computers paired") : gt("Computers offline")}
+              {computerStatus}
             </Text>
           </View>
           <View style={{ flexDirection: "row", gap: 8 }}>
@@ -634,7 +648,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
                 accessibilityRole="button"
                 disabled={retryingConnections}
                 onPress={() => {
-                  void Haptics.selectionAsync();
+                  void Haptics.selectionAsync().catch(() => undefined);
                   handleRetryConnections();
                 }}
                 style={({ pressed }) => ({
@@ -656,8 +670,8 @@ export function OverviewScreen(props: OverviewScreenProps) {
             <Pressable
               accessibilityRole="button"
               onPress={() => {
-                void Haptics.selectionAsync();
-                openSettings(navigation, "SettingsEnvironments");
+                void Haptics.selectionAsync().catch(() => undefined);
+                pushSettings(navigation, "SettingsEnvironments");
               }}
               style={({ pressed }) => ({
                 flex: 1,
@@ -734,6 +748,41 @@ export function OverviewScreen(props: OverviewScreenProps) {
               </View>
             )}
           </View>
+
+          {snapshot.error.length > 0 ? (
+            <View style={{ gap: 8 }}>
+              <Text style={{ fontSize: 13.5, fontWeight: "600", color: tokens.t2 }}>
+                {gt("Failed")}
+              </Text>
+              {snapshot.error.map(({ key, thread, failedThread }) => {
+                const target = failedThread ?? thread;
+                return (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="button"
+                    onPress={() => openThread(target)}
+                    style={{
+                      minHeight: 44,
+                      justifyContent: "center",
+                      borderRadius: 16,
+                      backgroundColor: tokens.sheet,
+                      paddingHorizontal: 14,
+                      paddingVertical: 10,
+                    }}
+                  >
+                    <Text numberOfLines={2} style={{ fontSize: 14, color: tokens.t1 }}>
+                      {displayThreadTitle(target.title, m)}
+                    </Text>
+                    {target.runtime?.lastError ? (
+                      <Text numberOfLines={2} style={{ fontSize: 12.5, color: tokens.delText }}>
+                        {target.runtime.lastError}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
 
           {/* 2. Running */}
           <View style={{ gap: 8 }}>
@@ -866,10 +915,32 @@ export function OverviewScreen(props: OverviewScreenProps) {
               ) : null}
             </View>
 
+            {connectedEnvironments.length > 1 ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {connectedEnvironments.map((environment) => (
+                  <Chip
+                    key={environment.environmentId}
+                    label={environment.label ?? String(environment.environmentId)}
+                    selected={environment.environmentId === quotaEnvironment?.environmentId}
+                    onPress={() => {
+                      void Haptics.selectionAsync().catch(() => undefined);
+                      setQuotaEnvironmentId(environment.environmentId);
+                    }}
+                  />
+                ))}
+              </View>
+            ) : quotaEnvironment?.label ? (
+              <Text style={{ fontSize: 12.5, color: tokens.t3 }}>{quotaEnvironment.label}</Text>
+            ) : null}
+
             <Pressable
               testID="overview-quota-card"
               accessibilityRole="button"
-              onPress={() => openSettings(navigation, "SettingsUsage")}
+              onPress={() =>
+                pushSettings(navigation, "SettingsUsage", {
+                  environmentId: quotaEnvironment?.environmentId,
+                })
+              }
               style={({ pressed }) => ({
                 borderRadius: 20,
                 backgroundColor: tokens.sheet,
@@ -892,7 +963,12 @@ export function OverviewScreen(props: OverviewScreenProps) {
           {/* 4. Recently Completed (flat hairline rows on canvas matching 手机-04) */}
           <View style={{ gap: 6 }}>
             <Text
-              style={{ fontSize: 13.5, fontWeight: "600", color: tokens.t2, paddingHorizontal: 2 }}
+              style={{
+                fontSize: 13.5,
+                fontWeight: "600",
+                color: tokens.t2,
+                paddingHorizontal: 2,
+              }}
             >
               {gt("Recently completed")}
             </Text>
@@ -986,6 +1062,11 @@ export function OverviewScreen(props: OverviewScreenProps) {
                   count: snapshot.counts.running,
                 },
                 {
+                  id: "error" as const,
+                  label: gt("Failed"),
+                  count: snapshot.counts.error,
+                },
+                {
                   id: "completed" as const,
                   label: gt("Completed"),
                   count: snapshot.counts.completed,
@@ -1001,7 +1082,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
                   accessibilityState={{ selected: active }}
                   hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
                   onPress={() => {
-                    void Haptics.selectionAsync();
+                    void Haptics.selectionAsync().catch(() => undefined);
                     setBoardFilter(chip.id);
                   }}
                   style={({ pressed }) => ({
@@ -1067,13 +1148,17 @@ export function OverviewScreen(props: OverviewScreenProps) {
                     ? "approval"
                     : item.bucket === "running"
                       ? "running"
-                      : "done";
+                      : item.bucket === "error"
+                        ? "idle"
+                        : "done";
                 const statusText =
                   item.bucket === "waiting"
                     ? gt("Waiting for approval")
                     : item.bucket === "running"
                       ? gt("In progress")
-                      : gt("Completed");
+                      : item.bucket === "error"
+                        ? gt("Failed")
+                        : gt("Completed");
 
                 return (
                   <View
@@ -1218,5 +1303,27 @@ export function OverviewScreen(props: OverviewScreenProps) {
         </View>
       )}
     </ScreenScrollView>
+  );
+  return (
+    <>
+      {Platform.OS === "ios" && (
+        <WorkspacePageBar
+          title={gt("Board", { $context: "navigation tab, panoramic task board" })}
+          actions={[
+            {
+              icon: "desktopcomputer",
+              accessibilityLabel: gt("Environments"),
+              onPress: () => pushSettings(navigation, "SettingsEnvironments"),
+            },
+            {
+              icon: "square.and.pencil",
+              accessibilityLabel: gt("New thread"),
+              onPress: startNewTask,
+            },
+          ]}
+        />
+      )}
+      {body}
+    </>
   );
 }

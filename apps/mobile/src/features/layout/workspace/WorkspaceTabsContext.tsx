@@ -1,12 +1,20 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import { Platform } from "react-native";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, use, useState, type Dispatch, type ReactNode } from "react";
 
-import { saveMobilePreferences } from "../../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import { isSharedSlotTab } from "./navigation-tab-order";
+import {
+  isSharedSlotTab,
+  navigationCustomizationAvailable,
+  resolveSelectedNavigationTab,
+  resolveStoredHiddenNavigationTabs,
+  sharedSlotAbsentee,
+} from "./navigation-tab-order";
 import {
   initialWorkspaceTabsState,
+  resolveWorkspaceTabOrder,
   workspaceTabsReducer,
   type WorkspaceSearchTab,
   type WorkspaceTab,
@@ -30,6 +38,28 @@ export function useWorkspaceTabs() {
   return use(WorkspaceTabsContext);
 }
 
+type MobilePreferencesResult = Atom.Type<typeof mobilePreferencesAtom>;
+
+/** Moves the selection off a tab the user has hidden or that no longer exists. */
+function resolveWorkspaceTabsSelection(
+  state: WorkspaceTabsState,
+  preferences: MobilePreferencesResult,
+): WorkspaceTabsState {
+  if (Platform.OS === "android") return state;
+  const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
+  const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder);
+  const hidden = [
+    ...(navigationCustomizationAvailable()
+      ? resolveStoredHiddenNavigationTabs(saved?.hiddenNavigationTabs)
+      : []),
+    sharedSlotAbsentee(state.selectedTab, saved?.sharedSlotTab),
+  ];
+  const selected = resolveSelectedNavigationTab(order, hidden, state.selectedTab);
+  return selected && selected !== state.selectedTab
+    ? workspaceTabsReducer(state, { type: "select", tab: selected })
+    : state;
+}
+
 // One model per provider. Handlers on frozen screens keep stale closures, so
 // they read the current selection from the registry at call time.
 function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
@@ -48,6 +78,9 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
   };
   return {
     stored,
+    resolved: Atom.make((get) =>
+      resolveWorkspaceTabsSelection(get(stored), get(mobilePreferencesAtom)),
+    ),
     getScrollOffset: (tab: WorkspaceSearchTab) => scrollOffsets[tab],
     recordScrollOffset: (tab: WorkspaceSearchTab, offset: number) => {
       scrollOffsets[tab] = offset;
@@ -62,23 +95,23 @@ export function WorkspaceTabsProvider(props: {
 }) {
   const registry = use(RegistryContext);
   const [model] = useState(() => createWorkspaceTabsModel(props.initialTab));
-  const state = useAtomValue(model.stored);
+  const state = useAtomValue(model.resolved);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const dispatch = (action: WorkspaceTabsAction) => {
-    registry.set(model.stored, workspaceTabsReducer(registry.get(model.stored), action));
+    registry.set(model.stored, workspaceTabsReducer(registry.get(model.resolved), action));
     if (action.type === "select" && isSharedSlotTab(action.tab))
       void savePreferences({ sharedSlotTab: action.tab });
   };
   const context = {
     state,
     dispatch,
-    isTabActive: (tab: WorkspaceTab) => registry.get(model.stored).selectedTab === tab,
+    isTabActive: (tab: WorkspaceTab) => registry.get(model.resolved).selectedTab === tab,
     bottomClearance: 0,
     settingsOpen: props.settingsOpen ?? false,
     getScrollOffset: model.getScrollOffset,
     recordScrollOffset: model.recordScrollOffset,
     cancelSearch: (tab: WorkspaceSearchTab) => {
-      model.recordScrollOffset(tab, registry.get(model.stored).tabs[tab].searchEntryOffset);
+      model.recordScrollOffset(tab, registry.get(model.resolved).tabs[tab].searchEntryOffset);
       dispatch({ type: "cancel", tab });
     },
   };

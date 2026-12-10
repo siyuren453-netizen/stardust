@@ -5,7 +5,10 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { RuntimeRequestId } from "@t3tools/contracts";
 
-vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("expo-haptics", () => ({
+  ImpactFeedbackStyle: { Light: "light" },
+  impactAsync: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("react-native", () => ({
   Pressable: (props: {
     testID?: string;
@@ -29,7 +32,9 @@ vi.mock("react-native", () => ({
       </button>
     );
   },
-  ScrollView: (props: { children?: ReactNode }) => <div>{props.children}</div>,
+  ScrollView: (props: { children?: ReactNode }) => (
+    <div data-testid="nested-scroll">{props.children}</div>
+  ),
   StyleSheet: { hairlineWidth: 1 },
   View: (props: { testID?: string; children?: ReactNode; style?: unknown }) => (
     <div
@@ -53,9 +58,15 @@ vi.mock("../../components/ui/AppActivityIndicator", () => ({
   AppActivityIndicator: () => <span data-testid="spinner" />,
 }));
 vi.mock("../../components/ui/AppText", () => ({
-  AppText: (props: { testID?: string; children?: ReactNode; style?: unknown }) => (
+  AppText: (props: {
+    testID?: string;
+    children?: ReactNode;
+    style?: unknown;
+    numberOfLines?: number;
+  }) => (
     <span
       data-testid={props.testID}
+      data-number-of-lines={props.numberOfLines}
       style={
         Array.isArray(props.style)
           ? Object.assign({}, ...props.style)
@@ -78,7 +89,7 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
 describe("PendingApprovalCard", () => {
-  it("renders exclamation circle, horizontal [Decline, Allow for session, Run once] buttons with gray-bg red-text Decline and Glimmer Blue primary", () => {
+  it("shows provider labels in two rows with full text and a separate rejection", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -99,9 +110,12 @@ describe("PendingApprovalCard", () => {
                 createdAt: "2026-12-09T11:39:00.000Z",
                 responseCapability: "live",
                 options: [
-                  { decision: "accept", label: "Run once" },
-                  { decision: "acceptForSession", label: "Allow for session" },
-                  { decision: "decline", label: "Decline" },
+                  { decision: "accept", label: "Approve this command only" },
+                  {
+                    decision: "acceptForSession",
+                    label: "Approve on this machine for the rest of this session",
+                  },
+                  { decision: "decline", label: "Reject the entire request" },
                 ],
               } as never
             }
@@ -122,22 +136,20 @@ describe("PendingApprovalCard", () => {
       expect(container.textContent).not.toContain("21");
       expect(container.textContent).not.toContain("ago");
 
-      const buttons = Array.from(container.querySelectorAll("button"));
-      expect(buttons.map((b) => b.getAttribute("data-testid"))).toEqual([
-        "approval-btn-decline",
-        "approval-btn-acceptForSession",
-        "approval-btn-accept",
-      ]);
-
-      // Decline: gray bg (#EAECEF) + red text (#C22727)
-      const declineBtn = buttons[0]!;
-      expect(declineBtn.style.backgroundColor).toBe("rgb(234, 236, 239)");
-      const declineSpan = declineBtn.querySelector("span")!;
-      expect(declineSpan.style.color).toBe("rgb(194, 39, 39)");
-
-      // Primary Run once: Glimmer Blue (#0071E3)
-      const acceptBtn = buttons[2]!;
-      expect(acceptBtn.style.backgroundColor).toBe("rgb(0, 113, 227)");
+      const allows = container.querySelector('[data-testid="approval-allow-actions"]')!;
+      const declines = container.querySelector('[data-testid="approval-decline-actions"]')!;
+      expect(allows.querySelectorAll("button")).toHaveLength(2);
+      expect(declines.querySelectorAll("button")).toHaveLength(1);
+      expect(allows.textContent).toContain("Approve this command only");
+      expect(allows.textContent).toContain("Approve on this machine for the rest of this session");
+      expect(declines.textContent).toBe("Reject the entire request");
+      expect(container.querySelector("[data-number-of-lines]")).toBeNull();
+      expect(container.querySelector('[data-testid="nested-scroll"]')).toBeNull();
+      const decline = declines.querySelector("button")!;
+      expect(decline.style.minHeight).toBe("44px");
+      expect(decline.querySelector("span")?.style.color).toBe("rgb(194, 39, 39)");
+      act(() => decline.click());
+      expect(onRespond).toHaveBeenCalledWith(RuntimeRequestId.make("req-1"), "decline");
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();

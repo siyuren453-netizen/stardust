@@ -68,6 +68,22 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(androidHeaderSource).toContain("props.onOpenFileTransfer");
   });
 
+  it("keeps the iPhone thread list in retained native tabs and confines the fullscreen drawer to Android", () => {
+    const read = (name: string) =>
+      NodeFS.readFileSync(NodePath.resolve(workspaceLayoutDir, name), "utf8");
+    const tabs = read("WorkspaceNativeTabs.ios.tsx");
+    expect(tabs).toContain("tabBarHidden={props.hidden || !systemTabBar}");
+    expect(tabs).toContain("NATIVE_WORKSPACE_TAB_SLOTS.map");
+    expect(tabs).toContain("<RetainedWorkspaceTab");
+    expect(read("../../../Stack.tsx")).toMatch(
+      /Platform\.OS === "android" \? \(\s*<WorkspaceDrawerProvider>/,
+    );
+    const home = read("../../home/HomeRouteScreen.tsx");
+    expect(home).toContain("<HomeScreen");
+    expect(home).not.toContain("<OverviewScreen");
+    expect(read("WorkspaceExtraTab.tsx")).toMatch(/props\.tab === "board" \? \(\s*<OverviewScreen/);
+  });
+
   it("shows at most two active shortcuts by default and leaves recent conversations reachable", () => {
     expect(heroSectionSource).toContain("activities.slice(0, VISIBLE_ACTIVITY_COUNT)");
     expect(heroSectionSource).toContain("const VISIBLE_ACTIVITY_COUNT = 2");
@@ -80,14 +96,13 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(homeThreadListSource).toContain("if (isAssistantOwnedThread(thread)) continue;");
   });
 
-  it("hides duplicate compact inline model control in existing threads and keeps sleek 28px quick pills", () => {
-    expect(threadDetailSource).toContain("hideCompactModelControl={!props.draftMode}");
+  it("keeps model selection in reach and the context accessory in expanded controls", () => {
+    expect(threadDetailSource).toContain("hideCompactModelControl={false}");
     expect(threadDetailSource).toContain("<ContextUsagePill");
     expect(threadDetailSource).toContain('gt("Conversation tools")');
     expect(threadDetailSource).not.toContain("<PixelPetStage");
-    expect(threadDetailSource).toContain("h-7");
     expect(threadComposerSource).toContain(
-      "props.hideCompactModelControl && !compactEditor.isExpanded ? null : modelControl",
+      "compactEditor.isExpanded ? props.inlineTrailingAccessory : null",
     );
   });
 });

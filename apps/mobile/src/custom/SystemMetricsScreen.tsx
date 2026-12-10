@@ -1,4 +1,3 @@
-import type { EnvironmentId } from "@t3tools/contracts";
 import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
@@ -6,33 +5,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsContext";
 import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
-import type { MobileThemeAppearance } from "../lib/mobileTheme";
-import type { CustomServerConnection } from "./customHttp";
 import {
   MOBILE_SYSTEM_METRICS_POLL_INTERVAL_MS,
   createMobileSystemMetricsPoller,
   type MobileSystemMetricsPoller,
   type SystemMetricsPayload,
 } from "./systemMetrics";
-import { resolveChartColors } from "./systemMetricsPresentation";
+import { resolveChartColors, type SystemMetricsScreenProps } from "./systemMetricsPresentation";
 import { RainySystemMetricsView } from "./RainySystemMetricsView";
-
-export interface SystemMetricsEnvironmentOption {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-  readonly connected: boolean;
-}
-
-export interface SystemMetricsScreenProps {
-  readonly connection: CustomServerConnection | null;
-  readonly environmentLabel?: string | null | undefined;
-  readonly environments?: ReadonlyArray<SystemMetricsEnvironmentOption> | undefined;
-  readonly selectedEnvironmentId?: EnvironmentId | null | undefined;
-  readonly onSelectEnvironment?: ((environmentId: EnvironmentId) => void) | undefined;
-  readonly appearance: MobileThemeAppearance;
-  readonly isRainyWindow?: boolean | undefined;
-  readonly onBack?: (() => void) | undefined;
-}
 
 interface MetricsSyncState {
   readonly connectionKey: string;
@@ -151,3 +131,8 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
     />
   );
 }
+
+export type {
+  SystemMetricsScreenProps,
+  SystemMetricsEnvironmentOption,
+} from "./systemMetricsPresentation";

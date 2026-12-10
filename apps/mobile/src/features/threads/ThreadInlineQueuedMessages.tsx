@@ -97,7 +97,7 @@ export function ThreadInlineQueuedBubbleList(props: ThreadInlineQueuedBubbleList
                   accessibilityLabel={gt("Send now")}
                   disabled={!props.canSendNow || isBusy}
                   onPress={() => {
-                    void Haptics.selectionAsync();
+                    void Haptics.selectionAsync().catch(() => undefined);
                     props.onSendNow?.(item.runId);
                   }}
                   style={({ pressed }) => ({

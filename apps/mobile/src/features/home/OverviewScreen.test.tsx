@@ -1,0 +1,136 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it, vi } from "vite-plus/test";
+
+const { Children, useEnvironments, useThreadShells, useAtomValue } = vi.hoisted(() => ({
+  Children: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  useEnvironments: vi.fn(),
+  useThreadShells: vi.fn(),
+  useAtomValue: vi.fn(),
+}));
+
+vi.mock("expo-haptics", () => ({}));
+vi.mock("react-native", () => ({
+  View: Children,
+  Pressable: ({ children, testID }: { children?: ReactNode; testID?: string }) => (
+    <button data-testid={testID}>{children}</button>
+  ),
+  Platform: { OS: "ios" },
+  StyleSheet: { hairlineWidth: 1 },
+}));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+vi.mock("react-native-svg", () => ({ default: Children, Path: () => null }));
+vi.mock("@effect/atom-react", () => ({ useAtomValue }));
+vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
+vi.mock("../../components/ProviderIcon", () => ({
+  ProviderIcon: () => null,
+  resolveAgentProductName: () => "Codex",
+}));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+vi.mock("../../components/ui/Chip", () => ({ Chip: () => null }));
+vi.mock("../../components/ui/GlimmerPixelFox", () => ({ GlimmerPixelFox: () => null }));
+vi.mock("../../components/ui/NeutralStatusMark", () => ({
+  GlimmerBrandStar: () => null,
+  NeutralStatusMark: () => null,
+}));
+vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
+vi.mock("../../custom/codexQuotaPool", () => ({
+  isChineseLocale: () => false,
+  useCodexQuotaPoolText: () => (text: string) => text,
+}));
+vi.mock("../../custom/ThreadQuotaBar", () => ({ SubscriptionQuotaTrackList: () => null }));
+vi.mock("../../custom/threadQuota", () => ({ buildThreadQuotaOverview: () => null }));
+vi.mock("../../custom/quotaPaceModel", () => ({
+  buildQuotaPaceSummary: () => ({ soonestResetMs: null }),
+  formatNaturalRelativeTime: () => "",
+  formatQuotaResetPhrase: () => null,
+}));
+vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
+vi.mock("../../lib/useTabScreenActive", () => ({ useTabScreenActive: () => true }));
+vi.mock("../../state/entities", () => ({ useProjects: () => [], useThreadShells }));
+vi.mock("../../state/environments", () => ({ useEnvironments }));
+vi.mock("../../state/presentation", () => ({
+  environmentPresentations: { presentationsWithProvidersAtom: "providers" },
+}));
+vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock("../../state/threads", () => ({
+  environmentThreadDetails: { pendingRequestsAtom: () => "requests" },
+  threadEnvironment: {},
+}));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+vi.mock("../connection/useRetryEnvironment", () => ({ useRetryEnvironment: () => vi.fn() }));
+vi.mock("../layout/adaptive-workspace-context", () => ({
+  useAdaptiveWorkspaceLayout: () => ({ startNewTask: vi.fn() }),
+}));
+vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
+  useSelectWorkspaceDetail: () => vi.fn(),
+}));
+vi.mock("../layout/workspace/WorkspaceDrawerContext", () => ({ DrawerMenuButton: () => null }));
+vi.mock("../layout/workspace/WorkspacePageBar", () => ({ WorkspacePageBar: () => null }));
+vi.mock("../layout/workspace/WorkspaceTabsContext", () => ({ useWorkspaceTabs: () => null }));
+vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeAppearance: "light", statusFoxEnabled: false }),
+}));
+
+import { OverviewScreen } from "./OverviewScreen";
+
+function setup() {
+  useThreadShells.mockReturnValue([]);
+  useEnvironments.mockReturnValue({ environments: [], isReady: true });
+  useAtomValue.mockImplementation((atom) => (atom === "providers" ? new Map() : null));
+}
+
+it.each([
+  { label: "unloaded details", requests: null },
+  {
+    label: "a warning",
+    requests: { approvals: [{ detail: "git push", responseCapability: "live", pushHooks: true }] },
+  },
+  {
+    label: "a long command",
+    requests: { approvals: [{ detail: "x".repeat(10_000), responseCapability: "live" }] },
+  },
+])("offers only an action to open the session for an approval with $label", ({ requests }) => {
+  setup();
+  useAtomValue.mockImplementation((atom) => (atom === "providers" ? new Map() : requests));
+  useThreadShells.mockReturnValue([
+    {
+      environmentId: EnvironmentId.make("computer"),
+      id: ThreadId.make("waiting"),
+      projectId: ProjectId.make("project"),
+      title: "Pending task",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      pendingBackgroundTasks: [],
+      hasPendingApprovals: true,
+    } satisfies Partial<EnvironmentThreadShell>,
+  ]);
+
+  const markup = renderToStaticMarkup(<OverviewScreen />);
+  expect(markup).toContain('data-testid="overview-approval-review">Open to review</button>');
+  expect(markup).not.toMatch(/overview-approve-(decline|session|once)/);
+});
+
+it("shows phone-local separately and reports offline only for paired computers", () => {
+  setup();
+  const phone = {
+    environmentId: EnvironmentId.make("phone-local"),
+    connection: { phase: "connected" },
+  };
+  useEnvironments.mockReturnValue({ environments: [phone], isReady: true });
+  const phoneOnly = renderToStaticMarkup(<OverviewScreen />);
+  expect(phoneOnly).toContain("Phone Local");
+  expect(phoneOnly).toContain("No computers paired");
+  expect(phoneOnly).not.toContain("Computers offline");
+
+  useEnvironments.mockReturnValue({
+    environments: [
+      phone,
+      { environmentId: EnvironmentId.make("computer"), connection: { phase: "offline" } },
+    ],
+    isReady: true,
+  });
+  expect(renderToStaticMarkup(<OverviewScreen />)).toContain("Computers offline");
+});

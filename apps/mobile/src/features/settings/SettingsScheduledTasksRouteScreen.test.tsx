@@ -34,8 +34,8 @@ vi.mock("react-native-svg", () => ({
   Rect: () => null,
 }));
 vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
-vi.mock("../layout/workspace/WorkspaceDrawerContext", () => ({
-  V3PageTopBar: Children,
+vi.mock("../layout/workspace/WorkspacePageBar", () => ({
+  WorkspacePageBar: Children,
 }));
 vi.mock("./appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light" }),

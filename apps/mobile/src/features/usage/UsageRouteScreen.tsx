@@ -12,11 +12,15 @@ import {
   type UsageProviderKind,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { type RouteProp, useNavigation, useRoute } from "@react-navigation/native";
+import {
+  type RouteProp,
+  type StaticScreenProps,
+  useNavigation,
+  useRoute,
+} from "@react-navigation/native";
 import { Menu } from "../../components/ui/Menu";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
-import { V3PageTopBar } from "../layout/workspace/WorkspaceDrawerContext";
-import { openSettings } from "../settings/settings-navigation";
+import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
+import { pushSettings } from "../settings/push-settings";
 import Svg, { Path } from "react-native-svg";
 import { Pressable } from "react-native";
 import {
@@ -93,6 +97,7 @@ import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
+import { UsageAccountNavigationContext } from "./UsageV3LimitsCard";
 import type { UsageChartMetric } from "./usageChartData";
 import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
 
@@ -133,14 +138,28 @@ const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
-export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
-  const route = useRoute<RouteProp<{ Usage: { tab?: string } | undefined }, "Usage">>();
-  return <UsageScreen workspace={props.workspace} tabParam={route.params?.tab} />;
+type UsageRouteParams = {
+  readonly tab?: string;
+  readonly environmentId?: EnvironmentId | undefined;
+};
+
+export function UsageRouteScreen(
+  props: StaticScreenProps<UsageRouteParams | undefined> | { readonly workspace: true },
+) {
+  const route = useRoute<RouteProp<{ Usage: UsageRouteParams | undefined }, "Usage">>();
+  return (
+    <UsageScreen
+      workspace={"workspace" in props && props.workspace}
+      tabParam={route.params?.tab}
+      environmentIdParam={route.params?.environmentId}
+    />
+  );
 }
 
 function UsageScreen(props: {
   readonly workspace?: boolean;
   readonly tabParam: string | undefined;
+  readonly environmentIdParam: EnvironmentId | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -185,7 +204,9 @@ function UsageScreen(props: {
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+    useState<ReadonlySet<EnvironmentId> | null>(() =>
+      props.environmentIdParam ? new Set([props.environmentIdParam]) : null,
+    );
   const screenActive = useTabScreenActive();
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
@@ -363,8 +384,7 @@ function UsageScreen(props: {
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
-      <NativeStackScreenOptions options={{ headerShown: false }} />
-      <V3PageTopBar title={largeTitle} trailing={refreshBtn} />
+      <WorkspacePageBar title={largeTitle} trailing={refreshBtn} />
       {headerOnly ? null : (
         <ScrollView
           maxContentWidth={null}
@@ -558,7 +578,7 @@ function UsageScreen(props: {
                 hitSlop={{ top: 5, bottom: 5, left: 6, right: 6 }}
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  openSettings(navigation, "SettingsProviderAccounts");
+                  pushSettings(navigation, "SettingsProviderAccounts");
                 }}
                 style={({ pressed }) => ({
                   minHeight: 34,
@@ -579,19 +599,25 @@ function UsageScreen(props: {
               style={{ gap: 12 }}
             >
               {showingLimits ? (
-                <UsageLimitsSection
-                  now={limits.now}
-                  failedLabels={limits.failedLabels}
-                  selectedEnvironmentIds={effectiveEnvironmentIds}
-                  wide={wide}
-                  refreshing={limits.refreshing}
-                  lastRefreshedAt={limits.lastRefreshedAt}
-                  providerFilter={providerFilter}
-                  onSwitchToTokens={() => setView("tokens")}
-                  onRefresh={
-                    limits.hasConnectedEnvironments ? () => void limits.refresh() : undefined
+                <UsageAccountNavigationContext.Provider
+                  value={(target, environmentIds) =>
+                    pushSettings(navigation, "SettingsUsageAccount", { ...target, environmentIds })
                   }
-                />
+                >
+                  <UsageLimitsSection
+                    now={limits.now}
+                    failedLabels={limits.failedLabels}
+                    selectedEnvironmentIds={effectiveEnvironmentIds}
+                    wide={wide}
+                    refreshing={limits.refreshing}
+                    lastRefreshedAt={limits.lastRefreshedAt}
+                    providerFilter={providerFilter}
+                    onSwitchToTokens={() => setView("tokens")}
+                    onRefresh={
+                      limits.hasConnectedEnvironments ? () => void limits.refresh() : undefined
+                    }
+                  />
+                </UsageAccountNavigationContext.Provider>
               ) : (
                 <>
                   {wide ? null : (

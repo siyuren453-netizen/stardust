@@ -1,7 +1,9 @@
+import { Platform, Pressable } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
+import { AppText } from "../../components/ui/AppText";
+import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import {
   useAdaptiveWorkspaceLayout,
@@ -15,7 +17,7 @@ import {
   type ThreadGitControlsProps,
 } from "./ThreadGitControls";
 
-export function ThreadHeader(props: {
+export interface ThreadHeaderProps {
   readonly title: string;
   readonly subtitle: string;
   readonly gitControls: ThreadGitControlsProps;
@@ -24,7 +26,14 @@ export function ThreadHeader(props: {
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
-}) {
+}
+
+export function ThreadHeader(
+  props: ThreadHeaderProps & {
+    readonly conversationTools?: ReadonlyArray<AppBarMenuItem>;
+    readonly onOpenQuota?: () => void;
+  },
+) {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
@@ -33,8 +42,13 @@ export function ThreadHeader(props: {
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
 
-  // On phone live threads, ThreadDetailScreen draws the v3 44px floating header + quota bar itself.
-  if (!layout.usesSplitView && !props.draft && !props.onReturnToThread) {
+  // Android draws compact thread navigation in the feed overlay.
+  if (
+    Platform.OS === "android" &&
+    !layout.usesSplitView &&
+    !props.draft &&
+    !props.onReturnToThread
+  ) {
     return <NativeStackScreenOptions options={{ headerShown: false }} />;
   }
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
@@ -58,10 +72,81 @@ export function ThreadHeader(props: {
         .join(" · ")
     : props.subtitle;
 
+  const useCompactToolsMenu = Platform.OS === "ios" && !layout.usesSplitView;
+  const conversationTools = props.conversationTools ?? [];
+  const toolItems = [
+    ...conversationTools,
+    ...(props.onOpenQuota
+      ? [
+          {
+            id: "subscription-quota",
+            title: gt("Subscription quota"),
+            icon: "gauge",
+            onPress: props.onOpenQuota,
+          },
+        ]
+      : []),
+    ...(useCompactToolsMenu
+      ? menus.map((menu) => ({
+          id: menu.title,
+          title: menu.title,
+          icon: typeof menu.icon === "string" ? menu.icon : menu.icon.ios,
+          items: menu.items,
+        }))
+      : []),
+  ];
+  const conversationMenu: AppBarMenu = {
+    title: gt("Conversation tools"),
+    icon: "ellipsis",
+    separateBackground: false,
+    items: toolItems,
+  };
+
+  const title = (
+    <>
+      <AppText
+        className="font-t3-semibold text-foreground"
+        style={{ fontSize: 15, lineHeight: 16 }}
+        numberOfLines={2}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
+      >
+        {props.title}
+      </AppText>
+      {localizedSubtitle ? (
+        <AppText
+          className="text-foreground-muted"
+          style={{ fontSize: 11, lineHeight: 12 }}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
+        >
+          {localizedSubtitle}
+        </AppText>
+      ) : null}
+    </>
+  );
+
   return (
     <AppBar
       title={props.title}
-      subtitle={localizedSubtitle}
+      subtitle={Platform.OS === "ios" ? undefined : localizedSubtitle}
+      iosTitleContent={
+        Platform.OS !== "ios" ? undefined : props.onOpenQuota ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={[props.title, localizedSubtitle].filter(Boolean).join(" · ")}
+            accessibilityHint={gt("Subscription quota, tap to view details")}
+            onPress={props.onOpenQuota}
+            className="min-h-[44px] justify-center"
+          >
+            {title}
+          </Pressable>
+        ) : (
+          title
+        )
+      }
+      optionsVersion={localizedSubtitle}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={
@@ -74,7 +159,9 @@ export function ThreadHeader(props: {
           : undefined
       }
       actions={actions}
-      menus={menus}
+      menus={
+        toolItems.length > 0 ? [...(useCompactToolsMenu ? [] : menus), conversationMenu] : menus
+      }
       hideBottomBorder
     />
   );

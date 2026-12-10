@@ -29,7 +29,7 @@ vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => null,
 }));
 vi.mock("expo-haptics", () => ({
-  selectionAsync: vi.fn(),
+  selectionAsync: vi.fn().mockResolvedValue(undefined),
   impactAsync: vi.fn(),
   notificationAsync: vi.fn(),
   ImpactFeedbackStyle: { Light: "light" },
@@ -246,6 +246,7 @@ import {
 import { SPECIALIST_PRESETS } from "../../custom/assistantProfiles";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
+import { buildAssistantCardMenu } from "./assistantHubWorkspaceLogic";
 import {
   ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
   buildAssistantConversationItems,
@@ -349,6 +350,48 @@ function readAssistantWorkspaceSource() {
 }
 
 describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers", () => {
+  it("maps assistant actions to iOS menu items and invokes only the selected action", () => {
+    const switchConversation = vi.fn();
+    const deleteAssistant = vi.fn();
+    const menu = buildAssistantCardMenu([
+      {
+        id: "switch-conversation",
+        label: "Switch conversation (2)",
+        icon: { ios: "clock.arrow.circlepath", android: "chat" },
+        onPress: switchConversation,
+      },
+      {
+        id: "delete-assistant",
+        label: "Delete assistant",
+        icon: "trash",
+        destructive: true,
+        onPress: deleteAssistant,
+      },
+    ]);
+    expect(menu.actions).toEqual([
+      {
+        id: "switch-conversation",
+        title: "Switch conversation (2)",
+        image: "clock.arrow.circlepath",
+      },
+      {
+        id: "delete-assistant",
+        title: "Delete assistant",
+        image: "trash",
+        attributes: { destructive: true },
+      },
+    ]);
+
+    menu.onPressAction?.({ nativeEvent: { event: "unknown" } });
+    expect(switchConversation).not.toHaveBeenCalled();
+    expect(deleteAssistant).not.toHaveBeenCalled();
+    menu.onPressAction?.({ nativeEvent: { event: "delete-assistant" } });
+    expect(deleteAssistant).toHaveBeenCalledOnce();
+    expect(switchConversation).not.toHaveBeenCalled();
+    menu.onPressAction?.({ nativeEvent: { event: "switch-conversation" } });
+    expect(switchConversation).toHaveBeenCalledOnce();
+  });
+
   it("tracks near-bottom scroll distance and pauses auto-scroll only when the user scrolls up", () => {
     expect(
       isAssistantScrollNearBottom({
@@ -1182,26 +1225,29 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     ).toBe(false);
   });
 
-  it("opens assistants and their history in the full native thread while keeping compatibility links", () => {
+  it("opens assistants and their history in the dedicated native chat", () => {
     const stackSource = NodeFS.readFileSync(NodePath.resolve(__dirname, "../../Stack.tsx"), "utf8");
     const workspaceSource = readAssistantWorkspaceSource();
     expect(stackSource).toContain("AssistantChat: createNativeStackScreen");
     expect(stackSource).toContain("AssistantChatRouteScreen");
-    expect(workspaceSource).not.toContain('StackActions.push("AssistantChat"');
+    expect(workspaceSource).toContain('StackActions.push("AssistantChat"');
     expect(workspaceSource).toContain('StackActions.push("Thread"');
     expect(workspaceSource).toContain(
-      "openFullThread(payload.environmentId, payload.latestConversationId)",
+      "openAssistantChat(payload.environmentId, payload.threadId, payload.latestConversationId)",
     );
-    expect(workspaceSource).toContain("openFullThread(assistant.environmentId, conversationId)");
+    expect(workspaceSource).toContain(
+      "openAssistantChat(assistant.environmentId, String(assistant.id), conversationId)",
+    );
     expect(workspaceSource).not.toContain("setActiveChat(");
   });
 
-  it("dismisses the soft keyboard when tapping the assistant message area on iOS and Android", () => {
+  it("dismisses the keyboard when dragging without capturing selection gestures on messages", () => {
     const workspaceSource = readAssistantWorkspaceSource();
     expect(workspaceSource).toContain(
       'keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}',
     );
-    expect(workspaceSource).toContain("Keyboard.dismiss();");
+    expect(workspaceSource).toContain('<View className="items-end">');
+    expect(workspaceSource).toContain("<View style={{ gap: 8 }}>");
   });
 
   it("supports switching, sorting, and deleting non-root assistant conversations across chat header, native Sheet, and hub long-press", () => {
@@ -1306,10 +1352,6 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     ).toBe(String(childNewId));
 
     const workspaceSource = readAssistantWorkspaceSource();
-    const routeSource = NodeFS.readFileSync(
-      NodePath.resolve(__dirname, "./AssistantChatRouteScreen.tsx"),
-      "utf8",
-    );
 
     expect(workspaceSource).toContain('import { Sheet } from "../../components/ui/Sheet";');
     expect(workspaceSource).toContain("clock.arrow.circlepath");
@@ -1320,8 +1362,8 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(workspaceSource).toContain("Conversation history · {count}");
     expect(workspaceSource).toContain("主对话");
     expect(workspaceSource).toContain("<AssistantConversationSheet");
-    expect(routeSource).toContain("onSwitchConversation={openNewConversationThread}");
-    expect(routeSource).toContain("openFullThread(environmentId, nextConversationThreadId)");
+    expect(workspaceSource).toContain("onSwitchConversation: switchAssistantConversation");
+    expect(workspaceSource).toContain("setParams({ conversationThreadId })");
   });
 
   it("filters cross-project status counts by active environment and excludes deleted or archived threads", () => {

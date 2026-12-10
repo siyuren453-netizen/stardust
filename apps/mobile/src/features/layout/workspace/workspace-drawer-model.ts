@@ -303,12 +303,13 @@ export function buildDrawerThreadSummary(input: {
   if (input.groupMode === "project") {
     const map = new Map<string, DrawerThreadItem[]>();
     for (const item of filteredList) {
-      const existing = map.get(item.projectGroupTitle);
+      const key = `${item.thread.environmentId}:${item.thread.projectId}`;
+      const existing = map.get(key);
       if (existing) existing.push(item);
-      else map.set(item.projectGroupTitle, [item]);
+      else map.set(key, [item]);
     }
-    for (const [title, items] of map.entries()) {
-      groups.push({ id: `project:${title}`, title, items });
+    for (const [key, items] of map.entries()) {
+      groups.push({ id: `project:${key}`, title: items[0]!.projectGroupTitle, items });
     }
   } else {
     const order: readonly DrawerTimeBucketKey[] = ["today", "yesterday", "last7Days", "earlier"];

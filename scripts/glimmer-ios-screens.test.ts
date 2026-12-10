@@ -512,7 +512,7 @@ describe("glimmer-ios-screens", () => {
     expectBothLocalesMatch("Pull requests", DRAWER_UI_LABELS.more.pullRequests);
     expectBothLocalesMatch("Issues", DRAWER_UI_LABELS.more.issues);
     expectBothLocalesMatch("Subscription quota, tap to view details", DRAWER_UI_LABELS.quotaBar);
-    expectBothLocalesMatch("Close subscription quota", DRAWER_UI_LABELS.quotaClose);
+    expectBothLocalesMatch("Close", DRAWER_UI_LABELS.quotaClose);
     expect(
       DRAWER_UI_LABELS.modelPill.test(
         (zhValuesFor("Switch model: {model}")[0] ?? "").replace("{model}", "GPT-5.4"),

@@ -8,6 +8,7 @@ const reactTests = [
   "src/custom/useFileTransferTextDraft.test.tsx",
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/layout/workspace/WorkspaceSidebarDrawer.test.tsx",
+  "src/features/layout/workspace/WorkspacePageBar.android.test.tsx",
   "src/features/threads/LinkedThreadSheet.test.tsx",
   "src/features/threads/PendingApprovalCard.react.test.tsx",
   "src/features/threads/ThreadInlineQueuedMessages.react.test.tsx",

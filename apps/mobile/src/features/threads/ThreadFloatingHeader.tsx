@@ -109,7 +109,7 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
         onPress={
           props.onPressTitle
             ? () => {
-                void Haptics.selectionAsync();
+                void Haptics.selectionAsync().catch(() => undefined);
                 props.onPressTitle?.();
               }
             : undefined
@@ -189,7 +189,7 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
         accessibilityLabel={gt("Switch model: {model}", { model: props.modelShortLabel })}
         disabled={!props.canOperateThread}
         onPress={() => {
-          void Haptics.selectionAsync();
+          void Haptics.selectionAsync().catch(() => undefined);
           props.onPressModel();
         }}
         style={({ pressed }) => ({
@@ -241,7 +241,7 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
         accessibilityRole="button"
         accessibilityLabel={gt("New thread")}
         onPress={() => {
-          void Haptics.selectionAsync();
+          void Haptics.selectionAsync().catch(() => undefined);
           props.onPressNewThread();
         }}
         style={({ pressed }) => ({

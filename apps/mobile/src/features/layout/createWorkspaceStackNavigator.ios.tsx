@@ -36,11 +36,13 @@ import { INSPECTOR_MIN_MAIN_WIDTH, nativeSidebarColumnWidth } from "../../lib/la
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { WorkspaceTabsProvider, useWorkspaceTabs } from "./workspace/WorkspaceTabsContext";
 import { WorkspaceNativeTabs } from "./workspace/WorkspaceNativeTabs.ios";
+import { WorkspaceTabDock } from "./workspace/WorkspaceTabDock";
 import { NAVIGATION_TAB_ORDER } from "./workspace/navigation-tab-order";
+import { useHasJsOnlyPrimaryNavigationTab } from "./workspace/navigation-tabs";
 import { workspaceUsesColumns } from "./workspace/workspace-tabs-state";
 import { useWorkspaceCompose } from "./workspace/useWorkspaceCompose";
 import { selectedIssueKeyOf } from "../issues/issueParams";
-import { isSettingsRoute, settingsOpenIn } from "../settings/settings-navigation";
+import { isSettingsRoute } from "../settings/settings-navigation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { workspaceRoutesOf } from "./workspace-overlay-routes";
 import { setNativelyPoppingWorkspaceRoute } from "./workspace/workspace-detail-selection";
@@ -226,6 +228,7 @@ function WorkspaceColumns(
   } = useAdaptiveWorkspaceLayout();
   const { panes, sidebarByOrientation } = useWorkspacePaneState();
   const deviceType = useDeviceType();
+  const jsOnlyPrimaryTab = useHasJsOnlyPrimaryNavigationTab();
   const inspectorWidth = nativeInspectorWidth;
   const resizeStartWidth = useRef(inspectorWidth);
   const settingsDetailIn = (detail: readonly Route[]) =>
@@ -400,6 +403,11 @@ function WorkspaceColumns(
           <ColumnScreen
             descriptor={primary}
             primary
+            footer={
+              deviceType === "pad" && !jsOnlyPrimaryTab ? (
+                <WorkspaceTabDock placement="column" />
+              ) : undefined
+            }
             selectedThreadKey={selectedThreadKey}
             selectedPullRequestKey={selectedPullRequestKey}
             selectedIssueKey={selectedIssueKey}
@@ -489,6 +497,9 @@ function WorkspaceColumns(
 function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean }) {
   const { layout } = useAdaptiveWorkspaceLayout();
   const { themeAppearance } = useAppearancePreferences();
+  const deviceType = useDeviceType();
+  const workspace = useWorkspaceTabs()!;
+  const jsOnlyPrimaryTab = useHasJsOnlyPrimaryNavigationTab();
   // Native dismiss commits the route pop after the transition. Restore the dock
   // when the primary screen starts appearing, including interactive back gestures.
   const [primaryVisible, setPrimaryVisible] = useState(false);
@@ -511,6 +522,7 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
   const descriptors = props.descriptors;
   const baseRoute = { key: `${props.state.key}:workspace`, name: "Workspace" };
   const visibleRoute = projection.detail.at(-1) ?? primaryRoute;
+  const workspacePage = !workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen);
   const baseDescriptor: Descriptor = {
     ...primaryDescriptor,
     navigation: props.descriptors[visibleRoute.key]!.navigation,
@@ -525,7 +537,9 @@ function WorkspaceStackView(props: ViewProps & { readonly nativeColumns: boolean
     },
     render: () => (
       <WorkspaceNativeTabs
-        tabsInSidebarColumn={false}
+        tabsInSidebarColumn={
+          props.nativeColumns && !workspacePage && deviceType === "pad" && !jsOnlyPrimaryTab
+        }
         hidden={
           projection.detail.length > 0 &&
           !primaryVisible &&
@@ -661,11 +675,9 @@ function WorkspaceStackNavigator({
     UNSTABLE_router,
   });
   if (!nativeWorkspaceColumnsReady) return null;
-  const settingsOpen = settingsOpenIn(
-    state.routes.slice(0, state.index + 1).filter((route) => {
-      return !isPresentedRoute(descriptors[route.key]?.options);
-    }),
-  );
+  const settingsOpen = state.routes
+    .slice(0, state.index + 1)
+    .some((route) => route.name === "Settings");
   return (
     <NativeWorkspaceModeContext value={usesNativeWorkspaceColumns}>
       <WorkspaceTabsProvider settingsOpen={settingsOpen}>

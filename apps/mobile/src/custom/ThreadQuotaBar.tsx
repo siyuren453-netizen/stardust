@@ -6,13 +6,15 @@ import type {
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT, useLocale } from "gt-react-native";
-import { use, useState } from "react";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { use, useRef, useState } from "react";
+import { Pressable, ScrollView, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
 import { ProviderIcon } from "../components/ProviderIcon";
 import { AppText as Text } from "../components/ui/AppText";
+import { PaneSheet } from "../components/ui/PaneSheet";
+import { SheetHeader } from "../components/ui/SheetHeader";
+import { formSheetDetents } from "../native/sheet-surface";
 import {
   limitsRefreshingAnyAtom,
   refreshEnvironmentLimits,
@@ -219,20 +221,15 @@ export function SubscriptionQuotaTrackList(props: {
 }
 
 /**
- * Permanent lightweight quota strip pinned directly beneath the thread header (手机-01/02/03).
- * Always renders on the thread screen; tapping opens the 订阅额度 bottom sheet (手机-额度详情).
+ * Quota entry for the Android thread overlay.
  */
 export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
   const gt = useGT();
-  const locale = useLocale();
-  const zh = isChineseLocale(locale);
-  const insets = useSafeAreaInsets();
   const registry = use(RegistryContext);
   const nowMs = useNowMinuteMs();
   const tPool = useCodexQuotaPoolText();
   const tokens = getGlimmerDepthTokens(props.appearance);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const sharedRefreshing = useAtomValue(limitsRefreshingAnyAtom(props.environmentId));
 
   const overview = buildThreadQuotaOverview({
     providers: props.serverConfig?.providers ?? [],
@@ -246,7 +243,7 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
   const summary = buildQuotaPaceSummary(overview);
 
   const handleOpen = () => {
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     setSheetOpen(true);
     void refreshEnvironmentLimits(registry, props.environmentId, { automatic: true });
   };
@@ -333,125 +330,100 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
         </View>
       </Pressable>
 
-      <Modal
-        visible={sheetOpen}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setSheetOpen(false)}
-      >
-        <View style={{ flex: 1, justifyContent: "flex-end" }}>
-          <Pressable
-            testID="quota-detail-scrim"
-            accessibilityRole="button"
-            accessibilityLabel={gt("Close subscription quota")}
-            onPress={() => setSheetOpen(false)}
-            style={[StyleSheet.absoluteFill, { backgroundColor: tokens.scrim }]}
-          />
-          <View
-            testID="quota-detail-sheet"
-            style={{
-              backgroundColor: tokens.sheet,
-              borderTopLeftRadius: 24,
-              borderTopRightRadius: 24,
-              paddingTop: 10,
-              paddingHorizontal: 18,
-              paddingBottom: Math.max(insets.bottom, 16) + 12,
-              gap: 14,
-              shadowColor: "#0F1724",
-              shadowOpacity: tokens.isDark ? 0.56 : 0.18,
-              shadowRadius: 28,
-              shadowOffset: { width: 0, height: -8 },
-              elevation: 20,
-            }}
-          >
-            <View
-              style={{
-                width: 36,
-                height: 4,
-                borderRadius: 9999,
-                backgroundColor: tokens.hairlineStrong,
-                alignSelf: "center",
-              }}
-            />
-
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <Text style={{ fontSize: 17, fontWeight: "600", color: tokens.t1 }}>
-                {gt("Subscription quota")}
-              </Text>
-              <Pressable
-                testID="quota-detail-close"
-                accessibilityRole="button"
-                accessibilityLabel={gt("Close")}
-                onPress={() => setSheetOpen(false)}
-                style={{
-                  width: 44,
-                  height: 44,
-                  marginRight: -6,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <View
-                  style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: 9999,
-                    backgroundColor: tokens.sheet2,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Svg width={14} height={14} viewBox="0 0 16 16" fill="none">
-                    <Path
-                      d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"
-                      stroke={tokens.t2}
-                      strokeWidth={1.75}
-                      strokeLinecap="round"
-                    />
-                  </Svg>
-                </View>
-              </Pressable>
-            </View>
-
-            <SubscriptionQuotaTrackList
-              summary={summary}
-              appearance={props.appearance}
-              variant="stacked"
-            />
-
-            <View
-              style={{
-                borderTopWidth: 1,
-                borderTopColor: tokens.line,
-                paddingTop: 12,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t3 }]}>
-                {summary.referencePacePercent !== null
-                  ? gt("Time elapsed {percent}%", { percent: summary.referencePacePercent })
-                  : sharedRefreshing
-                    ? gt("Syncing limits…")
-                    : gt("Live from host")}
-              </Text>
-              {formatQuotaResetPhrase(summary.soonestResetMs, zh) ? (
-                <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}>
-                  {formatQuotaResetPhrase(summary.soonestResetMs, zh)}
-                </Text>
-              ) : null}
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {sheetOpen ? <ThreadQuotaSheet {...props} onClose={() => setSheetOpen(false)} /> : null}
     </>
+  );
+}
+
+export function ThreadQuotaSheet(props: ThreadQuotaBarProps & { readonly onClose: () => void }) {
+  const gt = useGT();
+  const zh = isChineseLocale(useLocale());
+  const nowMs = useNowMinuteMs();
+  const tPool = useCodexQuotaPoolText();
+  const tokens = getGlimmerDepthTokens(props.appearance);
+  const sharedRefreshing = useAtomValue(limitsRefreshingAnyAtom(props.environmentId));
+  const [open, setOpen] = useState(true);
+  const modelPickerAfterDismiss = useRef(false);
+  const summary = buildQuotaPaceSummary(
+    buildThreadQuotaOverview({
+      providers: props.serverConfig?.providers ?? [],
+      settings: props.serverConfig?.settings,
+      usageLimitSources: props.serverConfig?.usageLimitSources,
+      activeSelection: props.activeSelection,
+      now: nowMs,
+      connected: props.connected ?? true,
+      t: tPool,
+    }),
+  );
+  const resetPhrase = formatQuotaResetPhrase(summary.soonestResetMs, zh);
+  const close = () => setOpen(false);
+  const handleDismiss = () => {
+    props.onClose();
+    if (modelPickerAfterDismiss.current) {
+      modelPickerAfterDismiss.current = false;
+      props.onOpenModelPicker?.();
+    }
+  };
+
+  return (
+    <PaneSheet
+      isOpen={open}
+      detents={formSheetDetents(0.5)}
+      prefersHorizontalBars
+      onDismiss={handleDismiss}
+      onNativeDismiss={handleDismiss}
+    >
+      <SheetHeader title={gt("Subscription quota")} presentation="inline" onClose={close} />
+      <ScrollView
+        testID="quota-detail-sheet"
+        contentContainerStyle={{
+          paddingHorizontal: 18,
+          paddingTop: 12,
+          paddingBottom: 24,
+          gap: 14,
+        }}
+      >
+        <SubscriptionQuotaTrackList summary={summary} appearance={props.appearance} />
+        <View
+          style={{
+            borderTopWidth: 1,
+            borderTopColor: tokens.line,
+            paddingTop: 12,
+            flexDirection: "row",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 8,
+          }}
+        >
+          <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t3 }]}>
+            {summary.referencePacePercent !== null
+              ? gt("Time elapsed {percent}%", { percent: summary.referencePacePercent })
+              : sharedRefreshing
+                ? gt("Syncing limits…")
+                : gt("Live from host")}
+          </Text>
+          {resetPhrase ? (
+            <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}>
+              {resetPhrase}
+            </Text>
+          ) : null}
+        </View>
+        {props.onOpenModelPicker ? (
+          <Pressable
+            testID="quota-detail-switch-model"
+            accessibilityRole="button"
+            onPress={() => {
+              modelPickerAfterDismiss.current = true;
+              close();
+            }}
+            className="min-h-[44px] justify-center self-start"
+          >
+            <Text style={{ color: tokens.accentText, fontWeight: "600" }}>
+              {gt("Switch model")}
+            </Text>
+          </Pressable>
+        ) : null}
+      </ScrollView>
+    </PaneSheet>
   );
 }

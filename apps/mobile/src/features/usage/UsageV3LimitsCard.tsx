@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT, useLocale } from "gt-react-native";
-import { useState } from "react";
+import { createContext, use, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
@@ -120,6 +120,14 @@ function normalizeWindowTitle(
   return label;
 }
 
+export const UsageAccountNavigationContext = createContext<
+  | ((
+      target: UnifiedQuotaDetailTarget,
+      environmentIds: ReadonlyArray<EnvironmentId> | null,
+    ) => void)
+  | null
+>(null);
+
 export function UsageV3LimitsCard(props: {
   readonly card: UnifiedQuotaCardModel;
   readonly environmentIds: ReadonlyArray<EnvironmentId> | null;
@@ -132,14 +140,24 @@ export function UsageV3LimitsCard(props: {
   const tokens = getGlimmerDepthTokens(themeAppearance);
   const [expanded, setExpanded] = useState(false);
 
+  const openUsageAccount = use(UsageAccountNavigationContext);
+  const openDetail = (target: UnifiedQuotaDetailTarget) => {
+    if (openUsageAccount) {
+      openUsageAccount(target, props.environmentIds);
+    } else {
+      props.onOpenDetail(target);
+    }
+  };
   const isPool = props.card.accounts.length > 1;
+  const singleAccount = isPool ? undefined : props.card.accounts[0];
+  const singleAccountTarget = props.card.singleAccountDetailTarget ?? singleAccount?.detailTarget;
   const productName = resolveAgentProductName({ provider: props.card.driver });
   const headingTitle = isPool
     ? gt("{provider} pool", { provider: productName })
     : productName || props.card.title;
   const kindLabel = isPool
     ? gt("{count} accounts", { count: props.card.accounts.length })
-    : gt("Personal plan");
+    : singleAccount?.plan;
 
   const windowMetrics = props.card.windows.map((win) => ({
     win,
@@ -151,12 +169,19 @@ export function UsageV3LimitsCard(props: {
   const overPaceWindow = windowMetrics.find((entry) => entry.overPace);
   const stateLabel = props.card.authIssue
     ? gt("Needs attention")
-    : overPaceWindow
-      ? gt("{window} ahead", { window: overPaceWindow.title })
-      : gt("Plenty");
-  const isOverState = Boolean(overPaceWindow) || Boolean(props.card.authIssue);
+    : singleAccount && (!singleAccount.usable || singleAccount.isErrorStatus)
+      ? singleAccount.statusLabel
+      : overPaceWindow
+        ? gt("{window} ahead", { window: overPaceWindow.title })
+        : (singleAccount?.statusLabel ?? props.card.badges[0]?.text ?? gt("Unavailable"));
+  const isOverState = Boolean(
+    overPaceWindow ||
+    props.card.authIssue ||
+    singleAccount?.isErrorStatus ||
+    singleAccount?.usable === false,
+  );
 
-  return (
+  const card = (
     <View
       testID={`usage-v3-card-${props.card.id}`}
       style={{
@@ -184,12 +209,14 @@ export function UsageV3LimitsCard(props: {
           >
             {headingTitle}
           </Text>
-          <Text
-            numberOfLines={1}
-            style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t3 }]}
-          >
-            {kindLabel}
-          </Text>
+          {kindLabel ? (
+            <Text
+              numberOfLines={1}
+              style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t3 }]}
+            >
+              {kindLabel}
+            </Text>
+          ) : null}
         </View>
         <Text
           numberOfLines={1}
@@ -373,7 +400,7 @@ export function UsageV3LimitsCard(props: {
                     accessibilityRole="button"
                     disabled={!account.detailTarget}
                     onPress={() => {
-                      if (account.detailTarget) props.onOpenDetail(account.detailTarget);
+                      if (account.detailTarget) openDetail(account.detailTarget);
                     }}
                     style={({ pressed }) => ({
                       minHeight: 36,
@@ -419,6 +446,18 @@ export function UsageV3LimitsCard(props: {
         </View>
       ) : null}
     </View>
+  );
+
+  return singleAccountTarget ? (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => openDetail(singleAccountTarget)}
+      style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
+    >
+      {card}
+    </Pressable>
+  ) : (
+    card
   );
 }
 

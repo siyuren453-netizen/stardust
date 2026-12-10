@@ -14,7 +14,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -58,20 +58,20 @@ vi.mock("react-native", () => ({
     disabled,
     testID,
     accessibilityLabel,
-    accessibilityState,
+    style,
   }: {
     children?: ReactNode;
     onPress?: () => void;
     disabled?: boolean;
     testID?: string;
     accessibilityLabel?: string;
-    accessibilityState?: { expanded?: boolean };
+    style?: (state: { pressed: boolean }) => React.CSSProperties;
   }) => (
     <button
       type="button"
       data-testid={testID}
       aria-label={accessibilityLabel}
-      aria-expanded={accessibilityState?.expanded}
+      style={style?.({ pressed: false })}
       disabled={disabled}
       onClick={onPress}
     >
@@ -178,7 +178,11 @@ vi.mock("./useOpenLinkedThread", () => ({
   useOpenLinkedThreadRead: () => mocks.openLinkedRead,
 }));
 
-import { ThreadSubagentsBar, useThreadSubagentsController } from "./ThreadSubagentsBar";
+import {
+  ThreadSubagentsBar,
+  ThreadSubagentRowCard,
+  useThreadSubagentsController,
+} from "./ThreadSubagentsBar";
 
 const ENV_ID = EnvironmentId.make("env-local");
 const THREAD_ID = ThreadId.make("thread-parent");
@@ -340,21 +344,32 @@ function Harness(props: {
     providers: PROVIDERS,
     canOperateThread: props.canOperateThread ?? true,
   });
+  const [sheetOpen, setSheetOpen] = useState(false);
   return (
-    <ThreadSubagentsBar
-      environmentId={ENV_ID}
-      threadId={THREAD_ID}
-      appearance="dark"
-      rows={controller.inlineRows}
-      depthBySubagentId={props.depthBySubagentId}
-      boostSubagentIds={props.boostSubagentIds}
-      resolveRowTarget={controller.resolveRowTarget}
-      onOpenRow={controller.openRow}
-      onStopRow={(row) => {
-        void controller.stopRow(row);
-      }}
-      isRowStopping={controller.isRowStopping}
-    />
+    <>
+      <ThreadSubagentsBar
+        appearance="dark"
+        rows={controller.inlineRows}
+        onOpenAgents={() => setSheetOpen(true)}
+      />
+      {sheetOpen && controller.inlineRows.length > 0 ? (
+        <div role="dialog">
+          {controller.allRows.map((row) => (
+            <ThreadSubagentRowCard
+              key={row.id}
+              row={row}
+              appearance="dark"
+              depth={props.depthBySubagentId?.get(String(row.subagentId)) ?? 1}
+              isBoost={props.boostSubagentIds?.has(String(row.subagentId)) ?? false}
+              canOpen={controller.resolveRowTarget(row) !== null}
+              onOpen={() => controller.openRow(row)}
+              onStop={(target) => void controller.stopRow(target)}
+              isStopping={controller.isRowStopping(row)}
+            />
+          ))}
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -417,16 +432,15 @@ describe("ThreadSubagentsBar (mobile)", () => {
 
       expect(container.querySelectorAll('[data-testid^="thread-subagent-row-"]')).toHaveLength(0);
       const toggle = container.querySelector<HTMLButtonElement>(
-        '[data-testid="thread-subagents-toggle"]',
+        '[data-testid="thread-subagents-bar"]',
       );
       expect(toggle).not.toBeNull();
-      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
-      expect(toggle?.textContent).toContain("2 subagents");
+      expect(toggle?.textContent).toContain("Subagents 2 · 1 running");
 
       await act(() => {
         toggle!.click();
       });
-      expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+      expect(container.querySelector('[role="dialog"]')).not.toBeNull();
 
       const rows = container.querySelectorAll('[data-testid^="thread-subagent-row-"]');
       expect(rows).toHaveLength(2);
@@ -473,12 +487,12 @@ describe("ThreadSubagentsBar (mobile)", () => {
     }
   });
 
-  it("starts collapsed to a single summary bar and toggles all subagents on tap", async () => {
+  it("fills the row with the active title and running count, and opens all subagents on tap", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const subagents = Array.from({ length: 6 }, (_, index) =>
       makeSubagent({
         id: `worker-${index + 1}`,
-        title: `并行检查 ${index + 1}`,
+        title: `并行检查会话顶部、输入工具栏和排队消息操作 ${index + 1}`,
         startedAt: DateTime.makeUnsafe(`2026-12-05T08:0${index}:00.000Z`),
       }),
     );
@@ -492,24 +506,21 @@ describe("ThreadSubagentsBar (mobile)", () => {
 
       expect(container.querySelectorAll('[data-testid^="thread-subagent-row-"]')).toHaveLength(0);
       const toggle = container.querySelector<HTMLButtonElement>(
-        '[data-testid="thread-subagents-toggle"]',
+        '[data-testid="thread-subagents-bar"]',
       );
       expect(toggle).not.toBeNull();
-      expect(toggle?.textContent).toContain("6 subagents");
-      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+      expect(toggle?.textContent).toContain("Subagents 6 · 6 running");
+      expect(toggle?.textContent).toContain("并行检查会话顶部、输入工具栏和排队消息操作");
+      expect(toggle?.textContent).not.toContain("Main session");
+      expect(toggle?.style.alignSelf).toBe("stretch");
+      expect(container.querySelectorAll("button")).toHaveLength(1);
 
       await act(() => {
         toggle!.click();
       });
       expect(container.querySelectorAll('[data-testid^="thread-subagent-row-"]')).toHaveLength(6);
-      expect(container.textContent).toContain("并行检查 6");
-      expect(toggle?.getAttribute("aria-expanded")).toBe("true");
-
-      await act(() => {
-        toggle!.click();
-      });
-      expect(container.querySelectorAll('[data-testid^="thread-subagent-row-"]')).toHaveLength(0);
-      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+      expect(container.textContent).toContain("并行检查会话顶部、输入工具栏和排队消息操作 6");
+      expect(container.querySelector('[role="dialog"]')).not.toBeNull();
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();
@@ -561,7 +572,7 @@ describe("ThreadSubagentsBar (mobile)", () => {
       expect(container.querySelector('[data-testid="thread-subagents-bar"]')).not.toBeNull();
       expect(container.textContent).toContain("Completed");
       const toggle = container.querySelector<HTMLButtonElement>(
-        '[data-testid="thread-subagents-toggle"]',
+        '[data-testid="thread-subagents-bar"]',
       );
       await act(() => {
         toggle!.click();
@@ -616,7 +627,7 @@ describe("ThreadSubagentsBar (mobile)", () => {
       });
       expect(container.textContent).toContain("/boost");
       const toggle = container.querySelector<HTMLButtonElement>(
-        '[data-testid="thread-subagents-toggle"]',
+        '[data-testid="thread-subagents-bar"]',
       );
       await act(() => {
         toggle!.click();

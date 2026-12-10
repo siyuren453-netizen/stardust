@@ -36,7 +36,6 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -44,9 +43,9 @@ import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { V3PageTopBar } from "../layout/workspace/WorkspaceDrawerContext";
+import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { openSettings } from "../settings/settings-navigation";
+import { pushSettings } from "../settings/push-settings";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
 
 const TABS = [
@@ -517,7 +516,7 @@ export function WorkflowsScreen() {
 
   const handleOpenLabs = () => {
     void Haptics.selectionAsync();
-    openSettings(navigation, "SettingsLabs");
+    pushSettings(navigation, "SettingsLabs");
   };
 
   const sections = environments.map((environment) => {
@@ -577,8 +576,7 @@ export function WorkflowsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
-      <NativeStackScreenOptions options={{ headerShown: false }} />
-      <V3PageTopBar
+      <WorkspacePageBar
         title={gt("Workflows")}
         trailing={
           <Text

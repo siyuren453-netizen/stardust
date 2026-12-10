@@ -106,6 +106,7 @@ import {
 import { NewTaskFlowProvider } from "./features/threads/new-task-flow-provider";
 import { newTaskFlowKey } from "./features/threads/new-task-flow-state";
 import { NewTaskRouteScreen } from "./features/threads/NewTaskRouteScreen";
+import { SettingsNavigationRouteScreen } from "./features/settings/SettingsNavigationRouteScreen";
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
@@ -149,6 +150,7 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { WorkflowsScreen } from "./features/workflows/WorkflowsScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
@@ -196,6 +198,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsAbout: msg("About"),
   SettingsEnvironmentNew: msg("Add Environment"),
   SettingsArchive: msg("Archive", { $context: "noun, settings page of archived threads" }),
+  SettingsNavigation: msg("Navigation tabs"),
   SettingsAppearance: msg("Appearance"),
   SettingsProjectGrouping: msg("General"),
   SettingsOrganization: msg("General"),
@@ -257,7 +260,7 @@ const SETTINGS_SCREENS = {
     screen: SettingsRouteScreen,
     linking: "settings",
     options: {
-      ...pageRoute({ itemStyle: "standard" }),
+      ...pageRoute({ itemStyle: "standard", root: Platform.OS === "ios" }),
       ...(Platform.OS === "android" ? { animation: "none" as const } : {}),
     },
   }),
@@ -348,6 +351,11 @@ const SETTINGS_SCREENS = {
   SettingsArchive: createNativeStackScreen({
     screen: ArchivedThreadsRouteScreen,
     linking: "settings/archive",
+    options: settingsPage(),
+  }),
+  SettingsNavigation: createNativeStackScreen({
+    screen: SettingsNavigationRouteScreen,
+    linking: "settings/navigation-tabs",
     options: settingsPage(),
   }),
   SettingsAppearance: createNativeStackScreen({
@@ -529,13 +537,17 @@ function RootStackLayout(props: {
                 workspaceRouteKey={workspaceLocation.routeKey}
                 workspaceRouteName={workspaceLocation.routeName}
               >
-                <WorkspaceDrawerProvider>
-                  {props.children}
-                  <WorkspaceSidebarDrawer
-                    activePathname={pathname}
-                    activeRouteName={workspaceLocation.routeName}
-                  />
-                </WorkspaceDrawerProvider>
+                {Platform.OS === "android" ? (
+                  <WorkspaceDrawerProvider>
+                    {props.children}
+                    <WorkspaceSidebarDrawer
+                      activePathname={pathname}
+                      activeRouteName={workspaceLocation.routeName}
+                    />
+                  </WorkspaceDrawerProvider>
+                ) : (
+                  props.children
+                )}
                 <HardwareKeyboardCommandOverlay />
               </AdaptiveWorkspaceLayout>
             </AndroidWorkspaceTabsProvider>
@@ -703,7 +715,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     DiscussionRoom: createNativeStackScreen({
       screen: DiscussionRoomScreen,
-      linking: "assistants/rooms/:environmentId/:roomId?",
+      linking: "assistants/rooms/:environmentId?/:roomId?",
       options: pageRoute(),
     }),
     AssistantSettings: createNativeStackScreen({
@@ -714,22 +726,22 @@ const RootStackConfig = createWorkspaceStackNavigator({
     Overview: createNativeStackScreen({
       screen: OverviewRouteScreen,
       linking: "overview",
-      options: { ...pageRoute(), headerShown: false },
+      options: pageRoute(),
     }),
     TaskBoard: createNativeStackScreen({
       screen: TaskBoardRouteScreen,
       linking: "overview/board",
-      options: { ...pageRoute(), headerShown: false },
+      options: pageRoute(),
     }),
     AssistantHub: createNativeStackScreen({
       screen: AssistantHubRouteScreen,
       linking: "assistants",
-      options: { ...pageRoute(), headerShown: false },
+      options: pageRoute(),
     }),
     AssistantChat: createNativeStackScreen({
       screen: AssistantChatRouteScreen,
       linking: "assistants/chat/:environmentId/:assistantThreadId/:conversationThreadId",
-      options: { ...pageRoute({ duoMinimize: "onScrollUp" }), headerShown: false },
+      options: pageRoute({ duoMinimize: "onScrollUp" }),
     }),
     FileTransfer: createNativeStackScreen({
       screen: FileTransferRouteScreen,
@@ -868,6 +880,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadQueue: createNativeStackScreen({
       screen: ThreadQueueSheet,
       options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
+    }),
+    Workflows: createNativeStackScreen({
+      screen: WorkflowsScreen,
+      linking: "workflows",
+      options: pageRoute(),
     }),
     WorkflowRun: createNativeStackScreen({
       screen: WorkflowRunRouteScreen,

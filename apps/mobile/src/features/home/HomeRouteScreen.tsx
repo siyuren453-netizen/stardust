@@ -41,7 +41,6 @@ import {
 } from "../layout/AdaptiveWorkspaceLayout";
 import { AndroidHomeFabLayout } from "./AndroidHomeFab";
 import { HomeScreen } from "./HomeScreen";
-import { OverviewScreen } from "./OverviewScreen";
 import { useHomeListOptions } from "./home-list-options";
 import {
   runWhenHomeCovered,
@@ -58,7 +57,7 @@ import {
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
 import { useThreadListActions } from "./useThreadListActions";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
-import { openSettings } from "../settings/settings-navigation";
+import { pushSettings } from "../settings/push-settings";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
@@ -158,7 +157,7 @@ export function HomeRouteScreen() {
       threadId: String(ref.threadId),
     });
   };
-  const handleOpenArchive = () => openSettings(navigation, "SettingsArchive");
+  const handleOpenArchive = () => pushSettings(navigation, "SettingsArchive");
   const handleNewThreadOnBranch = (thread: EnvironmentThreadShell) => {
     selectThreadRoute({
       draft: {
@@ -286,7 +285,7 @@ export function HomeRouteScreen() {
           : undefined,
       }),
     );
-  const handleOpenPhoneLocalControl = () => openSettings(navigation, "SettingsPhoneLocalControl");
+  const handleOpenPhoneLocalControl = () => pushSettings(navigation, "SettingsPhoneLocalControl");
   const handleStartPhoneLocalChat = () => {
     void preparePhoneLocalChatReady({
       isReady: isPhoneLocalWorkspaceReady,
@@ -308,15 +307,10 @@ export function HomeRouteScreen() {
     return (
       <WorkspaceListEmptyDetail
         hasConnections={catalogState.hasConnections}
-        onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
+        onAddConnection={() => pushSettings(navigation, "SettingsEnvironmentNew")}
         onStartNewTask={startNewTask}
       />
     );
-  }
-
-  // Root workspace screen shows the v3 Overview (with Sidebar Drawer on phone and pinned sidebar on tablet).
-  if (!nativePrimaryColumn) {
-    return <OverviewScreen />;
   }
 
   const filterItems = buildHomeListFilterMenuItems(
@@ -336,7 +330,7 @@ export function HomeRouteScreen() {
       <>
         <WorkspaceListHeader
           accessibilityLabel={gt("Glimmer, Threads")}
-          onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+          onOpenEnvironments={() => pushSettings(navigation, "SettingsEnvironments")}
           onOpenFileTransfer={handleOpenFileTransfer}
           search={{
             value: searchQuery,
@@ -353,8 +347,8 @@ export function HomeRouteScreen() {
         <HomeScreen
           catalogState={catalogState}
           environments={environments}
-          onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}
-          onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
+          onAddConnection={() => pushSettings(navigation, "SettingsEnvironmentNew")}
+          onOpenEnvironments={() => pushSettings(navigation, "SettingsEnvironments")}
           onOpenAssistants={handleOpenAssistants}
           onOpenSystemMetrics={handleOpenSystemMetrics}
           onOpenPhoneLocalControl={handleOpenPhoneLocalControl}

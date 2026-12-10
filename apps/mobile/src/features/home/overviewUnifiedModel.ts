@@ -6,16 +6,15 @@ import {
   isDrawerSubtaskThread,
 } from "../layout/workspace/workspace-drawer-model";
 
-export type OverviewBucketKind = "waiting" | "running" | "completed";
+export type OverviewBucketKind = "waiting" | "running" | "error" | "completed";
 
 export interface OverviewMainSessionItem {
   readonly key: string;
   readonly thread: EnvironmentThreadShell;
   readonly subtasks: readonly EnvironmentThreadShell[];
   readonly bucket: OverviewBucketKind;
-  readonly hasError: boolean;
-  readonly hasApproval: boolean;
   readonly approvalThread: EnvironmentThreadShell | null;
+  readonly failedThread: EnvironmentThreadShell | null;
   readonly updatedAtMs: number;
 }
 
@@ -23,6 +22,7 @@ export interface OverviewUnifiedCounts {
   readonly total: number;
   readonly waiting: number;
   readonly running: number;
+  readonly error: number;
   readonly completed: number;
   readonly subtaskTotal: number;
 }
@@ -31,6 +31,7 @@ export interface OverviewUnifiedSnapshot {
   readonly all: readonly OverviewMainSessionItem[];
   readonly waiting: readonly OverviewMainSessionItem[];
   readonly running: readonly OverviewMainSessionItem[];
+  readonly error: readonly OverviewMainSessionItem[];
   readonly completed: readonly OverviewMainSessionItem[];
   readonly counts: OverviewUnifiedCounts;
 }
@@ -91,8 +92,7 @@ export function buildOverviewUnifiedSnapshot(
     const mainBoard = classifyBoardStatus(thread).status;
     const mainDrawer = classifyDrawerThreadStatus(thread);
 
-    let hasError = mainBoard === "error";
-    let hasApproval = mainDrawer === "approval";
+    let failedThread = mainBoard === "error" ? thread : null;
     let hasRunning = mainBoard === "running" || mainDrawer === "running";
     let approvalThread: EnvironmentThreadShell | null =
       thread.hasPendingApprovals || mainDrawer === "approval" ? thread : null;
@@ -101,27 +101,32 @@ export function buildOverviewUnifiedSnapshot(
     for (const child of subtasks) {
       const childBoard = classifyBoardStatus(child).status;
       const childDrawer = classifyDrawerThreadStatus(child);
-      if (childBoard === "error") hasError = true;
-      if (childDrawer === "approval") {
-        hasApproval = true;
-        if (!approvalThread) approvalThread = child;
+      if (failedThread === null && childBoard === "error") failedThread = child;
+      if (child.hasPendingApprovals || childDrawer === "approval") {
+        if (!approvalThread || (child.hasPendingApprovals && !approvalThread.hasPendingApprovals)) {
+          approvalThread = child;
+        }
       }
       if (childBoard === "running" || childDrawer === "running") hasRunning = true;
       const childMs = Date.parse(child.updatedAt) || 0;
       if (childMs > updatedAtMs) updatedAtMs = childMs;
     }
 
-    const bucket: OverviewBucketKind =
-      hasApproval || hasError ? "waiting" : hasRunning ? "running" : "completed";
+    const bucket: OverviewBucketKind = approvalThread
+      ? "waiting"
+      : failedThread
+        ? "error"
+        : hasRunning
+          ? "running"
+          : "completed";
 
     return {
       key,
       thread,
       subtasks,
       bucket,
-      hasError,
-      hasApproval,
       approvalThread,
+      failedThread,
       updatedAtMs,
     };
   });
@@ -130,17 +135,20 @@ export function buildOverviewUnifiedSnapshot(
 
   const waiting = all.filter((item) => item.bucket === "waiting");
   const running = all.filter((item) => item.bucket === "running");
+  const error = all.filter((item) => item.bucket === "error");
   const completed = all.filter((item) => item.bucket === "completed");
 
   return {
     all,
     waiting,
     running,
+    error,
     completed,
     counts: {
       total: all.length,
       waiting: waiting.length,
       running: running.length,
+      error: error.length,
       completed: completed.length,
       subtaskTotal,
     },

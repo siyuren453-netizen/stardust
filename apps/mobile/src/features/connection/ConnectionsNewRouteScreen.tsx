@@ -36,7 +36,8 @@ import {
 } from "./devAutoConnect";
 import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
 import { splitEnvironmentSections } from "./environmentSections";
-import { leaveSettingsPage, openSettings } from "../settings/settings-navigation";
+import { leaveSettingsPage } from "../settings/settings-navigation";
+import { pushSettings } from "../settings/push-settings";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { m } from "../../i18n/messages";
 
@@ -301,7 +302,7 @@ function PairingForm({
               description={gt(
                 "Run models directly on this phone with your own API key, or enable Android/iOS phone control.",
               )}
-              onPress={() => openSettings(navigation, "SettingsPhoneLocalControl")}
+              onPress={() => pushSettings(navigation, "SettingsPhoneLocalControl")}
             />
           </View>
         </View>

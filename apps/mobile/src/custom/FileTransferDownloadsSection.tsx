@@ -1,4 +1,4 @@
-import type { fileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
+import type { useFileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
 import * as Haptics from "expo-haptics";
@@ -63,7 +63,9 @@ export function fileTransferDownloadsSectionContent({
     | "downloadsFilterActive"
     | "filteredDownloadedFiles"
   > & {
-    readonly sharedTopHeader: ReturnType<typeof fileTransferScreenHeaderContent>["sharedTopHeader"];
+    readonly sharedTopHeader: ReturnType<
+      typeof useFileTransferScreenHeaderContent
+    >["sharedTopHeader"];
   }) {
   const downloadsHeaderElement = (
     <View className={cn("gap-3", !tokens && "pb-3")}>
@@ -136,7 +138,7 @@ export function fileTransferDownloadsSectionContent({
             accessibilityLabel="刷新已下载列表"
             disabled={downloadsLoading || clearingDownloads}
             onPress={() => {
-              void Haptics.selectionAsync();
+              void Haptics.selectionAsync().catch(() => undefined);
               void refreshDownloadedFilesNow();
             }}
             className={cn(
@@ -288,7 +290,7 @@ export function fileTransferDownloadsSectionContent({
                   selected={downloadCategory === option.id}
                   onPress={() => {
                     if (downloadCategory !== option.id) {
-                      void Haptics.selectionAsync();
+                      void Haptics.selectionAsync().catch(() => undefined);
                       setDownloadCategory(option.id);
                       setDownloadsVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
                     }

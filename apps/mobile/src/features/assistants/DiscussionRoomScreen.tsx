@@ -1,3 +1,4 @@
+import { ToolHost } from "../layout/workspace/ToolHost";
 import { serializeDiscussionRoomToRemoteRecord } from "@t3tools/shared/custom/group-rooms";
 import { DiscussionRuntimePanel } from "./DiscussionRuntimePanel";
 import { DiscussionMembersSheet } from "./DiscussionMembersSheet";
@@ -28,10 +29,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { V3PageTopBar } from "../layout/workspace/WorkspaceDrawerContext";
+import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { useEnvironments } from "../../state/environments";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { DiscussionStarterScreen } from "./DiscussionStarterScreen";
@@ -78,10 +78,31 @@ const discussionRoomWatchAtom = Atom.family((environmentId: EnvironmentId) =>
   ),
 );
 
-type Params = { environmentId: string; roomId?: string };
+type Params = { environmentId?: string; roomId?: string };
 export function DiscussionRoomScreen({ route }: StaticScreenProps<Params>) {
   const gt = useGT();
-  const environmentId = EnvironmentId.make(route.params.environmentId);
+  return (
+    <ToolHost title={gt("Group chat")} requested={route.params.environmentId}>
+      {(host) => (
+        <HostDiscussionRoom
+          environmentId={host.environmentId}
+          roomId={
+            host.environmentId === route.params.environmentId ? route.params.roomId : undefined
+          }
+        />
+      )}
+    </ToolHost>
+  );
+}
+
+function HostDiscussionRoom({
+  environmentId,
+  roomId,
+}: {
+  environmentId: EnvironmentId;
+  roomId?: string | undefined;
+}) {
+  const gt = useGT();
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
   const syncConnection = useMemo(
     () => resolveCustomServerConnectionFromPrepared(prepared),
@@ -90,7 +111,7 @@ export function DiscussionRoomScreen({ route }: StaticScreenProps<Params>) {
   useAtomValue(discussionRoomWatchAtom(environmentId)(syncConnection));
   const rooms = useDiscussionRooms(environmentId);
   const [creatingRoom, setCreatingRoom] = useState(false);
-  const id = route.params.roomId;
+  const id = roomId;
 
   if (creatingRoom) {
     return <CreateDiscussionRoom environmentId={environmentId} syncConnection={syncConnection} />;
@@ -700,8 +721,7 @@ function Discussion({
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
-      <NativeStackScreenOptions options={{ headerShown: false }} />
-      <V3PageTopBar
+      <WorkspacePageBar
         title={room.title}
         subtitle={subtitle}
         trailing={

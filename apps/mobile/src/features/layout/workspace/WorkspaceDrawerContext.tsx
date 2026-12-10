@@ -11,26 +11,22 @@ import { useAppearancePreferences } from "../../settings/appearance/AppearancePr
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../adaptive-workspace-context";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { workspaceUsesColumns } from "./workspace-tabs-state";
-import type { OverviewViewMode } from "./workspace-drawer-model";
 
 export interface WorkspaceDrawerController {
   readonly isOpen: boolean;
   readonly openDrawer: () => void;
   readonly closeDrawer: () => void;
   readonly toggleDrawer: () => void;
-  readonly overviewViewMode: OverviewViewMode;
-  readonly setOverviewViewMode: (mode: OverviewViewMode) => void;
 }
 
 const WorkspaceDrawerContext = createContext<WorkspaceDrawerController | null>(null);
 
 export function WorkspaceDrawerProvider(props: { readonly children: ReactNode }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [overviewViewMode, setOverviewViewMode] = useState<OverviewViewMode>("list");
 
   const openDrawer = () => {
     Keyboard.dismiss();
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     setIsOpen(true);
   };
 
@@ -40,7 +36,7 @@ export function WorkspaceDrawerProvider(props: { readonly children: ReactNode })
 
   const toggleDrawer = () => {
     Keyboard.dismiss();
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     setIsOpen((current) => !current);
   };
 
@@ -51,8 +47,6 @@ export function WorkspaceDrawerProvider(props: { readonly children: ReactNode })
         openDrawer,
         closeDrawer,
         toggleDrawer,
-        overviewViewMode,
-        setOverviewViewMode,
       }}
     >
       {props.children}
@@ -89,7 +83,7 @@ export function DrawerMenuButton(props: {
     workspace.state.selectedTab === "threads" &&
     workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen);
 
-  if (!props.onPress && hasPinnedThreadSidebar) {
+  if (!props.onPress && (!drawer || hasPinnedThreadSidebar)) {
     return null;
   }
 
@@ -144,7 +138,9 @@ export function V3PageTopBar(props: {
   readonly subtitle?: string | undefined;
   readonly trailing?: ReactNode;
   readonly safeTop?: boolean | undefined;
+  readonly onBack?: (() => void) | undefined;
 }) {
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const { themeAppearance } = useAppearancePreferences();
   const tokens = getGlimmerDepthTokens(themeAppearance);
@@ -160,7 +156,42 @@ export function V3PageTopBar(props: {
         gap: props.subtitle ? 8 : 10,
       }}
     >
-      <DrawerMenuButton />
+      {props.onBack ? (
+        <Pressable
+          testID="workspace-page-back-button"
+          accessibilityRole="button"
+          accessibilityLabel={gt("Back")}
+          onPress={() => {
+            Keyboard.dismiss();
+            void Haptics.selectionAsync().catch(() => undefined);
+            props.onBack?.();
+          }}
+          style={({ pressed }) => ({
+            width: 44,
+            height: 44,
+            borderRadius: 9999,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: tokens.pillBg,
+            borderWidth: 1,
+            borderColor: tokens.line,
+            opacity: pressed ? 0.78 : 1,
+            ...tokens.cardShadow,
+          })}
+        >
+          <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+            <Path
+              d="M12.5 4.5L7 10l5.5 5.5"
+              stroke={tokens.t1}
+              strokeWidth={1.75}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
+        </Pressable>
+      ) : (
+        <DrawerMenuButton />
+      )}
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
         <Text
           numberOfLines={1}

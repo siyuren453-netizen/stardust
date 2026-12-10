@@ -11,11 +11,10 @@ import { assistantAllowsDelegation } from "../../custom/assistantProfiles";
 import type { CustomServerConnection } from "../../custom/customHttp";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { uuidv4 } from "../../lib/uuid";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { useProjects, useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
-import { V3PageTopBar } from "../layout/workspace/WorkspaceDrawerContext";
+import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   DiscussionComposerPill,
@@ -136,8 +135,7 @@ export function DiscussionStarterScreen(props: {
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
-      <NativeStackScreenOptions options={{ headerShown: false }} />
-      <V3PageTopBar
+      <WorkspacePageBar
         title={gt("Multi-model review group")}
         subtitle={subtitle}
         trailing={

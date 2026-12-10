@@ -1,6 +1,6 @@
 import { useRoute } from "@react-navigation/native";
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 
 import type { AppBarProps } from "../../../components/ui/AppBar.types";
 import { AppBar } from "../../../components/ui/AppBar";
@@ -45,7 +45,8 @@ export function SettingsScreen(
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isSidebar = usePaneRole() === "sidebar";
   const cover = deviceType === "duo-folded";
-  const workspaceRoot = props.workspaceRoot === true;
+  const workspaceRoot =
+    props.workspaceRoot === true || (Platform.OS === "ios" && route.name === "Settings");
   const isRainyWindow = !isSidebar && themeId === "rainy-window";
   const useRainyHeaderTitle = isRainyWindow && workspaceRoot && props.title.length > 0;
   const rainyHeaderTitleNode = useRainyHeaderTitle ? (

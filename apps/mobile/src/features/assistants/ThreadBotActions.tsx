@@ -33,7 +33,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { openSettings } from "../settings/settings-navigation";
+import { pushSettings } from "../settings/push-settings";
 import { AssistantConversationSheet } from "./AssistantConversationSheet";
 import { MobileBotHomeSheet } from "./MobileBotHomeSheet";
 
@@ -463,7 +463,7 @@ export function ThreadBotActions(props: {
           }}
           onScheduleSettings={() => {
             close();
-            openSettings(navigation, "SettingsScheduledTasks");
+            pushSettings(navigation, "SettingsScheduledTasks");
           }}
         />
       ) : null}

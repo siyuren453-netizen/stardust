@@ -9,9 +9,8 @@ import { AppText } from "../components/ui/AppText";
 import { Notice } from "../components/ui/Notice";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
-import { V3PageTopBar } from "../features/layout/workspace/WorkspaceDrawerContext";
+import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar";
 import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
-import { NativeStackScreenOptions } from "../native/StackHeader";
 import { HeavyLoadQueueSettingsCard } from "./HeavyLoadQueueSettingsCard";
 import type { CustomServerConnection } from "./customHttp";
 import {
@@ -25,7 +24,7 @@ import {
   type SystemMetricsPayload,
   type TemperatureSeverity,
 } from "./systemMetrics";
-import type { SystemMetricsScreenProps } from "./SystemMetricsScreen";
+import type { SystemMetricsScreenProps } from "./systemMetricsPresentation";
 import type { ChartColors } from "./systemMetricsPresentation";
 import { DiskItemRow, ProcessItemRow } from "./SystemMetricsCards";
 import {
@@ -70,6 +69,7 @@ export function RainySystemMetricsView({
   history,
   manualRefreshing,
   initialLoading,
+  handleTogglePause,
   handleManualRefresh,
   hasGpuHistory,
   hasTemperatureData,
@@ -213,8 +213,40 @@ export function RainySystemMetricsView({
 
   return (
     <View collapsable={false} style={{ flex: 1, backgroundColor: rainyTokens.bgCanvas }}>
-      <NativeStackScreenOptions options={{ headerShown: false }} />
-      <V3PageTopBar title={gt("System metrics")} trailing={refreshTrailing} />
+      <WorkspacePageBar
+        onBack={props.onBack}
+        title={gt("System metrics")}
+        trailing={
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={paused ? gt("Resume") : gt("Pause")}
+              disabled={!isConnected && !paused}
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                handleTogglePause();
+              }}
+              style={({ pressed }) => ({
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                backgroundColor: rainyTokens.surfaceCard,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: !isConnected && !paused ? 0.45 : pressed ? 0.72 : 1,
+              })}
+            >
+              <Svg width={16} height={16} viewBox="0 0 16 16">
+                <Path
+                  d={paused ? "M5 3v10l8-5z" : "M4 3h2.5v10H4zM9.5 3H12v10H9.5z"}
+                  fill={rainyTokens.t1}
+                />
+              </Svg>
+            </Pressable>
+            {refreshTrailing}
+          </View>
+        }
+      />
 
       <ScreenScrollView
         contentInsetAdjustmentBehavior="never"

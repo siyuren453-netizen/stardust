@@ -1,3 +1,4 @@
+import { buildMobileMachineContext } from "../../lib/machineLabels";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 
@@ -925,6 +926,13 @@ export function HomeScreen(props: HomeScreenProps) {
     if (swipeEnabled) activateVisibleRows(displayListItems);
   }, [activateVisibleRows, displayListItems, swipeEnabled]);
 
+  const machineContext = buildMobileMachineContext(
+    props.environments.map((env) => ({
+      environmentId: env.environmentId,
+      label: env.label,
+      connection: { phase: env.connectionState },
+    })),
+  );
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
     if (item.type === "v2-pending") {
       const pendingScopeKey = scopedProjectKey(
@@ -944,9 +952,8 @@ export function HomeScreen(props: HomeScreenProps) {
           }
           project={projectByKey.get(pendingScopeKey) ?? null}
           environmentLabel={
-            Object.keys(props.savedConnectionsById).length > 1
-              ? (props.savedConnectionsById[item.pendingTask.environmentId]?.environmentLabel ??
-                null)
+            machineContext.showMachineLabels
+              ? (machineContext.environmentLabelById.get(item.pendingTask.environmentId) ?? null)
               : null
           }
           environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
@@ -1021,8 +1028,8 @@ export function HomeScreen(props: HomeScreenProps) {
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
-          Object.keys(props.savedConnectionsById).length > 1
-            ? (props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
+          machineContext.showMachineLabels
+            ? (machineContext.environmentLabelById.get(thread.environmentId) ?? null)
             : null
         }
         environmentMachine={machineByEnvironmentId.get(thread.environmentId)}

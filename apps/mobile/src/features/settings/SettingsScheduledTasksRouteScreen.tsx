@@ -76,8 +76,7 @@ import { ScheduledTaskPromptField } from "./components/ScheduledTaskPromptField"
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
-import { V3PageTopBar } from "../layout/workspace/WorkspaceDrawerContext";
+import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { ScheduledTaskNewPillButton, ScheduledTasksV3Section } from "./ScheduledTasksV3List";
@@ -474,8 +473,7 @@ export function SettingsScheduledTasksRouteScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
-      <NativeStackScreenOptions options={{ headerShown: false }} />
-      <V3PageTopBar
+      <WorkspacePageBar
         title={gt("Scheduled tasks")}
         trailing={
           <ScheduledTaskNewPillButton

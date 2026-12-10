@@ -142,7 +142,7 @@ export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   /** Hides the duplicate inline model chip in compact single-line mode when an external quick-bar pill already displays it. */
   readonly hideCompactModelControl?: boolean;
-  /** Compact inline accessory shown inside the single-row composer pill before dictation/send controls. */
+  /** Accessory shown in the expanded composer toolbar. */
   readonly inlineTrailingAccessory?: ReactNode;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
@@ -1075,7 +1075,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 >
                   {compactControl}
                   {props.hideCompactModelControl && !compactEditor.isExpanded ? null : modelControl}
-                  {!compactEditor.isExpanded ? props.inlineTrailingAccessory : null}
+                  {compactEditor.isExpanded ? props.inlineTrailingAccessory : null}
                 </Animated.View>
                 {(() => {
                   const showMicAction =

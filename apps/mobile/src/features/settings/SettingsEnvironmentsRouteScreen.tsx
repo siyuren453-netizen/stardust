@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
-import { openSettings } from "./settings-navigation";
+import { pushSettings } from "./push-settings";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
@@ -68,7 +68,7 @@ export function SettingsEnvironmentsRouteScreen() {
 
   const openEnvironment = (environmentId: EnvironmentId) => {
     if (isPhoneLocalEnvironmentId(environmentId)) {
-      openSettings(navigation, "SettingsPhoneLocalControl");
+      pushSettings(navigation, "SettingsPhoneLocalControl");
       return;
     }
     navigation.navigate("SettingsEnvironmentDetail", { environmentId });
@@ -141,7 +141,7 @@ export function SettingsEnvironmentsRouteScreen() {
           description={gt(
             "Run models directly on this phone or enable phone control without a PC.",
           )}
-          onPress={() => openSettings(navigation, "SettingsPhoneLocalControl")}
+          onPress={() => pushSettings(navigation, "SettingsPhoneLocalControl")}
         />
         <LocalEnvironmentList
           environments={localEnvironments}

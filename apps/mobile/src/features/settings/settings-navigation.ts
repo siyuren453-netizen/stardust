@@ -58,7 +58,7 @@ export function restoreSettingsLinkState(
     : { ...state, index: routes.length - 1, routes };
 }
 
-type SettingsPageArgs<Name extends SettingsPageName> = undefined extends RootParams[Name]
+export type SettingsPageArgs<Name extends SettingsPageName> = undefined extends RootParams[Name]
   ? [params?: RootParams[Name]]
   : [params: RootParams[Name]];
 

@@ -3,11 +3,20 @@ import type { BotHomeClient } from "./botHomeClient";
 import { msg, useGT, useMessages } from "gt-react-native";
 import type { AssistantPreset, AssistantProfile, EnvironmentId } from "@t3tools/contracts";
 import { useState, type ReactNode } from "react";
-import { Pressable, useColorScheme, View, type ViewStyle } from "react-native";
+import {
+  Platform,
+  Pressable,
+  useColorScheme,
+  View,
+  type PressableProps,
+  type ViewStyle,
+} from "react-native";
 
 import { ProviderIcon } from "../components/ProviderIcon";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
+import { Menu } from "../components/ui/Menu";
+import type { MenuProps } from "../components/ui/Menu.types";
 import { NeutralStatusMark } from "../components/ui/NeutralStatusMark";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import {
@@ -147,6 +156,9 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   readonly onOpenAssistant?: ((payload: OpenAssistantPayload<T>) => void) | undefined;
   /** 长按已配置助手行，打开快捷操作（开启新对话/删除助手等） */
   readonly onLongPressAssistant?: ((payload: OpenAssistantPayload<T>) => void) | undefined;
+  readonly getAssistantMenu?:
+    | ((payload: OpenAssistantPayload<T>, history: readonly T[]) => AssistantCardMenu)
+    | undefined;
   /** 点击未配置预设助手行，新建对应专长助手会话 */
   readonly onCreateAssistant?: ((payload: CreateAssistantPayload) => void) | undefined;
   /** 点击交办任务行，打开对应子会话 */
@@ -255,6 +267,21 @@ function resolveButlerDelegatedSummary(input: {
   return input.resolve(BUTLER_NO_DELEGATED);
 }
 
+type AssistantCardMenu = Pick<MenuProps, "actions" | "onPressAction">;
+
+function AssistantCardTrigger({
+  menu,
+  onLongPress,
+  ...props
+}: PressableProps & { readonly menu?: AssistantCardMenu | undefined }) {
+  if (!menu) return <Pressable {...props} onLongPress={onLongPress} />;
+  return (
+    <Menu {...menu} shouldOpenOnLongPress>
+      <Pressable {...props} />
+    </Menu>
+  );
+}
+
 export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssistantThread>(
   props: AssistantHubPanelProps<T>,
 ) {
@@ -285,6 +312,13 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   });
 
   const configuredButler = filtered.configured.find((card) => card.isButler) ?? null;
+  const butlerPayload = configuredButler && {
+    assistant: configuredButler.thread,
+    threadId: configuredButler.thread.id,
+    environmentId: configuredButler.thread.environmentId,
+    latestConversationId: configuredButler.history[0]?.id ?? configuredButler.thread.id,
+  };
+  const getAssistantMenu = Platform.OS === "ios" ? props.getAssistantMenu : undefined;
   const presetButler = configuredButler
     ? null
     : (filtered.presets.find((card) => card.isButler) ?? null);
@@ -437,27 +471,14 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       ) : null}
 
       <View style={{ paddingHorizontal: 16, paddingTop: 6, gap: 18 }}>
-        {showButlerSection && configuredButler ? (
-          <Pressable
+        {showButlerSection && configuredButler && butlerPayload ? (
+          <AssistantCardTrigger
             accessibilityRole="button"
             accessibilityLabel={configuredButler.name}
             testID="assistant-butler-card"
-            onPress={() =>
-              props.onOpenAssistant?.({
-                assistant: configuredButler.thread,
-                threadId: configuredButler.thread.id,
-                environmentId: configuredButler.thread.environmentId,
-                latestConversationId: configuredButler.history[0]?.id ?? configuredButler.thread.id,
-              })
-            }
-            onLongPress={() =>
-              props.onLongPressAssistant?.({
-                assistant: configuredButler.thread,
-                threadId: configuredButler.thread.id,
-                environmentId: configuredButler.thread.environmentId,
-                latestConversationId: configuredButler.history[0]?.id ?? configuredButler.thread.id,
-              })
-            }
+            menu={getAssistantMenu?.(butlerPayload, configuredButler.history)}
+            onPress={() => props.onOpenAssistant?.(butlerPayload)}
+            onLongPress={() => props.onLongPressAssistant?.(butlerPayload)}
             style={({ pressed }) => ({
               backgroundColor: tokens.sheet,
               borderRadius: 20,
@@ -581,7 +602,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 <SymbolView name="chevron.right" size={12} tintColor={tokens.t3} />
               </View>
             </View>
-          </Pressable>
+          </AssistantCardTrigger>
         ) : showButlerSection && presetButler ? (
           <Pressable
             accessibilityRole="button"
@@ -703,8 +724,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 });
                 const timeText = formatAssistantListTime(card.latestActivityAt, now);
                 return (
-                  <Pressable
+                  <AssistantCardTrigger
                     key={card.key}
+                    menu={getAssistantMenu?.(payload, card.history)}
                     accessibilityRole="button"
                     accessibilityLabel={card.name}
                     onPress={() => props.onOpenAssistant?.(payload)}
@@ -776,7 +798,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         {card.subtitle || card.role}
                       </AppText>
                     </View>
-                  </Pressable>
+                  </AssistantCardTrigger>
                 );
               })}
 

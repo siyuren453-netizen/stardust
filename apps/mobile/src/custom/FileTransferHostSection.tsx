@@ -1,4 +1,4 @@
-import type { fileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
+import type { useFileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
 import { View, ScrollView, StyleSheet, Pressable } from "react-native";
@@ -75,7 +75,9 @@ export function fileTransferHostSectionContent({
     | "visibleHostEntries"
     | "hostSkippedCount"
   > & {
-    readonly sharedTopHeader: ReturnType<typeof fileTransferScreenHeaderContent>["sharedTopHeader"];
+    readonly sharedTopHeader: ReturnType<
+      typeof useFileTransferScreenHeaderContent
+    >["sharedTopHeader"];
   }) {
   const hostFsHeaderElement = (
     <View className={cn("gap-3", !tokens && "pb-3")}>

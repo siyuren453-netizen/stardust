@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
@@ -8,6 +9,7 @@ import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTu
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar } from "../../components/ui/AppBar";
+import { NativeStackScreenOptions } from "../../native/StackHeader";
 import {
   StackActions,
   useNavigation,
@@ -131,13 +133,13 @@ import {
   threadRouteIsHydrating,
   threadRouteOpensDraft,
 } from "./thread-route-hydration";
-import { ThreadHeader } from "./ThreadHeader";
+import { ThreadHeader, type ThreadHeaderProps } from "./ThreadHeader";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
-import { openSettings } from "../settings/settings-navigation";
+import { pushSettings } from "../settings/push-settings";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useStartSideChat } from "./useStartSideChat";
@@ -180,7 +182,12 @@ function ThreadRouteFallbackLayout(props: { readonly children: ReactNode }) {
     <ThreadScreenFallback
       header={
         inspectorHeaderShown ? undefined : (
-          <AppBar title={gt("Thread")} onBackToList={goBack} hideBottomBorder />
+          <>
+            {Platform.OS === "ios" ? (
+              <NativeStackScreenOptions options={{ headerTitle: undefined }} />
+            ) : null}
+            <AppBar title={gt("Thread")} onBackToList={goBack} hideBottomBorder />
+          </>
         )
       }
     >
@@ -382,7 +389,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
           onReconnectEnvironment(environmentId);
           return;
         }
-        openSettings(navigation, "SettingsEnvironments");
+        pushSettings(navigation, "SettingsEnvironments");
       }}
     />,
   );
@@ -1113,7 +1120,28 @@ function ThreadRouteContent(
   const liveMetricsSubtitle = hasLiveMetrics
     ? [quotaSubtitleSegment, contextSubtitleSegment, hostLabel].filter(Boolean).join(" · ")
     : "";
-  const resolvedHeaderSubtitle = threadStatusLabel ?? (liveMetricsSubtitle || headerSubtitle);
+  const useIosHeader = Platform.OS === "ios";
+  const headerHostLabel =
+    selectedEnvironmentConnection?.environmentLabel?.trim() ||
+    machineContext.environmentLabelById.get(environmentId) ||
+    hostLabel;
+  const threadHeader = {
+    title: displayThreadTitle(selectedThread.title, m),
+    subtitle: useIosHeader
+      ? [
+          quotaSubtitleSegment ?? `${gt("Quota")} –`,
+          contextSubtitleSegment ?? gt("Context {label}", { label: "–" }),
+          headerHostLabel,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : (threadStatusLabel ?? (liveMetricsSubtitle || headerSubtitle)),
+    gitControls: threadGitControlProps,
+    hasThreadCwd: selectedThreadCwd !== null,
+    inspectorMode,
+    onOpenFilesInspector: handleOpenFilesInspector,
+    onReturnToThread: props.onReturnToThread,
+  } satisfies ThreadHeaderProps;
   return (
     <>
       {inspectorHeader}
@@ -1135,18 +1163,9 @@ function ThreadRouteContent(
       />
       <ThreadScreenBinding
         header={
-          props.inspectorPresentation ? null : (
-            <ThreadHeader
-              title={displayThreadTitle(selectedThread.title, m)}
-              subtitle={resolvedHeaderSubtitle}
-              gitControls={threadGitControlProps}
-              hasThreadCwd={selectedThreadCwd !== null}
-              inspectorMode={inspectorMode}
-              onOpenFilesInspector={handleOpenFilesInspector}
-              onReturnToThread={props.onReturnToThread}
-            />
-          )
+          !props.inspectorPresentation && !useIosHeader ? <ThreadHeader {...threadHeader} /> : null
         }
+        iosHeader={!props.inspectorPresentation && useIosHeader ? threadHeader : undefined}
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
@@ -1238,7 +1257,6 @@ function ThreadRouteContent(
         onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
         onSubmitUserInput={requests.onSubmitUserInput}
         onDismissUserInput={requests.onDismissUserInput}
-        gitWorkingTree={gitStatus.data?.workingTree ?? null}
         onOpenGitInspector={handleOpenGitInspector}
         onOpenFilesInspector={selectedThreadCwd !== null ? handleOpenFilesInspector : undefined}
       />

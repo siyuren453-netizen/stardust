@@ -18,6 +18,7 @@ import { EnvironmentId, ThreadId, type SidebarProjectGroupingMode } from "@t3too
 import { useAtomValue } from "@effect/atom-react";
 import {
   CommonActions,
+  type NavigationState,
   NavigationContext,
   NavigationRouteContext,
   useNavigation,
@@ -538,6 +539,10 @@ function AdaptiveWorkspaceLayoutContent(
     } else if (inspectorSheetOpen) dismissInspectorSheet();
     else showInspector();
   };
+  const compactTabHistories = useRef(
+    new Map<WorkspaceTab | "settings", Readonly<NavigationState["routes"]>>(),
+  );
+  const activeTab = workspace?.settingsOpen ? "settings" : workspace?.state.selectedTab;
   /**
    * The one way to open a workspace tab: replaces the workspace with the tab's list and, when the
    * window has columns, the page it last showed, keeping any sheet on top. An overlay sidebar
@@ -550,6 +555,11 @@ function AdaptiveWorkspaceLayoutContent(
     const state = rootStackState(navigation);
     if (!state) return;
     const { workspace, overlays } = workspaceRoutesOf(state.routes.slice(0, state.index + 1));
+    let retainedRoutes;
+    if (Platform.OS === "ios" && !layout.usesSplitView && activeTab && activeTab !== tab) {
+      compactTabHistories.current.set(activeTab, workspace);
+      retainedRoutes = compactTabHistories.current.get(tab);
+    }
     const next = workspaceTabNavigationState(
       { ...state, routes: workspace },
       tab,
@@ -557,6 +567,7 @@ function AdaptiveWorkspaceLayoutContent(
       {
         columns: workspaceTabColumns(Platform.OS, tab, options?.columns ?? layout.usesSplitView),
         check: workspaceSelectionCheck,
+        ...(retainedRoutes ? { retainedRoutes } : {}),
         overlays,
         seedPullRequest: withKnownPullRequestSummary,
       },

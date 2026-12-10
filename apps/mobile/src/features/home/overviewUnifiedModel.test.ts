@@ -104,6 +104,7 @@ describe("overviewUnifiedModel (List, Board & Drawer count consistency)", () => 
       total: 3,
       waiting: 1,
       running: 1,
+      error: 0,
       completed: 1,
       subtaskTotal: 1,
     });
@@ -114,5 +115,30 @@ describe("overviewUnifiedModel (List, Board & Drawer count consistency)", () => 
     expect(snapshot.waiting.length).toBe(drawer.approvalCount);
     expect(snapshot.running.length).toBe(drawer.runningCount);
     expect(snapshot.all.length).toBe(drawer.mainThreads.length);
+  });
+
+  it("keeps failed sessions and failed subtasks out of the approval group", () => {
+    const failed = makeShell("failed");
+    const failedRuntime = {
+      ...failed.runtime!,
+      status: "failed" as const,
+      lastError: "Disconnected",
+    };
+    const root = makeShell("root");
+    const failedChild = makeShell("failed-child", {
+      runtime: failedRuntime,
+      delegatedFrom: { environmentId: ENV_ID, threadId: root.id, title: root.title },
+    });
+    const waiting = makeShell("approval", { hasPendingApprovals: true });
+    const snapshot = buildOverviewUnifiedSnapshot([
+      { ...failed, runtime: failedRuntime },
+      root,
+      failedChild,
+      waiting,
+    ]);
+
+    expect(snapshot.waiting.map((item) => item.thread.id)).toEqual([waiting.id]);
+    expect(snapshot.error.map((item) => item.thread.id)).toEqual([failed.id, root.id]);
+    expect(snapshot.counts).toMatchObject({ waiting: 1, error: 2, completed: 0 });
   });
 });

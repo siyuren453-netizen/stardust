@@ -369,7 +369,7 @@ import {
   ThreadMarkdownImageView,
 } from "./ThreadMarkdownImage";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
-import { openSettings } from "../settings/settings-navigation";
+import { pushSettings } from "../settings/push-settings";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -2042,7 +2042,7 @@ function ThreadAutomationMessageRow(props: {
             <Pressable
               accessibilityRole="link"
               hitSlop={6}
-              onPress={() => openSettings(navigation, "SettingsScheduledTasks")}
+              onPress={() => pushSettings(navigation, "SettingsScheduledTasks")}
             >
               <Text className="font-t3-medium text-xs text-foreground-secondary">
                 <T>Open automation</T>
@@ -2309,7 +2309,6 @@ function renderFeedEntry(
     readonly completedSubagentsByRunId: ReadonlyMap<RunId, ReadonlyArray<ThreadFeedActivity>>;
     readonly collapsedCompletedRunIds: ReadonlySet<RunId>;
     readonly hasPendingApproval: boolean;
-    readonly hasChangesSummaryCard: boolean;
     readonly lastCompletedAssistantMessageId: string | null;
     readonly onOpenRunSteps?: ((runId: RunId) => void) | undefined;
     readonly onRetryAssistantReply?: (() => void) | undefined;
@@ -3160,14 +3159,10 @@ function renderFeedEntry(
       props.collapsedCompletedRunIds.has(message.runId)
         ? (props.completedSubagentsByRunId.get(message.runId) ?? null)
         : null;
-    const hideDuplicateFooterForChangesCard =
-      props.hasChangesSummaryCard && props.lastCompletedAssistantMessageId === message.id;
     return (
       <Animated.View
         className={cn(
-          showAssistantMeta &&
-            !hideDuplicateFooterForChangesCard &&
-            !(message.runId && props.failedRunIds.has(message.runId))
+          showAssistantMeta && !(message.runId && props.failedRunIds.has(message.runId))
             ? "mb-5 px-1"
             : "mb-1 px-1",
           hasWideBlock && "w-full",
@@ -3196,7 +3191,7 @@ function renderFeedEntry(
           </View>
         ) : null}
         {assistantContent}
-        {showAssistantMeta && !hideDuplicateFooterForChangesCard ? (
+        {showAssistantMeta ? (
           <View
             onTouchStart={props.onInteractiveTouch}
             className="mt-2 flex-row items-center justify-between gap-2"
@@ -4339,7 +4334,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     dispatchingMessageId: props.dispatchingMessageId,
     unsettledTurnId,
     hasPendingApproval: props.hasPendingApproval === true,
-    hasChangesSummaryCard: props.changesSummary != null,
     copiedRowId,
     expandedWorkGroups,
     expandedWorkRows,
@@ -5065,7 +5059,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             completedSubagentsByRunId,
             collapsedCompletedRunIds,
             hasPendingApproval: props.hasPendingApproval === true,
-            hasChangesSummaryCard: props.changesSummary != null,
             lastCompletedAssistantMessageId,
             onOpenRunSteps: props.onOpenRunSteps,
             onRetryAssistantReply: props.onRetryAssistantReply,
@@ -5103,7 +5096,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         <ThreadFeedPlaceholder
           title={props.contentPresentation.title}
           detail={props.contentPresentation.detail}
-          topInset={topContentInset}
+          topInset={anchorTopInset}
           bottomInset={bottomContentInset}
           horizontalPadding={horizontalPadding}
         />
@@ -5175,7 +5168,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             drawDistance={500}
             {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
             keyboardShouldPersistTaps="always"
-            keyboardDismissMode="none"
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
             // Android scrolls a tapped selectable message into view when it takes focus, which reads
             // as a user scroll and drops end following before the keyboard closes.
             scrollsChildToFocus={false}
@@ -5266,7 +5259,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               detail={gt(
                 "Ask the agent to inspect the repo, run a command, or continue the active thread.",
               )}
-              topInset={topContentInset}
+              topInset={anchorTopInset}
               bottomInset={bottomContentInset}
               horizontalPadding={horizontalPadding}
             />

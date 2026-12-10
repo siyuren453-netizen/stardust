@@ -1,5 +1,14 @@
+import { pushSettings } from "../../settings/push-settings";
+import { nativeStackPopAction } from "../../../native/workspace-stack-projection";
+vi.mock("@react-navigation/native", async () => {
+  const { createRequire } = await import("node:module");
+  const fromNative = createRequire(
+    createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+  );
+  return { StackActions: fromNative("@react-navigation/routers").StackActions };
+});
 import * as NodeModule from "node:module";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { restoreSettingsLinkState, settingsLinkAction } from "../../settings/settings-navigation";
 import {
@@ -266,4 +275,48 @@ describe("Settings links", () => {
     const state = { routes: [{ name: "Home" }, { name: "SettingsAuth" }] };
     expect(restoreSettingsLinkState(state, "SettingsAppearance")).toBe(state);
   });
+});
+
+it("pops a drill-in back to its caller and leaves More through the native thread tab", () => {
+  const router = StackRouter({});
+  const options = {
+    routeNames: ["Home", "Settings", "SettingsUsage", "SettingsProviderAccounts"],
+    routeParamList: {},
+    routeGetIdList: {},
+  };
+  const initial = router.getInitialState(options);
+  const more = workspaceTabNavigationState(
+    initial,
+    "settings",
+    {},
+    { columns: false, check: available },
+  );
+  const hydrated = router.getRehydratedState({ ...more, stale: true }, options);
+  let stack = hydrated;
+  const navigation = {
+    dispatch: (action: Parameters<typeof router.getStateForAction>[1]) => {
+      const next = router.getStateForAction(stack, action, options);
+      if (!next || next.stale !== false) throw new Error("Action was not handled");
+      stack = next;
+    },
+  };
+  pushSettings(navigation, "SettingsUsage");
+  pushSettings(navigation, "SettingsProviderAccounts");
+  expect(names(stack)).toEqual(["Home", "Settings", "SettingsUsage", "SettingsProviderAccounts"]);
+  const restored = workspaceTabNavigationState(
+    { routes: [home] },
+    "settings",
+    {},
+    { columns: false, check: available, retainedRoutes: stack.routes },
+  );
+  expect(restored.routes).toEqual(stack.routes);
+  navigation.dispatch({ type: "GO_BACK" });
+  expect(stack.routes[stack.index]?.name).toBe("SettingsUsage");
+  navigation.dispatch(
+    nativeStackPopAction(stack, stack.routes[stack.index]!.key, stack.routes[0]!.key)!,
+  );
+  expect(names(stack)).toEqual(["Home", "Settings"]);
+  expect(
+    names(workspaceTabNavigationState(stack, "threads", {}, { columns: false, check: available })),
+  ).toEqual(["Home"]);
 });

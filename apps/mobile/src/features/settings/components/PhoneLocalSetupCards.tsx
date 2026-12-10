@@ -724,6 +724,30 @@ function AndroidDiagnosticsCard(props: {
   );
 }
 
+async function withPickedPairingFile(onFile: (content: string, name: string) => Promise<void>) {
+  const endHandoff = beginForegroundHandoff();
+  let cachedPickedUri: string | null = null;
+  try {
+    const { getDocumentAsync } = await import("expo-document-picker");
+    const picked = await getDocumentAsync({ multiple: false, copyToCacheDirectory: true });
+    if (picked.canceled || !picked.assets[0]) return;
+    const asset = picked.assets[0];
+    cachedPickedUri = asset.uri;
+    const { File } = await import("expo-file-system");
+    await onFile(await new File(asset.uri).base64(), asset.name);
+  } finally {
+    if (cachedPickedUri) {
+      try {
+        const { File } = await import("expo-file-system");
+        new File(cachedPickedUri).delete();
+      } catch {
+        // The picker copy may have already been removed.
+      }
+    }
+    endHandoff();
+  }
+}
+
 function IosPhoneControlCard(props: {
   readonly t: PhoneControlTranslator;
   readonly settings: PhoneControlSettings;
@@ -803,26 +827,12 @@ function IosPhoneControlCard(props: {
     void Haptics.selectionAsync();
     setImportingPairing(true);
     setPairingFeedback(null);
-    const endHandoff = beginForegroundHandoff();
-    let cachedPickedUri: string | null = null;
-    try {
-      const { getDocumentAsync } = await import("expo-document-picker");
-      const picked = await getDocumentAsync({
-        multiple: false,
-        copyToCacheDirectory: true,
-      });
-      if (picked.canceled || !picked.assets[0]) {
-        return;
-      }
-      const asset = picked.assets[0];
-      cachedPickedUri = asset.uri;
-      const { File } = await import("expo-file-system");
-      const base64Content = await new File(asset.uri).base64();
+    await withPickedPairingFile(async (base64Content, fileName) => {
       if (!base64Content || base64Content.trim().length === 0) {
         setPairingFeedback({ tone: "error", text: t("Selected file is empty.") });
         return;
       }
-      const imported = await importIosPairingFile(base64Content, asset.name);
+      const imported = await importIosPairingFile(base64Content, fileName);
       if (!imported.ok) {
         setPairingFeedback({
           tone: "error",
@@ -846,25 +856,16 @@ function IosPhoneControlCard(props: {
           : t("Pairing file imported."),
       });
       await props.onRunDiagnostics({ explicitCoreDeviceProbe: true });
-    } catch (error) {
-      setPairingFeedback({
-        tone: "error",
-        text: t("Failed to import pairing file: {error}", {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      });
-    } finally {
-      if (cachedPickedUri) {
-        try {
-          const { File } = await import("expo-file-system");
-          new File(cachedPickedUri).delete();
-        } catch {
-          // Best-effort cleanup of the temporary document picker copy containing pairing private keys.
-        }
-      }
-      endHandoff();
-      setImportingPairing(false);
-    }
+    })
+      .catch((error: unknown) => {
+        setPairingFeedback({
+          tone: "error",
+          text: t("Failed to import pairing file: {error}", {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        });
+      })
+      .finally(() => setImportingPairing(false));
   };
 
   const handleRemovePairingFile = () => {
@@ -918,39 +919,39 @@ function IosPhoneControlCard(props: {
     setTunnelFeedback(null);
     const nextTunnel = effectiveTunnelAddress.trim() || DEFAULT_IOS_TUNNEL_ADDRESS;
     const nextWda = effectiveWdaUrl.trim() || DEFAULT_IOS_WDA_URL;
-    try {
-      const result = await executeNativePhoneControlAction(
-        { action: "ui_tree", maxDepth: 10, maxNodes: 120 },
-        { iosWdaUrl: nextWda, iosTunnelAddress: nextTunnel },
-      );
-      if (result.ok) {
-        const count = countUiTreeTextItems(result.data);
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setTunnelFeedback({
-          tone: "ok",
-          text:
-            count > 0
-              ? t("Read {count} screen text item(s) successfully.", { count })
-              : t("Screen read succeeded (0 text elements on current view)."),
-        });
-      } else {
+    await executeNativePhoneControlAction(
+      { action: "ui_tree", maxDepth: 10, maxNodes: 120 },
+      { iosWdaUrl: nextWda, iosTunnelAddress: nextTunnel },
+    )
+      .then((result) => {
+        if (result.ok) {
+          const count = countUiTreeTextItems(result.data);
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          setTunnelFeedback({
+            tone: "ok",
+            text:
+              count > 0
+                ? t("Read {count} screen text item(s) successfully.", { count })
+                : t("Screen read succeeded (0 text elements on current view)."),
+          });
+        } else {
+          setTunnelFeedback({
+            tone: "error",
+            text: t("Screen read failed: {error}", {
+              error: result.errorMessage || t("Unknown error"),
+            }),
+          });
+        }
+      })
+      .catch((error: unknown) => {
         setTunnelFeedback({
           tone: "error",
           text: t("Screen read failed: {error}", {
-            error: result.errorMessage || t("Unknown error"),
+            error: error instanceof Error ? error.message : String(error),
           }),
         });
-      }
-    } catch (error) {
-      setTunnelFeedback({
-        tone: "error",
-        text: t("Screen read failed: {error}", {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      });
-    } finally {
-      setTestingScreenRead(false);
-    }
+      })
+      .finally(() => setTestingScreenRead(false));
   };
 
   const handleTestWdaConnection = async () => {

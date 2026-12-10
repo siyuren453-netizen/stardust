@@ -7,7 +7,7 @@ import * as Haptics from "expo-haptics";
 import { Modal, Pressable, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 
 import { AssistantAvatarSvg, type CreateAssistantPayload } from "../../custom/AssistantHubPanel";
@@ -16,6 +16,7 @@ import { buildMobileAssistantCards } from "../../custom/assistantProfiles";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 
 import type { GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import type { AssistantCardAction } from "./assistantHubWorkspaceLogic";
 
 interface AssistantHubMenuSurfaceProps {
   readonly depthTokens: GlimmerDepthTokens;
@@ -165,7 +166,7 @@ export function AssistantPresetPicker({
                       accessibilityLabel={gt("Create and open {name}", { name: card.name })}
                       disabled={creatingPreset !== null}
                       onPress={() => {
-                        void Haptics.selectionAsync();
+                        void Haptics.selectionAsync().catch(() => undefined);
                         void handleCreateAssistant({
                           preset: card.preset,
                           name: card.name,
@@ -327,13 +328,7 @@ export function AssistantActionsMenu({
   onClose,
 }: AssistantHubMenuSurfaceProps & {
   readonly title: string;
-  readonly options: ReadonlyArray<{
-    readonly id: string;
-    readonly label: string;
-    readonly icon: AppSymbolName;
-    readonly destructive: boolean;
-    readonly onPress: () => void;
-  }>;
+  readonly options: readonly AssistantCardAction[];
   readonly onClose: () => void;
 }) {
   const gt = useGT();

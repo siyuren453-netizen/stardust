@@ -1,3 +1,4 @@
+import { resolveToolHost } from "../../lib/tool-host";
 import type { EnvironmentId, AssistantPreset, OrchestrationV2RunStatus } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -20,6 +21,32 @@ import {
   type AssistantMood,
 } from "../../custom/assistantProfiles";
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
+import type { AppSymbolName } from "../../components/ui/AppSymbol";
+import type { MenuProps } from "../../components/ui/Menu.types";
+
+export interface AssistantCardAction {
+  readonly id: string;
+  readonly label: string;
+  readonly icon: AppSymbolName;
+  readonly destructive?: boolean;
+  readonly onPress: () => void;
+}
+
+export function buildAssistantCardMenu(
+  options: readonly AssistantCardAction[],
+): Pick<MenuProps, "actions" | "onPressAction"> {
+  return {
+    actions: options.map(({ id, label, icon, destructive }) => ({
+      id,
+      title: label,
+      image: typeof icon === "string" ? icon : icon.ios,
+      ...(destructive ? { attributes: { destructive: true } } : {}),
+    })),
+    onPressAction: ({ nativeEvent }) => {
+      options.find(({ id }) => id === nativeEvent.event)?.onPress();
+    },
+  };
+}
 
 export interface ActiveMobileAssistantChat {
   readonly environmentId: EnvironmentId;
@@ -622,14 +649,7 @@ export function resolveActiveAssistantEnvironment<
     readonly connection: { readonly phase: string };
   },
 >(environments: ReadonlyArray<T>, selectedEnvironmentId: EnvironmentId | null): T | null {
-  return (
-    (selectedEnvironmentId !== null
-      ? environments.find((entry) => entry.environmentId === selectedEnvironmentId)
-      : undefined) ??
-    environments.find((entry) => entry.connection.phase === "connected") ??
-    environments[0] ??
-    null
-  );
+  return resolveToolHost(environments, selectedEnvironmentId).selected ?? null;
 }
 
 export function formatPreparedConnectionKey(

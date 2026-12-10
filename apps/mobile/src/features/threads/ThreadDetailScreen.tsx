@@ -1,3 +1,8 @@
+import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { repositoryFilePath, turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
+import { ThreadHeader, type ThreadHeaderProps } from "./ThreadHeader";
 import { ThreadBotActions } from "../assistants/ThreadBotActions";
 import { assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
@@ -168,7 +173,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { useBarOverlap } from "../../components/ui/useBarInset";
+import { useBarOverlap, useContentTopInset } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
   WorkspaceSettledContentWidthContext,
@@ -236,7 +241,6 @@ import { PendingApprovalCard } from "./PendingApprovalCard";
 import type {
   ThreadChangeFileEntry,
   ThreadChangesSummaryCardProps,
-  ThreadCheckedFileGroup,
 } from "./ThreadChangesSummaryCard";
 import {
   formatCompactEffortLabel,
@@ -244,8 +248,7 @@ import {
   ThreadFloatingHeader,
 } from "./ThreadFloatingHeader";
 import { isChineseLocale } from "../../custom/codexQuotaPool";
-import { ThreadQuotaBar } from "../../custom/ThreadQuotaBar";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { ThreadQuotaBar, ThreadQuotaSheet } from "../../custom/ThreadQuotaBar";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { buildMobileMachineContext, resolveSingleMachineLabel } from "../../lib/machineLabels";
 import { useEnvironments } from "../../state/environments";
@@ -433,11 +436,7 @@ export interface ThreadDetailScreenProps {
   ) => void;
   readonly onSubmitUserInput: () => Promise<unknown>;
   readonly onDismissUserInput: () => Promise<unknown>;
-  readonly gitWorkingTree?: {
-    readonly files: ReadonlyArray<ThreadChangeFileEntry>;
-    readonly insertions: number;
-    readonly deletions: number;
-  } | null;
+  readonly iosHeader?: ThreadHeaderProps | undefined;
   readonly onOpenGitInspector?: (() => void) | undefined;
   readonly onOpenFilesInspector?: (() => void) | undefined;
   readonly showContent?: boolean;
@@ -500,25 +499,6 @@ const COMPOSER_HEIGHT_SETTLE_MS = 220;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
-
-function resolveLatestCompletedDurationMs(
-  activityRunId: RunId | null,
-  historicalRuns: ReadonlyArray<{ readonly id: RunId }> | undefined,
-  runDurationMsByRunId: ReadonlyMap<RunId, number>,
-): number | null {
-  if (activityRunId !== null) {
-    const fromActivity = runDurationMsByRunId.get(activityRunId);
-    if (fromActivity !== undefined) return fromActivity;
-  }
-  if (!historicalRuns) return null;
-  for (let i = historicalRuns.length - 1; i >= 0; i -= 1) {
-    const run = historicalRuns[i];
-    if (!run) continue;
-    const duration = runDurationMsByRunId.get(run.id);
-    if (duration !== undefined) return duration;
-  }
-  return null;
-}
 
 // Anchors, the submitted message, follow state and pending scrolls belong to
 // one thread, so the body remounts when the thread changes.
@@ -634,6 +614,10 @@ function ThreadDetailBody(
   };
   const windowHeight = useWindowDimensions().height;
   const navigationHeaderHeight = useBarOverlap();
+  const contentTopInset = useContentTopInset();
+  const bannerTopInset = props.usesAutomaticContentInsets
+    ? navigationHeaderHeight
+    : contentTopInset;
   const [screenMetrics, setScreenMetrics] = useState<NativeLayoutMetrics | null>(null);
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
@@ -1071,7 +1055,17 @@ function ThreadDetailBody(
     return null;
   })();
   const showWorkingControl = floatingStatus !== null;
-  const showFloatingStatus = showWorkingControl || devicePreviewCount > 0 || browserTabCount > 0;
+  const showQueueControl = !props.draftMode && props.selectedThreadQueueCount > 0;
+  const showFallbackAgents =
+    !props.draftMode &&
+    allSubagents.totalCount > 0 &&
+    Boolean(props.activePendingApproval || props.activePendingUserInput || isProviderSubagent);
+  const showFloatingStatus =
+    showWorkingControl ||
+    devicePreviewCount > 0 ||
+    browserTabCount > 0 ||
+    showQueueControl ||
+    showFallbackAgents;
   const selectedThreadFeed = props.selectedThreadFeed;
   const steps = useMemo(
     () =>
@@ -1615,7 +1609,7 @@ function ThreadDetailBody(
   };
 
   const handleScrollToEnd = () => {
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
       freeze.set(false);
     });
@@ -1629,6 +1623,7 @@ function ThreadDetailBody(
   const isPhoneLocalSession = String(props.environmentId) === PHONE_LOCAL_ENV_ID;
   const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [quotaOpen, setQuotaOpen] = useState(false);
   const [assistantHistoryOpen, setAssistantHistoryOpen] = useState(false);
   const [stepsSheetTarget, setStepsSheetTarget] = useState<
     { readonly kind: "all" } | { readonly kind: "run"; readonly runId: RunId } | null
@@ -1638,16 +1633,18 @@ function ThreadDetailBody(
     readonly threadKey: string;
     readonly height: number;
   }>({ threadKey: selectedThreadKey, height: 0 });
-  const topOverlayCoversTop = !isSplitLayout && !props.draftMode && !isProviderSubagent;
-  const estimatedTopOverlayHeight = topOverlayCoversTop
-    ? Math.max(insets.top, 8) + 4 + 44 + 4 + 34 + 6
-    : 0;
+  const usesFloatingThreadHeader = Platform.OS === "android" && !isSplitLayout;
+  const topOverlayCoversTop = usesFloatingThreadHeader && !props.draftMode && !isProviderSubagent;
   const measuredTopOverlayHeight =
     topOverlayLayout.threadKey === selectedThreadKey ? topOverlayLayout.height : 0;
-  const topOverlayInset =
-    measuredTopOverlayHeight > 0
-      ? measuredTopOverlayHeight + (topOverlayCoversTop ? 4 : 8)
-      : estimatedTopOverlayHeight;
+  const topOverlayInset = measuredTopOverlayHeight;
+  const openAgents = () => {
+    Keyboard.dismiss();
+    navigation.navigate("ThreadAgents", {
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    });
+  };
   const quietThreadStructure = useQuietThreadStructure(props.selectedThreadDetailRef);
   const backgroundWorkRunIsLive =
     (props.activeThreadBusy && props.selectedThread.runtime?.status !== "waiting") ||
@@ -1858,7 +1855,7 @@ function ThreadDetailBody(
     });
   };
   const handleOpenQuickPrompts = () => {
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     Keyboard.dismiss();
     setQuickPromptsOpen(true);
   };
@@ -1921,25 +1918,6 @@ function ThreadDetailBody(
     },
     messages,
   );
-  const primaryActiveDetail = (() => {
-    if (!props.activeThreadBusy) return gt("Completed");
-    for (let i = selectedThreadFeed.length - 1; i >= 0; i -= 1) {
-      const entry = selectedThreadFeed[i]!;
-      if (entry.type !== "activity-group") continue;
-      for (let j = entry.activities.length - 1; j >= 0; j -= 1) {
-        const item = entry.activities[j]!.projectedItem.item;
-        if (item.type === "command_execution" && item.input.trim().length > 0) {
-          const cmd = item.input.trim().split(/\s+/).slice(-1)[0] ?? item.input.trim();
-          return gt("Running {target}", { target: cmd });
-        }
-        if (item.type === "file_change") {
-          const base = item.fileName.replaceAll("\\", "/").split("/").pop() ?? item.fileName;
-          return gt("Editing {target}", { target: base });
-        }
-      }
-    }
-    return gt("In progress");
-  })();
   const historicalRuns = mobileProjection?.runs;
   const historicalProviders = props.serverConfig?.providers;
   const historicalProviderInstances = props.serverConfig?.settings.providerInstances;
@@ -1966,102 +1944,107 @@ function ThreadDetailBody(
     }
     return map;
   }, [historicalRuns]);
-  const completedChangesSummary: ThreadChangesSummaryCardProps | null = (() => {
-    if (
-      props.draftMode ||
-      props.activeThreadBusy ||
-      props.activePendingApproval ||
-      props.activePendingUserInput
-    ) {
-      return null;
+  const completedFileChanges = useMemo(() => {
+    if (!mobileProjection) return null;
+    const completedRun = mobileProjection.runs.reduce<
+      (typeof mobileProjection.runs)[number] | null
+    >(
+      (latest, run) =>
+        run.status === "completed" && (latest === null || run.ordinal > latest.ordinal)
+          ? run
+          : latest,
+      null,
+    );
+    if (completedRun === null) return null;
+    const checkpoint = deriveThreadCheckpointSummaries(mobileProjection).find(
+      (summary) => summary.runId === completedRun.id,
+    );
+    if (checkpoint && (checkpoint.status === "ready" || checkpoint.repositories?.length)) {
+      const changes = turnChanges(checkpoint);
+      const files = [
+        ...changes.rootFiles.map((file) => ({
+          path: file.path,
+          insertions: file.additions,
+          deletions: file.deletions,
+        })),
+        ...changes.repositories.flatMap((repo) =>
+          repo.files.map((file) => ({
+            path: repositoryFilePath(repo.relativePath ?? repo.cwd, file.path),
+            insertions: file.additions,
+            deletions: file.deletions,
+          })),
+        ),
+      ];
+      return files.length === 0
+        ? null
+        : {
+            runId: completedRun.id,
+            files,
+            totalInsertions: changes.totals.additions,
+            totalDeletions: changes.totals.deletions,
+          };
     }
-    let files: readonly ThreadChangeFileEntry[] = props.gitWorkingTree?.files ?? [];
-    let totalInsertions = props.gitWorkingTree?.insertions ?? 0;
-    let totalDeletions = props.gitWorkingTree?.deletions ?? 0;
-    if (files.length === 0) {
-      const byPath = new Map<string, { insertions: number; deletions: number }>();
-      for (const entry of selectedThreadFeed) {
-        if (entry.type !== "activity-group") continue;
-        for (const activity of entry.activities) {
-          const item = activity.projectedItem.item;
-          if (item.type !== "file_change") continue;
-          const prev = byPath.get(item.fileName) ?? { insertions: 0, deletions: 0 };
-          byPath.set(item.fileName, {
-            insertions: prev.insertions + (item.additions ?? 0),
-            deletions: prev.deletions + (item.deletions ?? 0),
-          });
-        }
-      }
-      if (byPath.size > 0) {
-        files = [...byPath.entries()].map(([path, counts]) => ({
+
+    const byPath = new Map<string, ThreadChangeFileEntry>();
+    let totalInsertions = 0;
+    let totalDeletions = 0;
+    for (const item of mobileProjection.turnItems) {
+      if (
+        item.runId !== completedRun.id ||
+        item.type !== "file_change" ||
+        item.status !== "completed"
+      )
+        continue;
+      const paths = item.changes?.length
+        ? item.changes.map((change) => change.path)
+        : [item.fileName];
+      const insertions = item.additions ?? 0;
+      const deletions = item.deletions ?? 0;
+      totalInsertions += insertions;
+      totalDeletions += deletions;
+      for (const path of new Set(paths)) {
+        const previous = byPath.get(path);
+        byPath.set(path, {
           path,
-          insertions: counts.insertions,
-          deletions: counts.deletions,
-        }));
-        totalInsertions = files.reduce((sum, item) => sum + item.insertions, 0);
-        totalDeletions = files.reduce((sum, item) => sum + item.deletions, 0);
+          insertions: (previous?.insertions ?? 0) + (paths.length === 1 ? insertions : 0),
+          deletions: (previous?.deletions ?? 0) + (paths.length === 1 ? deletions : 0),
+        });
       }
     }
-    if (files.length === 0) return null;
-    const completedSubagents = subagentsController.allRows.filter(
-      (row) => row.statusKind === "completed",
-    );
-    const firstCompletedSubagent = completedSubagents[0] ?? null;
-    const checkedGroup: ThreadCheckedFileGroup | null = firstCompletedSubagent
-      ? {
-          provider: firstCompletedSubagent.driver,
-          iconUrl: firstCompletedSubagent.providerIconUrl,
-          subtitle: gt("Read-only check"),
-          items: [
-            {
-              path: firstCompletedSubagent.title,
-              statusLabel: gt("Confirmed"),
-            },
-          ],
-        }
-      : null;
-    const latestCompletedDurationMs = resolveLatestCompletedDurationMs(
-      props.activityRun?.runId ?? null,
-      historicalRuns,
-      runDurationMsByRunId,
-    );
-    return {
-      appearance: themeAppearance,
-      primaryProvider: activeThreadProvider?.driver,
-      primaryIconUrl: activeThreadProvider?.iconUrl,
-      files,
-      totalInsertions,
-      totalDeletions,
-      checkedGroup,
-      subtaskProvider: firstCompletedSubagent?.driver ?? subagentsController.allRows[0]?.driver,
-      subtaskCount: subagentsController.allRows.length,
-      durationMs: latestCompletedDurationMs,
-      onOpenDiff: props.onOpenGitInspector,
-      onCopyReply: () => {
-        const lastAssistant = [...props.selectedThreadFeed]
-          .reverse()
-          .find((entry) => entry.type === "message" && entry.message.role === "assistant");
-        if (lastAssistant?.type === "message" && lastAssistant.message.text) {
-          void copyTextWithHaptic(lastAssistant.message.text);
-        }
-      },
-      onMoreActions: () => {
-        if (stepCount > 0) {
-          setStepsSheetTarget({ kind: "all" });
-        } else {
-          setOutlineOpen(true);
-        }
-      },
-      onOpenDivisionDetails:
-        subagentsController.allRows.length > 0
-          ? () =>
-              navigation.navigate("ThreadAgents", {
-                environmentId: props.environmentId,
-                threadId: props.selectedThread.id,
-              })
-          : undefined,
-    };
-  })();
+    return byPath.size === 0
+      ? null
+      : {
+          runId: completedRun.id,
+          files: [...byPath.values()],
+          totalInsertions,
+          totalDeletions,
+        };
+  }, [mobileProjection]);
+
+  const completedChangesSummary: ThreadChangesSummaryCardProps | null =
+    props.draftMode ||
+    props.activeThreadBusy ||
+    props.activePendingApproval ||
+    props.activePendingUserInput ||
+    completedFileChanges === null
+      ? null
+      : {
+          appearance: themeAppearance,
+          primaryProvider: activeThreadProvider?.driver,
+          primaryIconUrl: activeThreadProvider?.iconUrl,
+          files: completedFileChanges.files,
+          totalInsertions: completedFileChanges.totalInsertions,
+          totalDeletions: completedFileChanges.totalDeletions,
+          durationMs: runDurationMsByRunId.get(completedFileChanges.runId),
+          onOpenDiff: props.onOpenGitInspector,
+          onMoreActions: () => {
+            if (steps.some((step) => step.runId === completedFileChanges.runId)) {
+              setStepsSheetTarget({ kind: "run", runId: completedFileChanges.runId });
+            } else {
+              setOutlineOpen(true);
+            }
+          },
+        };
   const handleResendUserMessage = async (
     source: Pick<ThreadFeedMessage, "text" | "attachments" | "context">,
   ) => {
@@ -2107,7 +2090,7 @@ function ThreadDetailBody(
   );
   const handleOpenQuickModelPicker = (initialTrait?: { id: string; title: string }) => {
     if (!props.canOperateThread) return;
-    void Haptics.selectionAsync();
+    void Haptics.selectionAsync().catch(() => undefined);
     Keyboard.dismiss();
     navigation.dispatch(
       StackActions.push("ThreadSettingsSheet", {
@@ -2118,6 +2101,55 @@ function ThreadDetailBody(
       } satisfies ExistingThreadSettingsRouteParams),
     );
   };
+  const openQuota = () => {
+    Keyboard.dismiss();
+    void Haptics.selectionAsync().catch(() => undefined);
+    setQuotaOpen(true);
+    void refreshEnvironmentLimits(appAtomRegistry, props.environmentId, { automatic: true });
+  };
+  const conversationTools: Extract<AppBarMenuItem, { readonly onPress: () => void }>[] = [
+    ...(stepCount > 0
+      ? [
+          {
+            id: "steps",
+            title: gt("{count} steps", { count: stepCount }),
+            icon: "list.bullet",
+            onPress: () => {
+              Keyboard.dismiss();
+              setStepsSheetTarget({ kind: "all" });
+            },
+          },
+        ]
+      : []),
+    {
+      id: "outline",
+      title: gt("Open conversation outline"),
+      icon: "list.number",
+      onPress: () => {
+        Keyboard.dismiss();
+        setOutlineOpen(true);
+      },
+    },
+    {
+      id: "prompts",
+      title: gt("Open quick prompts"),
+      icon: "bolt.circle",
+      onPress: handleOpenQuickPrompts,
+    },
+    ...(props.selectedThread.assistantProfile || props.selectedThread.assistantConversationOf
+      ? [
+          {
+            id: "assistant-history",
+            title: gt("Conversation history"),
+            icon: "clock.arrow.circlepath",
+            onPress: () => {
+              Keyboard.dismiss();
+              setAssistantHistoryOpen(true);
+            },
+          },
+        ]
+      : []),
+  ];
   const handleFeedInteractiveTouch = () => {
     suppressedFeedTouchAtRef.current = Date.now();
     feedTouchStartRef.current = null;
@@ -2156,8 +2188,37 @@ function ThreadDetailBody(
     feedTouchStartRef.current = null;
   };
 
+  const approvalCard = props.activePendingApproval ? (
+    <PendingApprovalCard
+      canOperateThread={props.canOperateThread}
+      approval={props.activePendingApproval}
+      respondingApprovalId={props.respondingApprovalId}
+      onRespond={props.onRespondToApproval}
+    />
+  ) : null;
+
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
+      {props.iosHeader ? (
+        <ThreadHeader
+          {...props.iosHeader}
+          conversationTools={conversationTools}
+          onOpenQuota={!isPhoneLocalSession ? openQuota : undefined}
+        />
+      ) : null}
+      {quotaOpen ? (
+        <ThreadQuotaSheet
+          environmentId={props.environmentId}
+          serverConfig={props.serverConfig}
+          activeSelection={props.selectedThread.modelSelection}
+          connected={props.connectionStateLabel === "connected"}
+          appearance={themeAppearance}
+          onClose={() => setQuotaOpen(false)}
+          onOpenModelPicker={
+            props.canOperateThread ? () => handleOpenQuickModelPicker() : undefined
+          }
+        />
+      ) : null}
       {props.draftMode || showContent ? (
         <>
           <View
@@ -2308,9 +2369,9 @@ function ThreadDetailBody(
             position: "absolute",
             top: topOverlayCoversTop
               ? 0
-              : !isSplitLayout && !props.draftMode
+              : usesFloatingThreadHeader && !props.draftMode
                 ? Math.max(insets.top, 8) + 4
-                : navigationHeaderHeight + 4,
+                : bannerTopInset,
             left: 0,
             right: 0,
             zIndex: 25,
@@ -2331,9 +2392,9 @@ function ThreadDetailBody(
               : null),
           }}
         >
-          {!props.draftMode && !isProviderSubagent ? (
+          {Platform.OS === "android" && !props.draftMode && !isProviderSubagent ? (
             <View className="w-full self-center" style={{ maxWidth: contentMaxWidth, gap: 4 }}>
-              {!isSplitLayout ? (
+              {usesFloatingThreadHeader ? (
                 <ThreadFloatingHeader
                   appearance={themeAppearance}
                   title={displayThreadTitle(props.selectedThread.title, messages)}
@@ -2452,28 +2513,14 @@ function ThreadDetailBody(
                   </Pressable>
                   <Menu
                     title={gt("Conversation tools")}
-                    actions={[
-                      ...(stepCount > 0
-                        ? [
-                            {
-                              id: "steps",
-                              title: gt("{count} steps", { count: stepCount }),
-                              image: "list.bullet",
-                            },
-                          ]
-                        : []),
-                      {
-                        id: "outline",
-                        title: gt("Open conversation outline"),
-                        image: "list.number",
-                      },
-                      { id: "prompts", title: gt("Open quick prompts"), image: "bolt.circle" },
-                    ]}
+                    actions={conversationTools.map((tool) => ({
+                      id: tool.id,
+                      title: tool.title,
+                      image: tool.icon,
+                    }))}
                     onPressAction={({ nativeEvent }) => {
-                      Keyboard.dismiss();
-                      if (nativeEvent.event === "steps") setStepsSheetTarget({ kind: "all" });
-                      else if (nativeEvent.event === "outline") setOutlineOpen(true);
-                      else if (nativeEvent.event === "prompts") handleOpenQuickPrompts();
+                      const tool = conversationTools.find(({ id }) => id === nativeEvent.event);
+                      if (tool) tool.onPress();
                     }}
                   >
                     <Pressable
@@ -2636,15 +2683,19 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
-                    agents={null}
-                    onOpenAgents={() => {
-                      Keyboard.dismiss();
-                      navigation.navigate("ThreadAgents", {
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
-                    queuedCount={0}
+                    agents={
+                      showFallbackAgents
+                        ? {
+                            label: `${allSubagents.liveCount}/${allSubagents.totalCount}`,
+                            accessibilityLabel: gt("Subagents {total} · {running} running", {
+                              total: allSubagents.totalCount,
+                              running: allSubagents.liveCount,
+                            }),
+                          }
+                        : null
+                    }
+                    onOpenAgents={openAgents}
+                    queuedCount={showQueueControl ? props.selectedThreadQueueCount : 0}
                     onOpenQueue={() => {
                       Keyboard.dismiss();
                       navigation.navigate("ThreadQueue", {
@@ -2832,23 +2883,9 @@ function ThreadDetailBody(
                         style={{ paddingHorizontal: 14, paddingBottom: 6 }}
                       >
                         <ThreadSubagentsBar
-                          environmentId={props.environmentId}
-                          threadId={props.selectedThread.id}
                           appearance={themeAppearance}
-                          primaryProvider={activeThreadProvider?.driver}
-                          primaryIconUrl={activeThreadProvider?.iconUrl}
-                          primaryStatusLabel={primaryActiveDetail}
-                          primaryElapsedStartedAt={props.activeWorkStartedAt}
-                          primaryActive={props.activeThreadBusy}
                           rows={subagentsController.inlineRows}
-                          depthBySubagentId={allSubagents.depthBySubagentId}
-                          boostSubagentIds={allSubagents.boostSubagentIds}
-                          resolveRowTarget={subagentsController.resolveRowTarget}
-                          onOpenRow={subagentsController.openRow}
-                          onStopRow={(row) => {
-                            void subagentsController.stopRow(row);
-                          }}
-                          isRowStopping={subagentsController.isRowStopping}
+                          onOpenAgents={openAgents}
                         />
                       </View>
                     ) : null}
@@ -2869,21 +2906,17 @@ function ThreadDetailBody(
                         entering={FadeInDown.duration(220)}
                         exiting={FadeOut.duration(140)}
                       >
-                        {props.activePendingApproval ? (
+                        {approvalCard && Platform.OS === "ios" ? (
                           <Animated.ScrollView
-                            key={props.activePendingApproval.requestId}
+                            key={props.activePendingApproval?.requestId}
                             style={approvalHeightStyle}
                             keyboardShouldPersistTaps="handled"
-                            nestedScrollEnabled
                           >
-                            <PendingApprovalCard
-                              canOperateThread={props.canOperateThread}
-                              approval={props.activePendingApproval}
-                              respondingApprovalId={props.respondingApprovalId}
-                              onRespond={props.onRespondToApproval}
-                            />
+                            {approvalCard}
                           </Animated.ScrollView>
-                        ) : null}
+                        ) : (
+                          approvalCard
+                        )}
                         {props.activePendingUserInput ? (
                           <PendingUserInputCard
                             environmentId={props.environmentId}
@@ -2966,11 +2999,10 @@ function ThreadDetailBody(
                   ) : (
                     <ThreadComposer
                       isDraft={Boolean(props.draftMode)}
-                      hideCompactModelControl={!props.draftMode}
+                      hideCompactModelControl={false}
                       inlineTrailingAccessory={
                         !props.draftMode ? (
                           <ContextUsagePill
-                            inlineComposer
                             state={contextLiquidState}
                             appearance={themeAppearance}
                             canCompact={

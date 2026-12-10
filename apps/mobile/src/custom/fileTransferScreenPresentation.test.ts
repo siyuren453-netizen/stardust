@@ -141,3 +141,17 @@ describe("TransferItemCard Menu flex layout guard", () => {
     }
   });
 });
+
+it("includes Downloads in the shared file transfer segments", () => {
+  const header = NodeFS.readFileSync(
+    NodePath.join(import.meta.dirname, "FileTransferScreenHeader.tsx"),
+    "utf8",
+  );
+  const segments = header.slice(
+    header.indexOf('accessibilityRole="tablist"'),
+    header.indexOf('testID="file-transfer-clear-expired"'),
+  );
+  expect(
+    [...segments.matchAll(/id: "(dropbox|host-fs|downloads)"/g)].map((match) => match[1]),
+  ).toEqual(["dropbox", "host-fs", "downloads"]);
+});

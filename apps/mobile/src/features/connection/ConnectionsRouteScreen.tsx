@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { ListRow } from "../../components/ui/ListRow";
-import { openSettings } from "../settings/settings-navigation";
+import { pushSettings } from "../settings/push-settings";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { LocalEnvironmentList } from "./LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
@@ -62,7 +62,7 @@ export function ConnectionsRouteScreen() {
             description={gt(
               "Run models directly on this phone or enable phone control without a PC.",
             )}
-            onPress={() => openSettings(navigation, "SettingsPhoneLocalControl")}
+            onPress={() => pushSettings(navigation, "SettingsPhoneLocalControl")}
           />
         </View>
         <LocalEnvironmentList

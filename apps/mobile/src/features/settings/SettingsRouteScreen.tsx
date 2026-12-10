@@ -1,9 +1,20 @@
 import { AppText as Text } from "../../components/ui/AppText";
 import { HomeGlimmerQuotaSummary } from "../home/HomeGlimmerQuotaCard";
-import { openSettings } from "./settings-navigation";
+import { pushSettings } from "./push-settings";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
+import {
+  navigationCustomizationAvailable,
+  overflowNavigationTabs,
+} from "../layout/workspace/navigation-tab-order";
+import {
+  NAVIGATION_TAB_ICONS,
+  WORKSPACE_TAB_LABELS,
+  useNavigationTabOrder,
+  useHiddenNavigationTabs,
+} from "../layout/workspace/navigation-tabs";
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
+import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -97,7 +108,7 @@ export function SettingsListScreen(props: {
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
       <View className="flex-1 bg-screen">
         <SettingsScreen
-          title={gt("Settings")}
+          title={workspace && !props.sidebar ? gt("More") : gt("Settings")}
           workspaceRoot={props.sidebar}
           menus={showEnvironmentFilter ? [environmentMenu] : undefined}
           search={
@@ -298,6 +309,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
+  const overflowRows = useOverflowRows();
   const phoneLocalControlRow = usePhoneLocalControlRow();
   const indexSections = useSettingsIndexSections();
   const navigation = useNavigation();
@@ -307,7 +319,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const visibleSections = filterSettingsSections(
     buildSettingsListSections({
       connections: props.connections,
-      overflowRows: [],
+      overflowRows,
       indexSections,
       titles: {
         tools: gt("Tools and settings"),
@@ -337,13 +349,10 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         contentContainerClassName="gap-5 px-4 pt-4"
         contentContainerStyle={{
           // Keeps the final rows cleanly above the floating tab bar, search field, and keyboard.
-          paddingBottom:
-            Platform.OS === "ios"
-              ? Math.max(
-                  Math.max(bottomSafeArea, 18) + 104,
-                  (workspace?.bottomClearance ?? 0) + 96,
-                ) - bottomSafeArea
-              : Math.max(insets.bottom + 104, (workspace?.bottomClearance ?? 0) + 96),
+          paddingBottom: Math.max(
+            16,
+            (workspace?.bottomClearance ?? 0) - (Platform.OS === "ios" ? bottomSafeArea : 0),
+          ),
         }}
       >
         {!query && (
@@ -364,7 +373,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                 <Pressable
                   accessibilityRole="button"
                   hitSlop={6}
-                  onPress={() => openSettings(navigation, "SettingsUsage")}
+                  onPress={() => pushSettings(navigation, "SettingsUsage")}
                   className="min-h-10 flex-row items-center gap-1 px-1 active:opacity-70"
                 >
                   <Text className="text-sm text-primary-text">
@@ -378,7 +387,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                 visible={screenActive}
                 appearance={themeAppearance}
                 selectedEnvironmentId={null}
-                onOpenUsage={() => openSettings(navigation, "SettingsUsage")}
+                onOpenUsage={() => pushSettings(navigation, "SettingsUsage")}
               />
             </View>
           </>
@@ -413,6 +422,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
+  const navigation = useNavigation();
   const isSidebar = use(SettingsSidebarContext) !== null;
   const { themeId, themeMode } = useAppearancePreferences();
   const isRainyWindow = !isSidebar && themeId === "rainy-window";
@@ -460,6 +470,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
           appearanceValue ? { value: appearanceValue } : undefined,
         ),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt("Chat")),
+        ...(Platform.OS === "ios" && navigationCustomizationAvailable()
+          ? [page("SettingsNavigation", "line.3.horizontal", gt("Navigation tabs"))]
+          : []),
         page("SettingsKeyboard", "keyboard", gt("Keyboard")),
         page("SettingsVoice", "mic", gt("Voice")),
       ],
@@ -475,6 +488,18 @@ function useSettingsIndexSections(): SettingsListSection[] {
           gt("Smart Quota Pool & Fallback"),
         ),
         serverPage("SettingsThreads", "text.bubble", gt("Threads")),
+        {
+          id: "Workflows",
+          icon: "point.3.connected.trianglepath.dotted",
+          label: gt("Workflows"),
+          onPress: () => navigation.navigate("Workflows"),
+        },
+        {
+          id: "DiscussionRoom",
+          icon: "bubble.left.and.bubble.right",
+          label: gt("Group chat"),
+          onPress: () => navigation.navigate("DiscussionRoom", {}),
+        },
         page("SettingsScheduledTasks", "clock", gt("Scheduled tasks")),
       ],
     },
@@ -504,7 +529,24 @@ function useSettingsIndexSections(): SettingsListSection[] {
         }),
         page("SettingsLabs", "flask", gt("Labs")),
         page("SettingsAbout", "info.circle", gt("About")),
+        page("SettingsArchive", "archivebox", gt("Archive")),
       ],
     },
   ];
+}
+
+function useOverflowRows(): SettingsListRow[] {
+  const m = useMessages();
+  const order = useNavigationTabOrder();
+  const hidden = useHiddenNavigationTabs();
+  const tabs = overflowNavigationTabs(order, hidden).filter(
+    (tab) => tab !== "fileTransfer" && tab !== "systemMetrics",
+  );
+  const selectTab = useSelectWorkspaceTab();
+  return tabs.map((tab) => ({
+    id: tab,
+    icon: NAVIGATION_TAB_ICONS[tab],
+    label: m(WORKSPACE_TAB_LABELS[tab]),
+    onPress: () => selectTab(tab),
+  }));
 }
