@@ -923,6 +923,90 @@ describe("Antigravity subscription limits", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect(
+    "reads a macOS Google account keychain sign-in only when this profile recorded oauth-personal auth",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* TestClock.setTime(
+          DateTime.toEpochMillis(DateTime.makeUnsafe("2026-10-09T12:00:00Z")),
+        );
+        const keyringSecret = JSON.stringify({
+          token: {
+            access_token: "macos-keychain-token",
+            refresh_token: "r",
+            expiry: "2026-10-09T14:00:00Z",
+          },
+        });
+
+        // Unsigned macOS Google profile must still ignore the shared keychain entry.
+        const unsignedMac = yield* fixture({
+          missingToken: true,
+          keyringSecret,
+          cliAccessToken: "macos-keychain-token",
+          userId: "google-user-mac",
+        }).pipe(Effect.provideService(HostProcess.Platform, "darwin"));
+        expect(yield* unsignedMac.hasSavedSignIn).toBe(false);
+        expect((yield* unsignedMac.probe).unavailable?.message).toBe(
+          "Sign in with Google to see Antigravity limits.",
+        );
+        expect(unsignedMac.requests).toEqual([]);
+
+        // Once this profile records oauth-personal in acp-auth-state.json, macOS falls back to keychain.
+        const authStatePath = path.join(
+          path.dirname(unsignedMac.tokenPath),
+          "cache",
+          "acp-auth-state.json",
+        );
+        yield* fs.makeDirectory(path.dirname(authStatePath), { recursive: true });
+        yield* fs.writeFileString(authStatePath, JSON.stringify({ methodId: "oauth-personal" }));
+        expect(yield* unsignedMac.hasSavedSignIn).toBe(true);
+        const macLimits = yield* unsignedMac.probe;
+        expect(macLimits.unavailable).toBeUndefined();
+        expect(macLimits.windows).toHaveLength(4);
+
+        // When a per-profile file token exists on macOS, it still takes precedence over keychain.
+        const fileTokenMac = yield* fixture({
+          missingToken: true,
+          keyringSecret,
+          cliAccessToken: "macos-file-token",
+          userId: "google-user-mac-file",
+        }).pipe(Effect.provideService(HostProcess.Platform, "darwin"));
+        yield* fs.writeFileString(
+          path.join(path.dirname(fileTokenMac.tokenPath), "antigravity-oauth-token"),
+          JSON.stringify({
+            token: {
+              access_token: "macos-file-token",
+              expiry: "2026-10-09T14:00:00Z",
+            },
+          }),
+        );
+        const fileLimits = yield* fileTokenMac.probe;
+        expect(fileLimits.unavailable).toBeUndefined();
+        expect(fileLimits.windows).toHaveLength(4);
+
+        // Non-macOS still keeps Google account profiles isolated from the shared OS keyring.
+        const signedInWin = yield* fixture({
+          missingToken: true,
+          keyringSecret,
+          cliAccessToken: "macos-keychain-token",
+          userId: "google-user-win",
+        }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+        const winAuthStatePath = path.join(
+          path.dirname(signedInWin.tokenPath),
+          "cache",
+          "acp-auth-state.json",
+        );
+        yield* fs.makeDirectory(path.dirname(winAuthStatePath), { recursive: true });
+        yield* fs.writeFileString(winAuthStatePath, JSON.stringify({ methodId: "oauth-personal" }));
+        expect(yield* signedInWin.hasSavedSignIn).toBe(false);
+        expect((yield* signedInWin.probe).unavailable?.message).toBe(
+          "Sign in with Google to see Antigravity limits.",
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect.runIf(HostProcess.Platform.defaultValue() === "win32")(
     "reads go-keyring's Windows credential target without changing it",
     (ctx) =>

@@ -57,6 +57,9 @@ const CliToken = Schema.Struct({
     expiry: Schema.optional(Schema.String),
   }),
 });
+const AcpAuthState = Schema.Struct({
+  methodId: Schema.optional(Schema.String),
+});
 const TokenResponse = Schema.Struct({
   access_token: Schema.NonEmptyString,
   expires_in: Schema.Number.check(Schema.isGreaterThan(0)),
@@ -98,6 +101,7 @@ const Models = Schema.Struct({
 
 const decodeTokenFile = Schema.decodeEffect(Schema.fromJsonString(TokenFile));
 const decodeCliToken = Schema.decodeEffect(Schema.fromJsonString(CliToken));
+const decodeAcpAuthState = Schema.decodeEffect(Schema.fromJsonString(AcpAuthState));
 const decodeTokenResponse = Schema.decodeUnknownEffect(TokenResponse);
 const decodeUserInfo = Schema.decodeUnknownEffect(UserInfo);
 const decodeSummary = Schema.decodeUnknownEffect(Summary);
@@ -358,7 +362,25 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-acp",
     "antigravity-oauth-token",
   );
+  const acpAuthStatePath = path.join(
+    input.profileDirectory,
+    "antigravity-acp",
+    "cache",
+    "acp-auth-state.json",
+  );
   const readKeyringSecret = input.readKeyringSecret ?? readCliKeyringSecret(platform, architecture);
+  // On macOS, the 1.5 CLI still writes Google account sign-ins to the login keychain even when
+  // SSH_CONNECTION is set. Require this profile's acp-auth-state.json to match oauth-personal so
+  // signed-out Google profiles never inherit another app's keychain entry.
+  const canFallbackToKeyring = Effect.gen(function* () {
+    if (input.authMethod === "oauth-business") return true;
+    if (platform !== "darwin" || input.authMethod !== "oauth-personal") return false;
+    if (!(yield* fs.exists(acpAuthStatePath))) return false;
+    const raw = yield* fs.readFileString(acpAuthStatePath).pipe(Effect.option);
+    if (Option.isNone(raw)) return false;
+    const parsed = yield* decodeAcpAuthState(raw.value).pipe(Effect.option);
+    return Option.isSome(parsed) && parsed.value.methodId === "oauth-personal";
+  });
   let cached:
     | { fingerprint: string; account: string; accessToken: string; expiresAt: number }
     | undefined;
@@ -430,7 +452,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       // Google account instances bypass the keyring, whose one entry every profile shares.
       const stored = (yield* fs.exists(cliTokenPath))
         ? yield* fs.readFileString(cliTokenPath)
-        : input.authMethod === "oauth-business"
+        : (yield* canFallbackToKeyring)
           ? yield* readKeyringSecret
           : undefined;
       if (stored === undefined) {
@@ -601,7 +623,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     probe,
     hasSavedSignIn: Effect.gen(function* () {
       if ((yield* fs.exists(tokenPath)) || (yield* fs.exists(cliTokenPath))) return true;
-      return input.authMethod === "oauth-business" && (yield* readKeyringSecret) !== undefined;
+      return (yield* canFallbackToKeyring) && (yield* readKeyringSecret) !== undefined;
     }).pipe(Effect.orElseSucceed(() => false)),
     clear: Effect.sync(() => {
       cached = undefined;
