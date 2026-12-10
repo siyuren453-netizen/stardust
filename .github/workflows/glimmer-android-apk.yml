@@ -246,16 +246,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq ccache
+          if ! command -v ccache >/dev/null 2>&1; then
+            (sudo apt-get update -qq && sudo apt-get install -y -qq ccache) || \
+              (sudo add-apt-repository -y universe >/dev/null 2>&1 && sudo apt-get update -qq && sudo apt-get install -y -qq ccache) || \
+              true
+          fi
           mkdir -p "$HOME/.cache/glimmer-android-ccache"
-          {
-            echo "CCACHE_DIR=$HOME/.cache/glimmer-android-ccache"
-            echo "CCACHE_MAXSIZE=2G"
-            echo "CCACHE_COMPILERCHECK=%compiler% -v"
-            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
-            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
-            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
-          } >> "$GITHUB_ENV"
+          if command -v ccache >/dev/null 2>&1; then
+            {
+              echo "CCACHE_DIR=$HOME/.cache/glimmer-android-ccache"
+              echo "CCACHE_MAXSIZE=2G"
+              echo "CCACHE_COMPILERCHECK=%compiler% -v"
+              echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+              echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+              echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::ccache is unavailable on this runner; continuing without ccache."
+          fi
 
       - name: Cache Gradle dependencies
         uses: actions/cache@v4
@@ -282,7 +290,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ccache --zero-stats
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --zero-stats
+          fi
           chmod +x ./gradlew
           set +e
           ./gradlew :app:assembleRelease \
@@ -301,7 +311,9 @@ jobs:
             done
             exit "$gradle_status"
           fi
-          ccache --show-stats || true
+          if command -v ccache >/dev/null 2>&1; then
+            ccache --show-stats || true
+          fi
 
       - name: Sign and verify the Release APK
         env:
