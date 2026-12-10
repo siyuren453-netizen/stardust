@@ -3152,9 +3152,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       // (Window, AutoFill, Dictation, open/save panels) in English on a Chinese Mac.
       electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES, "zh-CN"],
       extendInfo: {
-        // The menu bar and Dock read these; renaming productName would also move the
-        // installed .app path that existing installs and updates expect.
-        CFBundleName: STARDUST_WINDOWS_BRAND.displayName,
+        // Only override CFBundleDisplayName (used by Finder/Dock). Leave CFBundleName equal
+        // to productName because Electron resolves Contents/Frameworks/<CFBundleName> Helper.app
+        // from CFBundleName at startup and aborts if they diverge.
         CFBundleDisplayName: STARDUST_WINDOWS_BRAND.displayName,
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
@@ -3978,29 +3978,128 @@ export class MacPackagedAppMissingError extends Schema.TaggedError<MacPackagedAp
   }
 }
 
+export class MacPackagedBundleMetadataError extends Schema.TaggedError<MacPackagedBundleMetadataError>()(
+  "MacPackagedBundleMetadataError",
+  {
+    appPath: Schema.String,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Invalid macOS app bundle metadata for ${this.appPath}: ${this.detail}`;
+  }
+}
+
+const validateMacAppBundleHelpers = Effect.fn("desktopArtifact.validateMacAppBundleHelpers")(
+  function* (appPath: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const infoPlistPath = path.join(appPath, "Contents", "Info.plist");
+    if (!(yield* fs.exists(infoPlistPath))) {
+      return yield* new MacPackagedBundleMetadataError({
+        appPath,
+        detail: `Missing Contents/Info.plist.`,
+      });
+    }
+    const rawPlist = yield* fs.readFileString(infoPlistPath);
+    const parsed: unknown = yield* Effect.try({
+      try: () => Plist.parse(rawPlist),
+      catch: (cause) =>
+        new MacPackagedBundleMetadataError({
+          appPath,
+          detail: `Failed to parse Contents/Info.plist: ${cause instanceof Error ? cause.message : String(cause)}`,
+        }),
+    });
+    if (typeof parsed !== "object" || parsed === null) {
+      return yield* new MacPackagedBundleMetadataError({
+        appPath,
+        detail: `Contents/Info.plist did not decode to a dictionary.`,
+      });
+    }
+    const plistRecord = parsed as Record<string, unknown>;
+    const bundleName =
+      typeof plistRecord.CFBundleName === "string" ? plistRecord.CFBundleName.trim() : "";
+    if (bundleName.length === 0) {
+      return yield* new MacPackagedBundleMetadataError({
+        appPath,
+        detail: `Contents/Info.plist is missing a non-empty CFBundleName.`,
+      });
+    }
+    const bundleExecutable =
+      typeof plistRecord.CFBundleExecutable === "string"
+        ? plistRecord.CFBundleExecutable.trim()
+        : "";
+    if (bundleExecutable.length === 0) {
+      return yield* new MacPackagedBundleMetadataError({
+        appPath,
+        detail: `Contents/Info.plist is missing a non-empty CFBundleExecutable.`,
+      });
+    }
+    const mainExecutablePath = path.join(appPath, "Contents", "MacOS", bundleExecutable);
+    if (!(yield* fs.exists(mainExecutablePath))) {
+      return yield* new MacPackagedBundleMetadataError({
+        appPath,
+        detail: `Missing main executable Contents/MacOS/${bundleExecutable} referenced by CFBundleExecutable.`,
+      });
+    }
+    const frameworksDir = path.join(appPath, "Contents", "Frameworks");
+    const expectedHelperPrefix = `${bundleName} Helper`;
+    const primaryHelperExecutable = path.join(
+      frameworksDir,
+      `${expectedHelperPrefix}.app`,
+      "Contents",
+      "MacOS",
+      expectedHelperPrefix,
+    );
+    const frameworkEntries = yield* fs
+      .readDirectory(frameworksDir)
+      .pipe(Effect.orElseSucceed(() => []));
+    const helperBundles = frameworkEntries.filter(
+      (entry) => entry.endsWith(".app") && entry.includes(" Helper"),
+    );
+    if (!(yield* fs.exists(primaryHelperExecutable))) {
+      return yield* new MacPackagedBundleMetadataError({
+        appPath,
+        detail: `CFBundleName is "${bundleName}", so Electron expects Contents/Frameworks/${expectedHelperPrefix}.app/Contents/MacOS/${expectedHelperPrefix}, but Contents/Frameworks contains [${helperBundles.join(", ") || "none"}]. Do not override mac.extendInfo.CFBundleName independently of productName; use CFBundleDisplayName for display names.`,
+      });
+    }
+    const mismatchedHelpers = helperBundles.filter(
+      (entry) => !entry.startsWith(expectedHelperPrefix),
+    );
+    if (mismatchedHelpers.length > 0) {
+      return yield* new MacPackagedBundleMetadataError({
+        appPath,
+        detail: `Helper bundles [${mismatchedHelpers.join(", ")}] do not match CFBundleName "${bundleName}". Keep CFBundleName aligned with productName.`,
+      });
+    }
+  },
+);
+
 export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMacPackagedPayload")(
   function* (input: { readonly stageDistDir: string; readonly verbose?: boolean }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const asarPaths: string[] = [];
+    const appPaths: string[] = [];
     for (const entry of yield* fs.readDirectory(input.stageDistDir)) {
       if (!entry.startsWith("mac")) continue;
       const outputDir = path.join(input.stageDistDir, entry);
       const apps = yield* fs.readDirectory(outputDir).pipe(Effect.orElseSucceed(() => []));
       for (const app of apps) {
         if (app.endsWith(".app")) {
-          asarPaths.push(path.join(outputDir, app, "Contents/Resources/app.asar"));
+          appPaths.push(path.join(outputDir, app));
         }
       }
     }
-    if (asarPaths.length === 0) {
+    if (appPaths.length === 0) {
       return yield* new MacPackagedAppMissingError({ stageDistDir: input.stageDistDir });
     }
-    for (const asarPath of asarPaths) {
+    for (const appPath of appPaths) {
+      const asarPath = path.join(appPath, "Contents/Resources/app.asar");
       yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+      yield* validateMacAppBundleHelpers(appPath);
     }
     yield* Effect.log(
-      `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
+      `[desktop-artifact] Validated macOS payload (${String(appPaths.length)} app bundle(s)).`,
     );
   },
 );

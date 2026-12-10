@@ -57,6 +57,7 @@ import {
   LinuxBrowserSecretHostError,
   LinuxPackagedAppMissingError,
   MacPackagedAppMissingError,
+  MacPackagedBundleMetadataError,
   stageBrowserSecret,
   StaleBundledClientError,
   validateBundledClientFreshness,
@@ -232,6 +233,8 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
 const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function* (input: {
   readonly serverEntrySource?: string;
   readonly resourcesPath?: string;
+  readonly macBundleName?: string;
+  readonly macHelperName?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -242,14 +245,47 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
 
   const stageDistDir = path.join(tempDir, "dist");
-  const resourcesDir = path.join(
-    stageDistDir,
-    input.resourcesPath ?? "mac-arm64/T3 Code.app/Contents/Resources",
-  );
+  const relativeResourcesPath = input.resourcesPath ?? "mac-arm64/T3 Code.app/Contents/Resources";
+  const resourcesDir = path.join(stageDistDir, relativeResourcesPath);
   yield* fs.makeDirectory(resourcesDir, { recursive: true });
   yield* Effect.promise(() =>
     createPackageWithOptions(sourceDir, path.join(resourcesDir, "app.asar"), {}),
   );
+  if (relativeResourcesPath.includes(".app/Contents/Resources")) {
+    const contentsDir = path.dirname(resourcesDir);
+    const bundleName = input.macBundleName ?? "T3 Code";
+    const helperName = input.macHelperName ?? bundleName;
+    const executableName = input.macHelperName ?? "T3 Code";
+    yield* fs.writeFileString(
+      path.join(contentsDir, "Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>${bundleName}</string>
+  <key>CFBundleDisplayName</key>
+  <string>微光</string>
+  <key>CFBundleExecutable</key>
+  <string>${executableName}</string>
+</dict>
+</plist>
+`,
+    );
+    const mainExecPath = path.join(contentsDir, "MacOS", executableName);
+    yield* fs.makeDirectory(path.dirname(mainExecPath), { recursive: true });
+    yield* fs.writeFileString(mainExecPath, "");
+    const helperExecPath = path.join(
+      contentsDir,
+      "Frameworks",
+      `${helperName} Helper.app`,
+      "Contents",
+      "MacOS",
+      `${helperName} Helper`,
+    );
+    yield* fs.makeDirectory(path.dirname(helperExecPath), { recursive: true });
+    yield* fs.writeFileString(helperExecPath, "");
+  }
   return { stageDistDir } as const;
 });
 
@@ -1547,6 +1583,25 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("rejects a macOS app whose CFBundleName diverges from its helper bundles", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makePackagedAppFixture({
+          resourcesPath: "mac-arm64/Glimmer.app/Contents/Resources",
+          macBundleName: "微光",
+          macHelperName: "Glimmer",
+        });
+        const error = yield* validateMacPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+        }).pipe(Effect.flip);
+
+        assert.instanceOf(error, MacPackagedBundleMetadataError);
+        assert.include(error.message, 'CFBundleName is "微光"');
+        assert.include(error.message, "Glimmer Helper.app");
+      }),
+    ),
+  );
+
   it.effect("rejects a macOS app without app.asar", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1821,20 +1876,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
   );
 
-  it.effect("names the macOS menu bar 微光 without renaming the installed app", () =>
+  it.effect("sets macOS CFBundleDisplayName to 微光 without overriding CFBundleName", () =>
     Effect.gen(function* () {
       const config = yield* createBuildConfig(
         "mac",
         "dmg",
-        "3.1.26",
+        "3.1.28",
         false,
         false,
         undefined,
         undefined,
       );
-      assert.propertyVal(config, "productName", resolveDesktopProductName("3.1.26"));
-      assert.nestedPropertyVal(config, "mac.extendInfo.CFBundleName", "微光");
+      assert.propertyVal(config, "productName", resolveDesktopProductName("3.1.28"));
       assert.nestedPropertyVal(config, "mac.extendInfo.CFBundleDisplayName", "微光");
+      assert.isUndefined(
+        (config.mac as { extendInfo?: Record<string, unknown> }).extendInfo?.CFBundleName,
+      );
     }),
   );
 
