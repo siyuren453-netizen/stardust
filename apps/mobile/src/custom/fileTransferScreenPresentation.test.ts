@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildFileTransferStatusHeader } from "./fileTransferScreenPresentation";
@@ -56,5 +58,86 @@ describe("buildFileTransferStatusHeader", () => {
         liveSyncLabel: "实时同步中",
       }).liveSyncBadge,
     ).toBeNull();
+  });
+});
+
+function findOpeningTagEnd(source: string, openTagStart: number): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = openTagStart; i < source.length; i++) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < source.length) {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      depth = Math.max(0, depth - 1);
+    } else if (ch === ">" && depth === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+describe("TransferItemCard Menu flex layout guard", () => {
+  it("gives <Menu> horizontal flex space and long-press activation so row titles cannot collapse to 0 width", () => {
+    const customDir = import.meta.dirname;
+    const cardPath = NodePath.join(customDir, "FileTransferItemCard.tsx");
+    const cardSource = NodeFS.readFileSync(cardPath, "utf8");
+    const menuStart = cardSource.indexOf("<Menu");
+    expect(menuStart, "Expected TransferItemCard to render <Menu>").toBeGreaterThan(-1);
+    const menuEnd = findOpeningTagEnd(cardSource, menuStart);
+    expect(menuEnd).toBeGreaterThan(menuStart);
+    const menuAttrs = cardSource.slice(menuStart, menuEnd + 1);
+    const pressableStart = cardSource.indexOf("<Pressable", menuEnd);
+    expect(pressableStart).toBeGreaterThan(menuEnd);
+    const pressableEnd = findOpeningTagEnd(cardSource, pressableStart);
+    const pressableAttrs = cardSource.slice(pressableStart, pressableEnd + 1);
+
+    expect(
+      menuAttrs,
+      "Menu inside a horizontal row must set style={{ flex: 1, minWidth: 0 }} so Yoga does not collapse the title column to 0 width.",
+    ).toMatch(/style=\{\{\s*flex:\s*1,\s*minWidth:\s*0\s*\}\}/);
+    expect(
+      menuAttrs,
+      "Menu wrapping a Pressable with onPress must set shouldOpenOnLongPress so single tap activates the row instead of opening the delete menu.",
+    ).toContain("shouldOpenOnLongPress");
+    expect(
+      pressableAttrs,
+      "Pressable directly inside column-axis <Menu> must not set flex: 1 (vertical flexBasis: 0); keep flex: 1 on <Menu> instead.",
+    ).not.toMatch(/\bflex:\s*1\b/);
+
+    for (const entry of NodeFS.readdirSync(customDir)) {
+      if (!entry.endsWith(".tsx")) continue;
+      const source = NodeFS.readFileSync(NodePath.join(customDir, entry), "utf8");
+      let cursor = 0;
+      while ((cursor = source.indexOf("<Menu", cursor)) !== -1) {
+        const nextChar = source[cursor + 5] ?? "";
+        if (!/[\s>]/.test(nextChar)) {
+          cursor += 5;
+          continue;
+        }
+        const openEnd = findOpeningTagEnd(source, cursor);
+        const closeStart = source.indexOf("</Menu>", openEnd);
+        if (openEnd === -1 || closeStart === -1) break;
+        const attrs = source.slice(cursor, openEnd + 1);
+        const body = source.slice(openEnd + 1, closeStart);
+        if (/\bonPress\s*=/.test(body)) {
+          expect(
+            attrs,
+            `${entry}: <Menu> wrapping a child with onPress must pass shouldOpenOnLongPress.`,
+          ).toContain("shouldOpenOnLongPress");
+        }
+        cursor = closeStart + "</Menu>".length;
+      }
+    }
   });
 });

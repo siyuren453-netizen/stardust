@@ -314,6 +314,8 @@ export function TransferItemCard(props: {
         }}
       >
         <Menu
+          shouldOpenOnLongPress
+          style={{ flex: 1, minWidth: 0 }}
           actions={[
             ...(text ? [{ id: "preview", title: gt("Full text") }] : []),
             { id: "delete", title: gt("Delete"), attributes: { destructive: true } },
@@ -327,7 +329,7 @@ export function TransferItemCard(props: {
             accessibilityRole="button"
             disabled={props.deleting || busy}
             onPress={() => (text ? props.onPreviewText(item) : props.onDownloadFile(item))}
-            style={{ flexDirection: "row", alignItems: "center", gap: 9, flex: 1, minWidth: 0 }}
+            style={{ flexDirection: "row", alignItems: "center", gap: 9, minWidth: 0 }}
           >
             {item.isImage ? (
               <TransferImageThumbnail
@@ -397,6 +399,7 @@ export function TransferItemCard(props: {
             backgroundColor: tokens.surfaceSubtle,
             alignItems: "center",
             justifyContent: "center",
+            flexShrink: 0,
             opacity: props.deleting || busy ? 0.5 : pressed ? 0.72 : 1,
           })}
         >
