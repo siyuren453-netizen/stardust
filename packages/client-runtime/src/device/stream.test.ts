@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  AVCC_INITIAL_BUFFER_BYTES,
+  AVCC_MAX_FRAME_BYTES,
   createDeviceStreamClient,
   AvccDemuxer,
   avcCodecString,
@@ -40,6 +42,42 @@ describe("AvccDemuxer", () => {
   it("derives the WebCodecs codec string from the avcC record", () => {
     expect(avcCodecString(new Uint8Array([1, 0x64, 0x00, 0x1f]))).toBe("avc1.64001f");
     expect(avcCodecString(new Uint8Array([1]))).toBe("avc1.42E01E");
+  });
+
+  it("rejects frames above the maximum byte limit, resets state, and recovers for later frames", () => {
+    const demuxer = new AvccDemuxer();
+    const oversized = AVCC_MAX_FRAME_BYTES + 1;
+    const corruptHeader = new Uint8Array([
+      (oversized >>> 24) & 0xff,
+      (oversized >>> 16) & 0xff,
+      (oversized >>> 8) & 0xff,
+      oversized & 0xff,
+      2,
+      1,
+      2,
+    ]);
+    expect(() => demuxer.push(corruptHeader)).toThrow(/exceeds limit/);
+
+    const valid = new Uint8Array(envelope(3, [4, 5]));
+    const chunks = demuxer.push(valid);
+    expect(chunks.map((chunk) => chunk.type)).toEqual(["delta"]);
+    expect(Array.from(chunks[0]!.payload)).toEqual([4, 5]);
+  });
+
+  it("shrinks an oversized internal buffer back to 64 KiB on reset and after corrupt headers", () => {
+    const demuxer = new AvccDemuxer();
+    const largePayload = new Array<number>(128 * 1024).fill(7);
+    const chunks = demuxer.push(new Uint8Array(envelope(2, largePayload)));
+    expect(chunks).toHaveLength(1);
+    expect(demuxer.bufferByteLength).toBeGreaterThan(AVCC_INITIAL_BUFFER_BYTES);
+
+    demuxer.reset();
+    expect(demuxer.bufferByteLength).toBe(AVCC_INITIAL_BUFFER_BYTES);
+
+    demuxer.push(new Uint8Array(envelope(2, largePayload)));
+    expect(demuxer.bufferByteLength).toBeGreaterThan(AVCC_INITIAL_BUFFER_BYTES);
+    expect(() => demuxer.push(new Uint8Array([0xff, 0xff, 0xff, 0xff]))).toThrow(/exceeds limit/);
+    expect(demuxer.bufferByteLength).toBe(AVCC_INITIAL_BUFFER_BYTES);
   });
 });
 

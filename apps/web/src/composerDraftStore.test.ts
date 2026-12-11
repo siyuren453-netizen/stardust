@@ -2983,3 +2983,307 @@ describe("composerDraftStore checkout pull request", () => {
     }
   });
 });
+
+function createFakeIndexedDbFactory() {
+  const stores = new Map<string, Map<string, unknown>>();
+  const factory = {
+    open: () => {
+      const request: {
+        result?: IDBDatabase;
+        onupgradeneeded: (() => void) | null;
+        onsuccess: (() => void) | null;
+        onerror: (() => void) | null;
+        onblocked: (() => void) | null;
+      } = {
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      };
+      const db = {
+        objectStoreNames: { contains: (name: string) => stores.has(name) },
+        createObjectStore: (name: string) => {
+          if (!stores.has(name)) stores.set(name, new Map());
+          return {};
+        },
+        transaction: (storeName: string) => {
+          const table = stores.get(storeName) ?? new Map<string, unknown>();
+          stores.set(storeName, table);
+          let pendingOps = 0;
+          let completeScheduled = false;
+          const scheduleComplete = () => {
+            if (completeScheduled) return;
+            completeScheduled = true;
+            queueMicrotask(() => {
+              if (pendingOps === 0) tx.oncomplete?.();
+            });
+          };
+          const tx: {
+            oncomplete: (() => void) | null;
+            onerror: (() => void) | null;
+            onabort: (() => void) | null;
+            objectStore: () => {
+              get: (key: string) => {
+                result?: unknown;
+                onsuccess: (() => void) | null;
+                onerror: (() => void) | null;
+              };
+              put: (value: unknown, key: string) => void;
+              delete: (key: string) => void;
+            };
+          } = {
+            oncomplete: null,
+            onerror: null,
+            onabort: null,
+            objectStore: () => ({
+              get: (key: string) => {
+                pendingOps += 1;
+                const req: {
+                  result?: unknown;
+                  onsuccess: (() => void) | null;
+                  onerror: (() => void) | null;
+                } = { onsuccess: null, onerror: null };
+                queueMicrotask(() => {
+                  req.result = table.get(key);
+                  req.onsuccess?.();
+                  pendingOps -= 1;
+                  if (pendingOps === 0) tx.oncomplete?.();
+                });
+                return req;
+              },
+              put: (value: unknown, key: string) => {
+                table.set(key, value);
+                scheduleComplete();
+              },
+              delete: (key: string) => {
+                table.delete(key);
+                scheduleComplete();
+              },
+            }),
+          };
+          return tx;
+        },
+        close: () => {},
+      } as unknown as IDBDatabase;
+      request.result = db;
+      queueMicrotask(() => {
+        if (!stores.has("media")) request.onupgradeneeded?.();
+        request.onsuccess?.();
+      });
+      return request as unknown as IDBOpenDBRequest;
+    },
+  } as unknown as IDBFactory;
+  return { factory, stores };
+}
+
+function createQuotaLimitedStorage(maxChars: number): Storage {
+  const backing = new Map<string, string>();
+  return {
+    get length() {
+      return backing.size;
+    },
+    clear: () => backing.clear(),
+    getItem: (key) => backing.get(key) ?? null,
+    key: (index) => [...backing.keys()][index] ?? null,
+    removeItem: (key) => {
+      backing.delete(key);
+    },
+    setItem: (key, value) => {
+      if (value.length > maxChars) {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      backing.set(key, value);
+    },
+  };
+}
+
+describe("composerDraftStore large media offload and quota degradation", () => {
+  it("offloads large screenshot attachments to IndexedDB, rehydrates on reload, and prunes on removal", async () => {
+    const limitedStorage = createQuotaLimitedStorage(4 * 1024);
+    const { factory, stores } = createFakeIndexedDbFactory();
+    const targetWindow = new EventTarget();
+    vi.stubGlobal("localStorage", limitedStorage);
+    vi.stubGlobal("indexedDB", factory);
+    vi.stubGlobal("window", targetWindow);
+    vi.resetModules();
+
+    try {
+      const firstLoad = await import("./composerDraftStore");
+      const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("large-shot-thread"));
+      const largeBase64 = btoa("a".repeat(24 * 1024));
+      const largeDataUrl = `data:image/png;base64,${largeBase64}`;
+      const image = makeImage({
+        id: "big-shot-1",
+        previewUrl: largeDataUrl,
+        name: "fullscreen.png",
+        sizeBytes: 24 * 1024,
+      });
+
+      const store = firstLoad.useComposerDraftStore.getState();
+      store.setPrompt(threadRef, "Inspect this large screenshot");
+      store.addImage(threadRef, image);
+      await store.syncPersistedAttachments(threadRef, [
+        {
+          id: image.id,
+          name: image.name,
+          mimeType: image.mimeType,
+          sizeBytes: image.sizeBytes,
+          dataUrl: largeDataUrl,
+        },
+      ]);
+
+      const raw = limitedStorage.getItem(firstLoad.COMPOSER_DRAFT_STORAGE_KEY);
+      expect(raw).not.toBeNull();
+      expect(raw!.length).toBeLessThan(4 * 1024);
+      const saved = JSON.parse(raw!);
+      const persistedAtt = saved.state.draftsByThreadKey[scopedThreadKey(threadRef)].attachments[0];
+      expect(persistedAtt).toMatchObject({
+        id: "big-shot-1",
+        dataUrl: "",
+        mediaRef: "attachment:big-shot-1",
+      });
+      expect(stores.get("media")?.get("attachment:big-shot-1")).toBe(largeDataUrl);
+      expect(
+        firstLoad.useComposerDraftStore.getState().getComposerDraft(threadRef)
+          ?.nonPersistedImageIds,
+      ).toEqual([]);
+
+      const shutdownEvent = new Event("t3:prepare-shutdown", { cancelable: true });
+      targetWindow.dispatchEvent(shutdownEvent);
+      expect(shutdownEvent.defaultPrevented).toBe(false);
+
+      vi.resetModules();
+      const reloaded = await import("./composerDraftStore");
+      await vi.waitFor(() => {
+        const draft = reloaded.useComposerDraftStore.getState().getComposerDraft(threadRef);
+        expect(draft?.persistedAttachments).toHaveLength(1);
+        expect(draft?.persistedAttachments[0]?.dataUrl).toBe(largeDataUrl);
+        expect(draft?.images).toHaveLength(1);
+        expect(draft?.images[0]?.id).toBe("big-shot-1");
+      });
+
+      reloaded.useComposerDraftStore.getState().removeImage(threadRef, "big-shot-1");
+      const pruneEvent = new Event("t3:prepare-shutdown", { cancelable: true });
+      targetWindow.dispatchEvent(pruneEvent);
+      await vi.waitFor(() => {
+        expect(stores.get("media")?.has("attachment:big-shot-1")).toBe(false);
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("offloads large preview annotation screenshots to IndexedDB and restores them after reload", async () => {
+    const limitedStorage = createQuotaLimitedStorage(4 * 1024);
+    const { factory, stores } = createFakeIndexedDbFactory();
+    const targetWindow = new EventTarget();
+    vi.stubGlobal("localStorage", limitedStorage);
+    vi.stubGlobal("indexedDB", factory);
+    vi.stubGlobal("window", targetWindow);
+    vi.resetModules();
+
+    try {
+      const firstLoad = await import("./composerDraftStore");
+      const threadRef = scopeThreadRef(
+        TEST_ENVIRONMENT_ID,
+        ThreadId.make("annotation-shot-thread"),
+      );
+      const largeDataUrl = `data:image/png;base64,${btoa("b".repeat(20 * 1024))}`;
+      const annotation: PreviewAnnotationPayload = {
+        id: "ann-1",
+        pageUrl: "http://localhost:3000/home",
+        pageTitle: "Home",
+        comment: "Fix header spacing",
+        elements: [],
+        regions: [],
+        strokes: [],
+        styleChanges: [],
+        screenshot: {
+          dataUrl: largeDataUrl,
+          width: 1200,
+          height: 800,
+          cropRect: { x: 0, y: 0, width: 1200, height: 800 },
+        },
+        createdAt: "2026-09-06T10:00:00.000Z",
+      };
+
+      firstLoad.useComposerDraftStore.getState().setPreviewAnnotations(threadRef, [annotation]);
+      targetWindow.dispatchEvent(new Event("t3:prepare-shutdown", { cancelable: true }));
+
+      await vi.waitFor(() => {
+        expect(stores.get("media")?.get("annotation:ann-1")).toBe(largeDataUrl);
+      });
+      targetWindow.dispatchEvent(new Event("t3:prepare-shutdown", { cancelable: true }));
+
+      const raw = limitedStorage.getItem(firstLoad.COMPOSER_DRAFT_STORAGE_KEY);
+      expect(raw).not.toBeNull();
+      const saved = JSON.parse(raw!);
+      expect(
+        saved.state.draftsByThreadKey[scopedThreadKey(threadRef)].previewAnnotations[0].screenshot
+          .dataUrl,
+      ).toBe("t3-draft-media://annotation:ann-1");
+
+      vi.resetModules();
+      const reloaded = await import("./composerDraftStore");
+      await vi.waitFor(() => {
+        const draft = reloaded.useComposerDraftStore.getState().getComposerDraft(threadRef);
+        expect(draft?.previewAnnotations[0]?.screenshot?.dataUrl).toBe(largeDataUrl);
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("strips inline images on localStorage quota overflow so text drafts save and shutdown is not blocked", async () => {
+    const limitedStorage = createQuotaLimitedStorage(4 * 1024);
+    const targetWindow = new EventTarget();
+    vi.stubGlobal("localStorage", limitedStorage);
+    vi.stubGlobal("indexedDB", undefined);
+    vi.stubGlobal("window", targetWindow);
+    vi.resetModules();
+
+    try {
+      const loaded = await import("./composerDraftStore");
+      const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("quota-fallback-thread"));
+      const largeDataUrl = `data:image/png;base64,${btoa("c".repeat(20 * 1024))}`;
+      const image = makeImage({
+        id: "inline-too-big",
+        previewUrl: largeDataUrl,
+        name: "huge.png",
+        sizeBytes: 20 * 1024,
+      });
+
+      const store = loaded.useComposerDraftStore.getState();
+      store.setPrompt(threadRef, "Do not lose my typed text");
+      store.addImage(threadRef, image);
+      await store.syncPersistedAttachments(threadRef, [
+        {
+          id: image.id,
+          name: image.name,
+          mimeType: image.mimeType,
+          sizeBytes: image.sizeBytes,
+          dataUrl: largeDataUrl,
+        },
+      ]);
+
+      const raw = limitedStorage.getItem(loaded.COMPOSER_DRAFT_STORAGE_KEY);
+      expect(raw).not.toBeNull();
+      const saved = JSON.parse(raw!);
+      const savedDraft = saved.state.draftsByThreadKey[scopedThreadKey(threadRef)];
+      expect(savedDraft.prompt).toContain("Do not lose my typed text");
+      expect(savedDraft.attachments).toEqual([]);
+      expect(
+        loaded.useComposerDraftStore.getState().getComposerDraft(threadRef)?.nonPersistedImageIds,
+      ).toContain("inline-too-big");
+
+      const shutdownEvent = new Event("t3:prepare-shutdown", { cancelable: true });
+      targetWindow.dispatchEvent(shutdownEvent);
+      expect(shutdownEvent.defaultPrevented).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+});

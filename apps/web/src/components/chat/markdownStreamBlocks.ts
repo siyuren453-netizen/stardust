@@ -1,7 +1,7 @@
 import { githubHeadingSlug } from "./markdownFragments";
 
 // Definitions, footnotes, raw HTML, container directives and display math can tie blocks together.
-const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:\[[^\]\n]+\]:|<[A-Za-z!?/]|:::|\$\$)|\[\^/m;
+const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:\[[^\]\n]+\]:|<[A-Za-z!?/]|:::|\$\$)|\[\^[^\]\s]+\]/;
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
 const FENCE_PATTERN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
 // After a blank line these still continue the previous block: a list item or indented content.
@@ -16,6 +16,74 @@ const ATX_HEADING_PATTERN =
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
 
+function plainHeadingText(headingText: string): string | null {
+  // Parse code spans first so characters inside backticks stay literal (CommonMark 6.1).
+  const codeSpans: string[] = [];
+  let skeleton = "";
+  let index = 0;
+  while (index < headingText.length) {
+    if (headingText[index] === "`") {
+      let tickEnd = index;
+      while (tickEnd < headingText.length && headingText[tickEnd] === "`") tickEnd++;
+      const tickLen = tickEnd - index;
+      let close = -1;
+      let scan = tickEnd;
+      while (scan < headingText.length) {
+        if (headingText[scan] === "`") {
+          let runEnd = scan;
+          while (runEnd < headingText.length && headingText[runEnd] === "`") runEnd++;
+          if (runEnd - scan === tickLen) {
+            close = scan;
+            break;
+          }
+          scan = runEnd;
+        } else {
+          scan++;
+        }
+      }
+      if (close < 0) return null;
+      let raw = headingText.slice(tickEnd, close);
+      if (raw.length >= 2 && raw.startsWith(" ") && raw.endsWith(" ") && /[^ ]/.test(raw)) {
+        raw = raw.slice(1, -1);
+      }
+      skeleton += `\u0000${codeSpans.length}\u0000`;
+      codeSpans.push(raw);
+      index = close + tickLen;
+      continue;
+    }
+    if (headingText[index] === "\u0000") return null;
+    skeleton += headingText[index];
+    index++;
+  }
+
+  // Inline syntax beyond simple emphasis and path/directive colons needs the full renderer.
+  if (/[~[\]<&\\!$]|:(?!\s|$)/.test(skeleton)) return null;
+
+  let stripped = skeleton;
+  if (stripped.includes("*")) {
+    let prev: string;
+    do {
+      prev = stripped;
+      stripped = stripped.replace(/(?<!\*)(\*{1,3})(?=[^\s*])([^*]*?[^\s*])\1(?!\*)/g, "$2");
+    } while (stripped !== prev);
+    if (stripped.includes("*")) return null;
+  }
+  if (stripped.includes("_")) {
+    let prev: string;
+    do {
+      prev = stripped;
+      stripped = stripped.replace(/(^|\s)(_{1,3})(?=[^\s_])([^_]*?[^\s_])\2(?=\s|$)/g, "$1$3");
+    } while (stripped !== prev);
+    // Remaining underscores stay literal only when intraword.
+    const withoutIntraword = stripped.replace(/(?<=[\p{L}\p{N}])_(?=[\p{L}\p{N}])/gu, "");
+    if (withoutIntraword.includes("_")) return null;
+  }
+
+  return codeSpans.length === 0
+    ? stripped
+    : stripped.replace(/\u0000(\d+)\u0000/g, (_, id) => codeSpans[Number(id)]!);
+}
+
 /**
  * Cuts Markdown at blank lines that close every open block, so each piece renders exactly as it
  * would inside the whole text. Returns null when the text uses syntax that spans blocks, such as
@@ -23,8 +91,7 @@ const SETEXT_UNDERLINE_PATTERN =
  */
 export function splitMarkdownBlocks(text: string): string[] | null {
   // remark-parse strips a leading BOM before recognizing the first heading.
-  if (text.startsWith("\ufeff") || text.includes("\r") || DOCUMENT_WIDE_SYNTAX.test(text))
-    return null;
+  if (text.startsWith("\ufeff") || text.includes("\r")) return null;
   const blocks: string[] = [];
   let blockStart = 0;
   let lineStart = 0;
@@ -35,9 +102,9 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   const headingKeys = new Set<string>();
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
-    // Inline syntax and path/directive colons need the renderer before their slug is known.
-    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(headingText)) return true;
-    const key = githubHeadingSlug(headingText);
+    const plain = plainHeadingText(headingText);
+    if (plain === null) return true;
+    const key = githubHeadingSlug(plain);
     if (!key) return false;
     if (headingKeys.has(key)) return true;
     headingKeys.add(key);
@@ -57,7 +124,8 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       if (/\S/.test(line.slice(0, fenceIndent))) {
         const rest = text.slice(lineStart).split("\n");
         for (const restLine of rest) {
-          if (headingNeedsWholeDocument(restLine)) return null;
+          if (DOCUMENT_WIDE_SYNTAX.test(restLine) || headingNeedsWholeDocument(restLine))
+            return null;
         }
         break;
       }
@@ -75,6 +143,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
     } else if (line.trim() === "") {
       afterBlankLine = true;
     } else {
+      if (opener === undefined && DOCUMENT_WIDE_SYNTAX.test(line)) return null;
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;
       afterContentLine = opener === undefined;
       if (

@@ -1,5 +1,10 @@
 import { useSyncExternalStore } from "react";
-import { createComposerDraftPersistence } from "./lib/composerDraftPersistence";
+import {
+  COMPOSER_DRAFT_INLINE_DATA_URL_MAX_CHARS,
+  COMPOSER_DRAFT_MEDIA_REF_PREFIX,
+  createComposerDraftMediaStore,
+  createComposerDraftPersistence,
+} from "./lib/composerDraftPersistence";
 import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
@@ -58,7 +63,6 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
-import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
 import {
   readInstanceCustomModels,
@@ -134,6 +138,238 @@ type ComposerPersistState =
 
 const composerDraftBaseStorage =
   typeof localStorage !== "undefined" ? localStorage : createMemoryStorage();
+const composerDraftMediaStore = createComposerDraftMediaStore();
+// Maps mediaKey -> exact dataUrl currently durable in IndexedDB so localStorage only stores refs.
+const offloadedMediaDataUrls = new Map<string, string>();
+const inFlightMediaOffloads = new Map<string, Promise<boolean>>();
+
+function attachmentMediaKey(attachmentId: string): string {
+  return `attachment:${attachmentId}`;
+}
+
+function annotationScreenshotMediaKey(annotationId: string): string {
+  return `annotation:${annotationId}`;
+}
+
+function annotationPinScreenshotMediaKey(annotationId: string, pinId: string): string {
+  return `annotation-pin:${annotationId}:${pinId}`;
+}
+
+function parseMediaRefDataUrl(dataUrl: string): string | null {
+  if (!dataUrl.startsWith(COMPOSER_DRAFT_MEDIA_REF_PREFIX)) return null;
+  const key = dataUrl.slice(COMPOSER_DRAFT_MEDIA_REF_PREFIX.length);
+  return key.length > 0 ? key : null;
+}
+
+function isLargeInlineDataUrl(dataUrl: string): boolean {
+  return (
+    dataUrl.length > COMPOSER_DRAFT_INLINE_DATA_URL_MAX_CHARS &&
+    !dataUrl.startsWith(COMPOSER_DRAFT_MEDIA_REF_PREFIX)
+  );
+}
+
+async function offloadMediaToIndexedDb(key: string, dataUrl: string): Promise<boolean> {
+  if (offloadedMediaDataUrls.get(key) === dataUrl) return true;
+  if (!composerDraftMediaStore.isAvailable()) return false;
+  const existing = inFlightMediaOffloads.get(key);
+  if (existing) {
+    const ok = await existing;
+    if (ok && offloadedMediaDataUrls.get(key) === dataUrl) return true;
+  }
+  const writePromise = composerDraftMediaStore
+    .put(key, dataUrl)
+    .then((ok) => {
+      if (ok) offloadedMediaDataUrls.set(key, dataUrl);
+      return ok;
+    })
+    .finally(() => {
+      if (inFlightMediaOffloads.get(key) === writePromise) {
+        inFlightMediaOffloads.delete(key);
+      }
+    });
+  inFlightMediaOffloads.set(key, writePromise);
+  return writePromise;
+}
+
+let mediaOffloadResaveScheduled = false;
+function scheduleMediaOffload(key: string, dataUrl: string): void {
+  if (offloadedMediaDataUrls.get(key) === dataUrl || inFlightMediaOffloads.has(key)) return;
+  if (!composerDraftMediaStore.isAvailable()) return;
+  void offloadMediaToIndexedDb(key, dataUrl).then((ok) => {
+    if (!ok || mediaOffloadResaveScheduled) return;
+    mediaOffloadResaveScheduled = true;
+    queueMicrotask(() => {
+      mediaOffloadResaveScheduled = false;
+      composerDebouncedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
+        state: { capturedState: composerDraftStore.getState() },
+        version: COMPOSER_DRAFT_STORAGE_VERSION,
+      });
+    });
+  });
+}
+
+function collectReferencedMediaKeys(state: PersistedComposerDraftStoreState): Set<string> {
+  const keys = new Set<string>();
+  if (!state?.draftsByThreadKey || typeof state.draftsByThreadKey !== "object") return keys;
+  for (const draft of Object.values(state.draftsByThreadKey)) {
+    for (const attachment of draft?.attachments ?? []) {
+      if (typeof attachment.mediaRef === "string" && attachment.mediaRef.length > 0) {
+        keys.add(attachment.mediaRef);
+      }
+    }
+    for (const annotation of draft.previewAnnotations ?? []) {
+      const topKey = annotation.screenshot
+        ? parseMediaRefDataUrl(annotation.screenshot.dataUrl)
+        : null;
+      if (topKey) keys.add(topKey);
+      for (const pin of annotation.pins ?? []) {
+        const pinKey = pin.screenshot ? parseMediaRefDataUrl(pin.screenshot.dataUrl) : null;
+        if (pinKey) keys.add(pinKey);
+      }
+    }
+  }
+  return keys;
+}
+
+function pruneRemovedOffloadedMedia(state: PersistedComposerDraftStoreState): void {
+  if (offloadedMediaDataUrls.size === 0) return;
+  const referenced = collectReferencedMediaKeys(state);
+  for (const key of offloadedMediaDataUrls.keys()) {
+    if (referenced.has(key)) continue;
+    offloadedMediaDataUrls.delete(key);
+    void composerDraftMediaStore.delete(key);
+  }
+}
+
+function compactScreenshotForLocalStorage(
+  screenshot: PreviewAnnotationPayload["screenshot"],
+  mediaKey: string,
+  options: { readonly stripInlineMedia: boolean; readonly scheduleOffload: boolean },
+): PreviewAnnotationPayload["screenshot"] {
+  if (!screenshot || screenshot.dataUrl.length === 0) return screenshot;
+  if (parseMediaRefDataUrl(screenshot.dataUrl) !== null) return screenshot;
+  if (isLargeInlineDataUrl(screenshot.dataUrl)) {
+    if (offloadedMediaDataUrls.get(mediaKey) === screenshot.dataUrl) {
+      return { ...screenshot, dataUrl: `${COMPOSER_DRAFT_MEDIA_REF_PREFIX}${mediaKey}` };
+    }
+    if (options.scheduleOffload) {
+      scheduleMediaOffload(mediaKey, screenshot.dataUrl);
+    }
+    if (options.stripInlineMedia) {
+      return { ...screenshot, dataUrl: "" };
+    }
+    return screenshot;
+  }
+  return options.stripInlineMedia ? { ...screenshot, dataUrl: "" } : screenshot;
+}
+
+function compactDraftForLocalStorage(
+  draft: PersistedComposerThreadDraftState,
+  options: { readonly stripInlineMedia: boolean; readonly scheduleOffload: boolean },
+): PersistedComposerThreadDraftState {
+  if (!draft || typeof draft !== "object") return draft;
+  let attachmentsChanged = false;
+  const rawAttachments = Array.isArray(draft.attachments) ? draft.attachments : [];
+  const nextAttachments: PersistedComposerImageAttachment[] = [];
+  for (const attachment of rawAttachments) {
+    if (
+      attachment.dataUrl.length === 0 &&
+      typeof attachment.mediaRef === "string" &&
+      attachment.mediaRef.length > 0
+    ) {
+      nextAttachments.push(attachment);
+      continue;
+    }
+    if (isLargeInlineDataUrl(attachment.dataUrl)) {
+      const mediaKey = attachmentMediaKey(attachment.id);
+      if (offloadedMediaDataUrls.get(mediaKey) === attachment.dataUrl) {
+        attachmentsChanged = true;
+        nextAttachments.push({
+          ...attachment,
+          dataUrl: "",
+          mediaRef: mediaKey,
+        });
+        continue;
+      }
+      if (options.scheduleOffload) {
+        scheduleMediaOffload(mediaKey, attachment.dataUrl);
+      }
+      if (options.stripInlineMedia) {
+        attachmentsChanged = true;
+        continue;
+      }
+      nextAttachments.push(attachment);
+      continue;
+    }
+    if (options.stripInlineMedia && attachment.dataUrl.length > 0) {
+      attachmentsChanged = true;
+      continue;
+    }
+    nextAttachments.push(attachment);
+  }
+
+  let annotationsChanged = false;
+  const nextAnnotations = draft.previewAnnotations?.map((annotation) => {
+    const nextScreenshot = compactScreenshotForLocalStorage(
+      annotation.screenshot,
+      annotationScreenshotMediaKey(annotation.id),
+      options,
+    );
+    let pinsChanged = false;
+    const nextPins = annotation.pins?.map((pin) => {
+      const nextPinScreenshot = compactScreenshotForLocalStorage(
+        pin.screenshot,
+        annotationPinScreenshotMediaKey(annotation.id, pin.id),
+        options,
+      );
+      if (nextPinScreenshot !== pin.screenshot) {
+        pinsChanged = true;
+        return { ...pin, screenshot: nextPinScreenshot };
+      }
+      return pin;
+    });
+    if (nextScreenshot !== annotation.screenshot || pinsChanged) {
+      annotationsChanged = true;
+      return {
+        ...annotation,
+        screenshot: nextScreenshot,
+        ...(nextPins !== undefined ? { pins: nextPins } : {}),
+      };
+    }
+    return annotation;
+  });
+
+  if (!attachmentsChanged && !annotationsChanged) {
+    return draft;
+  }
+  return {
+    ...draft,
+    attachments: nextAttachments,
+    ...(nextAnnotations !== undefined ? { previewAnnotations: nextAnnotations } : {}),
+  };
+}
+
+function compactStoreStateForLocalStorage(
+  state: PersistedComposerDraftStoreState,
+  options: { readonly stripInlineMedia: boolean; readonly scheduleOffload: boolean },
+): PersistedComposerDraftStoreState {
+  if (
+    !state ||
+    typeof state !== "object" ||
+    !state.draftsByThreadKey ||
+    typeof state.draftsByThreadKey !== "object"
+  ) {
+    return state;
+  }
+  let changed = false;
+  const nextDraftsByThreadKey: Record<string, PersistedComposerThreadDraftState> = {};
+  for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
+    const compacted = compactDraftForLocalStorage(draft, options);
+    if (compacted !== draft) changed = true;
+    nextDraftsByThreadKey[threadKey] = compacted;
+  }
+  return changed ? { ...state, draftsByThreadKey: nextDraftsByThreadKey } : state;
+}
 
 interface ComposerDraftWrite {
   readonly text: string;
@@ -204,17 +440,44 @@ function mergeComposerDraftStates(
   };
 }
 
-function serializeComposerDraftState(value: StorageValue<ComposerPersistState>): string {
+function serializeComposerDraftStateWithMode(
+  value: StorageValue<ComposerPersistState>,
+  stripInlineMedia: boolean,
+): string {
   if (!("capturedState" in value.state)) {
-    return JSON.stringify({ state: value.state, version: value.version });
+    const compacted = compactStoreStateForLocalStorage(value.state, {
+      stripInlineMedia,
+      scheduleOffload: !stripInlineMedia,
+    });
+    return JSON.stringify({ state: compacted, version: value.version });
   }
-  const local = partializeComposerDraftStoreState(value.state.capturedState);
+  const local = compactStoreStateForLocalStorage(
+    partializeComposerDraftStoreState(value.state.capturedState),
+    {
+      stripInlineMedia,
+      scheduleOffload: !stripInlineMedia,
+    },
+  );
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
   const stored = baseline ? readStoredComposerDraftState() : null;
-  const merged = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
+  const mergedRaw = stored && baseline ? mergeComposerDraftStates(stored, local, baseline) : local;
+  const merged = stripInlineMedia
+    ? compactStoreStateForLocalStorage(mergedRaw, {
+        stripInlineMedia: true,
+        scheduleOffload: false,
+      })
+    : mergedRaw;
   const text = JSON.stringify({ state: merged, version: value.version });
   composerDraftPendingWrite = { text, local, merged };
   return text;
+}
+
+function serializeComposerDraftState(value: StorageValue<ComposerPersistState>): string {
+  return serializeComposerDraftStateWithMode(value, false);
+}
+
+function serializeComposerDraftStateFallback(value: StorageValue<ComposerPersistState>): string {
+  return serializeComposerDraftStateWithMode(value, true);
 }
 
 const composerDebouncedStorage = createComposerDraftPersistence<StorageValue<ComposerPersistState>>(
@@ -226,8 +489,10 @@ const composerDebouncedStorage = createComposerDraftPersistence<StorageValue<Com
       },
       setItem: (name, text) => {
         composerDraftBaseStorage.setItem(name, text);
-        if (composerDraftPendingWrite?.text === text)
+        if (composerDraftPendingWrite?.text === text) {
           composerDraftLastWrite = composerDraftPendingWrite;
+          pruneRemovedOffloadedMedia(composerDraftPendingWrite.merged);
+        }
       },
       removeItem: (name) => {
         composerDraftBaseStorage.removeItem(name);
@@ -236,6 +501,7 @@ const composerDebouncedStorage = createComposerDraftPersistence<StorageValue<Com
       },
     }),
     serialize: serializeComposerDraftState,
+    serializeFallback: serializeComposerDraftStateFallback,
     debounceMs: COMPOSER_PERSIST_DEBOUNCE_MS,
   },
 );
@@ -287,6 +553,7 @@ export const PersistedComposerImageAttachment = Schema.Struct({
   sizeBytes: Schema.Number,
   source: Schema.optional(SnapShotSource),
   dataUrl: Schema.String,
+  mediaRef: Schema.optionalKey(Schema.String),
 });
 export type PersistedComposerImageAttachment = typeof PersistedComposerImageAttachment.Type;
 
@@ -1513,6 +1780,10 @@ function normalizePersistedAttachment(value: unknown): PersistedComposerImageAtt
   const mimeType = candidate.mimeType;
   const sizeBytes = candidate.sizeBytes;
   const dataUrl = candidate.dataUrl;
+  const mediaRef =
+    typeof candidate.mediaRef === "string" && candidate.mediaRef.length > 0
+      ? candidate.mediaRef
+      : undefined;
   if (
     typeof id !== "string" ||
     typeof name !== "string" ||
@@ -1521,7 +1792,7 @@ function normalizePersistedAttachment(value: unknown): PersistedComposerImageAtt
     !Number.isFinite(sizeBytes) ||
     typeof dataUrl !== "string" ||
     id.length === 0 ||
-    dataUrl.length === 0
+    (dataUrl.length === 0 && mediaRef === undefined)
   ) {
     return null;
   }
@@ -1531,6 +1802,7 @@ function normalizePersistedAttachment(value: unknown): PersistedComposerImageAtt
     mimeType,
     sizeBytes,
     dataUrl,
+    ...(mediaRef !== undefined ? { mediaRef } : {}),
     ...(isSnapShotSource(candidate.source) ? { source: candidate.source } : {}),
   };
 }
@@ -2645,21 +2917,30 @@ function normalizeCurrentPersistedComposerDraftStoreState(
   };
 }
 
+const decodePersistedComposerDraftStoreStorage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PersistedComposerDraftStoreStorage),
+);
+
 function readPersistedAttachmentIdsFromStorage(threadKey: string): string[] {
   if (threadKey.length === 0) {
     return [];
   }
   try {
-    const persisted = getLocalStorageItem(
-      COMPOSER_DRAFT_STORAGE_KEY,
-      PersistedComposerDraftStoreStorage,
-    );
-    if (!persisted || persisted.version !== COMPOSER_DRAFT_STORAGE_VERSION) {
+    const raw = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+    if (typeof raw !== "string") {
       return [];
     }
-    return (persisted.state.draftsByThreadKey[threadKey]?.attachments ?? []).map(
-      (attachment) => attachment.id,
-    );
+    const decoded = decodePersistedComposerDraftStoreStorage(raw);
+    if (Option.isNone(decoded) || decoded.value.version !== COMPOSER_DRAFT_STORAGE_VERSION) {
+      return [];
+    }
+    return (decoded.value.state.draftsByThreadKey[threadKey]?.attachments ?? [])
+      .filter(
+        (attachment) =>
+          attachment.dataUrl.length > 0 ||
+          (typeof attachment.mediaRef === "string" && attachment.mediaRef.length > 0),
+      )
+      .map((attachment) => attachment.id);
   } catch {
     return [];
   }
@@ -4467,7 +4748,22 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
-          await Promise.resolve();
+          const largeAttachments = attachments.filter((attachment) =>
+            isLargeInlineDataUrl(attachment.dataUrl),
+          );
+          if (largeAttachments.length > 0 && composerDraftMediaStore.isAvailable()) {
+            await Promise.all(
+              largeAttachments.map((attachment) =>
+                offloadMediaToIndexedDb(attachmentMediaKey(attachment.id), attachment.dataUrl),
+              ),
+            );
+            composerDebouncedStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
+              state: { capturedState: get() },
+              version: COMPOSER_DRAFT_STORAGE_VERSION,
+            });
+          } else {
+            await Promise.resolve();
+          }
           verifyPersistedAttachments(threadKey, set);
         },
         appendPersistedAttachments: async (threadRef, images, attachments) => {
@@ -4595,6 +4891,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
       storage: composerPersistStorage,
       migrate: migratePersistedComposerDraftStoreState,
       partialize: (state): ComposerPersistState => ({ capturedState: state }),
+      onRehydrateStorage: () => () => {
+        queueMicrotask(() => {
+          void hydrateOffloadedMediaFromIndexedDb();
+        });
+      },
       merge: (persistedState, currentState) => {
         const normalizedPersisted =
           normalizeCurrentPersistedComposerDraftStoreState(persistedState);
@@ -4624,7 +4925,127 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
   ),
 );
 
-composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.getState());
+async function hydrateOffloadedMediaFromIndexedDb(): Promise<void> {
+  const initialDrafts = composerDraftStore.getState().draftsByThreadKey;
+  const keysToFetch = new Set<string>();
+  for (const draft of Object.values(initialDrafts)) {
+    for (const attachment of draft.persistedAttachments) {
+      if (
+        attachment.dataUrl.length === 0 &&
+        typeof attachment.mediaRef === "string" &&
+        attachment.mediaRef.length > 0
+      ) {
+        keysToFetch.add(attachment.mediaRef);
+      }
+    }
+    for (const annotation of draft.previewAnnotations) {
+      const topKey = annotation.screenshot
+        ? parseMediaRefDataUrl(annotation.screenshot.dataUrl)
+        : null;
+      if (topKey) keysToFetch.add(topKey);
+      for (const pin of annotation.pins ?? []) {
+        const pinKey = pin.screenshot ? parseMediaRefDataUrl(pin.screenshot.dataUrl) : null;
+        if (pinKey) keysToFetch.add(pinKey);
+      }
+    }
+  }
+  if (keysToFetch.size === 0) return;
+
+  const resolved = await composerDraftMediaStore.getMany([...keysToFetch]);
+  for (const [key, dataUrl] of resolved) {
+    offloadedMediaDataUrls.set(key, dataUrl);
+  }
+
+  composerDraftStore.setState((state) => {
+    let storeChanged = false;
+    const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+    for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
+      let draftChanged = false;
+      const existingImageIds = new Set(draft.images.map((image) => image.id));
+      const newlyHydratedAttachments: PersistedComposerImageAttachment[] = [];
+      const nextPersistedAttachments: PersistedComposerImageAttachment[] = [];
+      for (const attachment of draft.persistedAttachments) {
+        if (
+          attachment.dataUrl.length === 0 &&
+          typeof attachment.mediaRef === "string" &&
+          attachment.mediaRef.length > 0
+        ) {
+          draftChanged = true;
+          const dataUrl = resolved.get(attachment.mediaRef);
+          if (dataUrl) {
+            const restored: PersistedComposerImageAttachment = {
+              id: attachment.id,
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              sizeBytes: attachment.sizeBytes,
+              dataUrl,
+              ...(attachment.source ? { source: attachment.source } : {}),
+            };
+            nextPersistedAttachments.push(restored);
+            if (!existingImageIds.has(restored.id)) {
+              newlyHydratedAttachments.push(restored);
+            }
+          }
+          continue;
+        }
+        nextPersistedAttachments.push(attachment);
+      }
+
+      let annotationsChanged = false;
+      const nextAnnotations = draft.previewAnnotations.map((annotation) => {
+        let nextScreenshot = annotation.screenshot;
+        const topKey = nextScreenshot ? parseMediaRefDataUrl(nextScreenshot.dataUrl) : null;
+        if (topKey && nextScreenshot) {
+          annotationsChanged = true;
+          nextScreenshot = { ...nextScreenshot, dataUrl: resolved.get(topKey) ?? "" };
+        }
+        let pinsChanged = false;
+        const nextPins = annotation.pins?.map((pin) => {
+          const pinKey = pin.screenshot ? parseMediaRefDataUrl(pin.screenshot.dataUrl) : null;
+          if (!pinKey || !pin.screenshot) return pin;
+          pinsChanged = true;
+          return {
+            ...pin,
+            screenshot: { ...pin.screenshot, dataUrl: resolved.get(pinKey) ?? "" },
+          };
+        });
+        if (nextScreenshot !== annotation.screenshot || pinsChanged) {
+          annotationsChanged = true;
+          return {
+            ...annotation,
+            screenshot: nextScreenshot,
+            ...(nextPins !== undefined ? { pins: nextPins } : {}),
+          };
+        }
+        return annotation;
+      });
+
+      if (!draftChanged && !annotationsChanged) continue;
+      storeChanged = true;
+      const hydratedImages =
+        newlyHydratedAttachments.length > 0
+          ? [...draft.images, ...hydrateImagesFromPersisted(newlyHydratedAttachments)]
+          : draft.images;
+      const nextDraft: ComposerThreadDraftState = {
+        ...draft,
+        images: hydratedImages,
+        persistedAttachments: nextPersistedAttachments,
+        previewAnnotations: nextAnnotations,
+      };
+      if (shouldRemoveDraft(nextDraft)) {
+        delete nextDraftsByThreadKey[threadKey];
+      } else {
+        nextDraftsByThreadKey[threadKey] = nextDraft;
+      }
+    }
+    return storeChanged ? { draftsByThreadKey: nextDraftsByThreadKey } : state;
+  });
+}
+
+composerDraftLoadedState = compactStoreStateForLocalStorage(
+  partializeComposerDraftStoreState(composerDraftStore.getState()),
+  { stripInlineMedia: false, scheduleOffload: false },
+);
 
 export const useComposerDraftStore = composerDraftStore;
 

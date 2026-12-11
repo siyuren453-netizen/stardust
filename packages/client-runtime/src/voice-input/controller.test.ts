@@ -5,6 +5,8 @@ import {
   resolveTranscriptCommit,
   VoiceInputController,
   VOICE_RECORDING_LIMIT_SECONDS,
+  VOICE_TRANSCRIPTION_ABORT_GRACE_MS,
+  VOICE_TRANSCRIPTION_TIMEOUT_MS,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecorder,
@@ -909,5 +911,117 @@ describe("VoiceInputController", () => {
 
     expect(harness.recorder.record).not.toHaveBeenCalled();
     expect(harness.controller.currentState.error).toContain("background");
+  });
+
+  it("times out a wedged transcription and releases the global lock for subsequent sessions", async () => {
+    vi.useFakeTimers();
+    try {
+      const wedged = deferred<string>();
+      const entered = deferred<AbortSignal>();
+      const first = createHarness({
+        getTranscriber: () => ({
+          prepare: async () =>
+            preparedTranscription((_uri, { signal }) => {
+              entered.resolve(signal);
+              return wedged.promise;
+            }),
+        }),
+      });
+      await first.controller.start();
+      const stopping = first.controller.stop();
+      const signal = await entered.promise;
+      expect(signal.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(VOICE_TRANSCRIPTION_TIMEOUT_MS);
+      await stopping;
+
+      expect(signal.aborted).toBe(true);
+      expect(first.controller.currentState).toMatchObject({
+        phase: "error",
+        errorCode: "transcription-failed",
+        errorAction: "retry",
+      });
+
+      const second = createHarness();
+      await second.controller.start();
+      expect(second.controller.currentState.phase).toBe("recording");
+      await second.controller.stop();
+      expect(second.commits).toEqual([
+        { text: "hello new text", selection: { start: 14, end: 14 } },
+      ]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases a canceled transcription that ignores AbortSignal after the abort grace period", async () => {
+    vi.useFakeTimers();
+    try {
+      const ignored = deferred<string>();
+      const entered = deferred<AbortSignal>();
+      const first = createHarness({
+        getTranscriber: () => ({
+          prepare: async () =>
+            preparedTranscription((_uri, { signal }) => {
+              entered.resolve(signal);
+              return ignored.promise;
+            }),
+        }),
+      });
+      await first.controller.start();
+      const stopping = first.controller.stop();
+      const signal = await entered.promise;
+      first.controller.cancel();
+      expect(signal.aborted).toBe(true);
+
+      const next = createHarness();
+      const nextStart = next.controller.start();
+      expect(next.controller.currentState.phase).toBe("preparing");
+
+      await vi.advanceTimersByTimeAsync(VOICE_TRANSCRIPTION_ABORT_GRACE_MS);
+      await Promise.all([stopping, nextStart]);
+
+      expect(next.controller.currentState.phase).toBe("recording");
+      await next.controller.stop();
+      expect(next.commits).toEqual([{ text: "hello new text", selection: { start: 14, end: 14 } }]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("times out a wedged live transcription after stopping so later sessions do not see still-transcribing", async () => {
+    vi.useFakeTimers();
+    try {
+      const wedgedLive = deferred<string>();
+      const first = createHarness({
+        getTranscriber: () => ({
+          prepare: async () => ({
+            ...preparedTranscription(),
+            start: () => wedgedLive.promise,
+          }),
+        }),
+      });
+      await first.controller.start();
+      const stopping = first.controller.stop();
+
+      await vi.advanceTimersByTimeAsync(VOICE_TRANSCRIPTION_TIMEOUT_MS);
+      await stopping;
+
+      expect(first.controller.currentState).toMatchObject({
+        phase: "error",
+        errorCode: "transcription-failed",
+      });
+
+      const next = createHarness();
+      await next.controller.start();
+      expect(next.controller.currentState.phase).toBe("recording");
+      await next.controller.stop();
+      expect(next.commits).toEqual([{ text: "hello new text", selection: { start: 14, end: 14 } }]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

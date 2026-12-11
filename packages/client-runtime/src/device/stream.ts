@@ -270,44 +270,81 @@ const AVCC_TAGS: Record<number, AvccChunk["type"] | undefined> = {
   7: "end",
 };
 
+export const AVCC_INITIAL_BUFFER_BYTES = 64 * 1024;
+export const AVCC_MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
 export class AvccDemuxer {
-  private buffer = new Uint8Array(64 * 1024);
+  private buffer = new Uint8Array(AVCC_INITIAL_BUFFER_BYTES);
   private length = 0;
+  private readonly maxFrameBytes: number;
+
+  constructor(maxFrameBytes = AVCC_MAX_FRAME_BYTES) {
+    this.maxFrameBytes = maxFrameBytes;
+  }
+
+  get bufferByteLength(): number {
+    return this.buffer.byteLength;
+  }
 
   push(bytes: Uint8Array): AvccChunk[] {
-    if (this.length + bytes.length > this.buffer.length) {
-      let capacity = this.buffer.length;
-      while (capacity < this.length + bytes.length) capacity *= 2;
-      const grown = new Uint8Array(capacity);
-      grown.set(this.buffer.subarray(0, this.length));
-      this.buffer = grown;
-    }
-    this.buffer.set(bytes, this.length);
-    this.length += bytes.length;
-
+    if (bytes.length === 0) return [];
+    const maxBufferBytes = this.maxFrameBytes + 4;
     const chunks: AvccChunk[] = [];
-    let offset = 0;
-    while (this.length - offset >= 4) {
-      const view = new DataView(this.buffer.buffer, this.buffer.byteOffset + offset, 4);
-      const frameLength = view.getUint32(0, false);
-      if (this.length - offset - 4 < frameLength) break;
-      if (frameLength >= 1) {
-        const type = AVCC_TAGS[this.buffer[offset + 4]!];
-        if (type) {
-          chunks.push({ type, payload: this.buffer.slice(offset + 5, offset + 4 + frameLength) });
-        }
+    let inputOffset = 0;
+
+    while (inputOffset < bytes.length) {
+      const available = maxBufferBytes - this.length;
+      if (available <= 0) {
+        this.reset();
+        throw new RangeError(`AVCC buffer exceeded limit of ${this.maxFrameBytes} bytes`);
       }
-      offset += 4 + frameLength;
-    }
-    if (offset > 0) {
-      this.buffer.copyWithin(0, offset, this.length);
-      this.length -= offset;
+      const sliceLength = Math.min(bytes.length - inputOffset, available);
+      const nextLength = this.length + sliceLength;
+      if (nextLength > this.buffer.length) {
+        let capacity = this.buffer.length;
+        while (capacity < nextLength && capacity < maxBufferBytes) {
+          capacity = Math.min(capacity * 2, maxBufferBytes);
+        }
+        const grown = new Uint8Array(capacity);
+        grown.set(this.buffer.subarray(0, this.length));
+        this.buffer = grown;
+      }
+      this.buffer.set(bytes.subarray(inputOffset, inputOffset + sliceLength), this.length);
+      this.length = nextLength;
+      inputOffset += sliceLength;
+
+      let offset = 0;
+      while (this.length - offset >= 4) {
+        const view = new DataView(this.buffer.buffer, this.buffer.byteOffset + offset, 4);
+        const frameLength = view.getUint32(0, false);
+        if (frameLength > this.maxFrameBytes) {
+          this.reset();
+          throw new RangeError(
+            `AVCC frame length ${frameLength} exceeds limit of ${this.maxFrameBytes} bytes`,
+          );
+        }
+        if (this.length - offset - 4 < frameLength) break;
+        if (frameLength >= 1) {
+          const type = AVCC_TAGS[this.buffer[offset + 4]!];
+          if (type) {
+            chunks.push({ type, payload: this.buffer.slice(offset + 5, offset + 4 + frameLength) });
+          }
+        }
+        offset += 4 + frameLength;
+      }
+      if (offset > 0) {
+        this.buffer.copyWithin(0, offset, this.length);
+        this.length -= offset;
+      }
     }
     return chunks;
   }
 
   reset(): void {
     this.length = 0;
+    if (this.buffer.length > AVCC_INITIAL_BUFFER_BYTES) {
+      this.buffer = new Uint8Array(AVCC_INITIAL_BUFFER_BYTES);
+    }
   }
 }
 
