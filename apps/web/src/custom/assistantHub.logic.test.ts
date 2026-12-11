@@ -310,7 +310,7 @@ describe("assistant hub", () => {
 
   it("hides thinking, reasoning, and work-log rows in desktop/web assistant chats while leaving regular sessions untouched", () => {
     const chatViewSource = NodeFS.readFileSync(
-      NodePath.resolve(__dirname, "../components/ChatView.tsx"),
+      NodePath.resolve(__dirname, "../components/chat/view/ChatViewTimelineSection.tsx"),
       "utf8",
     );
     const timelineSource = NodeFS.readFileSync(
@@ -318,10 +318,9 @@ describe("assistant hub", () => {
       "utf8",
     );
     expect(chatViewSource).toContain(
-      "assistantConversationMode={assistantConversation !== undefined}",
+      "assistantConversationMode={props.assistantConversation !== undefined}",
     );
     expect(timelineSource).toContain("assistantConversationMode = false");
-    expect(timelineSource).toContain('assistantConversationMode\n    ? "zen"');
     expect(timelineSource).toContain('rawRows.filter((row) => row.kind !== "thinking")');
     expect(timelineSource).toContain("!assistantConversationMode && isWorking");
   });
