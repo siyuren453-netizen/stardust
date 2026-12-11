@@ -1,4 +1,3 @@
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -6,6 +5,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { expect, it } from "@effect/vitest";
 import * as NodeNet from "node:net";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A local HTTP origin exercises the Chromium proxy bridge.
+import * as NodeHttp from "node:http";
+import * as NodeEvents from "node:events";
+import { vi } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -19,6 +22,34 @@ import * as Stream from "effect/Stream";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as LoopbackTunnel from "./LoopbackTunnel.ts";
+import { app } from "electron";
+
+vi.mock("electron", () => ({ app: new NodeEvents.EventEmitter() }));
+const testProxies = vi.hoisted(() => new Map<number, number>());
+vi.mock("./AuthenticatedPreviewProxy.ts", async (original) => {
+  const module = await original<typeof import("./AuthenticatedPreviewProxy.ts")>();
+  return {
+    ...module,
+    startAuthenticatedPreviewProxy: (
+      socksPort: number,
+      credentials: { username: string; password: string },
+    ) => {
+      const proxy = module.startAuthenticatedPreviewProxy(socksPort, credentials);
+      let port: number | undefined;
+      return {
+        close: () => {
+          if (port !== undefined) testProxies.delete(port);
+          proxy.close();
+        },
+        listen: async () => {
+          port = await proxy.listen();
+          testProxies.set(port, socksPort);
+          return port;
+        },
+      };
+    },
+  };
+});
 
 const addressPort = (server: NodeNet.Server | NodeWS.WebSocketServer) =>
   (server.address() as NodeNet.AddressInfo).port;
@@ -151,58 +182,69 @@ const routeThroughTunnel = (tunnelUrl: string | null, host?: HostLayer) =>
       session: session as unknown as Electron.Session,
       tunnelled: true,
     });
-    return Number(/socks5:\/\/127\.0\.0\.1:(\d+)/.exec(proxyRules)![1]);
+    const proxyPort = Number(new URL(proxyRules).port);
+    let authorization: string | undefined;
+    const callback = (username: string, password: string) => {
+      authorization = `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
+    };
+    const challenge = {
+      host: "127.0.0.1",
+      port: proxyPort,
+      isProxy: true,
+      realm: "Desktop preview",
+    };
+    app.emit(
+      "login",
+      { preventDefault: () => undefined },
+      { session: {} },
+      {},
+      challenge,
+      callback,
+    );
+    expect(authorization).toBeUndefined();
+    app.emit("login", { preventDefault: () => undefined }, { session }, {}, challenge, callback);
+    expect(authorization).toBeDefined();
+    return { proxyPort, socksPort: testProxies.get(proxyPort)!, authorization: authorization! };
   });
-
-/**
- * The real TCP tables with 127.0.0.1 in one column rewritten to 127.0.0.2. The rows keep their
- * ports and owner, so only an address mismatch can refuse them.
- */
-const tcpTablesWithMovedAddress = (column: 1 | 2) =>
-  Layer.effect(
-    FileSystem.FileSystem,
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const moveAddress = (line: string) => {
-        const columns = line.trim().split(/\s+/);
-        const address = columns[column];
-        if (address === undefined || !/0100007F:/i.test(address)) return line;
-        columns[column] = address.replace(/0100007F:/i, "0200007F:");
-        return columns.join(" ");
-      };
-      return FileSystem.FileSystem.of({
-        ...fileSystem,
-        readFileString: (path, encoding) =>
-          fileSystem
-            .readFileString(path, encoding)
-            .pipe(Effect.map((table) => table.split("\n").map(moveAddress).join("\n"))),
-      });
-    }),
-  ).pipe(Layer.provide(NodeFileSystem.layer));
 
 /** Greets the SOCKS listener and sends a CONNECT for `host:port`; resolves with the reply. */
 const socksConnect = (
-  proxyPort: number,
+  proxy: { socksPort: number; authorization: string },
   host: string,
   port: number,
-  onConnect?: (port: number) => void,
+  authentication: "correct" | "incorrect" | "missing" = "correct",
 ) =>
   Effect.acquireRelease(
     Effect.promise(
       () =>
         new Promise<{ socket: NodeNet.Socket; reply: Buffer }>((resolve, reject) => {
-          const socket = NodeNet.connect(proxyPort, "127.0.0.1", () => {
-            onConnect?.(socket.localPort!);
-            socket.write(Uint8Array.of(5, 1, 0));
+          const socket = NodeNet.connect(proxy.socksPort, "127.0.0.1", () => {
+            socket.write(Uint8Array.of(5, 1, authentication === "missing" ? 0 : 2));
           });
           let received = Buffer.alloc(0);
-          let greeted = false;
+          let stage = "greeting";
           const onData = (chunk: Buffer) => {
             received = Buffer.concat([received, chunk]);
-            if (!greeted && received.length >= 2) {
-              // A refused greeting is the whole answer.
+            if (stage === "greeting" && received.length >= 2) {
+              if (received[1] !== 2) return resolve({ socket, reply: received.subarray(0, 2) });
+              stage = "auth";
+              received = received.subarray(2);
+              const [username, password] = Buffer.from(proxy.authorization.slice(6), "base64")
+                .toString()
+                .split(":");
+              const supplied = authentication === "correct" ? password! : "wrong";
+              socket.write(
+                Buffer.concat([
+                  Buffer.of(1, username!.length),
+                  Buffer.from(username!),
+                  Buffer.of(supplied.length),
+                  Buffer.from(supplied),
+                ]),
+              );
+            }
+            if (stage === "auth" && received.length >= 2) {
               if (received[1] !== 0) return resolve({ socket, reply: received.subarray(0, 2) });
-              greeted = true;
+              stage = "connect";
               received = received.subarray(2);
               const destination = Buffer.alloc(2);
               destination.writeUInt16BE(port);
@@ -214,7 +256,7 @@ const socksConnect = (
                 ]),
               );
             }
-            if (greeted && received.length >= 10) {
+            if (stage === "connect" && received.length >= 10) {
               socket.off("data", onData);
               resolve({ socket, reply: received.subarray(0, 10) });
             }
@@ -256,10 +298,6 @@ it.live.each([
   { case: "a non-loopback destination", host: "192.168.1.20", tunnel: "endpoint" },
   { case: "no tunnel URL", host: "127.0.0.1", tunnel: "none" },
   { case: "an unreachable tunnel endpoint", host: "localhost", tunnel: "unreachable" },
-  { case: "another OS user's client", host: "localhost", tunnel: "other-user" },
-  { case: "a TCP row whose client address differs", host: "localhost", tunnel: "moved-client" },
-  { case: "a TCP row whose listener address differs", host: "localhost", tunnel: "moved-listener" },
-  { case: "no TCP row and no user id to compare", host: "localhost", tunnel: "no-user-id" },
 ] as const)("fails the SOCKS request for $case without dialling locally", ({ host, tunnel }) =>
   Effect.gen(function* () {
     const decoy = yield* listenDecoy;
@@ -268,24 +306,6 @@ it.live.each([
       tunnel === "unreachable" ? yield* unusedPort : addressPort(endpoint.server);
     const proxyPort = yield* routeThroughTunnel(
       tunnel === "none" ? null : `ws://127.0.0.1:${endpointPort}/api/preview/tunnel`,
-      // This process owns the client, so a different user id here makes it another user's.
-      tunnel === "other-user"
-        ? Layer.mergeAll(
-            Layer.succeed(HostProcess.Platform, "linux"),
-            Layer.succeed(HostProcess.UserId, (process.getuid?.() ?? 0) + 1),
-          )
-        : tunnel === "moved-client" || tunnel === "moved-listener"
-          ? Layer.mergeAll(
-              Layer.succeed(HostProcess.Platform, "linux"),
-              tcpTablesWithMovedAddress(tunnel === "moved-client" ? 1 : 2),
-            )
-          : tunnel === "no-user-id"
-            ? Layer.mergeAll(
-                Layer.succeed(HostProcess.Platform, "linux"),
-                Layer.succeed(HostProcess.UserId, undefined),
-                tcpTablesWithMovedAddress(1),
-              )
-            : undefined,
     );
     const { reply } = yield* socksConnect(proxyPort, host, addressPort(decoy.server));
     expect(reply[1]).not.toBe(0);
@@ -321,91 +341,116 @@ const systemTools = (print: (command: string, args: ReadonlyArray<string>) => st
     ),
   );
 
-const ownUserId = process.getuid?.() ?? 501;
-
-it.live.each([
-  { client: "own", served: true },
-  { client: "another user's", served: false },
-  { client: "unlisted", served: false },
-] as const)(
-  "serves a SOCKS client on macOS only when the system lists it as this user's: $client",
-  ({ client, served }) =>
+it.live.each(["darwin", "win32"] as const)(
+  "requires the preview instance credentials on %s without looking up the socket owner",
+  (platform) =>
     Effect.gen(function* () {
-      const decoy = yield* listenDecoy;
       const endpoint = yield* listenEndpoint;
       const commands: Array<string> = [];
-      let proxyPort = 0;
-      let clientPort = 0;
-      const lsof = () => {
-        const clientEnd = `127.0.0.1:${clientPort}`;
-        // The listener's accepted socket is this app's own and is always listed.
-        const accepted = `p100\nu${ownUserId}\nf30\nn127.0.0.1:${proxyPort}->${clientEnd}\n`;
-        if (client === "unlisted") return accepted;
-        const owner = client === "own" ? ownUserId : ownUserId + 1;
-        return `${accepted}p200\nu${owner}\nf12\nn${clientEnd}->127.0.0.1:${proxyPort}\n`;
-      };
-      proxyPort = yield* routeThroughTunnel(
+      const proxy = yield* routeThroughTunnel(
         `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
         Layer.mergeAll(
-          Layer.succeed(HostProcess.Platform, "darwin"),
-          Layer.succeed(HostProcess.UserId, ownUserId),
+          Layer.succeed(HostProcess.Platform, platform),
           systemTools((command) => {
             commands.push(command);
-            return command === "/usr/sbin/lsof" ? lsof() : "";
+            return "";
           }),
         ),
       );
-      const { reply } = yield* socksConnect(
-        proxyPort,
-        "localhost",
-        addressPort(decoy.server),
-        (port) => {
-          clientPort = port;
-        },
-      );
-      expect(reply[1] === 0).toBe(served);
-      expect(endpoint.requests.length).toBe(served ? 1 : 0);
-      expect(decoy.connections()).toBe(0);
-      expect(commands).toEqual(["/usr/sbin/lsof"]);
+      for (const authentication of ["missing", "incorrect"] as const) {
+        const { reply } = yield* socksConnect(proxy, "localhost", 9000, authentication);
+        expect(reply[1]).not.toBe(0);
+      }
+      expect(endpoint.requests).toEqual([]);
+      const { reply } = yield* socksConnect(proxy, "localhost", 9000);
+      expect(reply[1]).toBe(0);
+      expect(endpoint.requests).toHaveLength(1);
+      expect(commands).toEqual([]);
     }),
 );
 
-it.live("serves a SOCKS client on Windows without looking up its owner", () =>
+it.live("rejects credentials issued to another preview tunnel instance", () =>
   Effect.gen(function* () {
-    const decoy = yield* listenDecoy;
     const endpoint = yield* listenEndpoint;
-    const commands: Array<string> = [];
-    const proxyPort = yield* routeThroughTunnel(
-      `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
-      Layer.mergeAll(
-        Layer.succeed(HostProcess.Platform, "win32"),
-        Layer.succeed(HostProcess.UserId, undefined),
-        systemTools((command) => {
-          commands.push(command);
-          return "";
-        }),
-      ),
+    const url = `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`;
+    const first = yield* routeThroughTunnel(url);
+    const second = yield* routeThroughTunnel(url);
+    expect(first.authorization).not.toBe(second.authorization);
+    const { reply } = yield* socksConnect(
+      { socksPort: second.socksPort, authorization: first.authorization },
+      "localhost",
+      9000,
     );
-    const { reply } = yield* socksConnect(proxyPort, "localhost", addressPort(decoy.server));
-    expect(reply[1]).toBe(0);
-    expect(endpoint.requests.length).toBe(1);
-    expect(decoy.connections()).toBe(0);
-    expect(commands).toEqual([]);
+    expect(reply).toEqual(Buffer.of(1, 1));
+    expect(endpoint.requests).toEqual([]);
   }),
 );
 
-it.live("closes an oversized SOCKS handshake without dialing the destination", () =>
+it.live("challenges Chromium and forwards HTTP without exposing proxy credentials", () =>
+  Effect.gen(function* () {
+    const upstream = yield* Effect.acquireRelease(
+      Effect.promise(
+        () =>
+          new Promise<NodeHttp.Server>((resolve) => {
+            const server = NodeHttp.createServer((request, response) => {
+              response.end(JSON.stringify({ url: request.url, headers: request.headers }));
+            });
+            server.listen(0, "127.0.0.1", () => resolve(server));
+          }),
+      ),
+      (server) =>
+        Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+    );
+    const originPort = (upstream.address() as NodeNet.AddressInfo).port;
+    const { proxyPort, authorization } = yield* routeThroughTunnel(
+      `ws://127.0.0.1:${originPort}/api/preview/tunnel`,
+    );
+    const get = (headers: Record<string, string>) =>
+      Effect.promise(
+        () =>
+          new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+            NodeHttp.get(
+              {
+                host: "127.0.0.1",
+                port: proxyPort,
+                path: `http://127.0.0.1:${originPort}/test?q=1`,
+                headers,
+                agent: false,
+              },
+              (response) => {
+                response.setEncoding("utf8");
+                let body = "";
+                response.on("data", (part: string) => {
+                  body += part;
+                });
+                response.on("end", () => resolve({ status: response.statusCode, body }));
+              },
+            ).on("error", reject);
+          }),
+      );
+    expect((yield* get({})).status).toBe(407);
+    const result = yield* get({ "proxy-authorization": authorization });
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.body)).toMatchObject({ url: "/test?q=1" });
+    expect(result.body).not.toContain("proxy-authorization");
+  }),
+);
+
+it.live.each([
+  { scenario: "oversized", bytes: Buffer.alloc(1025) },
+  { scenario: "stalled", bytes: Buffer.of(5) },
+])("closes a $scenario SOCKS handshake without dialing the destination", ({ bytes }) =>
   Effect.gen(function* () {
     const endpoint = yield* listenEndpoint;
-    const proxyPort = yield* routeThroughTunnel(
+    const { socksPort } = yield* routeThroughTunnel(
       `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
       Layer.succeed(HostProcess.Platform, "win32"),
     );
     yield* Effect.promise(
       () =>
         new Promise<void>((resolve, reject) => {
-          const socket = NodeNet.connect(proxyPort, "127.0.0.1", () => {
-            socket.end(Buffer.alloc(1025));
+          const socket = NodeNet.connect(socksPort, "127.0.0.1", () => {
+            socket.write(bytes);
           });
           socket.on("error", reject);
           socket.on("close", () => resolve());
@@ -500,6 +545,53 @@ it.live("forwards a port over the tunnel on the same local port until stopped", 
     expect(yield* tunnel.forwards).toEqual([]);
     expect(announced).toEqual([[remotePort], []]);
   }),
+);
+
+it.live.each([true, false])(
+  "preserves macOS socket ownership checks for a plain forwarded port (owner matches: %s)",
+  (owned) =>
+    Effect.gen(function* () {
+      const endpoint = yield* listenEndpoint;
+      const uid = process.getuid?.() ?? 501;
+      let clientPort = 0;
+      let localPort = 0;
+      const commands: string[] = [];
+      const tunnel = yield* makeTunnel(
+        `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
+        Layer.mergeAll(
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          Layer.succeed(HostProcess.UserId, uid),
+          systemTools((command) => {
+            commands.push(command);
+            const listener = `127.0.0.1:${localPort}`;
+            const client = `127.0.0.1:${clientPort}`;
+            return `p100\nu${uid}\nf10\nn${listener}->${client}\np200\nu${owned ? uid : uid + 1}\nf12\nn${client}->${listener}\n`;
+          }),
+        ),
+      );
+      const forward = yield* tunnel.forward({
+        environmentId: EnvironmentId.make("remote"),
+        remotePort: yield* unusedPort,
+      });
+      localPort = forward.localPort;
+      const echoed = yield* Effect.promise(
+        () =>
+          new Promise<number[]>((resolve, reject) => {
+            const client = NodeNet.connect(localPort, "127.0.0.1", () => {
+              clientPort = client.localPort!;
+              client.write(Uint8Array.of(4));
+            });
+            client.once("data", (bytes) => {
+              client.destroy();
+              resolve([...bytes]);
+            });
+            client.once("close", () => resolve([]));
+            client.once("error", reject);
+          }),
+      );
+      expect(echoed).toEqual(owned ? [0xee, 4] : []);
+      expect(commands).toEqual(["/usr/sbin/lsof"]);
+    }),
 );
 
 const hasIpv6Loopback = await new Promise<boolean>((resolve) => {

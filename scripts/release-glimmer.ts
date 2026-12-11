@@ -1,0 +1,720 @@
+#!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off -- Hash large installers incrementally and detach the Windows updater.
+import * as NodeCrypto from "node:crypto";
+import * as NodeChildProcess from "node:child_process";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import { Command, Flag } from "effect/cli";
+import { assertGlimmerListener } from "./glimmer-hot-reload-status.ts";
+import {
+  compareVersions,
+  decodeJson,
+  encodeJson,
+  fields,
+  glimmerAssetNames,
+  glimmerRepoRoot,
+  glimmerRuntime,
+  glimmerSessionToken,
+  GlimmerScriptError,
+  glimmerVersion,
+  localGlimmerRequest,
+  readJson,
+  releaseNotes,
+  runGlimmerCommand,
+  runTool,
+  shouldMarkLatest,
+  uploadedAsset,
+} from "./lib/glimmer-release-common.ts";
+import { pruneGlimmerOldReleases } from "./prune-glimmer-old-releases.ts";
+
+const branch = "my-custom";
+const manifestPaths = [
+  "apps/server/package.json",
+  "apps/desktop/package.json",
+  "apps/web/package.json",
+  "packages/contracts/package.json",
+];
+const versionFile = "stardust.version.json";
+const changelogFile = "GLIMMER_CHANGELOG.md";
+const releaseFiles = [versionFile, changelogFile, ...manifestPaths];
+
+const platforms = ["win", "mac", "android", "ios"] as const;
+type Platform = (typeof platforms)[number];
+type AssetKey = keyof ReturnType<typeof glimmerAssetNames>;
+const cloudWorkflows = {
+  mac: { workflow: "glimmer-macos-dmg.yml", title: "Glimmer macOS", artifact: "Glimmer-macOS-dmg" },
+  android: {
+    workflow: "glimmer-android-apk.yml",
+    title: "Glimmer Android",
+    artifact: "Glimmer-Android-apk",
+  },
+  ios: { workflow: "glimmer-ios-ipa.yml", title: "Glimmer iOS", artifact: "Glimmer-iOS-unsigned" },
+};
+
+const rows = (value: unknown) => (Array.isArray(value) ? value.map(fields) : []);
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+const windowsProductVersion = (version: string, file: string) =>
+  runTool(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "(Get-Item -LiteralPath $env:GLIMMER_VERSION_CHECK_PATH).VersionInfo.ProductVersion",
+    ],
+    { env: { GLIMMER_VERSION_CHECK_PATH: file } },
+  ).pipe(
+    Effect.flatMap(({ stdout }) =>
+      stdout === version || stdout === `${version}.0`
+        ? Effect.void
+        : new GlimmerScriptError({ message: `Windows 产物版本与 v${version} 不符。` }),
+    ),
+  );
+
+const fileHash = Effect.fn("Glimmer.release.hash")(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const stat = yield* fs.stat(file);
+  if (stat.type !== "File" || stat.size <= 0n)
+    return yield* new GlimmerScriptError({ message: `没有找到有效的安装包：${file}` });
+  const hash = NodeCrypto.createHash("sha256");
+  yield* fs.stream(file).pipe(
+    Stream.runForEach((chunk) =>
+      Effect.sync(() => {
+        hash.update(chunk);
+      }),
+    ),
+  );
+  return hash.digest("hex");
+});
+
+const copyVerified = Effect.fn("Glimmer.release.copyVerified")(function* (
+  from: string,
+  to: string,
+  hash: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const random = yield* SecureRandom.SecureRandom;
+  const temporary = `${to}.${yield* random.uuidV4()}.tmp`;
+  yield* Effect.gen(function* () {
+    yield* fs.copyFile(from, temporary);
+    if ((yield* fileHash(temporary)) !== hash)
+      return yield* new GlimmerScriptError({ message: `保存后的文件校验值与原产物不符：${to}` });
+    yield* fs.rename(temporary, to);
+  }).pipe(Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
+});
+
+const archivePrevious = Effect.fn("Glimmer.release.archive")(function* (
+  directory: string,
+  version: string,
+  names: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  const archive = path.join(directory, "old");
+  const variants = names.map((name) => name.split(`v${version}`));
+  for (const { name, type } of yield* fs.readDirectoryEntries(directory)) {
+    if (type !== "File") continue;
+    const oldVersion = name.match(/v(\d+\.\d+\.\d+)/u)?.[1];
+    if (
+      !oldVersion ||
+      compareVersions(oldVersion, version) >= 0 ||
+      !variants.some(([prefix, suffix]) => name === `${prefix}v${oldVersion}${suffix}`)
+    )
+      continue;
+    yield* fs.makeDirectory(archive, { recursive: true });
+    if ((yield* fs.lstat(archive)).type !== "Directory") {
+      return yield* new GlimmerScriptError({ message: `归档路径必须是普通目录：${archive}` });
+    }
+    const destination = path.join(archive, name);
+    const ext = path.extname(name);
+    const target = (yield* fs.exists(destination))
+      ? path.join(archive, `${path.basename(name, ext)}-${yield* random.uuidV4()}${ext}`)
+      : destination;
+    yield* fs.rename(path.join(directory, name), target);
+  }
+  yield* pruneGlimmerOldReleases(archive, 3, false);
+});
+
+const cli = Command.make("release-glimmer", {
+  version: Flag.String("version").pipe(Flag.withDefault("")),
+  platforms: Flag.String("platforms").pipe(Flag.withDefault(platforms.join(","))),
+  dryRun: Flag.Boolean("dry-run").pipe(Flag.withDefault(false)),
+  updateLocal: Flag.Boolean("update-local").pipe(Flag.withDefault(false)),
+  skipTests: Flag.Boolean("skip-tests").pipe(Flag.withDefault(false)),
+  localAndroid: Flag.Boolean("local-android").pipe(Flag.withDefault(false)),
+  windowsArtifact: Flag.String("windows-artifact").pipe(
+    Flag.optional,
+    Flag.withDescription("非 Windows 主机上已构建的 Windows 安装包路径。"),
+  ),
+}).pipe(
+  Command.withHandler((options) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* glimmerRepoRoot;
+      const host = yield* HostProcess.Platform;
+      const hostEnv = yield* HostProcess.Environment;
+      const windows = host === "win32";
+      const command = (tool: string, args: ReadonlyArray<string>, stream = false) =>
+        runTool(tool, args, { cwd: root, stream }).pipe(Effect.map(({ stdout }) => stdout));
+      const git = (...args: string[]) => command("git", args);
+      const gh = (...args: string[]) => command("gh", args);
+      const version = yield* glimmerVersion(options.version);
+      const currentVersion = yield* glimmerVersion();
+      const tag = `v${version}`;
+      const title = `微光 ${tag}`;
+      if (compareVersions(version, currentVersion) < 0)
+        return yield* new GlimmerScriptError({ message: `发版版本不能低于 ${currentVersion}。` });
+      const selected = [
+        ...new Set(options.platforms.split(",").map((value) => value.trim().toLowerCase())),
+      ];
+      if (
+        !selected.every((value): value is Platform =>
+          platforms.some((platform) => platform === value),
+        )
+      )
+        return yield* new GlimmerScriptError({
+          message: "发版平台必须是 win、mac、android 或 ios，以逗号分隔。",
+        });
+
+      const windowsArtifact = Option.getOrUndefined(options.windowsArtifact);
+      if (options.updateLocal && (!windows || !selected.includes("win") || windowsArtifact))
+        return yield* new GlimmerScriptError({
+          message: "--update-local 需要在 Windows 上现场构建 Windows 便携版。",
+        });
+      const names = glimmerAssetNames(version);
+      const keys: AssetKey[] = [
+        ...selected,
+        ...(selected.includes("mac") ? ["macZip" as const] : []),
+      ];
+      const mobilePlatforms = selected.filter(
+        (platform) => platform === "android" || platform === "ios",
+      );
+      const notes = releaseNotes(yield* fs.readFileString(path.join(root, changelogFile)), version);
+      if (typeof notes !== "string") return yield* notes;
+      const origin = yield* git("remote", "get-url", "origin");
+      const pushOrigin = yield* git("remote", "get-url", "--push", "origin");
+      const repository =
+        /^(?:https:\/\/github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/u.exec(
+          origin,
+        )?.[1];
+      if (!repository || origin !== pushOrigin)
+        return yield* new GlimmerScriptError({
+          message: "origin 的读取和推送地址须指向同一个 GitHub 仓库。",
+        });
+      const api = Effect.fn("Glimmer.release.github")(function* (
+        endpoint: string,
+        allowMissing = false,
+      ) {
+        const { code, stdout, stderr } = yield* runTool(
+          "gh",
+          ["api", `repos/${repository}${endpoint ? `/${endpoint}` : ""}`],
+          {
+            allowFailure: allowMissing,
+          },
+        );
+        if (code === 0) return fields(yield* decodeJson(stdout));
+        if (/\(HTTP 404\)\s*$/mu.test(stderr)) return {};
+        return yield* new GlimmerScriptError({
+          message: `无法读取 GitHub 发布资料（${endpoint}）。`,
+        });
+      });
+      const currentBranch = yield* git("branch", "--show-current");
+      const releaseRoot = path.join(root, "release");
+      const releaseDir = path.join(releaseRoot, "Glimmer");
+      const mobileDir = path.join(releaseRoot, "mobile");
+      const mismatches = yield* Effect.filter(manifestPaths, (file) =>
+        readJson(path.join(root, file)).pipe(
+          Effect.map((value) => fields(value).version !== version),
+        ),
+      );
+
+      if (options.dryRun) {
+        yield* Console.log(`[试运行] ${title} ｜ ${repository} ｜ ${selected.join("、")}`);
+        yield* Console.log(
+          `校验通过。将同步 ${mismatches.length} 个版本清单，构建或复用 ${keys.map((key) => names[key]).join("、")}。`,
+        );
+        if (currentBranch !== branch) yield* Console.warn(`正式发版请切换到 ${branch}。`);
+        if (!windows && selected.includes("win") && !windowsArtifact)
+          yield* Console.warn("正式发版时请用 --windows-artifact 提供已编译的 Windows 安装包。");
+        return;
+      }
+      if (currentBranch !== branch)
+        return yield* new GlimmerScriptError({ message: `正式发版须在 ${branch} 分支执行。` });
+      if (!windows && selected.includes("win") && !windowsArtifact)
+        return yield* new GlimmerScriptError({
+          message: "请用 --windows-artifact 提供已构建的 Windows 安装包，或在 Windows 上运行。",
+        });
+      if (windowsArtifact) yield* fileHash(path.resolve(root, windowsArtifact));
+
+      yield* fs.makeDirectory(releaseDir, { recursive: true });
+      const lock = path.join(releaseDir, ".release-lock-node");
+      yield* Effect.acquireRelease(
+        fs.makeDirectory(lock).pipe(
+          Effect.mapError(
+            () =>
+              new GlimmerScriptError({
+                message: `无法取得发版锁 ${lock}。请确认没有其他发版正在进行。`,
+              }),
+          ),
+        ),
+        () => fs.remove(lock).pipe(Effect.ignore),
+      );
+      yield* api("");
+      const dirty = (yield* git("status", "--porcelain", "--untracked-files=all"))
+        .split(/\r?\n/u)
+        .filter(Boolean);
+      if (
+        dirty.some(
+          (line) => /[DRCU?!]/u.test(line.slice(0, 2)) || !releaseFiles.includes(line.slice(3)),
+        )
+      )
+        return yield* new GlimmerScriptError({
+          message: "工作区还有其他改动，请先保存到独立提交，再发版。",
+        });
+      let head = yield* git("rev-parse", "HEAD");
+      const localTag = yield* git("tag", "--list", tag);
+      const remote = yield* git(
+        "ls-remote",
+        "--tags",
+        "origin",
+        `refs/tags/${tag}`,
+        `refs/tags/${tag}^{}`,
+      );
+      const remoteLines = remote.split(/\r?\n/u);
+      const remoteHead = (
+        remoteLines.find((line) => line.endsWith("^{}")) ?? remoteLines[0]
+      )?.split("\t")[0];
+      if (
+        (localTag && (yield* git("rev-parse", `${tag}^{}`)) !== head) ||
+        (remoteHead && remoteHead !== head) ||
+        ((localTag || remoteHead) &&
+          (dirty.length > 0 || version !== currentVersion || mismatches.length > 0))
+      ) {
+        return yield* new GlimmerScriptError({
+          message: `${tag} 已绑定发版内容，请在原提交重跑或使用新版本号。`,
+        });
+      }
+      if (!options.skipTests) {
+        yield* command(
+          "vp",
+          [
+            "test",
+            "run",
+            "scripts/glimmer-release-common.test.ts",
+            "scripts/build-desktop-artifact.test.ts",
+            "scripts/update-release-package-versions.test.ts",
+          ],
+          true,
+        );
+      }
+      if (currentVersion !== version) {
+        const manifest = fields(yield* readJson(path.join(root, versionFile)));
+        yield* fs.writeFileString(
+          path.join(root, versionFile),
+          `${yield* encodeJson({ ...manifest, version })}\n`,
+        );
+      }
+      if (mismatches.length > 0)
+        yield* command("node", ["scripts/update-release-package-versions.ts", version]);
+      if (yield* git("status", "--porcelain", "--", ...releaseFiles)) {
+        yield* git("add", "--", ...releaseFiles);
+        yield* git("commit", "-m", `chore(glimmer): 发布 ${tag}`, "--", ...releaseFiles);
+        head = yield* git("rev-parse", "HEAD");
+      }
+      yield* git("push", "origin", `HEAD:refs/heads/${branch}`);
+      const stage = path.join(releaseRoot, `glimmer-${version}-${head}`);
+      yield* fs.makeDirectory(stage, { recursive: true });
+
+      const receipt = (key: AssetKey) => path.join(stage, `${names[key]}.sha256`);
+      const artifact = (key: AssetKey) => path.join(releaseDir, names[key]);
+      const readReceipt = (file: string) =>
+        fs.readFileString(file).pipe(
+          Effect.map((value) => value.trim().toLowerCase()),
+          Effect.orElseSucceed(() => ""),
+        );
+      const reusable = Effect.fn("Glimmer.release.reusable")(function* (key: AssetKey) {
+        const expected = yield* readReceipt(receipt(key));
+        if (!expected || !(yield* fs.exists(artifact(key)))) return "";
+        const actual = yield* fileHash(artifact(key));
+        return actual === expected ? actual : "";
+      });
+      const hashes = new Map<AssetKey, string>();
+      for (const key of keys) {
+        const hash = yield* reusable(key);
+        if (hash) hashes.set(key, hash);
+      }
+      if (!hashes.has("macZip")) hashes.delete("mac");
+      const save = Effect.fn("Glimmer.release.save")(function* (key: AssetKey, built: string) {
+        const hash = yield* fileHash(built);
+        yield* copyVerified(built, artifact(key), hash);
+        yield* fs.writeFileString(receipt(key), `${hash}\n`);
+        hashes.set(key, hash);
+      });
+
+      const download = Effect.fn("Glimmer.release.download")(function* (
+        platform: Exclude<Platform, "win">,
+      ) {
+        const spec = cloudWorkflows[platform];
+        const findRun = Effect.gen(function* () {
+          const result = yield* gh(
+            "run",
+            "list",
+            "-R",
+            repository,
+            "-w",
+            spec.workflow,
+            "-b",
+            branch,
+            "-c",
+            head,
+            "-e",
+            "workflow_dispatch",
+            "-L",
+            "30",
+            "--json",
+            "databaseId,status,conclusion,displayTitle",
+          );
+          return rows(yield* decodeJson(result)).find(
+            (row) => row.displayTitle === `${spec.title} ${version}`,
+          );
+        });
+        let run = yield* findRun;
+        if (run?.conclusion === "success") {
+          const artifacts = yield* api(
+            `actions/runs/${run.databaseId}/artifacts?name=${spec.artifact}`,
+          );
+          if (!rows(artifacts.artifacts).some((item) => item.expired === false)) run = undefined;
+        }
+        let runId = typeof run?.databaseId === "number" ? String(run.databaseId) : undefined;
+        if (runId && run?.status === "completed" && run.conclusion !== "success") {
+          yield* gh("run", "rerun", runId, "-R", repository);
+        } else if (!runId) {
+          const dispatch = yield* gh(
+            "workflow",
+            "run",
+            spec.workflow,
+            "-R",
+            repository,
+            "--ref",
+            branch,
+            "-f",
+            `app_version=${version}`,
+          );
+          runId = dispatch.match(/\/actions\/runs\/(\d+)/u)?.[1];
+          for (let attempt = 0; !runId && attempt < 12; attempt++) {
+            yield* Effect.sleep("5 seconds");
+            const visible = yield* findRun;
+            if (typeof visible?.databaseId === "number") runId = String(visible.databaseId);
+          }
+        }
+        if (!runId)
+          return yield* new GlimmerScriptError({
+            message: `GitHub 尚未显示 ${spec.title} 构建任务，可稍后重跑。`,
+          });
+        yield* command("gh", ["run", "watch", runId, "-R", repository, "--exit-status"], true);
+        const completed = yield* api(`actions/runs/${runId}`);
+        if (completed.head_sha !== head || completed.conclusion !== "success")
+          return yield* new GlimmerScriptError({
+            message: `${spec.title} 构建未成功，或产物不属于当前提交。`,
+          });
+        const dir = yield* fs.makeTempDirectoryScoped({
+          directory: stage,
+          prefix: `${platform}-`,
+        });
+        yield* gh("run", "download", runId, "-R", repository, "-n", spec.artifact, "-D", dir);
+        if (platform === "mac") yield* save("macZip", path.join(dir, names.macZip));
+        yield* save(platform, path.join(dir, names[platform]));
+      }, Effect.scoped);
+
+      const nextDir = path.join(releaseRoot, "custom-win-next");
+      const portable = path.join(nextDir, "win-unpacked", "Glimmer.exe");
+      const portableReceipt = path.join(stage, "portable.sha256");
+      for (const platform of selected) {
+        yield* Console.log(`[微光] 核对 ${names[platform]}`);
+        if (platform === "win") {
+          if (windowsArtifact) {
+            if (windows) yield* windowsProductVersion(version, path.resolve(root, windowsArtifact));
+            yield* save("win", path.resolve(root, windowsArtifact));
+          } else {
+            const earlierHash = yield* readReceipt(portableReceipt);
+            const ready =
+              earlierHash &&
+              (yield* fs.exists(portable)) &&
+              (yield* fileHash(portable)) === earlierHash;
+            if (!hashes.has("win") || !ready) {
+              const fallback = hostEnv.LOCALAPPDATA
+                ? path.join(hostEnv.LOCALAPPDATA, "Temp")
+                : undefined;
+              const safeTemp = [hostEnv.TEMP, fallback].find(
+                (item) => item && !/(^|[/\\])\.[^/\\]+/u.test(item),
+              );
+              yield* runTool(
+                "node",
+                [
+                  "scripts/build-desktop-artifact.ts",
+                  "--platform",
+                  "win",
+                  "--arch",
+                  "x64",
+                  "--target",
+                  "nsis-with-unpacked",
+                  "--output-dir",
+                  nextDir,
+                  "--build-version",
+                  version,
+                ],
+                {
+                  cwd: root,
+                  stream: true,
+                  env: {
+                    ...(safeTemp ? { TEMP: safeTemp, TMP: safeTemp, TMPDIR: safeTemp } : {}),
+                    T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true",
+                  },
+                },
+              );
+              yield* windowsProductVersion(version, portable);
+              yield* fs.writeFileString(portableReceipt, `${yield* fileHash(portable)}\n`);
+              yield* save("win", path.join(nextDir, `Stardust-v${version}-Windows-x64-Setup.exe`));
+            }
+          }
+        } else if (!hashes.has(platform)) {
+          if (platform === "android" && options.localAndroid) {
+            const built = path.join(stage, names.android);
+            yield* command(
+              "node",
+              ["scripts/build-android-custom.ts", "--version", version, "--out-apk", built],
+              true,
+            );
+            yield* save("android", built);
+          } else {
+            yield* download(platform);
+          }
+        }
+      }
+
+      if (!localTag) yield* git("tag", tag, head);
+      if (!remoteHead) yield* git("push", "origin", `refs/tags/${tag}`);
+      const notesFile = path.join(stage, "release-notes.md");
+      yield* fs.writeFileString(notesFile, `${notes}\n`);
+      const metadata = ["-R", repository, "--title", title, "--notes-file", notesFile];
+      let release = yield* api(`releases/tags/${tag}`, true);
+      if (!release.id) {
+        const draft = yield* gh(
+          "api",
+          `repos/${repository}/releases?per_page=100`,
+          "--paginate",
+          "--jq",
+          `.[] | select(.draft and .tag_name == "${tag}")`,
+        );
+        if (draft) release = fields(yield* decodeJson(draft));
+        else {
+          yield* gh(
+            "release",
+            "create",
+            tag,
+            "--draft",
+            "--verify-tag",
+            "--latest=false",
+            ...metadata,
+          );
+          const id = yield* gh(
+            "release",
+            "view",
+            tag,
+            "-R",
+            repository,
+            "--json",
+            "databaseId",
+            "--jq",
+            ".databaseId",
+          );
+          release = yield* api(`releases/${id}`);
+        }
+      }
+      for (const key of keys) {
+        const remoteAsset = rows(release.assets).find((asset) => asset.name === names[key]);
+        if (uploadedAsset(remoteAsset, names[key], hashes.get(key)!)) continue;
+        if (remoteAsset?.state === "uploaded")
+          return yield* new GlimmerScriptError({
+            message: `GitHub 已有不同的 ${names[key]}，请先核对产物。`,
+          });
+        yield* gh(
+          "release",
+          "upload",
+          tag,
+          artifact(key),
+          "-R",
+          repository,
+          ...(remoteAsset ? ["--clobber"] : []),
+        );
+      }
+      release = yield* api(`releases/${release.id}`);
+      for (const key of keys) {
+        if (
+          !uploadedAsset(
+            rows(release.assets).find((asset) => asset.name === names[key]),
+            names[key],
+            hashes.get(key)!,
+          )
+        )
+          return yield* new GlimmerScriptError({
+            message: `GitHub 尚未确认 ${names[key]} 的校验值。`,
+          });
+      }
+      const latest = text((yield* api("releases/latest", true)).tag_name);
+      const windowsHash = hashes.get("win") ?? (yield* readReceipt(receipt("win")));
+      const markLatest = shouldMarkLatest(
+        rows(release.assets).find((asset) => asset.name === names.win),
+        version,
+        windowsHash,
+        latest,
+      );
+      if (
+        release.draft ||
+        release.prerelease ||
+        release.name !== title ||
+        text(release.body).trim() !== notes ||
+        markLatest !== (latest === tag)
+      ) {
+        yield* gh(
+          "release",
+          "edit",
+          tag,
+          "--draft=false",
+          "--prerelease=false",
+          `--latest=${markLatest}`,
+          ...metadata,
+        );
+      }
+      const verifiedLatest = text((yield* api("releases/latest", true)).tag_name);
+      if (markLatest !== (verifiedLatest === tag))
+        return yield* new GlimmerScriptError({ message: "GitHub 上的最新发布状态与预期不符。" });
+
+      if (mobilePlatforms.length > 0) {
+        yield* fs.makeDirectory(mobileDir, { recursive: true });
+        const runtime = yield* glimmerRuntime;
+        yield* assertGlimmerListener(runtime);
+        const token = yield* glimmerSessionToken(runtime.stateDir);
+        const transfer = (
+          route: string,
+          method: "GET" | "POST" | "DELETE" = "GET",
+          file?: string,
+        ) =>
+          localGlimmerRequest(
+            runtime.port,
+            `/api/custom/file-transfer/${route}`,
+            token,
+            method,
+            file,
+          );
+        const response = yield* transfer("items");
+        if (response.ok !== true || !Array.isArray(response.items))
+          return yield* new GlimmerScriptError({ message: "无法读取文件中转站列表。" });
+        const items = rows(response.items);
+        for (const platform of mobilePlatforms) {
+          const name = names[platform];
+          const source = artifact(platform);
+          const size = Number((yield* fs.stat(source)).size);
+          yield* copyVerified(source, path.join(mobileDir, name), hashes.get(platform)!);
+          if (
+            !items.some(
+              (item) => item.kind === "file" && item.name === name && item.sizeBytes === size,
+            )
+          ) {
+            const result = yield* transfer(
+              `upload?name=${encodeURIComponent(name)}`,
+              "POST",
+              source,
+            );
+            const item = fields(result.item);
+            if (result.ok !== true || item.name !== name || item.sizeBytes !== size)
+              return yield* new GlimmerScriptError({ message: `中转站未确认完整保存 ${name}。` });
+          }
+        }
+        for (const item of items) {
+          const match = /^Glimmer-(Android|iOS)-v(\d+\.\d+\.\d+)\.(apk|ipa)$/u.exec(
+            text(item.name),
+          );
+          if (item.kind !== "file" || typeof item.id !== "string" || !match) continue;
+          const platform = match[1] === "Android" ? "android" : "ios";
+          if (
+            mobilePlatforms.includes(platform) &&
+            match[3] === (platform === "android" ? "apk" : "ipa") &&
+            compareVersions(match[2]!, version) < 0
+          ) {
+            yield* transfer(`items/${encodeURIComponent(item.id)}`, "DELETE");
+          }
+        }
+        yield* archivePrevious(
+          mobileDir,
+          version,
+          mobilePlatforms.map((key) => names[key]),
+        );
+      }
+      yield* archivePrevious(
+        releaseDir,
+        version,
+        keys.map((key) => names[key]),
+      );
+      const oldStages = yield* Effect.forEach(
+        (yield* fs.readDirectoryEntries(releaseRoot)).filter(
+          ({ name, type }) =>
+            type === "Directory" && /^glimmer-\d+\.\d+\.\d+-[0-9a-f]{40}$/u.test(name),
+        ),
+        ({ name }) =>
+          fs.stat(path.join(releaseRoot, name)).pipe(
+            Effect.map((info) => ({
+              name,
+              modified: Option.getOrUndefined(info.mtime)?.getTime() ?? 0,
+            })),
+          ),
+      );
+      const otherStages = oldStages
+        .filter(({ name }) => name !== path.basename(stage))
+        .sort((a, b) => b.modified - a.modified);
+      for (const expired of otherStages.slice(1))
+        yield* fs.remove(path.join(releaseRoot, expired.name), { recursive: true });
+
+      if (options.updateLocal) {
+        const script = path.join(root, "scripts", "update-local-glimmer.ps1");
+        const log = path.join(releaseRoot, "update-local-glimmer.log");
+        const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+        const inline = `& ${quote(script)} -ExpectedVersion '${version}' -Restart *> ${quote(log)}`;
+        yield* Effect.tryPromise({
+          try: () =>
+            new Promise<void>((resolve, reject) => {
+              const child = NodeChildProcess.spawn(
+                "powershell.exe",
+                [
+                  "-NoProfile",
+                  "-NonInteractive",
+                  "-ExecutionPolicy",
+                  "Bypass",
+                  "-EncodedCommand",
+                  Buffer.from(inline, "utf16le").toString("base64"),
+                ],
+                { cwd: root, detached: true, windowsHide: true, stdio: "ignore" },
+              );
+              child.once("error", reject);
+              child.once("spawn", () => {
+                child.unref();
+                resolve();
+              });
+            }),
+          catch: () => new GlimmerScriptError({ message: "无法启动 Windows 本机更新。" }),
+        });
+      }
+      yield* Console.log(`${title} 发布完成。https://github.com/${repository}/releases/tag/${tag}`);
+    }).pipe(Effect.scoped, Effect.provide(SecureRandom.layerWebCrypto)),
+  ),
+);
+
+if (import.meta.main) runGlimmerCommand(cli);

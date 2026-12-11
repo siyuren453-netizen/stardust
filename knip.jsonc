@@ -49,6 +49,12 @@
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
+        "build-android-custom.ts",
+        "glimmer-hot-reload-status.ts",
+        "migrate-from-stardust.ts",
+        "prune-glimmer-old-releases.ts",
+        "release-glimmer.ts",
+        "repack-ios-ipa.ts",
       ],
       "ignoreDependencies": ["esbuild"],
       // The `t3` npm package's files: copied into the package, never imported.
