@@ -6,9 +6,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const { version } = JSON.parse(
-  fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"),
-);
+const {
+  version,
+  t3code: { releaseRepository },
+} = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../package.json"), "utf8"));
 
 const SUPPORTED = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"];
 // Well inside launchd's 20 s ExitTimeOut, which SIGKILLs only the launcher and orphans the runtime.
@@ -79,7 +80,7 @@ async function install(dir, key) {
   const archive = `t3-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
   const base = (
     process.env.T3CODE_RELEASE_BASE_URL ||
-    "https://github.com/zds-xiaoxin/xiaoxin-t3code/releases/download"
+    `https://github.com/${releaseRepository}/releases/download`
   ).replace(/\/+$/, "");
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
@@ -180,7 +181,7 @@ async function main() {
   if (!SUPPORTED.includes(key)) {
     throw new Error(
       `no T3 Code CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
-        "The desktop app is at https://github.com/zds-xiaoxin/xiaoxin-t3code/releases",
+        `The desktop app is at https://github.com/${releaseRepository}/releases`,
     );
   }
   const dir = path.join(t3Home(), "runtime", "versions", version);

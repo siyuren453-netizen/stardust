@@ -1,9 +1,11 @@
 ﻿#requires -Version 5.1
 
-function Get-HotReloadStatus {
-    param([string]$Path, [string]$Token)
+. (Join-Path $PSScriptRoot "glimmer-release-common.ps1")
 
-    $request = [Net.HttpWebRequest][Net.WebRequest]::Create("http://127.0.0.1:3773$Path")
+function Get-HotReloadStatus {
+    param([string]$Path, [string]$Token, [int]$Port)
+
+    $request = [Net.HttpWebRequest][Net.WebRequest]::Create("http://127.0.0.1:$Port$Path")
     $request.Proxy = $null
     $request.AllowAutoRedirect = $false
     $request.Timeout = 5000
@@ -33,23 +35,24 @@ function Assert-HotReloadIdle {
     if ($Targets.Count -eq 0) { return }
 
     try {
-        $listeners = @(Get-NetTCPConnection -LocalPort 3773 -State Listen | Where-Object {
+        $runtime = Get-GlimmerLocalRuntime
+        $listeners = @(Get-NetTCPConnection -LocalPort $runtime.Port -State Listen | Where-Object {
             $_.LocalAddress -in @("127.0.0.1", "0.0.0.0", "::")
         })
         if ($listeners.Count -eq 0 -or @($listeners | Where-Object {
             $_.OwningProcess -notin $Targets.ProcessId
         }).Count -gt 0) {
-            throw "3773 端口未由本次更新的微光进程提供。"
+            throw "$($runtime.Port) 端口未由本次更新的微光进程提供。"
         }
 
-        $sessionPath = "D:\ai\stardust-home\userdata\secrets\agent-shared-session.json"
+        $sessionPath = Join-Path $runtime.StateDir "secrets\agent-shared-session.json"
         $session = Get-Content -LiteralPath $sessionPath -Raw | ConvertFrom-Json
         if ([string]::IsNullOrWhiteSpace($session.token)) {
             throw "缺少本地会话凭据。"
         }
 
-        $shell = Get-HotReloadStatus -Path "/api/orchestration/shell" -Token $session.token
-        $builds = Get-HotReloadStatus -Path "/api/custom/build-progress/status" -Token $session.token
+        $shell = Get-HotReloadStatus -Path "/api/orchestration/shell" -Token $session.token -Port $runtime.Port
+        $builds = Get-HotReloadStatus -Path "/api/custom/build-progress/status" -Token $session.token -Port $runtime.Port
         if ($shell.threads -isnot [array] -or $shell.archivedThreads -isnot [array] -or
             $builds.ok -ne $true -or $builds.jobs -isnot [array]) {
             throw "微光状态接口返回了无法识别的数据。"

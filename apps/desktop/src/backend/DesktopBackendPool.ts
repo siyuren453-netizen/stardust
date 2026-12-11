@@ -46,6 +46,7 @@ const makeRecovery = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const supported =
     environment.platform === "linux" ||
+    environment.platform === "win32" ||
     (environment.platform === "darwin" && environment.isPackaged);
   if (!supported) return undefined;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());

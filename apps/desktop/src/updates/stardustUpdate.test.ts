@@ -90,6 +90,13 @@ describe("Stardust versions", () => {
 });
 
 describe("parseStardustRelease", () => {
+  it.each(["arm64", "x64"] as const)("selects the Glimmer macOS %s update archive", (arch) => {
+    const value = githubRelease("3.1.33");
+    const archive = { ...value.assets[1]!, name: `Glimmer-macOS-v3.1.33-${arch}.zip` };
+    value.assets.push(archive);
+    expect(parseStardustRelease(value, `macOS-${arch}`).asset.name).toBe(archive.name);
+  });
+
   it("selects the Glimmer Windows x64 installer and falls back to historical names", () => {
     const value = githubRelease("2.7.3");
     const asset = value.assets[1]!;

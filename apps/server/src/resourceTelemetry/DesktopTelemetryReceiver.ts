@@ -29,6 +29,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -45,6 +46,23 @@ const STALE_GRACE_MS = 30_000;
 const DEFAULT_HOST_POWER_ACTIVE_INTERVAL_MS = 30_000;
 const DEFAULT_HOST_POWER_IDLE_INTERVAL_MS = 120_000;
 const STALE_CHECK_INTERVAL = Duration.seconds(30);
+const startupParentPid = process.ppid;
+
+export function hasDesktopLauncherExited(
+  launcherPid: number,
+  currentParentPid: number,
+  platform: NodeJS.Platform,
+  probe: (pid: number) => void,
+): boolean {
+  if (launcherPid <= 1) return false;
+  if (platform !== "win32") return currentParentPid !== launcherPid;
+  try {
+    probe(launcherPid);
+    return false;
+  } catch (cause) {
+    return (cause as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
 
 export class DesktopTelemetryDescriptorUnavailable extends Schema.TaggedError<DesktopTelemetryDescriptorUnavailable>()(
   "DesktopTelemetryDescriptorUnavailable",
@@ -558,6 +576,32 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
   }
 
   if (config.desktopTelemetryFd !== undefined) {
+    const platform = yield* HostProcess.Platform;
+    const stopAfterLauncherLoss = Effect.gen(function* () {
+      if (
+        config.mode !== "desktop" ||
+        config.desktopBootstrapToken === undefined ||
+        config.desktopTelemetryControlFd === undefined
+      )
+        return;
+      // EOF can reach Windows before the parent's process handle is signalled.
+      yield* Effect.sync(() =>
+        hasDesktopLauncherExited(startupParentPid, process.ppid, platform, (pid) => {
+          process.kill(pid, 0);
+        }),
+      ).pipe(
+        Effect.repeat({
+          while: (exited) => !exited,
+          times: 10,
+          schedule: Schedule.spaced("200 millis"),
+        }),
+        Effect.tap((exited) =>
+          Effect.sync(() => {
+            if (exited) process.emit("SIGTERM");
+          }),
+        ),
+      );
+    });
     const fd = config.desktopTelemetryFd;
     // The parent waits before closing; use cancellable socket reads so filesystem reads cannot block exit.
     const readable = yield* Effect.acquireRelease(
@@ -657,6 +701,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
           lastError: Option.some(error.message),
         })),
       ),
+      Effect.andThen(stopAfterLauncherLoss),
       Effect.forkScoped,
     );
 

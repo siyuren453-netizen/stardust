@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [string]$OldDir = "D:\ai\releases\Glimmer\old",
+    [string]$OldDir = (Join-Path (Split-Path $PSScriptRoot -Parent) "release\Glimmer\old"),
 
     [ValidateRange(0, 2147483647)]
     [int]$KeepVersions = 3

@@ -339,7 +339,7 @@ describe("ssh tunnel scripts", () => {
           assert.include(result.stderr, ARCHIVE.archiveVersion);
           assert.include(
             result.stderr,
-            "https://github.com/zds-xiaoxin/xiaoxin-t3code/releases/download",
+            "https://github.com/siyuren453-netizen/stardust/releases/download",
           );
         } else {
           assert.notInclude(result.stderr, "download attempt");
@@ -415,18 +415,7 @@ describe("ssh tunnel scripts", () => {
       NodeChildProcess.execFileSync("sh", ["-c", `sha256sum ${archive} > SHA256SUMS`], {
         cwd: release,
       });
-      for (const tool of [
-        "sh",
-        "mkdir",
-        "mktemp",
-        "cat",
-        "rm",
-        "grep",
-        "cut",
-        checksum,
-        "tar",
-        "mv",
-      ]) {
+      for (const tool of ["sh", "mkdir", "mktemp", "cat", "rm", "grep", "cut", checksum, "mv"]) {
         NodeFS.symlinkSync(
           NodeChildProcess.execFileSync("sh", ["-c", `command -v ${tool}`], {
             encoding: "utf8",

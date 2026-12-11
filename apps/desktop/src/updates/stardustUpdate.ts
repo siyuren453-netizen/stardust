@@ -2,13 +2,16 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
-const DEFAULT_STARDUST_REPOSITORY = "siyuren453-netizen/stardust";
+import { STARDUST_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
+import { msg } from "gt-i18n";
+
+import { m } from "../i18n/messages.ts";
 const configuredStardustRepository = process.env.STARDUST_UPDATE_REPOSITORY?.trim();
 
 export const STARDUST_REPOSITORY =
   configuredStardustRepository && /^[^/\s]+\/[^/\s]+$/.test(configuredStardustRepository)
     ? configuredStardustRepository
-    : DEFAULT_STARDUST_REPOSITORY;
+    : STARDUST_RELEASE_REPOSITORY;
 export const STARDUST_LATEST_RELEASE_API = `https://api.github.com/repos/${STARDUST_REPOSITORY}/releases/latest`;
 export const STARDUST_BUILD_INFO_FILE = "stardust-build.json";
 
@@ -69,19 +72,28 @@ export function formatActiveWorkWarning(summary: ActiveWorkSummary): string {
   const builds = Math.max(0, Math.trunc(summary.activeBuildCount));
   const labels = (summary.activeBuildLabels ?? [])
     .map((label) => label.trim())
-    .filter((label) => label.length > 0);
-  const parts: string[] = [];
-  if (tasks > 0) {
-    parts.push(`${tasks} 个活跃任务`);
-  }
-  if (builds > 0) {
-    const labelSuffix = labels.length > 0 ? `（${labels.slice(0, 3).join("、")}）` : "";
-    parts.push(`${builds} 个进行中编译${labelSuffix}`);
-  }
-  if (parts.length === 0) {
-    return STARDUST_UPDATE_ERROR_MESSAGES["active-work"];
-  }
-  return `检测到当前仍有 ${parts.join("和")} 正在运行，已暂停重启安装。请等待完成后重试，或选择强制重启安装。`;
+    .filter((label) => label.length > 0)
+    .slice(0, 3);
+  if (!tasks && !builds) return STARDUST_UPDATE_ERROR_MESSAGES["active-work"];
+  const taskCount = m(msg("{count, plural, one {# active task} other {# active tasks}}"), {
+    count: String(tasks),
+  });
+  const buildCount = m(msg("{count, plural, one {# running build} other {# running builds}}"), {
+    count: String(builds),
+  });
+  const buildDescription = labels.length > 0 ? `${buildCount} (${labels.join(", ")})` : buildCount;
+  const work =
+    tasks && builds
+      ? m(msg("{tasks} and {builds}"), { tasks: taskCount, builds: buildDescription })
+      : tasks
+        ? taskCount
+        : buildDescription;
+  return m(
+    msg(
+      "Restart paused. Still running: {work}. Wait for the work to finish or force restart to install the update.",
+    ),
+    { work },
+  );
 }
 
 export function parseActiveBuildsFromStatus(payload: unknown): {
@@ -226,12 +238,15 @@ export interface StardustRelease {
   };
 }
 
-export type StardustUpdateTarget = "macOS-arm64" | "Windows-x64";
+export type StardustUpdateTarget = "macOS-arm64" | "macOS-x64" | "Windows-x64";
 
 function stardustAssetNames(target: StardustUpdateTarget, version: string): ReadonlyArray<string> {
-  const suffix = target === "macOS-arm64" ? "macOS-arm64.zip" : "Windows-x64-Setup.exe";
+  const windows = target === "Windows-x64";
+  const suffix = windows ? "Windows-x64-Setup.exe" : `${target}.zip`;
   return [
-    ...(target === "Windows-x64" ? [`Glimmer-Windows-v${version}-x64-Setup.exe`] : []),
+    windows
+      ? `Glimmer-Windows-v${version}-x64-Setup.exe`
+      : `Glimmer-macOS-v${version}-${target.slice("macOS-".length)}.zip`,
     `Stardust-v${version}-${suffix}`,
     `Stardust-${version}-${suffix}`,
     `T3-Stardust-v${version}-${suffix}`,
@@ -302,7 +317,9 @@ export function parseStardustRelease(
     `release ${tag} has no complete ${target} asset`,
     target === "Windows-x64"
       ? "The latest release has no verifiable Windows x64 build."
-      : undefined,
+      : target === "macOS-x64"
+        ? "The latest release has no verifiable Mac Intel build."
+        : undefined,
   );
 }
 

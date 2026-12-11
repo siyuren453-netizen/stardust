@@ -1,5 +1,24 @@
 ﻿#requires -Version 5.1
 
+function Get-GlimmerHome {
+    $configured = @($env:T3CODE_HOME, $env:STARDUST_CUSTOM_HOME) |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1
+    if (-not $configured) { return (Join-Path $HOME '.stardust-custom') }
+    $configured = $configured.Trim()
+    if ($configured -eq '~') { return $HOME }
+    if ($configured -match '^~[/\\]') { return (Join-Path $HOME $configured.Substring(2)) }
+    return [IO.Path]::GetFullPath($configured)
+}
+
+function Get-GlimmerLocalRuntime {
+    $stateDir = Join-Path (Get-GlimmerHome) 'userdata'
+    $runtime = Get-Content -LiteralPath (Join-Path $stateDir 'server-runtime.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($runtime.port -isnot [ValueType] -or $runtime.port -ne [int]$runtime.port -or $runtime.port -lt 1 -or $runtime.port -gt 65535) {
+        throw '微光运行记录缺少有效端口。'
+    }
+    return [pscustomobject]@{ StateDir = $stateDir; Port = [int]$runtime.port }
+}
+
 function Get-GlimmerVersion {
     param([string]$Root, [string]$Version)
     if (-not $Version) {

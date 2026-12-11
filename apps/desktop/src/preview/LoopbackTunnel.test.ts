@@ -181,14 +181,20 @@ const tcpTablesWithMovedAddress = (column: 1 | 2) =>
   ).pipe(Layer.provide(NodeFileSystem.layer));
 
 /** Greets the SOCKS listener and sends a CONNECT for `host:port`; resolves with the reply. */
-const socksConnect = (proxyPort: number, host: string, port: number) =>
+const socksConnect = (
+  proxyPort: number,
+  host: string,
+  port: number,
+  onConnect?: (port: number) => void,
+) =>
   Effect.acquireRelease(
     Effect.promise(
       () =>
         new Promise<{ socket: NodeNet.Socket; reply: Buffer }>((resolve, reject) => {
-          const socket = NodeNet.connect(proxyPort, "127.0.0.1", () =>
-            socket.write(Uint8Array.of(5, 1, 0)),
-          );
+          const socket = NodeNet.connect(proxyPort, "127.0.0.1", () => {
+            onConnect?.(socket.localPort!);
+            socket.write(Uint8Array.of(5, 1, 0));
+          });
           let received = Buffer.alloc(0);
           let greeted = false;
           const onData = (chunk: Buffer) => {
@@ -220,7 +226,7 @@ const socksConnect = (proxyPort: number, host: string, port: number) =>
     ({ socket }) => Effect.sync(() => socket.destroy()),
   );
 
-it.effect.each(["localhost", "localhost."])(
+it.live.each(["localhost", "localhost."])(
   "carries a loopback CONNECT for %s over the tunnel WebSocket, not to local listeners",
   (host) =>
     Effect.gen(function* () {
@@ -246,7 +252,7 @@ it.effect.each(["localhost", "localhost."])(
     }),
 );
 
-it.effect.each([
+it.live.each([
   { case: "a non-loopback destination", host: "192.168.1.20", tunnel: "endpoint" },
   { case: "no tunnel URL", host: "127.0.0.1", tunnel: "none" },
   { case: "an unreachable tunnel endpoint", host: "localhost", tunnel: "unreachable" },
@@ -317,7 +323,7 @@ const systemTools = (print: (command: string, args: ReadonlyArray<string>) => st
 
 const ownUserId = process.getuid?.() ?? 501;
 
-it.effect.each([
+it.live.each([
   { client: "own", served: true },
   { client: "another user's", served: false },
   { client: "unlisted", served: false },
@@ -329,8 +335,9 @@ it.effect.each([
       const endpoint = yield* listenEndpoint;
       const commands: Array<string> = [];
       let proxyPort = 0;
-      const lsof = (args: ReadonlyArray<string>) => {
-        const clientEnd = /^-iTCP@(.+)$/.exec(args[1] ?? "")?.[1];
+      let clientPort = 0;
+      const lsof = () => {
+        const clientEnd = `127.0.0.1:${clientPort}`;
         // The listener's accepted socket is this app's own and is always listed.
         const accepted = `p100\nu${ownUserId}\nf30\nn127.0.0.1:${proxyPort}->${clientEnd}\n`;
         if (client === "unlisted") return accepted;
@@ -342,13 +349,20 @@ it.effect.each([
         Layer.mergeAll(
           Layer.succeed(HostProcess.Platform, "darwin"),
           Layer.succeed(HostProcess.UserId, ownUserId),
-          systemTools((command, args) => {
+          systemTools((command) => {
             commands.push(command);
-            return command === "/usr/sbin/lsof" ? lsof(args) : "";
+            return command === "/usr/sbin/lsof" ? lsof() : "";
           }),
         ),
       );
-      const { reply } = yield* socksConnect(proxyPort, "localhost", addressPort(decoy.server));
+      const { reply } = yield* socksConnect(
+        proxyPort,
+        "localhost",
+        addressPort(decoy.server),
+        (port) => {
+          clientPort = port;
+        },
+      );
       expect(reply[1] === 0).toBe(served);
       expect(endpoint.requests.length).toBe(served ? 1 : 0);
       expect(decoy.connections()).toBe(0);
@@ -356,7 +370,7 @@ it.effect.each([
     }),
 );
 
-it.effect("serves a SOCKS client on Windows without looking up its owner", () =>
+it.live("serves a SOCKS client on Windows without looking up its owner", () =>
   Effect.gen(function* () {
     const decoy = yield* listenDecoy;
     const endpoint = yield* listenEndpoint;
@@ -380,7 +394,28 @@ it.effect("serves a SOCKS client on Windows without looking up its owner", () =>
   }),
 );
 
-it.effect("connects straight to the environment's own forwarded origin port", () =>
+it.live("closes an oversized SOCKS handshake without dialing the destination", () =>
+  Effect.gen(function* () {
+    const endpoint = yield* listenEndpoint;
+    const proxyPort = yield* routeThroughTunnel(
+      `ws://127.0.0.1:${addressPort(endpoint.server)}/api/preview/tunnel`,
+      Layer.succeed(HostProcess.Platform, "win32"),
+    );
+    yield* Effect.promise(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const socket = NodeNet.connect(proxyPort, "127.0.0.1", () => {
+            socket.end(Buffer.alloc(1025));
+          });
+          socket.on("error", reject);
+          socket.on("close", () => resolve());
+        }),
+    );
+    expect(endpoint.requests).toEqual([]);
+  }),
+);
+
+it.live("connects straight to the environment's own forwarded origin port", () =>
   Effect.gen(function* () {
     // Over SSH the origin is a local forward, and signed file previews load from it.
     const received: number[] = [];
@@ -441,7 +476,7 @@ const refusesConnections = (port: number) =>
       }),
   );
 
-it.effect("forwards a port over the tunnel on the same local port until stopped", () =>
+it.live("forwards a port over the tunnel on the same local port until stopped", () =>
   Effect.gen(function* () {
     const endpoint = yield* listenEndpoint;
     const remotePort = yield* unusedPort;
@@ -474,7 +509,7 @@ const hasIpv6Loopback = await new Promise<boolean>((resolve) => {
 });
 
 // Vite listens on ::1 by default on macOS, and Node's default listen is ::.
-it.effect.each(hasIpv6Loopback ? ["127.0.0.1", "::1", "::"] : ["127.0.0.1"])(
+it.live.each(hasIpv6Loopback ? ["127.0.0.1", "::1", "::"] : ["127.0.0.1"])(
   "moves a forward to a free port when its own is taken here on %s",
   (host) =>
     Effect.gen(function* () {
@@ -518,7 +553,7 @@ const listenSameMachineEndpoint = Effect.acquireRelease(
   closeServer,
 );
 
-it.effect("refuses to forward from an environment that shares this machine's loopback", () =>
+it.live("refuses to forward from an environment that shares this machine's loopback", () =>
   Effect.gen(function* () {
     const endpoint = yield* listenSameMachineEndpoint;
     const remotePort = yield* unusedPort;
@@ -532,7 +567,7 @@ it.effect("refuses to forward from an environment that shares this machine's loo
   }),
 );
 
-it.effect(
+it.live(
   "forwards nothing while the environment is out of reach, then forwards once it is back",
   () =>
     Effect.gen(function* () {
@@ -572,7 +607,7 @@ const listenRefusingEndpoint = (headers: Record<string, string>) =>
     closeServer,
   );
 
-it.effect.each([
+it.live.each([
   { case: "the environment reports nothing on the probe port", refused: true },
   { case: "the tunnel fails for another reason", refused: false },
 ])("decides a forward's machine only on proof: $case", ({ refused }) =>
@@ -596,7 +631,7 @@ it.effect.each([
   }),
 );
 
-it.effect("closes connections beyond a forward's limit without tunnelling them", () =>
+it.live("closes connections beyond a forward's limit without tunnelling them", () =>
   Effect.gen(function* () {
     const endpoint = yield* listenEndpoint;
     const tunnel = yield* makeTunnel(

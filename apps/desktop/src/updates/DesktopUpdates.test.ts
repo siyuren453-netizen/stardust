@@ -1684,7 +1684,7 @@ describe("updateFeedPointsUpstream", () => {
       }),
     );
     assert.isTrue(upstream({ provider: "generic", url: "https://updates.t3.codes/latest" }));
-    assert.isFalse(upstream({ provider: "github", owner: "zds-xiaoxin", repo: "xiaoxin-t3code" }));
+    assert.isTrue(upstream({ provider: "github", owner: "zds-xiaoxin", repo: "xiaoxin-t3code" }));
     assert.isFalse(upstream({ provider: "generic", url: "https://mirror.example.com/t3" }));
   });
 });
@@ -1868,8 +1868,8 @@ describe("DesktopUpdates with the T3 Stardust macOS updater", () => {
           const blocked = yield* updates.install;
           assert.isFalse(blocked.accepted);
           assert.isFalse(blocked.completed);
-          assert.include(blocked.warning ?? "", "2 个活跃任务");
-          assert.include(blocked.warning ?? "", "1 个进行中编译");
+          assert.include(blocked.warning ?? "", "2 active tasks");
+          assert.include(blocked.warning ?? "", "1 running build");
           assert.equal(blocked.state.status, "downloaded");
           assert.equal(blocked.state.message, blocked.warning);
           assert.equal(stopCalls.length, 0);

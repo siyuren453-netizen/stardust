@@ -141,5 +141,9 @@
   "2b8d28a79a6c9cc2": "Keep Stardust open to retry saving or export drafts from the composer. Quitting now can lose unsaved input and attachments.",
   "0320b7f63f55f35e": "Keep Stardust open",
   "7c991bd7ab3f7c52": "Quit without saving",
-  "0a57cd87f8c31325": "{count} threads with new notifications"
+  "0a57cd87f8c31325": "{count} threads with new notifications",
+  "2604ed5b7fdaed88": "{count, plural, one {# aktive Aufgabe} other {# aktive Aufgaben}}",
+  "8d8d5354bfc7ab77": "{count, plural, one {# laufender Build} other {# laufende Builds}}",
+  "b032cda80bcaab0c": "{tasks} und {builds}",
+  "dd78421515d73153": "Neustart angehalten. Noch aktiv: {work}. Warte, bis alles fertig ist, oder erzwinge den Neustart, um das Update zu installieren."
 }

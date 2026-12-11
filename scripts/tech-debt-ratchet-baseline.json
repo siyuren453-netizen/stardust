@@ -7,7 +7,6 @@
     "apps/desktop/scripts/electron-launcher.mjs": 1,
     "apps/desktop/scripts/ensure-electron-runtime.mjs": 2,
     "apps/desktop/scripts/verify-preload-bundle.mjs": 1,
-    "apps/desktop/src/app/ClerkTokenStore.test.ts": 1,
     "apps/desktop/src/app/DesktopClerk.test.ts": 1,
     "apps/desktop/src/backend/DesktopBackendConfiguration.test.ts": 2,
     "apps/desktop/src/compileCache.ts": 1,

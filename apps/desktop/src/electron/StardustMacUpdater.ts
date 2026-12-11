@@ -27,6 +27,7 @@ export type { StardustFetchResponse } from "./StardustUpdater.ts";
 
 export interface StardustMacUpdaterDeps extends StardustUpdaterDeps {
   readonly currentAppPath: string;
+  readonly architecture?: "arm64" | "x64";
   readonly homeDirectory: string;
   readonly pid: number;
   readonly execFile: (file: string, args: ReadonlyArray<string>) => Promise<string>;
@@ -176,7 +177,7 @@ export function makeStardustMacUpdater(deps: StardustMacUpdaterDeps) {
   const paths = stardustUpdatePaths(deps.homeDirectory);
   const runningVersion = deps.buildInfo.communityVersion;
   return makeStardustUpdater(deps, {
-    target: "macOS-arm64",
+    target: `macOS-${deps.architecture ?? "arm64"}`,
     cacheRoot: paths.cacheRoot,
     beforeDownload: async (release) => {
       assertReplaceableAppLocation(deps.currentAppPath);

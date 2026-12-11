@@ -592,6 +592,7 @@ describe("StardustUpdater resilience and active-work protection", () => {
           allowResume = true;
           yield* persistent.service.downloadUpdate;
           expect(persistent.downloadAttempts()).toBe(5);
+          expect(NodeFS.existsSync(NodePath.dirname(partialPath))).toBe(false);
           expect(
             NodeFS.readFileSync(findDownloadedAsset(persistent.cacheRoot, ASSET_NAME)),
           ).toEqual(FULL_PAYLOAD);
@@ -682,8 +683,8 @@ describe("StardustUpdater resilience and active-work protection", () => {
           .pipe(Effect.exit);
         const error = extractStardustError(blockedExit);
         expect(error?.code).toBe("active-work");
-        expect(error?.message).toContain("2 个活跃任务");
-        expect(error?.message).toContain("1 个进行中编译");
+        expect(error?.message).toContain("2 active tasks");
+        expect(error?.message).toContain("1 running build");
         expect(fixture.startCount()).toBe(0);
         expect(fixture.quitCount()).toBe(0);
 

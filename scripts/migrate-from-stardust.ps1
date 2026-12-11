@@ -5,12 +5,12 @@
 .DESCRIPTION
     绝不修改、删除或写入原版星尘数据目录中的任何文件。
     自动探测顺序：
-      1. D:\ai\t3-stardust-app\data\userdata
+      1. $env:T3CODE_HOME 下的 userdata（如果已设置）
       2. %USERPROFILE%\.t3\userdata
     也可通过 -SourceDir 手动指定源目录。
     支持 -WhatIf 预览，覆盖目标已有文件前自动备份到 ~/.stardust-custom/backups/migrate-<时间戳>。
     检测到原版星尘/T3 正在运行时默认直接拒绝退出（非 0），仅在显式传入 -Force 时发出强警告并继续。
-    无论是否传入 -Force，严禁将 -TargetDir 指向或重叠到原版目录（~/.t3、~/.t3/userdata、$env:T3CODE_HOME、D:\ai\t3-stardust-app\data）或源目录。
+    无论是否传入 -Force，严禁将 -TargetDir 指向或重叠到原版目录（~/.t3、~/.t3/userdata、$env:T3CODE_HOME）或源目录。
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -118,10 +118,6 @@ function Assert-SafeTargetDir {
             Path  = (Resolve-FullPath -InputPath $env:T3CODE_HOME)
         })
     }
-    $protected.Add([pscustomobject]@{
-        Label = "D:\ai\t3-stardust-app\data"
-        Path  = (Resolve-FullPath -InputPath "D:\ai\t3-stardust-app\data")
-    })
     if (-not [string]::IsNullOrWhiteSpace($ResolvedSourceDir)) {
         $protected.Add([pscustomobject]@{
             Label = "源目录 (-SourceDir)"
@@ -227,7 +223,8 @@ function Get-DirectoryStats {
 
 # 0. 先解析并校验目标目录（在触碰源目录与检测进程前，无条件拦截危险目标）
 if ([string]::IsNullOrWhiteSpace($TargetDir)) {
-    $TargetDir = Join-Path (Join-Path $env:USERPROFILE ".stardust-custom") "userdata"
+    $customHome = if ($env:STARDUST_CUSTOM_HOME) { $env:STARDUST_CUSTOM_HOME } else { Join-Path $HOME ".stardust-custom" }
+    $TargetDir = Join-Path (Resolve-FullPath -InputPath $customHome) "userdata"
 }
 $ResolvedTarget = Resolve-FullPath -InputPath $TargetDir
 Assert-SafeTargetDir -CandidateTarget $ResolvedTarget
@@ -235,8 +232,10 @@ Assert-SafeTargetDir -CandidateTarget $ResolvedTarget
 # 1. 解析源目录（只读探测）
 if ([string]::IsNullOrWhiteSpace($SourceDir)) {
     $Candidates = @(
-        "D:\ai\t3-stardust-app\data\userdata",
-        (Join-Path (Join-Path $env:USERPROFILE ".t3") "userdata")
+        if (-not [string]::IsNullOrWhiteSpace($env:T3CODE_HOME)) {
+            Join-Path (Resolve-FullPath -InputPath $env:T3CODE_HOME) "userdata"
+        }
+        Join-Path (Join-Path $HOME ".t3") "userdata"
     )
     $Detected = $null
     foreach ($candidate in $Candidates) {

@@ -14,9 +14,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'glimmer-release-common.ps1')
 
 $Root = Split-Path $PSScriptRoot -Parent
-$ReleaseDir = 'D:\ai\releases\Glimmer'
-$MobileDir = 'D:\ai\mobile-releases'
-$SessionPath = 'D:\ai\stardust-home\userdata\secrets\agent-shared-session.json'
+$ReleaseDir = Join-Path $Root 'release\Glimmer'
+$MobileDir = Join-Path $Root 'release\mobile'
+
 $Branch = 'my-custom'
 $CloudWorkflows = @{
     mac     = @{
@@ -121,6 +121,7 @@ function Move-OldArtifacts {
     param([string]$Directory, [string]$CurrentName)
     $Pattern = switch -Wildcard ($CurrentName) {
         '*-Windows-*' { '^Glimmer-Windows-v(?<version>[0-9]+\.[0-9]+\.[0-9]+)-x64-Setup\.exe$' }
+        '*.zip' { '^Glimmer-macOS-v(?<version>[0-9]+\.[0-9]+\.[0-9]+)-arm64\.zip$' }
         '*.dmg' { '^Glimmer-macOS-v(?<version>[0-9]+\.[0-9]+\.[0-9]+)-arm64\.dmg$' }
         '*.apk' { '^Glimmer-Android-v(?<version>[0-9]+\.[0-9]+\.[0-9]+)\.apk(?:\.idsig)?$' }
         '*.ipa' { '^Glimmer-iOS-v(?<version>[0-9]+\.[0-9]+\.[0-9]+)\.ipa$' }
@@ -140,7 +141,8 @@ function Move-OldArtifacts {
 
 function Invoke-TransferRequest {
     param([string]$Method, [string]$Route, [string]$Path)
-    $Request = [Net.HttpWebRequest]::Create("http://127.0.0.1:3773/api/custom/file-transfer/$Route")
+    $Runtime = Get-GlimmerLocalRuntime
+    $Request = [Net.HttpWebRequest]::Create("http://127.0.0.1:$($Runtime.Port)/api/custom/file-transfer/$Route")
     $Request.Proxy = $null
     $Request.AllowAutoRedirect = $false
     $Request.Method = $Method
@@ -315,9 +317,12 @@ try {
     $StageDir = Join-Path $Root "release\glimmer-$Version-$Head"
     New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
     (Get-Item -LiteralPath $StageDir).LastWriteTimeUtc = [datetime]::UtcNow
+    $Names['macZip'] = [IO.Path]::ChangeExtension($Names.mac, '.zip')
+    $AssetKeys = @($Platforms)
+    if ('mac' -in $Platforms) { $AssetKeys += 'macZip' }
     $Assets = @{}
     $Hashes = @{}
-    foreach ($Platform in $Platforms) {
+    foreach ($Platform in $AssetKeys) {
         $Name = $Names[$Platform]
         $Assets[$Platform] = Join-Path $ReleaseDir $Name
         $Receipt = Join-Path $StageDir "$Name.sha256"
@@ -331,6 +336,9 @@ try {
         }
     }
 
+    if ('mac' -in $Platforms -and -not $Hashes.ContainsKey('macZip')) {
+        $Hashes.Remove('mac')
+    }
     $CloudRunIds = @{}
     foreach ($CloudPlatform in @('mac', 'android', 'ios')) {
         if ($CloudPlatform -eq 'android' -and $LocalAndroid) { continue }
@@ -384,6 +392,17 @@ try {
                 $DownloadDir = Join-Path $StageDir ("mac-" + [guid]::NewGuid().ToString('N'))
                 $null = Invoke-ReleaseCommand gh @('run', 'download', "$RunId", '-R', $Repository, '-n', $Spec.ArtifactName, '-D', $DownloadDir)
                 $BuiltArtifact = Join-Path $DownloadDir $Name
+                $BuiltZip = Join-Path $DownloadDir $Names.macZip
+                if (-not (Test-Path -LiteralPath $BuiltZip -PathType Leaf) -or
+                    (Get-Item -LiteralPath $BuiltZip).Length -le 0) {
+                    throw "没有找到有效的 macOS 更新包：$BuiltZip"
+                }
+                $Hashes.macZip = (Get-FileHash -LiteralPath $BuiltZip).Hash
+                Copy-ReleaseArtifact $BuiltZip $Assets.macZip
+                if ((Get-FileHash -LiteralPath $Assets.macZip).Hash -cne $Hashes.macZip) {
+                    throw '保存后的 macOS 更新包校验值与原产物不符。'
+                }
+                $Hashes.macZip | Set-Content -LiteralPath (Join-Path $StageDir "$($Names.macZip).sha256") -Encoding ASCII
             }
             'android' {
                 if ($LocalAndroid) {
@@ -448,7 +467,7 @@ try {
             $Release = Read-GitHub "releases/$ReleaseId"
         }
     }
-    foreach ($Platform in $Platforms) {
+    foreach ($Platform in $AssetKeys) {
         $Name = $Names[$Platform]
         $Asset = $Release.assets | Where-Object { $_.name -ceq $Name } | Select-Object -First 1
         if (Test-GlimmerUploadedAsset $Asset $Name $Hashes[$Platform]) { continue }
@@ -460,7 +479,7 @@ try {
         $null = Invoke-ReleaseCommand gh $UploadArgs
     }
     $Release = Read-GitHub "releases/$($Release.id)"
-    foreach ($Platform in $Platforms) {
+    foreach ($Platform in $AssetKeys) {
         $Name = $Names[$Platform]
         $Asset = $Release.assets | Where-Object { $_.name -ceq $Name } | Select-Object -First 1
         if (-not (Test-GlimmerUploadedAsset $Asset $Name $Hashes[$Platform])) { throw "GitHub 尚未确认 $Name 的校验值。" }
@@ -493,7 +512,7 @@ try {
         Write-Host "[微光] $Step"
         New-Item -ItemType Directory -Path $MobileDir -Force | Out-Null
         try {
-            $Token = (Get-Content -LiteralPath $SessionPath -Raw -Encoding UTF8 | ConvertFrom-Json).token
+            $Token = (Get-Content -LiteralPath (Join-Path (Join-Path (Get-GlimmerHome) "userdata") "secrets\agent-shared-session.json") -Raw -Encoding UTF8 | ConvertFrom-Json).token
             if ($Token -cnotmatch '\A[A-Za-z0-9._~+/=-]+\z') { throw '令牌字段无效。' }
         } catch { throw '无法读取公共本地会话令牌，请核对令牌文件。' }
         $Items = (Invoke-TransferRequest GET 'items').items
@@ -520,7 +539,7 @@ try {
 
     $Step = '归档本地旧版安装包'
     Write-Host "[微光] $Step"
-    foreach ($Platform in $Platforms) { Move-OldArtifacts $ReleaseDir $Names[$Platform] }
+    foreach ($Platform in $AssetKeys) { Move-OldArtifacts $ReleaseDir $Names[$Platform] }
     foreach ($Platform in $MobilePlatforms) { Move-OldArtifacts $MobileDir $Names[$Platform] }
     $Prune = Join-Path $PSScriptRoot 'prune-glimmer-old-releases.ps1'
     & $Prune -OldDir (Join-Path $ReleaseDir 'old')

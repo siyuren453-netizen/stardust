@@ -37,6 +37,8 @@ const PROBE_TIMEOUT = "3 seconds";
 const MAX_FORWARD_CONNECTIONS = 64;
 const CONNECT_TIMEOUT = "10 seconds";
 const OWNER_LOOKUP_TIMEOUT = "5 seconds";
+const SOCKS_HANDSHAKE_TIMEOUT = "5 seconds";
+const MAX_SOCKS_HANDSHAKE_BYTES = 1024;
 
 const REPLY_SUCCEEDED = 0;
 const REPLY_FAILURE = 1;
@@ -105,8 +107,12 @@ const readSocksRequest = Effect.fn("LoopbackTunnel.readSocksRequest")(function* 
 ) {
   let received = Buffer.alloc(0);
   let greeted = false;
+  let totalBytes = 0;
   while (true) {
-    received = Buffer.concat([received, ...(yield* pull)]);
+    const chunks = yield* pull;
+    totalBytes += chunks.reduce((size, chunk) => size + chunk.byteLength, 0);
+    if (totalBytes > MAX_SOCKS_HANDSHAKE_BYTES) return undefined;
+    received = Buffer.concat([received, ...chunks]);
     if (!greeted) {
       const methods = received[1];
       if (methods === undefined || received.length < 2 + methods) continue;
@@ -238,15 +244,15 @@ interface ConnectionEnd {
  * `u<uid>`, then each of its sockets as `n<local>-><remote>`. Without root it lists this user's
  * processes only, so another user's client has no row.
  */
-const lsofConnectionOwner = (output: string, client: ConnectionEnd, listener: ConnectionEnd) => {
-  const socket = `n${client.address}:${client.port}->${listener.address}:${listener.port}`;
+const lsofConnectionOwners = (output: string) => {
+  const owners = new Map<string, number>();
   let owner: number | undefined;
-  for (const line of output.split("\n").map((line) => line.trim())) {
+  for (const line of output.split("\n")) {
     if (line.startsWith("p")) owner = undefined;
     else if (line.startsWith("u")) owner = Number(line.slice(1));
-    else if (line === socket) return owner;
+    else if (line.startsWith("n") && owner !== undefined) owners.set(line.slice(1).trim(), owner);
   }
-  return undefined;
+  return owners;
 };
 
 const pump =
@@ -399,18 +405,42 @@ const make = Effect.gen(function* () {
     return owner !== undefined && owner === userId;
   });
 
+  const macOwnerLookup = yield* Semaphore.make(1);
+  let macBatch: Deferred.Deferred<Map<string, number>> | undefined;
   const isOwnMacConnection = Effect.fn("LoopbackTunnel.isOwnMacConnection")(function* (
     client: ConnectionEnd,
     listener: ConnectionEnd,
   ) {
-    const sockets = yield* commandOutput("/usr/sbin/lsof", [
-      "-nP",
-      `-iTCP@${client.address}:${client.port}`,
-      "-F",
-      "un",
-    ]);
-    const owner = lsofConnectionOwner(sockets, client, listener);
-    return owner !== undefined && owner === userId;
+    const batch = yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (macBatch !== undefined) return macBatch;
+        const batch = yield* Deferred.make<Map<string, number>>();
+        macBatch = batch;
+        // Connections arriving after a snapshot starts go into the next batch.
+        yield* Effect.sleep("25 millis").pipe(
+          Effect.andThen(
+            macOwnerLookup.withPermits(1)(
+              Effect.gen(function* () {
+                macBatch = undefined;
+                const sockets = yield* commandOutput("/usr/sbin/lsof", [
+                  "-nP",
+                  "-iTCP@127.0.0.1",
+                  "-sTCP:ESTABLISHED",
+                  "-Fun",
+                ]);
+                yield* Deferred.succeed(batch, lsofConnectionOwners(sockets));
+              }),
+            ),
+          ),
+          Effect.interruptible,
+          Effect.forkIn(listenerScope),
+        );
+        return batch;
+      }),
+    );
+    const owners = yield* Deferred.await(batch);
+    const key = `${client.address}:${client.port}->${listener.address}:${listener.port}`;
+    return owners.get(key) === userId;
   });
 
   // Neither Chromium's SOCKS client nor a plain forwarded port can authenticate, so on Linux and
@@ -437,9 +467,13 @@ const make = Effect.gen(function* () {
       function* (socket: Socket.Socket) {
         const pull = yield* Socket.readerBytes(socket);
         const writer = yield* socket.writer;
-        // "No acceptable methods": the only refusal a client gets before its request.
-        if (!(yield* isOwnConnection())) return yield* writer.write(Uint8Array.of(5, 0xff));
-        const request = yield* readSocksRequest(pull, writer);
+        const request = yield* Effect.gen(function* () {
+          if (!(yield* isOwnConnection())) {
+            yield* writer.write(Uint8Array.of(5, 0xff));
+            return undefined;
+          }
+          return yield* readSocksRequest(pull, writer);
+        }).pipe(Effect.timeout(SOCKS_HANDSHAKE_TIMEOUT));
         if (request === undefined) return;
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
         const tunnelUrl = yield* requestAccess(environmentId);

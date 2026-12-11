@@ -207,6 +207,20 @@ describe("WindowsDesktopPolish", () => {
     expect(activeIds.size).toBe(0);
   });
 
+  it("uses live backend work while the renderer is hidden", () => {
+    const blocker = createPowerSaveBlockerController({
+      start: () => 1,
+      stop: () => {},
+      isStarted: () => true,
+    });
+    expect(blocker.setBackgroundWorkCount(2)).toBe(true);
+    expect(blocker.setActiveTaskCount(0)).toBe(true);
+    expect(blocker.setActiveTaskCount(3)).toBe(true);
+    expect(blocker.setBackgroundWorkCount(0)).toBe(false);
+    expect(blocker.setBackgroundWorkCount(null)).toBe(true);
+    blocker.dispose();
+  });
+
   it("creates the Windows tray menu only on win32, wires all actions, and destroys cleanly", () => {
     const activeIds = new Set<number>();
     const powerSave = createPowerSaveBlockerController({

@@ -169,6 +169,7 @@ export interface PowerSaveBlockerApi {
 
 interface PowerSaveBlockerController {
   readonly setActiveTaskCount: (count: number) => boolean;
+  readonly setBackgroundWorkCount: (count: number | null) => boolean;
   readonly setEnabled: (enabled: boolean) => boolean;
   readonly toggleEnabled: () => boolean;
   readonly isEnabled: () => boolean;
@@ -190,6 +191,7 @@ export function createPowerSaveBlockerController(
 ): PowerSaveBlockerController {
   let enabled = true;
   let activeTaskCount = 0;
+  let backgroundWorkCount: number | null = null;
   let blockerId: number | null = null;
   let disposed = false;
 
@@ -207,7 +209,7 @@ export function createPowerSaveBlockerController(
   };
 
   const sync = (): boolean => {
-    const shouldHold = !disposed && enabled && activeTaskCount > 0;
+    const shouldHold = !disposed && enabled && (backgroundWorkCount ?? activeTaskCount) > 0;
     if (shouldHold) {
       if (blockerId === null) {
         try {
@@ -225,6 +227,10 @@ export function createPowerSaveBlockerController(
   return {
     setActiveTaskCount(count) {
       activeTaskCount = normalizeCount(count);
+      return sync();
+    },
+    setBackgroundWorkCount(count) {
+      backgroundWorkCount = count === null ? null : normalizeCount(count);
       return sync();
     },
     setEnabled(next) {
