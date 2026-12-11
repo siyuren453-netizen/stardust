@@ -36,19 +36,14 @@ afterEach(async () => {
   }
 });
 
-it.effect("rejects storage tidy on linux and storage management on linux/win32", () =>
+it.effect("enables StorageTidy on linux while keeping StorageManagement gated", () =>
   Effect.gen(function* () {
     const tidy = yield* StorageTidy.StorageTidy;
     const management = yield* StorageManagement.StorageManagement;
     const unavailable = { message: "unsupported-platform" };
-    expect(yield* Effect.flip(tidy.state)).toMatchObject({
-      ...unavailable,
-      _tag: "StorageTidyError",
-    });
-    expect(yield* Effect.flip(tidy.act({ action: "scan" }))).toMatchObject({
-      ...unavailable,
-      _tag: "StorageTidyError",
-    });
+    const state = yield* tidy.state;
+    expect(state.phase).toBe("idle");
+    expect(state.settings.keepNewest).toBeGreaterThanOrEqual(1);
     expect(yield* Effect.flip(management.inspect({}))).toMatchObject({
       ...unavailable,
       _tag: "StorageManagementError",
@@ -66,6 +61,28 @@ it.effect("rejects storage tidy on linux and storage management on linux/win32",
             Layer.mock(ServerSettings.ServerSettingsService)({}),
             Layer.mock(StorageCleanup.StorageCleanup)({}),
             Layer.succeed(HostProcess.Platform, "linux"),
+          ).pipe(Layer.provideMerge(NodeServices.layer)),
+        ),
+      ),
+    ),
+  ),
+);
+
+it.effect("rejects StorageTidy on unsupported platforms", () =>
+  Effect.gen(function* () {
+    const tidy = yield* StorageTidy.StorageTidy;
+    const unavailable = { message: "unsupported-platform", _tag: "StorageTidyError" };
+    expect(yield* Effect.flip(tidy.state)).toMatchObject(unavailable);
+    expect(yield* Effect.flip(tidy.act({ action: "scan" }))).toMatchObject(unavailable);
+  }).pipe(
+    Effect.provide(
+      StorageTidy.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-storage-platform-freebsd-" }),
+            Layer.mock(ServerSettings.ServerSettingsService)({}),
+            Layer.mock(StorageCleanup.StorageCleanup)({}),
+            Layer.succeed(HostProcess.Platform, "freebsd"),
           ).pipe(Layer.provideMerge(NodeServices.layer)),
         ),
       ),

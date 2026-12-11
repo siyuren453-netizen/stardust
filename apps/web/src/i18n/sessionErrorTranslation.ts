@@ -112,10 +112,7 @@ function collapseSingleLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-export function translateSessionError(
-  rawError: string,
-  locale: UiLocale,
-): TranslatedSessionError {
+export function translateSessionError(rawError: string, locale: UiLocale): TranslatedSessionError {
   const original = rawError.trim();
   const unwrapped = unwrapErrorMessage(original);
   const singleLine = collapseSingleLine(unwrapped);

@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { hasCloudPublicConfig, resolveCloudPublicConfig, resolveRelayTracingConfig } from "./publicConfig";
+import {
+  hasCloudPublicConfig,
+  resolveCloudPublicConfig,
+  resolveRelayTracingConfig,
+} from "./publicConfig";
 
 describe("Stardust web public config", () => {
   afterEach(() => vi.unstubAllEnvs());

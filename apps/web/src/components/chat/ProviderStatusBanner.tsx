@@ -15,10 +15,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import {
-  isProviderSignInExpired,
-  localizeProviderAuthMessage,
-} from "../settings/providerStatus";
+import { isProviderSignInExpired, localizeProviderAuthMessage } from "../settings/providerStatus";
 
 function getIncompatibleVersion(status: ServerProvider) {
   const compatibility = status.compatibilityAdvisory;

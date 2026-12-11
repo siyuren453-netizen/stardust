@@ -51,7 +51,8 @@ const SERVER_FALLBACK_PATTERNS: ReadonlyArray<{
     quotaOrRateLimit: true,
   },
   {
-    pattern: /^Quota or rate limit reached\.\s*Switched Codex accounts from\s+(.+?)\s+to\s+(.+?)\.?$/i,
+    pattern:
+      /^Quota or rate limit reached\.\s*Switched Codex accounts from\s+(.+?)\s+to\s+(.+?)\.?$/i,
     quotaOrRateLimit: true,
   },
   {

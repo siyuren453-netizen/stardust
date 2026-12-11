@@ -30,9 +30,7 @@ describe("translateSessionError", () => {
       summary: "当前账号额度已用完，请切换账号或等待额度重置后再试。",
       translated: true,
     });
-    expect(
-      translateSessionError("Error: maximum context length exceeded", "zh-CN"),
-    ).toMatchObject({
+    expect(translateSessionError("Error: maximum context length exceeded", "zh-CN")).toMatchObject({
       summary: "对话内容超出模型上下文上限，请新开会话或精简上下文后重试。",
       translated: true,
     });

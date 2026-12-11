@@ -366,16 +366,29 @@ describe("ChatSwitchKeepAlive", () => {
       expect(Math.abs((restoredScrollA?.scrollTop ?? 0) - settledScrollTop)).toBeLessThanOrEqual(2);
     }
 
-    // Re-visiting /overview after /metrics & /transfer parked must leave zero parked .drag-region
-    // elements, and the Settings page parks /overview without remounting it.
-    await act(() => router.navigate({ href: "/overview" }));
+    // With the 2-page LRU cap, /transfer & /metrics remain retained while older utility pages are evicted.
+    // Re-visiting /transfer reuses its retained DOM; re-visiting /overview remounts cleanly and parks across Settings.
+    expect(document.querySelector('[data-keep-alive-utility="overview"]')).toBeNull();
+    await act(() => router.navigate({ href: "/transfer" }));
     await expect
       .poll(() =>
         document.querySelector<HTMLElement>(
-          '[data-keep-alive-utility="overview"][data-keep-alive-utility-state="visible"]',
+          '[data-keep-alive-utility="transfer"][data-keep-alive-utility-state="visible"]',
         ),
       )
-      .toBe(utilityDomByKey.get("overview"));
+      .toBe(utilityDomByKey.get("transfer"));
+
+    await act(() => router.navigate({ href: "/overview" }));
+    let remountedOverview: HTMLElement | null = null;
+    await expect
+      .poll(() => {
+        remountedOverview = document.querySelector<HTMLElement>(
+          '[data-keep-alive-utility="overview"][data-keep-alive-utility-state="visible"]',
+        );
+        return remountedOverview !== null && remountedOverview !== utilityDomByKey.get("overview");
+      })
+      .toBe(true);
+    expect(document.querySelectorAll("[data-keep-alive-utility]").length).toBeLessThanOrEqual(2);
     assertNoHeaderLockedByContentVisibility();
     for (const parkedSlot of document.querySelectorAll<HTMLElement>(
       '[data-keep-alive-hidden="true"]',
@@ -394,7 +407,7 @@ describe("ChatSwitchKeepAlive", () => {
           '[data-keep-alive-utility="overview"][data-keep-alive-utility-state="hidden"]',
         ),
       )
-      .toBe(utilityDomByKey.get("overview"));
+      .toBe(remountedOverview);
     await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${threadA.id}` }));
     await expect
       .poll(() => document.querySelector('[data-keep-alive-workbench="visible"]'))

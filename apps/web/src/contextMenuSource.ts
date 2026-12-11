@@ -11,9 +11,11 @@ export function contextMenuSourceOf(
     return "keyboard";
   }
   // macOS can report a keyboard context menu as button 0 with no click count.
-  return (event.type === "click"
-    ? event.detail === 0
-    : event.button === -1 || (event.button === 0 && event.detail === 0))
+  return (
+    event.type === "click"
+      ? event.detail === 0
+      : event.button === -1 || (event.button === 0 && event.detail === 0)
+  )
     ? "keyboard"
     : "mouse";
 }
