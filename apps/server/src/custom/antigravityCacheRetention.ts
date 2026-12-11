@@ -122,8 +122,79 @@ async function childIds(brain: string): Promise<ReadonlySet<string>> {
   return children;
 }
 
+function protectedClosure(
+  roots: Iterable<string>,
+  children: ReadonlyMap<string, ReadonlySet<string>>,
+): ReadonlySet<string> {
+  const ids = new Set(roots);
+  for (const id of ids) {
+    for (const child of children.get(id) ?? []) ids.add(child);
+  }
+  return ids;
+}
+
+export async function expandAntigravityProtection(
+  brainRoots: ReadonlyArray<string>,
+  protectedIds: Iterable<string>,
+): Promise<ReadonlySet<string>> {
+  const directories = new Map<string, string[]>();
+  for (const root of brainRoots) {
+    for (const name of await directoryEntries(root)) {
+      if (!nativeDirectory.test(name)) continue;
+      const id = name.toLowerCase();
+      const paths = directories.get(id) ?? [];
+      paths.push(NodePath.join(root, name));
+      directories.set(id, paths);
+    }
+  }
+  const ids = new Set(protectedIds);
+  for (const id of ids) {
+    for (const path of directories.get(id) ?? []) {
+      for (const child of await childIds(path)) ids.add(child);
+    }
+  }
+  return ids;
+}
+
+export const readProtectedNativeIds = Effect.fn("RetentionMaintenance.readProtectedNativeIds")(
+  function* (isLive: (id: ProviderSessionId) => Effect.Effect<boolean>) {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{
+      id: string;
+      driver: "antigravity" | "codex";
+      session: string | null;
+      keep: number;
+    }>`
+      SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS id,
+        COALESCE(p.driver, p.provider) AS driver, p.provider_session_id AS session,
+        CASE WHEN (t.thread_id IS NOT NULL AND t.deleted_at IS NULL AND t.archived_at IS NULL)
+          OR p.status = 'active'
+          OR owner.status IN ('pending', 'running', 'waiting')
+          THEN 1 ELSE 0 END AS keep
+      FROM orchestration_v2_projection_provider_threads p
+      LEFT JOIN orchestration_v2_projection_nodes owner ON owner.node_id = p.owner_node_id
+      LEFT JOIN orchestration_v2_projection_threads t
+        ON t.thread_id = COALESCE(p.thread_id, owner.thread_id)
+      WHERE COALESCE(p.driver, p.provider) IN ('antigravity', 'codex')
+        AND json_type(p.payload_json, '$.nativeThreadRef.nativeId') = 'text'
+    `.pipe(NodeSqliteClient.readOnly);
+    const live = new Map<string, boolean>();
+    const ids = { antigravity: new Set<string>(), codex: new Set<string>() };
+    for (const row of rows) {
+      if (row.keep !== 1 && row.session !== null && !live.has(row.session)) {
+        live.set(row.session, yield* isLive(ProviderSessionId.make(row.session)));
+      }
+      if (row.keep === 1 || (row.session !== null && live.get(row.session))) {
+        ids[row.driver].add(row.id.toLowerCase());
+      }
+    }
+    return ids;
+  },
+);
+
 const readProtection = Effect.fn("RetentionMaintenance.readAntigravityProtection")(function* (
   isLive: (id: ProviderSessionId) => Effect.Effect<boolean>,
+  children: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{
@@ -152,7 +223,7 @@ const readProtection = Effect.fn("RetentionMaintenance.readAntigravityProtection
     FROM orchestration_v2_projection_provider_threads p
     LEFT JOIN orchestration_v2_projection_nodes owner ON owner.node_id = p.owner_node_id
     LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = COALESCE(p.thread_id, owner.thread_id)
-    WHERE p.driver = 'antigravity'
+    WHERE COALESCE(p.driver, p.provider) = 'antigravity'
   `;
   const worktrees = yield* sql<{ worktree: string | null }>`
     SELECT json_extract(t.payload_json, '$.worktreePath') AS worktree
@@ -186,25 +257,15 @@ const readProtection = Effect.fn("RetentionMaintenance.readAntigravityProtection
   for (const id of deletedCandidates) {
     if (!ids.has(id) && !archivedOrOtherIds.has(id)) deletedIds.add(id);
   }
-  return { ids, deletedIds, worktrees: [...protectedWorktrees] };
+  return { ids: protectedClosure(ids, children), deletedIds, worktrees: [...protectedWorktrees] };
 });
 
 function isProtected(
   candidate: Candidate,
   protection: Effect.Success<ReturnType<typeof readProtection>>,
-  children: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
   if (candidate.kind === "logs") return liveLog(candidate.id);
-  const ids = [...protection.ids];
-  const seen = new Set(ids);
-  for (const id of ids) {
-    if (id === candidate.id) return true;
-    for (const child of children.get(id) ?? []) {
-      if (seen.has(child)) continue;
-      seen.add(child);
-      ids.push(child);
-    }
-  }
+  if (protection.ids.has(candidate.id)) return true;
   return (
     candidate.kind === "worktrees" &&
     protection.worktrees.some((dir) => candidate.paths.some((root) => isWithin(root, dir)))
@@ -217,7 +278,6 @@ export const cleanAntigravityCache = Effect.fn("RetentionMaintenance.cleanAntigr
     now: number,
     isLive: (id: ProviderSessionId) => Effect.Effect<boolean>,
   ) {
-    const sql = yield* SqlClient.SqlClient;
     const cutoff = now - RETENTION_DAYS * 86_400_000;
     const deletedCutoff = now - DELETED_RETENTION_DAYS * 86_400_000;
     const summary = { conversations: 0, worktrees: 0, logs: 0, bytes: 0, failures: 0 };
@@ -281,13 +341,12 @@ export const cleanAntigravityCache = Effect.fn("RetentionMaintenance.cleanAntigr
       );
       if (discovery === null) continue;
       const { candidates, children } = discovery;
-      const initial = yield* readProtection(isLive).pipe(NodeSqliteClient.readOnly);
+      const initial = yield* readProtection(isLive, children).pipe(NodeSqliteClient.readOnly);
       for (let offset = 0; offset < candidates.length; offset += BATCH_SIZE) {
         const old = yield* cacheIO(async () => {
-          const result: Array<{ candidate: Candidate; sizes: number[]; candidateCutoff: number }> =
-            [];
+          const result: Candidate[] = [];
           for (const candidate of candidates.slice(offset, offset + BATCH_SIZE)) {
-            if (isProtected(candidate, initial, children)) continue;
+            if (isProtected(candidate, initial)) continue;
             const candidateCutoff =
               candidate.kind === "conversations" && initial.deletedIds.has(candidate.id)
                 ? deletedCutoff
@@ -298,8 +357,7 @@ export const cleanAntigravityCache = Effect.fn("RetentionMaintenance.cleanAntigr
                   removableBytes(file, candidateCutoff, candidate.kind === "worktrees"),
                 ),
               );
-              if (sizes.every((size) => size !== null))
-                result.push({ candidate, sizes, candidateCutoff });
+              if (sizes.every((size) => size !== null)) result.push(candidate);
             } catch {
               summary.failures++;
             }
@@ -307,55 +365,44 @@ export const cleanAntigravityCache = Effect.fn("RetentionMaintenance.cleanAntigr
           return result;
         });
         if (old.length === 0) continue;
-        // Move out of the provider's namespace while starts are serialized with the database writer.
-        // Remove the potentially large trees after releasing the writer.
-        const staged = yield* sql.withTransaction(
-          Effect.gen(function* () {
-            const current = yield* readProtection(isLive);
-            return yield* cacheIO(async () => {
-              const result: Array<{
-                candidate: Candidate;
-                paths: Array<{ target: string; size: number }>;
-              }> = [];
-              for (const { candidate, sizes, candidateCutoff } of old) {
-                if (isProtected(candidate, current, children)) continue;
-                const effectiveCutoff =
-                  candidate.kind === "conversations" && current.deletedIds.has(candidate.id)
-                    ? candidateCutoff
-                    : cutoff;
-                const paths: Array<{ source: string; target: string; size: number }> = [];
-                for (const [index, source] of candidate.paths.entries()) {
-                  try {
-                    const parent = NodePath.dirname(source);
-                    if (!(await checkedDirectory(parent))) break;
-                    const info = await NodeFSP.lstat(source);
-                    if (
-                      info.isSymbolicLink() ||
-                      ((info.isFile() || candidate.kind === "worktrees") &&
-                        info.mtimeMs >= effectiveCutoff)
-                    )
-                      break;
-                    const target = NodePath.join(parent, retiredPrefix + NodePath.basename(source));
-                    await NodeFSP.rename(source, target);
-                    paths.push({ source, target, size: sizes[index]! });
-                  } catch {
-                    summary.failures++;
-                    break;
-                  }
-                }
-                if (paths.length !== candidate.paths.length) {
-                  for (const entry of paths.splice(0).reverse()) {
-                    await NodeFSP.rename(entry.target, entry.source).catch(() => {
-                      summary.failures++;
-                    });
-                  }
-                }
-                result.push({ candidate, paths });
+        const current = yield* readProtection(isLive, children).pipe(NodeSqliteClient.readOnly);
+        const staged = yield* cacheIO(async () => {
+          const result: Array<{
+            candidate: Candidate;
+            paths: Array<{ target: string; size: number }>;
+          }> = [];
+          for (const candidate of old) {
+            if (isProtected(candidate, current)) continue;
+            const effectiveCutoff =
+              candidate.kind === "conversations" && current.deletedIds.has(candidate.id)
+                ? deletedCutoff
+                : cutoff;
+            const paths: Array<{ source: string; target: string; size: number }> = [];
+            for (const source of candidate.paths) {
+              try {
+                const parent = NodePath.dirname(source);
+                if (!(await checkedDirectory(parent))) break;
+                const size = await removableBytes(source, effectiveCutoff, true);
+                if (size === null) break;
+                const target = NodePath.join(parent, retiredPrefix + NodePath.basename(source));
+                await NodeFSP.rename(source, target);
+                paths.push({ source, target, size });
+              } catch {
+                summary.failures++;
+                break;
               }
-              return result;
-            }).pipe(Effect.uninterruptible);
-          }),
-        );
+            }
+            if (paths.length !== candidate.paths.length) {
+              for (const entry of paths.splice(0).reverse()) {
+                await NodeFSP.rename(entry.target, entry.source).catch(() => {
+                  summary.failures++;
+                });
+              }
+            }
+            result.push({ candidate, paths });
+          }
+          return result;
+        }).pipe(Effect.uninterruptible);
         yield* cacheIO(async () => {
           for (const { candidate, paths } of staged) {
             let removed = 0;

@@ -4,7 +4,6 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
   CommandId,
-  ProviderSessionId,
   ThreadId,
   isDelegatedAppThread,
   type OrchestrationV2AppThread,
@@ -26,6 +25,10 @@ import {
 } from "../orchestration-v2/ProjectionMaintenance.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import {
+  expandAntigravityProtection,
+  readProtectedNativeIds,
+} from "./antigravityCacheRetention.ts";
 import { trimArchivedToolOutput } from "./archivedToolOutput.ts";
 import {
   bucketRoots,
@@ -87,34 +90,20 @@ export type SessionDataCleanProviderInput = typeof SessionDataCleanProviderBody.
 
 // Keep attachment files for all non-deleted threads and tombstones (their files may still be
 // shown by a fork). The normal deletion outbox knows which tombstone files can be released.
-const fileProtection = Effect.fnUntraced(function* () {
+const fileProtection = Effect.fnUntraced(function* (brainRoots: ReadonlyArray<string>) {
   const sql = yield* SqlClient.SqlClient;
   const manager = yield* ProviderSessionManagerV2;
   const [threads, native] = yield* Effect.all([
     sql<{ id: string }>`SELECT thread_id AS id FROM orchestration_v2_projection_threads`.pipe(
       NodeSqliteClient.readOnly,
     ),
-    sql<{
-      id: string;
-      sessionId: string | null;
-    }>`SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS id,
-        CASE WHEN t.deleted_at IS NULL AND t.archived_at IS NULL THEN NULL
-          ELSE s.provider_session_id END AS sessionId
-      FROM orchestration_v2_projection_provider_threads p
-      LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id
-      LEFT JOIN orchestration_v2_projection_provider_sessions s
-        ON s.provider_session_id = p.provider_session_id AND s.status <> 'stopped'
-      WHERE p.provider IN ('antigravity', 'codex')
-        AND ((t.deleted_at IS NULL AND t.archived_at IS NULL) OR s.provider_session_id IS NOT NULL)
-        AND json_type(p.payload_json, '$.nativeThreadRef.nativeId') = 'text'`.pipe(
-      NodeSqliteClient.readOnly,
-    ),
+    readProtectedNativeIds(manager.isLive),
   ]);
-  const protectedNative = yield* Effect.filter(native, ({ sessionId }) =>
-    sessionId === null ? Effect.succeed(true) : manager.isLive(ProviderSessionId.make(sessionId)),
+  const antigravity = yield* tryFs(() =>
+    expandAntigravityProtection(brainRoots, native.antigravity),
   );
   return {
-    nativeIds: protectedNative.map(({ id }) => id.toLowerCase()).filter(Boolean),
+    nativeIds: [...antigravity, ...native.codex],
     attachmentSegments: new Set(
       threads.flatMap(({ id }) => toSafeThreadAttachmentSegment(id) ?? []),
     ),
@@ -148,7 +137,7 @@ export const cleanProviderSessionData = Effect.fn("SessionData.cleanProviderData
 ) {
   const layout = yield* tryFs(() => bucketRoots(config));
   const cutoff = sessionDataCutoff(now, olderThanDays);
-  const protection = yield* fileProtection();
+  const protection = yield* fileProtection(layout.roots["antigravity-brain"]);
   let removedCount = 0;
   let freedBytes = 0;
   let skippedCount = 0;
@@ -172,7 +161,7 @@ export const cleanProviderSessionData = Effect.fn("SessionData.cleanProviderData
         // Refresh active-provider state before touching a session/cache item. Attachments are
         // separately protected by the original owner segment and the recent-file floor.
         if (id !== "logs" && id !== "attachments") {
-          const current = yield* fileProtection();
+          const current = yield* fileProtection(layout.roots["antigravity-brain"]);
           const parent = NodePath.dirname(candidate.path);
           if (
             [
@@ -419,11 +408,11 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
     browserArtifactsAfterDays: settings.storageCleanup.browserArtifactsAfterDays,
   };
 
-  const [layout, protection, fileBytes, walBytes, freelistRows, pageSizeRows, autoVacuumRows] =
+  const layout = yield* tryFs(() => bucketRoots(config));
+  const [protection, fileBytes, walBytes, freelistRows, pageSizeRows, autoVacuumRows] =
     yield* Effect.all(
       [
-        tryFs(() => bucketRoots(config)),
-        fileProtection(),
+        fileProtection(layout.roots["antigravity-brain"]),
         tryFs(() => safeFileSize(config.dbPath)),
         tryFs(() => safeFileSize(`${config.dbPath}-wal`)),
         sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`.pipe(
@@ -637,7 +626,7 @@ const startOverviewRefresh = Effect.fnUntraced(function* (
         yield* Deferred.done(deferred, exit);
       }),
     ),
-    Effect.forkDetach,
+    Effect.forkScoped,
   );
   return deferred;
 });

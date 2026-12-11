@@ -9,6 +9,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as Path from "effect/Path";
 import { HttpRouter } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -252,4 +253,29 @@ it.effect(
       expect(yield* phone).toEqual(snapshot);
       expect(yield* yield* connect).toEqual(snapshot);
     }),
+);
+
+it.effect("keeps accepting updates when a subscriber stops reading", () =>
+  Effect.gen(function* () {
+    const service = yield* GroupRooms.GroupRoomsService;
+    const snapshots = yield* service.subscribe;
+    for (let index = 0; index < 20; index++) {
+      yield* service.update({ rooms, expectedVersion: index });
+    }
+    const received = yield* Stream.runCollect(Stream.take(snapshots, 17));
+    expect(received.map(({ version }) => version)).toEqual([
+      0,
+      ...Array.from({ length: 16 }, (_, index) => index + 5),
+    ]);
+  }).pipe(
+    Effect.provide(
+      GroupRooms.layer.pipe(
+        Layer.provide(
+          Layer.effectDiscard(migration).pipe(
+            Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+          ),
+        ),
+      ),
+    ),
+  ),
 );

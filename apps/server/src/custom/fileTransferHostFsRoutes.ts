@@ -4,6 +4,7 @@ import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3to
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
+import * as NodePath from "node:path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -11,6 +12,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as Mime from "effect/http/Mime";
 import { authenticateRawRouteWithScope, downloadContentDisposition } from "../http.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { ServerConfig } from "../config.ts";
 import { MAX_HOST_FS_JSON_BODY_BYTES } from "./customJsonBodyLimit.ts";
 import { HostFsValidationError, type HostFsError } from "./fileTransferHostFsSecurity.ts";
 import {
@@ -303,9 +305,21 @@ const hostFsRouteErrors = {
 };
 
 export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
+  return Layer.unwrap(
+    Effect.gen(function* () {
+      const config = yield* Effect.serviceOption(ServerConfig);
+      const registryDir = Option.map(config, ({ stateDir }) =>
+        NodePath.join(stateDir, "host-fs-uploads"),
+      );
+      return hostFsRoutes(options, Option.getOrUndefined(registryDir));
+    }),
+  );
+}
+
+function hostFsRoutes(options: HostFsRuntimeOptions, registryDir: string | undefined) {
   const maxUploadBytes = options.maxUploadBytes ?? HOST_FS_MAX_UPLOAD_BYTES;
   const listDirectory = makeHostFsDirectoryLister();
-  const uploadSessions = createHostFsUploadSessions({ maxUploadBytes });
+  const uploadSessions = createHostFsUploadSessions({ maxUploadBytes, registryDir });
 
   const rootsRoute = HttpRouter.add(
     "GET",
@@ -813,6 +827,7 @@ export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
   );
 
   return Layer.mergeAll(
+    Layer.effectDiscard(uploadSessions.maintenance),
     rootsRoute,
     listRoute,
     downloadRoute,

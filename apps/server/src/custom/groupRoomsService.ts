@@ -49,7 +49,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const lock = yield* Semaphore.make(1);
-    const changes = yield* PubSub.bounded<Snapshot>(16);
+    const changes = yield* PubSub.sliding<Snapshot>(16);
     let cachedSnapshot: Snapshot | undefined;
     const decodeRow = Schema.decodeUnknownEffect(
       Schema.Struct({

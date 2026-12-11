@@ -134,6 +134,7 @@ import Migration0120 from "./Migrations/120_PeerThreadDispatch.ts";
 import Migration0121 from "./Migrations/121_ScheduledTaskRunOutcome.ts";
 import Migration0122 from "./Migrations/122_TargetedRunReads.ts";
 import Migration0123 from "./Migrations/123_GroupRooms.ts";
+import Migration0124 from "./Migrations/124_RetentionIndexes.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -260,6 +261,7 @@ const migrationEntries = [
   [121, "ScheduledTaskRunOutcome", Migration0121],
   [122, "TargetedRunReads", Migration0122],
   [123, "GroupRooms", Migration0123],
+  [124, "RetentionIndexes", Migration0124],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

@@ -334,47 +334,31 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
           `
           }
           ranked AS (
-            SELECT
-              subagent_id,
-              thread_id,
-              child_thread_id,
-              origin,
-              status,
-              started_at,
-              completed_at,
+            SELECT rowid AS row_id,
+              CASE WHEN status IN ('pending', 'starting', 'running', 'waiting') THEN 0 ELSE 1 END AS priority,
               updated_at,
-              driver,
-              provider_instance_id,
-              payload_json,
+              subagent_id,
               ROW_NUMBER() OVER (
                 PARTITION BY child_thread_id
                 ORDER BY
-                  CASE WHEN status IN ('pending', 'starting', 'running', 'waiting') THEN 0 ELSE 1 END ASC,
+                  CASE WHEN status IN ('pending', 'starting', 'running', 'waiting') THEN 0 ELSE 1 END,
                   updated_at DESC,
                   subagent_id DESC
               ) AS rn
             FROM orchestration_v2_projection_subagents
             WHERE child_thread_id IS NOT NULL
             ${rootThreadId === null ? sql`` : sql`AND thread_id IN (SELECT id FROM descendants)`}
+          ),
+          chosen AS (
+            SELECT row_id, priority, updated_at, subagent_id
+            FROM ranked WHERE rn = 1
+            ORDER BY priority, updated_at DESC, subagent_id DESC
+            LIMIT ${limit}
           )
-          SELECT
-            subagent_id,
-            thread_id,
-            child_thread_id,
-            origin,
-            status,
-            started_at,
-            completed_at,
-            updated_at,
-            driver,
-            provider_instance_id,
-            payload_json
-          FROM ranked
-          WHERE rn = 1
-          ORDER BY
-            CASE WHEN status IN ('pending', 'starting', 'running', 'waiting') THEN 0 ELSE 1 END ASC,
-            updated_at DESC
-          LIMIT ${limit}
+          SELECT s.*
+          FROM chosen
+          JOIN orchestration_v2_projection_subagents s ON s.rowid = chosen.row_id
+          ORDER BY chosen.priority, chosen.updated_at DESC, chosen.subagent_id DESC
         `.pipe(
           NodeSqliteClient.readOnly,
           Effect.mapError((cause) => new SubagentStatusQueryError(cause)),
@@ -399,6 +383,7 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
           if (missingParents.length > 0 || activeChildIds.length > 0) {
             const missingParentsJson = encodeStringArrayJson(missingParents);
             const activeChildIdsJson = encodeStringArrayJson(activeChildIds);
+            const seenChildIdsJson = encodeStringArrayJson([...seenChildThreadIds]);
             const relatedRows = yield* sql<SubagentProjectionRow>`
               WITH RECURSIVE
               ancestors(id, depth) AS (
@@ -439,6 +424,7 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
                   ) AS rn
                 FROM orchestration_v2_projection_subagents
                 WHERE child_thread_id IS NOT NULL
+                  AND child_thread_id NOT IN (SELECT value FROM json_each(${seenChildIdsJson}))
                   AND (
                     child_thread_id IN (SELECT id FROM ancestors)
                     OR thread_id IN (SELECT id FROM active_descendants)
@@ -458,6 +444,10 @@ export function createSubagentStatusRouteLayer(options?: SubagentStatusRouteOpti
                 payload_json
               FROM ranked_related
               WHERE rn = 1
+              ORDER BY
+                CASE WHEN child_thread_id IN (SELECT id FROM ancestors) THEN 0 ELSE 1 END,
+                CASE WHEN status IN ('pending', 'starting', 'running', 'waiting') THEN 0 ELSE 1 END,
+                updated_at DESC, subagent_id DESC
               LIMIT ${MAX_LIMIT}
             `.pipe(
               NodeSqliteClient.readOnly,

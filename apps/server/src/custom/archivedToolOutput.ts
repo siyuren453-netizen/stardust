@@ -114,6 +114,7 @@ export const trimArchivedToolOutput = Effect.fn("RetentionMaintenance.trimArchiv
           FROM orchestration_v2_projection_turn_items AS item
           WHERE item.thread_id = ${threadId} ${after}
             AND ${terminalTool} AND length(CAST(item.payload_json AS BLOB)) > ${MIN_PAYLOAD_BYTES}
+            AND INSTR(item.payload_json, ${NOTICE}) = 0
           ORDER BY item.ordinal, item.turn_item_id LIMIT ${SCAN_BATCH}
         `.pipe(NodeSqliteClient.readOnly);
         if (rows.length === 0) break;
@@ -138,6 +139,7 @@ export const trimArchivedToolOutput = Effect.fn("RetentionMaintenance.trimArchiv
             SELECT rowid, turn_item_id, updated_at, type, payload_json
             FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ${threadId} AND rowid IN ${sql.in(ids)}
+              AND INSTR(payload_json, ${NOTICE}) = 0
           `.pipe(NodeSqliteClient.readOnly);
           const patches = payloads.flatMap((row) => {
             const payload = trimmedPayload(row.payload_json, row.type);

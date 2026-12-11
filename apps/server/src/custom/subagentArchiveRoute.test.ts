@@ -11,11 +11,14 @@ import {
   type AuthEnvironmentScope,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { ServerConfig } from "../config.ts";
 import {
   MoveSourceCleanupError,
@@ -98,6 +101,8 @@ function makeAuthLayer(
 
 function makeHarness(input: {
   readonly auth: "unauthenticated" | "no-scope" | "read-only" | "full";
+  readonly database?: typeof Sqlite.layerMemory;
+  readonly isLive?: (id: string) => boolean;
   readonly scanRoots?: ReadonlyArray<string>;
   readonly archiveRoot?: string;
   readonly stateDir?: string;
@@ -115,7 +120,17 @@ function makeHarness(input: {
     nowMs: input.nowMs ?? (() => BASE_NOW_MS),
     movePath: input.movePath,
     writeManifestFile: input.writeManifestFile,
-  }).pipe(Layer.provideMerge(makeAuthLayer(input.auth)));
+  }).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        makeAuthLayer(input.auth),
+        input.database ?? Sqlite.layerMemory,
+        Layer.mock(ProviderSessionManagerV2)({
+          isLive: (id) => Effect.succeed(input.isLive?.(id) ?? false),
+        }),
+      ),
+    ),
+  );
   if (input.stateDir !== undefined) {
     layer = layer.pipe(
       Layer.provideMerge(
@@ -826,4 +841,96 @@ describe("subagentArchiveRoute", () => {
       await harness.dispose();
     }
   });
+});
+
+it("protects old main conversations and nested children of live provider sessions", async () => {
+  const stateDir = await makeTempDir("subagent-protected-");
+  const brain = NodePath.join(
+    stateDir,
+    "providers",
+    "antigravity",
+    "profile",
+    "antigravity-acp",
+    "brain",
+  );
+  const activeMain = "10000000-0000-4000-8000-000000000001";
+  const liveArchived = "10000000-0000-4000-8000-000000000002";
+  const childId = "10000000-0000-4000-8000-000000000003";
+  const memberId = "10000000-0000-4000-8000-000000000004";
+  const orphanId = "10000000-0000-4000-8000-000000000005";
+  for (const id of [activeMain, liveArchived, childId, memberId, orphanId]) {
+    await writeAgedFile(NodePath.join(brain, id, "result.txt"), "output", 12);
+  }
+  await writeAgedFile(
+    NodePath.join(brain, liveArchived, ".system_generated", "subagents", childId + ".json"),
+    "{}",
+    12,
+  );
+  await writeAgedFile(
+    NodePath.join(brain, childId, ".system_generated", "swarm", "members.json"),
+    JSON.stringify({ members: { nested: { conversation_id: memberId } } }),
+    12,
+  );
+  await ageTree(brain, 12);
+
+  const database = Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      for (const [id, archived] of [
+        [activeMain, null],
+        [liveArchived, "2026-11-01"],
+      ] as const) {
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+           created_at, updated_at, archived_at, payload_json)
+        VALUES (${id}, 'project', 'Test', 'account', 'full-access', 'default',
+          '2026-11-01', '2026-11-01', ${archived}, '{}')
+      `;
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_nodes
+          (node_id, thread_id, root_node_id, kind, status, payload_json)
+        VALUES (${id}, ${id}, ${id}, 'provider', 'completed', '{}')
+      `;
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_provider_threads
+          (provider_thread_id, owner_node_id, provider, driver, provider_session_id, status, updated_at, payload_json)
+        VALUES (${id}, ${id}, 'account', 'antigravity', ${id}, 'idle', '2026-11-01',
+          ${JSON.stringify({ nativeThreadRef: { nativeId: id } })})
+      `;
+      }
+    }),
+  ).pipe(Layer.provideMerge(Sqlite.layerMemory));
+  const { handler, dispose } = makeHarness({
+    auth: "full",
+    stateDir,
+    database,
+    isLive: (id) => id === liveArchived,
+  });
+  try {
+    const list = await handler(new Request("http://localhost" + SUBAGENT_ARCHIVES_PATH));
+    expect(list.status).toBe(200);
+    const payload: SubagentArchivesResponse = await list.json();
+    expect(payload.candidates.map(({ name }) => name)).toEqual([orphanId]);
+    for (const id of [activeMain, memberId]) {
+      const target = NodePath.join(brain, id);
+      const candidateId =
+        "cand-" +
+        NodeCrypto.createHash("sha256")
+          .update(normalizePathForCompare(target))
+          .digest("hex")
+          .slice(0, 24);
+      const result = await handler(
+        new Request("http://localhost" + SUBAGENT_ARCHIVE_ACTION_PATH, {
+          method: "POST",
+          body: JSON.stringify({ candidateId }),
+        }),
+      );
+      expect(result.status).toBe(409);
+      expect(await result.json()).toMatchObject({ code: "candidate_protected" });
+      expect((await NodeFSP.stat(target)).isDirectory()).toBe(true);
+    }
+  } finally {
+    await dispose();
+  }
 });

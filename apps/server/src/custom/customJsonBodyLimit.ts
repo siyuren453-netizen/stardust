@@ -3,6 +3,8 @@ import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as Stream from "effect/Stream";
+import { type HttpServerError } from "effect/http/HttpServerError";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import { API_MAX_BODY_BYTES } from "../http.ts";
@@ -22,13 +24,16 @@ const bodyLimits = new Map([
   ["/api/custom/phone-control/respond", MAX_PHONE_CONTROL_RESPOND_BODY_BYTES],
 ]);
 
+const isBodyTooLarge = ({ reason }: HttpServerError) =>
+  reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge";
+
 const largeBodyRoutes = new Set([
   "/api/custom/file-transfer/upload",
   "/api/custom/file-transfer/host-fs/upload",
   "/api/custom/file-transfer/text",
 ]);
 
-export const layer = HttpRouter.middleware((handle) =>
+export const layer = HttpRouter.middleware<{ handles: HttpServerError }>()((handle) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     if (request.method !== "POST" && request.method !== "PUT" && request.method !== "PATCH") {
@@ -38,7 +43,7 @@ export const layer = HttpRouter.middleware((handle) =>
     if (
       largeBodyRoutes.has(path) ||
       (request.method === "PUT" &&
-        /^\/api\/custom\/file-transfer\/upload\/[^/]+\/chunk$/u.test(path))
+        /^\/api\/custom\/file-transfer\/(?:host-fs\/)?upload\/[^/]+\/chunk$/u.test(path))
     )
       return yield* handle;
 
@@ -53,21 +58,38 @@ export const layer = HttpRouter.middleware((handle) =>
       );
     if (Number(request.headers["content-length"]) > limit) return tooLarge();
 
-    // Both HTTP adapters cache the bounded read for the route's subsequent JSON decode.
-    const read = yield* request.arrayBuffer.pipe(
+    let exceeded = false;
+    const recordOverflow = (error: HttpServerError) =>
+      Effect.sync(() => {
+        if (isBodyTooLarge(error)) exceeded = true;
+      });
+    // Some routes translate parse failures into their own 400 responses.
+    const boundedRequest = new Proxy(request, {
+      get(target, property, receiver) {
+        switch (property) {
+          case "json":
+          case "text":
+          case "arrayBuffer":
+          case "urlParamsBody": {
+            const body: Effect.Effect<unknown, HttpServerError> = target[property];
+            return body.pipe(Effect.tapError(recordOverflow));
+          }
+          case "stream":
+            return target.stream.pipe(Stream.tapError(recordOverflow));
+          default:
+            return Reflect.get(target, property, receiver);
+        }
+      },
+    });
+    return yield* handle.pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, boundedRequest),
       Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(limit)),
-      Effect.result,
+      Effect.catchTags({
+        HttpServerError: (error) =>
+          isBodyTooLarge(error) ? Effect.succeed(tooLarge()) : Effect.fail(error),
+      }),
+      Effect.map((response) => (exceeded ? tooLarge() : response)),
     );
-    if (read._tag === "Failure") {
-      const { reason } = read.failure;
-      return reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge"
-        ? tooLarge()
-        : HttpServerResponse.jsonUnsafe(
-            { ok: false, error: "无法读取请求内容。" },
-            { status: 400 },
-          );
-    }
-    return yield* handle;
   }).pipe(
     Effect.filterOrElse(
       (response) => ![400, 401, 403].includes(response.status),

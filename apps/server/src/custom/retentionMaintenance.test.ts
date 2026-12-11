@@ -9,12 +9,16 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 
+import { createStorageTidyEngine } from "../storageTidy.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { cleanAntigravityCache } from "./antigravityCacheRetention.ts";
 import { trimArchivedToolOutput } from "./archivedToolOutput.ts";
-import { runArchivedToolOutputRetention } from "./retentionMaintenance.ts";
+import {
+  prunePeerDispatchHistory,
+  runArchivedToolOutputRetention,
+} from "./retentionMaintenance.ts";
 
 const now = Date.parse("2026-12-01T00:00:00Z");
 const daysAgo = (days: number) => DateTime.toDateUtc(DateTime.makeUnsafe(now - days * 86_400_000));
@@ -82,6 +86,9 @@ it.effect(
         yield* makeFile(`worktrees/${id}/test/file`, 8);
         for (const dir of [`worktrees/${id}/test`, `worktrees/${id}`]) {
           yield* fs.utimes(path.join(acp, dir), daysAgo(8), daysAgo(8));
+        }
+        for (const dir of [`brain/${id}/nested`, `brain/${id}`]) {
+          yield* fs.utimes(path.join(acp, dir), daysAgo(ageDays), daysAgo(ageDays));
         }
       }
       yield* makeFile(`brain/${ids[2]}/.system_generated/subagents/${ids[5]}.json`, 8);
@@ -255,4 +262,115 @@ it.effect("keeps the daily archive maintenance cadence across runs", () =>
     yield* TestClock.adjust("24 hours");
     assert.equal(yield* runArchivedToolOutputRetention(stateDir, now + 86_580_000, Effect.void), 0);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("removes only terminal peer dispatch history older than 30 days", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    for (const [id, status, age] of [
+      ["old", "completed", 31],
+      ["cancelled", "cancelled", 31],
+      ["recent", "completed", 30],
+      ["active", "waiting", 40],
+    ] as const) {
+      const updated = daysAgo(age).getTime();
+      yield* sql`INSERT INTO peer_thread_tasks (
+        task_id, source_thread_id, target_thread_id, status, created_at_ms, updated_at_ms
+      ) VALUES (${id}, 'source', 'target', ${status}, ${updated}, ${updated})`;
+      yield* sql`INSERT INTO peer_thread_task_rounds (
+        round_id, task_id, round_index, prompt, status, created_at_ms, updated_at_ms
+      ) VALUES (${id}, ${id}, 1, 'prompt', ${status}, ${updated}, ${updated})`;
+    }
+    yield* prunePeerDispatchHistory(now);
+    for (const table of ["peer_thread_tasks", "peer_thread_task_rounds"]) {
+      const rows = yield* sql<{
+        task_id: string;
+      }>`SELECT task_id FROM ${sql(table)} ORDER BY task_id`;
+      assert.deepEqual(
+        rows.map(({ task_id }) => task_id),
+        ["active", "recent"],
+      );
+    }
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("moves Linux cleanup candidates to XDG Trash and restores them from there", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    const home = path.join(base, "home");
+    const builds = path.join(base, "builds");
+    const protectedDir = path.join(home, ".stardust-custom", "userdata");
+    const xdgDataHome = path.join(home, "data");
+    for (const dir of [protectedDir, builds]) {
+      yield* fs.makeDirectory(dir, { recursive: true });
+    }
+    for (const [index, age] of [30, 25, 20].entries()) {
+      const dir = path.join(builds, `c${index}-build`);
+      const file = path.join(dir, "artifact.bin");
+      yield* fs.makeDirectory(dir);
+      yield* fs.writeFileString(file, "build output");
+      yield* fs.utimes(file, daysAgo(age), daysAgo(age));
+      yield* fs.utimes(dir, daysAgo(age), daysAgo(age));
+    }
+    let volumeReads = 0;
+    const engine = createStorageTidyEngine({
+      platform: "linux",
+      roots: {
+        home,
+        xdgDataHome,
+        stagingDir: "",
+        applications: path.join(home, "applications"),
+        tmp: path.join(base, "tmp"),
+        stateDir: path.join(base, "state"),
+        rescueRoot: path.join(home, "rescue"),
+        codexSessions: path.join(home, ".codex", "sessions"),
+        claudeProjects: path.join(home, ".claude", "projects"),
+        t3Data: [],
+      },
+      uid: null,
+      now: () => now,
+      git: async () => null,
+      tar: async () => {
+        throw new Error("Unexpected rescue archive");
+      },
+      mole: async () => ({ status: "missing" }),
+      devCaches: async () => [],
+      volumes: async () => {
+        volumeReads++;
+        return [];
+      },
+      worktreeDirs: async () => [],
+      openPath: async () => undefined,
+    });
+    yield* Effect.promise(async () => {
+      await expect(engine.saveSettings({ buildDirectory: protectedDir })).rejects.toMatchObject({
+        code: "build-directory-invalid",
+      });
+      await engine.saveSettings({ buildDirectory: builds, keepNewest: 2 });
+      await engine.scan();
+      const item = (await engine.state()).scan?.items.find(
+        ({ kind }) => kind === "build-generation",
+      );
+      assert.isDefined(item);
+      await engine.execute([item!.id], false);
+      const operation = (await engine.state()).operation;
+      assert.isNotNull(operation);
+      assert.isAbove(operation!.trashedBytes, 0);
+      const readsBeforePolling = volumeReads;
+      await Promise.all([engine.state(), engine.state()]);
+      assert.equal(volumeReads, readsBeforePolling);
+      return operation!.id;
+    }).pipe(
+      Effect.flatMap((id) =>
+        Effect.gen(function* () {
+          const trashFiles = path.join(xdgDataHome, "Trash", "files");
+          assert.deepEqual(yield* fs.readDirectory(trashFiles), [`T3 Stardust ${id}`]);
+          yield* Effect.promise(() => engine.undo(id));
+        }),
+      ),
+    );
+    assert.isTrue(yield* fs.exists(path.join(builds, "c0-build", "artifact.bin")));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

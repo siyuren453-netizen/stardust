@@ -74,6 +74,8 @@ export type TidyRoots = {
   readonly codexSessions: string;
   readonly claudeProjects: string;
   readonly t3Data: ReadonlyArray<string>;
+  readonly protectedDataDirs?: ReadonlyArray<string>;
+  readonly xdgDataHome?: string | undefined;
   /** Fallback for 我的构建目录 (T3_CLEANUP_STAGING_DIR). */
   readonly stagingDir: string;
 };
@@ -167,7 +169,21 @@ const isLocalTrashName = (name: string) => name.toLowerCase() === WINDOWS_LOCAL_
 
 export function createStorageTidyEngine(deps: TidyDeps) {
   const { roots } = deps;
-  const windows = (deps.platform ?? process.platform) === "win32";
+  const platform = deps.platform ?? "darwin";
+  const windows = platform === "win32";
+  const linuxTrash = NodePath.join(
+    roots.xdgDataHome && NodePath.isAbsolute(roots.xdgDataHome)
+      ? roots.xdgDataHome
+      : NodePath.join(roots.home, ".local", "share"),
+    "Trash",
+  );
+  const linuxTrashFiles = NodePath.join(linuxTrash, "files");
+  const protectedDirs = [
+    NodePath.join(roots.home, ".stardust-custom"),
+    ...(roots.protectedDataDirs ?? []),
+  ];
+  const overlapsProtected = (path: string) =>
+    protectedDirs.some((dir) => samePath(path, dir) || isInside(path, dir) || isInside(dir, path));
   const recordsDir = NodePath.join(roots.stateDir, "storage-tidy");
   const settingsPath = NodePath.join(recordsDir, "settings.json");
   const operationsDir = NodePath.join(recordsDir, "operations");
@@ -178,7 +194,8 @@ export function createStorageTidyEngine(deps: TidyDeps) {
   let scanResult: StorageTidyScan | null = null;
   let stored = new Map<string, Stored>();
   let current: Manifest | null = null;
-  let volumeCache: { at: number; rows: ReadonlyArray<StorageTidyVolume> } | undefined;
+  let volumeCache: { at: number; pending: Promise<ReadonlyArray<StorageTidyVolume>> } | undefined;
+  let manifestCache: { at: number; pending: Promise<Manifest | null> } | undefined;
 
   const loadSettings = async (): Promise<StorageTidySettings> => {
     if (settings) return settings;
@@ -203,7 +220,8 @@ export function createStorageTidyEngine(deps: TidyDeps) {
         real !== NodePath.parse(real).root &&
         normalizePathForCompare(real) !== normalizePathForCompare(roots.home) &&
         !isInside(roots.home, real) &&
-        !isProtectedSystemPath(real)
+        !isProtectedSystemPath(real) &&
+        !overlapsProtected(real)
         ? real
         : "";
     } catch {
@@ -225,6 +243,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
         normalizePathForCompare(real) === normalizePathForCompare(roots.home) ||
         isInside(roots.home, real) ||
         isProtectedSystemPath(real) ||
+        overlapsProtected(real) ||
         UNSAFE_BUILD_DIRECTORIES.some((root) => real === root || isInside(real, root)) ||
         !(await NodeFSP.lstat(real)).isDirectory()
       )
@@ -238,6 +257,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
 
   // ── operations on disk ────────────────────────────────────────────────────
   const writeManifest = async (manifest: Manifest) => {
+    manifestCache = undefined;
     await NodeFSP.mkdir(operationsDir, { recursive: true, mode: 0o700 });
     const target = NodePath.join(operationsDir, `${manifest.operation.id}.json`);
     const temp = `${target}.tmp`;
@@ -268,8 +288,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       return null;
     }
   };
-  const latestManifest = async (): Promise<Manifest | null> => {
-    if (current) return current;
+  const readLatestManifest = async (): Promise<Manifest | null> => {
     const names = await NodeFSP.readdir(operationsDir).catch(() => []);
     for (const name of names
       .filter((n) => n.endsWith(".json"))
@@ -279,6 +298,15 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       if (manifest) return manifest;
     }
     return null;
+  };
+
+  const latestManifest = async (): Promise<Manifest | null> => {
+    if (current) return current;
+    const now = deps.now();
+    if (!manifestCache || now - manifestCache.at >= 5_000) {
+      manifestCache = { at: now, pending: readLatestManifest() };
+    }
+    return manifestCache.pending;
   };
 
   const batchMatchesMove = (batch: string, id: string, move: Manifest["moves"][number]) => {
@@ -296,6 +324,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
     )
       return false;
     const parent = NodePath.dirname(batch);
+    if (platform === "linux") return samePath(parent, linuxTrashFiles);
     return windows
       ? samePath(parent, windowsTrashRoot(roots.stateDir)) ||
           samePath(parent, windowsLocalTrashRoot(move.original))
@@ -367,19 +396,27 @@ export function createStorageTidyEngine(deps: TidyDeps) {
     }
   };
   let purging: Promise<void> | undefined;
+  let lastPurgeAt = -Infinity;
   const purgeExpired = async () => {
     if (phase !== "idle") return;
-    purging ??= purgeExpiredBatches().finally(() => {
-      purging = undefined;
-    });
+    if (!purging) {
+      lastPurgeAt = deps.now();
+      purging = purgeExpiredBatches().finally(() => {
+        purging = undefined;
+      });
+    }
     await purging;
   };
 
   const volumes = async () => {
-    if (volumeCache && deps.now() - volumeCache.at < 4000) return volumeCache.rows;
-    const rows = await deps.volumes().catch(() => [] as ReadonlyArray<StorageTidyVolume>);
-    volumeCache = { at: deps.now(), rows };
-    return rows;
+    const now = deps.now();
+    if (!volumeCache || now - volumeCache.at >= 4_000) {
+      volumeCache = {
+        at: now,
+        pending: deps.volumes().catch(() => [] as ReadonlyArray<StorageTidyVolume>),
+      };
+    }
+    return volumeCache.pending;
   };
   const volumeFor = async (dev: number | undefined) => {
     const rows = await volumes();
@@ -411,7 +448,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
     assetBytes: m.assetBytes,
   });
 
-  const scan = async () => {
+  const scan = async (signal?: AbortSignal) => {
     if (phase !== "idle") return;
     phase = "scanning";
     progress = { checked: 0, total: 8, step: "mole" };
@@ -422,9 +459,12 @@ export function createStorageTidyEngine(deps: TidyDeps) {
     let truncated = false;
     const items: StorageTidyItem[] = [];
     const step = (name: string) => {
+      signal?.throwIfAborted();
       progress = { ...progress, checked: progress.checked + 1, step: name };
     };
     const add = (entry: Stored) => {
+      signal?.throwIfAborted();
+      if (entry.stamps.some(({ path }) => overlapsProtected(path))) return;
       stored.set(entry.item.id, entry);
       items.push(entry.item);
     };
@@ -434,6 +474,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       const good: Stamp[] = [];
       const skipped: Array<{ path: string; code: string }> = [];
       for (const path of paths) {
+        signal?.throwIfAborted();
         if (deps.now() > deadline) {
           truncated = true;
           skipped.push({ path, code: "scan-budget" });
@@ -1022,6 +1063,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
 
       const order = { safe: 0, review: 1, remind: 2 } as const;
       items.sort((a, b) => order[a.tier] - order[b.tier] || b.bytes - a.bytes);
+      signal?.throwIfAborted();
       scanResult = {
         scannedAt: iso(deps.now()),
         items,
@@ -1088,7 +1130,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
         if (budget.left < st.size) continue;
         const target = NodePath.join(destination, rel);
         await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true, mode: 0o700 });
-        if (deps.platform === "win32") {
+        if (windows) {
           await NodeFSP.copyFile(path, target);
         } else {
           await NodeFSP.copyFile(path, target, NodeFSP.constants.COPYFILE_FICLONE);
@@ -1170,11 +1212,24 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       const assetBudget = { left: MAX_RESCUE_TOTAL_BYTES };
       const trashBatches = new Map<string, string>();
       const batchFor = async (path: string, dev: number) => {
-        const trash = await trashDirectoryFor(path, roots.home, deps.uid, {
-          platform: deps.platform ?? process.platform,
-          stateDir: roots.stateDir,
-          dev,
-        });
+        let trash: string;
+        if (platform === "linux") {
+          await NodeFSP.mkdir(linuxTrashFiles, { recursive: true, mode: 0o700 });
+          const stat = await NodeFSP.lstat(linuxTrashFiles);
+          if (
+            (deps.uid !== null && stat.uid !== deps.uid) ||
+            !(await isCanonicalDirectory(linuxTrashFiles, dev)) ||
+            isInside(linuxTrashFiles, path)
+          )
+            throw new TidyGuardError("trash-unavailable");
+          trash = linuxTrashFiles;
+        } else {
+          trash = await trashDirectoryFor(path, roots.home, deps.uid, {
+            platform,
+            stateDir: roots.stateDir,
+            dev,
+          });
+        }
         let batch = trashBatches.get(trash);
         if (!batch) {
           batch = NodePath.join(trash, trashBatchName(opId));
@@ -1182,7 +1237,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
           trashBatches.set(trash, batch);
           batches.push(batch);
         }
-        if (windows && !(await isCanonicalDirectory(batch, dev)))
+        if ((windows || platform === "linux") && !(await isCanonicalDirectory(batch, dev)))
           throw new TidyGuardError("trash-unavailable");
         return batch;
       };
@@ -1314,6 +1369,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
               );
               if (item.kind === "mole-section" && !isMoleRemovable(stamp.path, roots.home))
                 throw new TidyGuardError("outside-allowed-roots");
+              if (overlapsProtected(stamp.path)) throw new TidyGuardError("protected-t3-data");
               if (item.disposal === "delete") {
                 await NodeFSP.rm(stamp.path, { recursive: true });
               } else {
@@ -1500,7 +1556,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
   };
 
   const state = async (): Promise<StorageTidyState> => {
-    await purgeExpired().catch(() => undefined);
+    if (deps.now() - lastPurgeAt >= 60_000) await purgeExpired().catch(() => undefined);
     const latest = await latestManifest();
     const rescueItems = (scanResult?.items ?? []).filter(
       (item) => item.tier === "review" && item.kind !== "session-archive",
@@ -1514,7 +1570,7 @@ export function createStorageTidyEngine(deps: TidyDeps) {
       operation: latest?.operation ?? null,
       rescueRoot:
         NodePath.isAbsolute(roots.rescueRoot) && isInside(roots.rescueRoot, roots.home)
-          ? `~/${NodePath.relative(roots.home, roots.rescueRoot)}`
+          ? `~/${NodePath.relative(roots.home, roots.rescueRoot).split(NodePath.sep).join("/")}`
           : roots.rescueRoot,
       rescuePreview: scanResult
         ? {

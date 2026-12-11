@@ -17,6 +17,10 @@ import {
   mergeCodexRateLimits,
 } from "./codexUsageLimits.ts";
 
+const decodeRateLimitNotification = Schema.decodeUnknownSync(
+  SERVER_NOTIFICATION_PARAMS["account/rateLimits/updated"],
+);
+
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
@@ -74,9 +78,10 @@ describe("codexRateLimitsToLimits", () => {
       expect(limits.access).toEqual({ checkedAt, status });
       expect(limits.canUseCredits).toBe(credits);
       expect(limits.windows.map(({ usedPercent }) => usedPercent)).toEqual([primary, secondary]);
-      const notification = Schema.decodeUnknownSync(
-        SERVER_NOTIFICATION_PARAMS["account/rateLimits/updated"],
-      )({ ordinaryUsageAllowed, rateLimits: snapshot });
+      const notification = decodeRateLimitNotification({
+        ordinaryUsageAllowed,
+        rateLimits: snapshot,
+      });
       const update = codexRateLimitsToUpdate(codexAccountRateLimitSnapshot(notification), snapshot);
       expect(update).toEqual({ windows: [], access: status, canUseCredits: credits });
       if (!ordinaryUsageAllowed) expect(codexUsageLimitResetAt(snapshot)).toBeNull();

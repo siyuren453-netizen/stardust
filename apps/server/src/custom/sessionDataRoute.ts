@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { ServerConfig } from "../config.ts";
@@ -54,21 +55,28 @@ const catchRouteErrors = <E extends { readonly _tag?: string }, R>(
     }),
   );
 
-const overviewRoute = HttpRouter.add(
-  "GET",
-  SESSION_DATA_OVERVIEW_PATH,
-  catchRouteErrors(
-    Effect.gen(function* () {
-      yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const forceRefresh =
-        new URL(request.url, "http://127.0.0.1").searchParams.get("refresh") === "1";
-      const config = yield* ServerConfig;
-      const overview = yield* getSessionDataOverview(config, { forceRefresh });
-      return json(200, overview);
-    }),
-    "读取会话数据占用概览失败，请稍后重试。",
-  ),
+const overviewRoute = Layer.unwrap(
+  Effect.gen(function* () {
+    const scope = yield* Scope.Scope;
+    return HttpRouter.add(
+      "GET",
+      SESSION_DATA_OVERVIEW_PATH,
+      catchRouteErrors(
+        Effect.gen(function* () {
+          yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const forceRefresh =
+            new URL(request.url, "http://127.0.0.1").searchParams.get("refresh") === "1";
+          const config = yield* ServerConfig;
+          const overview = yield* getSessionDataOverview(config, { forceRefresh }).pipe(
+            Effect.provideService(Scope.Scope, scope),
+          );
+          return json(200, overview);
+        }),
+        "读取会话数据占用概览失败，请稍后重试。",
+      ),
+    );
+  }),
 );
 
 const deleteThreadsRoute = HttpRouter.add(
@@ -85,7 +93,10 @@ const deleteThreadsRoute = HttpRouter.add(
       }
       const config = yield* ServerConfig;
       const now = yield* Clock.currentTimeMillis;
-      const result = yield* deleteSessionDataThreads(config, body, now);
+      const storageCleanup = yield* StorageCleanup;
+      const result = yield* storageCleanup.withMaintenanceLock(
+        deleteSessionDataThreads(config, body, now),
+      );
       return json(200, result);
     }),
     "删除会话记录失败，请稍后重试。",
@@ -121,11 +132,14 @@ const cleanProviderRoute = HttpRouter.add(
       }
       const config = yield* ServerConfig;
       const now = yield* Clock.currentTimeMillis;
-      const result = yield* cleanProviderSessionData(
-        config,
-        body.bucketIds,
-        body.olderThanDays ?? SESSION_DATA_DEFAULT_DAYS,
-        now,
+      const storageCleanup = yield* StorageCleanup;
+      const result = yield* storageCleanup.withMaintenanceLock(
+        cleanProviderSessionData(
+          config,
+          body.bucketIds,
+          body.olderThanDays ?? SESSION_DATA_DEFAULT_DAYS,
+          now,
+        ),
       );
       return json(200, result);
     }),

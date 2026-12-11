@@ -5,8 +5,10 @@ import * as NodePath from "node:path";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
+import { forkParked } from "../serverActivation.ts";
 import {
   HostFsForbiddenError,
   HostFsIoError,
@@ -36,7 +38,8 @@ const DEFAULT_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
 const MAX_ACTIVE_UPLOAD_SESSIONS = 256;
 const MAX_COMPLETED_UPLOAD_RECORDS = 256;
 const HOST_FS_UPLOAD_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const HOST_FS_PART_FILE_PATTERN = /^\.glimmer-upload-[^\\/]+\.part$/u;
+const HOST_FS_PART_FILE_PATTERN =
+  /^\.glimmer-upload-(?:[a-f0-9]{16}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.part$/iu;
 
 export interface HostFsUploadProgress {
   readonly uploadId: string;
@@ -77,10 +80,13 @@ const uploadIo = <A>(task: () => Promise<A>) =>
 
 export function createHostFsUploadSessions({
   maxUploadBytes,
+  registryDir,
 }: {
   readonly maxUploadBytes: number;
+  readonly registryDir: string | undefined;
 }) {
   const sessions = new Map<string, HostFsUploadSession>();
+  const activeParts = new Set<string>();
   const completedUploads = new Map<string, HostFsCompletedUpload>();
   const uploadLocks = new Map<string, { readonly lock: Semaphore.Semaphore; waiters: number }>();
 
@@ -112,15 +118,53 @@ export function createHostFsUploadSessions({
     return uploadId;
   });
 
-  const removeSessionFiles = (session: HostFsUploadSession) =>
-    Effect.promise(() => NodeFSP.rm(session.partPath, { force: true }).catch(() => undefined));
+  const registryEntry = (id: string) => {
+    const root = registryDir;
+    return root === undefined ? undefined : NodePath.join(root, id + ".json");
+  };
+
+  const forgetPart = async (id: string, partPath: string) => {
+    activeParts.delete(partPath);
+    const record = registryEntry(id);
+    if (record !== undefined) await NodeFSP.rm(record, { force: true }).catch(() => undefined);
+  };
+
+  const removeRecordedPart = async (
+    session: Pick<HostFsUploadSession, "partPath" | "dirDevice" | "dirInode">,
+  ) => {
+    const parent = NodePath.dirname(session.partPath);
+    const folder = await NodeFSP.lstat(parent).catch(() => null);
+    if (
+      !folder?.isDirectory() ||
+      folder.dev !== session.dirDevice ||
+      folder.ino !== session.dirInode
+    )
+      return;
+    if ((await NodeFSP.realpath(parent)) !== parent) return;
+    await NodeFSP.rm(session.partPath, { force: true });
+  };
+
+  const removeSessionFiles = (id: string, session: HostFsUploadSession) =>
+    Effect.promise(async () => {
+      try {
+        await removeRecordedPart(session);
+        await forgetPart(id, session.partPath);
+      } catch {
+        activeParts.delete(session.partPath);
+      }
+    });
 
   const sweepExpiredState = Effect.fn("HostFsUpload.sweepState")(function* (now: number) {
     for (const [uploadId, session] of sessions) {
-      if (session.expiresAtMs <= now) {
-        sessions.delete(uploadId);
-        yield* removeSessionFiles(session);
-      }
+      if (session.expiresAtMs > now) continue;
+      yield* withUploadLock(
+        uploadId,
+        Effect.gen(function* () {
+          if (sessions.get(uploadId) !== session) return;
+          sessions.delete(uploadId);
+          yield* removeSessionFiles(uploadId, session);
+        }),
+      );
     }
     for (const [uploadId, record] of completedUploads) {
       if (record.expiresAtMs <= now) {
@@ -142,8 +186,13 @@ export function createHostFsUploadSessions({
       for (const entry of entries) {
         if (!entry.isFile() || !HOST_FS_PART_FILE_PATTERN.test(entry.name)) continue;
         const fullPath = pathMod.join(dirPath, entry.name);
-        const stat = await NodeFSP.stat(fullPath).catch(() => null);
-        if (stat !== null && now - stat.mtimeMs >= HOST_FS_UPLOAD_TTL_MS) {
+        if (activeParts.has(fullPath)) continue;
+        const stat = await NodeFSP.lstat(fullPath).catch(() => null);
+        if (
+          stat?.isFile() &&
+          !activeParts.has(fullPath) &&
+          now - stat.mtimeMs >= HOST_FS_UPLOAD_TTL_MS
+        ) {
           await NodeFSP.rm(fullPath, { force: true }).catch(() => undefined);
         }
       }
@@ -158,7 +207,7 @@ export function createHostFsUploadSessions({
     const now = yield* Clock.currentTimeMillis;
     if (session.expiresAtMs <= now) {
       sessions.delete(uploadId);
-      yield* removeSessionFiles(session);
+      yield* removeSessionFiles(uploadId, session);
       return yield* new HostFsNotFoundError({ message: "上传已过期。" });
     }
     const statResult = yield* Effect.tryPromise({
@@ -171,6 +220,7 @@ export function createHostFsUploadSessions({
     if (statResult._tag === "Failure") {
       if (statResult.failure._tag === "HostFsNotFoundError") {
         sessions.delete(uploadId);
+        yield* Effect.promise(() => forgetPart(uploadId, session.partPath));
       }
       return yield* statResult.failure;
     }
@@ -264,8 +314,7 @@ export function createHostFsUploadSessions({
         uploadId,
         Effect.uninterruptible(
           uploadIo(async () => {
-            await NodeFSP.writeFile(partPath, "", { flag: "wx" });
-            sessions.set(uploadId, {
+            const session = {
               dirPath,
               dirDevice: checkedDir.lstat.dev,
               dirInode: checkedDir.lstat.ino,
@@ -274,7 +323,23 @@ export function createHostFsUploadSessions({
               chunkSize,
               expiresAtMs,
               partPath,
-            });
+            };
+            activeParts.add(partPath);
+            try {
+              const record = registryEntry(uploadId);
+              if (record !== undefined) {
+                await NodeFSP.mkdir(NodePath.dirname(record), { recursive: true, mode: 0o700 });
+                await NodeFSP.writeFile(record, JSON.stringify(session), {
+                  flag: "wx",
+                  mode: 0o600,
+                });
+              }
+              await NodeFSP.writeFile(partPath, "", { flag: "wx", mode: 0o600 });
+              sessions.set(uploadId, session);
+            } catch (error) {
+              await forgetPart(uploadId, partPath);
+              throw error;
+            }
           }),
         ),
       );
@@ -403,6 +468,7 @@ export function createHostFsUploadSessions({
               }),
             );
             sessions.delete(uploadId);
+            yield* Effect.promise(() => forgetPart(uploadId, session.partPath));
 
             const [finalStat, nowMs] = yield* Effect.all([
               Effect.promise(() => NodeFSP.stat(promoted.finalPath).catch(() => null)),
@@ -449,11 +515,68 @@ export function createHostFsUploadSessions({
             return yield* new HostFsNotFoundError({ message: "上传已取消或过期。" });
           }
           sessions.delete(uploadId);
-          yield* removeSessionFiles(session);
+          yield* removeSessionFiles(uploadId, session);
         }),
       ),
     );
   });
 
-  return { initUpload, readUpload, writeChunk, completeUpload, cancelUpload };
+  const sweep = Effect.fn("HostFsUpload.sweep")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    yield* sweepExpiredState(now);
+    const root = registryDir;
+    if (root === undefined) return;
+    yield* Effect.promise(async () => {
+      const entries = await NodeFSP.readdir(root, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        const id = entry.name.slice(0, -5);
+        if (
+          !entry.isFile() ||
+          !entry.name.endsWith(".json") ||
+          !HOST_FS_UPLOAD_ID_PATTERN.test(id) ||
+          sessions.has(id) ||
+          uploadLocks.has(id)
+        )
+          continue;
+        const record = NodePath.join(root, entry.name);
+        try {
+          const data = JSON.parse(
+            await NodeFSP.readFile(record, "utf8"),
+          ) as Partial<HostFsUploadSession>;
+          if (
+            typeof data.partPath !== "string" ||
+            !NodePath.isAbsolute(data.partPath) ||
+            NodePath.basename(data.partPath) !== `.glimmer-upload-${id}.part` ||
+            typeof data.dirDevice !== "number" ||
+            typeof data.dirInode !== "number" ||
+            typeof data.expiresAtMs !== "number" ||
+            data.expiresAtMs > now ||
+            activeParts.has(data.partPath) ||
+            uploadLocks.has(id)
+          )
+            continue;
+          await removeRecordedPart({
+            partPath: data.partPath,
+            dirDevice: data.dirDevice,
+            dirInode: data.dirInode,
+          });
+          await forgetPart(id, data.partPath);
+        } catch {
+          // Keep the record so a temporary filesystem failure can be retried.
+        }
+      }
+    });
+  });
+
+  const maintenance = sweep().pipe(
+    Effect.andThen(
+      forkParked(
+        Effect.sleep("15 minutes").pipe(
+          Effect.andThen(sweep().pipe(Effect.repeat(Schedule.spaced("15 minutes")))),
+        ),
+      ),
+    ),
+  );
+
+  return { initUpload, readUpload, writeChunk, completeUpload, cancelUpload, maintenance };
 }

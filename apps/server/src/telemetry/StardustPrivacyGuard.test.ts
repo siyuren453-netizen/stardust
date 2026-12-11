@@ -1,17 +1,53 @@
 // @effect-diagnostics nodeBuiltinImport:off - The guard scans source files before loading any product service.
-import { readdir, readFile } from "node:fs/promises";
-import { join, extname, basename } from "node:path";
-import { fileURLToPath } from "node:url";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
 import allowlist from "./stardustPrivacyAllowlist.json" with { type: "json" };
 
-const repository = fileURLToPath(new URL("../../../../", import.meta.url));
-const roots = ["apps/desktop", "apps/mobile", "apps/server", "apps/web", "packages", "scripts", "infra/relay"];
-const extensions = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs", ".json", ".html", ".css", ".kt", ".swift", ".sh", ".ps1", ".yml", ".yaml"]);
+const repository = NodeURL.fileURLToPath(new URL("../../../../", import.meta.url));
+const roots = [
+  "apps/desktop",
+  "apps/mobile",
+  "apps/server",
+  "apps/web",
+  "packages",
+  "scripts",
+  "infra/relay",
+];
+const extensions = new Set([
+  ".ts",
+  ".tsx",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".json",
+  ".html",
+  ".css",
+  ".kt",
+  ".swift",
+  ".sh",
+  ".ps1",
+  ".yml",
+  ".yaml",
+]);
 const excluded = new Set([
-  "node_modules", "dist", "dist-electron", "build", "target", "coverage", "fixtures", "test", "tests", "testkit",
-  "translations", "dev-replay", ".git", ".cache", ".expo",
+  "node_modules",
+  "dist",
+  "dist-electron",
+  "build",
+  "target",
+  "coverage",
+  "fixtures",
+  "test",
+  "tests",
+  "testkit",
+  "translations",
+  "dev-replay",
+  ".git",
+  ".cache",
+  ".expo",
 ]);
 
 // Scan shipped source and build inputs. Test fixtures can contain deliberately hostile examples.
@@ -28,26 +64,32 @@ function scanLine(line: string): string[] {
   const matches = patterns.flatMap((pattern) => [...line.matchAll(pattern)]);
   // A URL can match both the protocol rule and the bare-host rule.
   return matches
-    .filter((match) => !matches.some((outer) =>
-      outer !== match &&
-      outer.index <= match.index &&
-      outer.index + outer[0].length >= match.index + match[0].length &&
-      outer[0].length > match[0].length,
-    ))
+    .filter(
+      (match) =>
+        !matches.some(
+          (outer) =>
+            outer !== match &&
+            outer.index <= match.index &&
+            outer.index + outer[0].length >= match.index + match[0].length &&
+            outer[0].length > match[0].length,
+        ),
+    )
     .map((match) => match[0]);
 }
 
 async function* sourceFiles(directory: string): AsyncGenerator<string> {
-  for (const entry of await readdir(join(repository, directory), { withFileTypes: true })) {
-    const path = join(directory, entry.name);
+  for (const entry of await NodeFSP.readdir(NodePath.join(repository, directory), {
+    withFileTypes: true,
+  })) {
+    const path = NodePath.join(directory, entry.name);
     if (entry.isDirectory() && !excluded.has(entry.name)) {
       yield* sourceFiles(path);
     } else if (
       entry.isFile() &&
-      extensions.has(extname(entry.name)) &&
+      extensions.has(NodePath.extname(entry.name)) &&
       !/\.(?:test|spec|fixture|stories)\./u.test(entry.name) &&
-      basename(path) !== "stardustPrivacyAllowlist.json" &&
-      basename(path) !== "StardustPrivacyGuard.test.ts"
+      NodePath.basename(path) !== "stardustPrivacyAllowlist.json" &&
+      NodePath.basename(path) !== "StardustPrivacyGuard.test.ts"
     ) {
       yield path;
     }
@@ -58,8 +100,12 @@ describe("Stardust privacy source guard", () => {
   it("recognizes hosted URLs, service keys and hard-coded collector URLs", () => {
     expect(scanLine("https://nightly.app.t3.codes/")).toEqual(["https://nightly.app.t3.codes/"]);
     expect(scanLine("phc_example_project_key")).toEqual(["phc_example_project_key"]);
-    expect(scanLine("http://localhost:4318/v1/traces")).toEqual(["http://localhost:4318/v1/traces"]);
-    expect(scanLine("https://collector.example/v1/metrics")).toEqual(["https://collector.example/v1/metrics"]);
+    expect(scanLine("http://localhost:4318/v1/traces")).toEqual([
+      "http://localhost:4318/v1/traces",
+    ]);
+    expect(scanLine("https://collector.example/v1/metrics")).toEqual([
+      "https://collector.example/v1/metrics",
+    ]);
   });
 
   it("permits only individually documented non-network references", async () => {
@@ -68,7 +114,7 @@ describe("Stardust privacy source guard", () => {
     const allowed = new Map(allowlist.map((entry) => [`${entry.path}\0${entry.line}`, entry]));
     for (const root of roots) {
       for await (const path of sourceFiles(root)) {
-        const source = await readFile(join(repository, path), "utf8");
+        const source = await NodeFSP.readFile(NodePath.join(repository, path), "utf8");
         for (const [index, line] of source.split("\n").entries()) {
           const matches = scanLine(line);
           if (matches.length === 0) continue;
@@ -83,5 +129,5 @@ describe("Stardust privacy source guard", () => {
     }
     expect(violations).toEqual([]);
     expect([...allowed.keys()].filter((key) => !seen.has(key))).toEqual([]);
-  }, 30_000);
+  });
 });

@@ -13,6 +13,11 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
+import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
+import {
+  expandAntigravityProtection,
+  readProtectedNativeIds,
+} from "./antigravityCacheRetention.ts";
 import { ServerConfig } from "../config.ts";
 import { authenticateRawRouteWithScope } from "../http.ts";
 import {
@@ -118,7 +123,7 @@ class SubagentArchiveRouteError {
 const restoreCleanupIncomplete = new SubagentArchiveRouteError(
   409,
   "restore_cleanup_incomplete",
-  "Files have been restored to their original location, but part of the archive copy remains. You can use the restored files. If you want to remove the leftover copy, first check that your files are all there, then ask your Glimmer server administrator to clean up the archive.",
+  "文件已恢复到原位置，归档中还留有部分副本。确认恢复的文件完整后，可以请主机管理员清理残留副本。",
 );
 
 function jsonError(status: number, error: string, code: string) {
@@ -167,6 +172,7 @@ async function listArchiveEntries(archiveRoot: string): Promise<SubagentArchiveE
 
 async function scanSubagentArchives(input: {
   readonly scanRoots: ReadonlyArray<string>;
+  readonly protectedIds: ReadonlySet<string>;
   readonly archiveRoot: string;
   readonly staleAfterDays?: number | undefined;
   readonly nowMs?: number | undefined;
@@ -192,6 +198,11 @@ async function scanSubagentArchives(input: {
       Array.from({ length: Math.min(8, names.length) }, async () => {
         while (cursor < names.length) {
           const name = names[cursor++]!;
+          if (
+            bucket.sourceKind === "antigravity-brain" &&
+            input.protectedIds.has(name.toLowerCase())
+          )
+            continue;
           const targetPath = NodePath.join(bucket.containerRealPath, name);
           const inspected = await inspectCandidateTree({
             targetPath,
@@ -235,6 +246,7 @@ async function scanSubagentArchives(input: {
 async function archiveSubagentCandidate(input: {
   readonly candidateId: string;
   readonly scanRoots: ReadonlyArray<string>;
+  readonly protectedIds: ReadonlySet<string>;
   readonly archiveRoot: string;
   readonly staleAfterDays?: number | undefined;
   readonly nowMs?: number | undefined;
@@ -255,20 +267,12 @@ async function archiveSubagentCandidate(input: {
   const archiveRootParent = NodePath.resolve(input.archiveRoot);
   const existingArchiveRootStat = await NodeFSP.lstat(archiveRootParent).catch(() => null);
   if (existingArchiveRootStat?.isSymbolicLink()) {
-    throw new SubagentArchiveRouteError(
-      400,
-      "invalid_archive_root",
-      "Archive root cannot be a symlink.",
-    );
+    throw new SubagentArchiveRouteError(400, "invalid_archive_root", "归档目录不能是符号链接。");
   }
   await NodeFSP.mkdir(archiveRootParent, { recursive: true });
   const archiveRootReal = await statRealDirectory(archiveRootParent);
   if (!archiveRootReal) {
-    throw new SubagentArchiveRouteError(
-      500,
-      "archive_root_unavailable",
-      "Archive directory is unavailable.",
-    );
+    throw new SubagentArchiveRouteError(500, "archive_root_unavailable", "无法访问归档目录。");
   }
 
   const buckets = await discoverAllowedContainers(input.scanRoots);
@@ -311,11 +315,14 @@ async function archiveSubagentCandidate(input: {
   }
 
   if (!matched) {
-    throw new SubagentArchiveRouteError(
-      404,
-      "candidate_not_found",
-      "The requested subagent directory was not found.",
-    );
+    throw new SubagentArchiveRouteError(404, "candidate_not_found", "找不到要归档的子智能体目录。");
+  }
+
+  if (
+    matched.sourceKind === "antigravity-brain" &&
+    input.protectedIds.has(matched.name.toLowerCase())
+  ) {
+    throw new SubagentArchiveRouteError(409, "candidate_protected", "这个目录属于仍需保留的会话。");
   }
 
   const inspected = await inspectCandidateTree({
@@ -326,17 +333,13 @@ async function archiveSubagentCandidate(input: {
     staleCutoffMs: cutoffMs,
   });
   if (!inspected.ok) {
-    throw new SubagentArchiveRouteError(
-      400,
-      inspected.reason,
-      `Refused to archive directory due to safety guard: ${inspected.reason}.`,
-    );
+    throw new SubagentArchiveRouteError(400, inspected.reason, `无法安全归档这个目录。`);
   }
   if (inspected.latestMtimeMs > cutoffMs) {
     throw new SubagentArchiveRouteError(
       409,
       "candidate_not_stale",
-      "This directory was modified too recently to archive safely.",
+      "这个目录近期有更新，暂时无法归档。",
     );
   }
 
@@ -386,13 +389,13 @@ async function archiveSubagentCandidate(input: {
         throw new SubagentArchiveRouteError(
           500,
           "archive_failed",
-          "Failed to write archive manifest; original directory was restored.",
+          "归档记录写入失败，目录已恢复到原位置。",
         );
       }
       throw new SubagentArchiveRouteError(
         500,
         "archive_preserved_after_failure",
-        `Failed to finalize archive and rollback did not complete. Your data was NOT deleted and remains preserved at: ${archiveDir}`,
+        `归档未完成，文件保存在 ${archiveDir}。`,
       );
     }
 
@@ -405,16 +408,12 @@ async function archiveSubagentCandidate(input: {
     if (!sourceCleanupFailed && !payloadExists && sourceExists) {
       await NodeFSP.rmdir(archiveDir).catch(() => undefined);
       if (error instanceof SubagentArchiveRouteError) throw error;
-      throw new SubagentArchiveRouteError(
-        500,
-        "archive_failed",
-        "Failed to move directory into archive; original directory is unchanged.",
-      );
+      throw new SubagentArchiveRouteError(500, "archive_failed", "归档移动失败，文件仍在原目录。");
     }
     throw new SubagentArchiveRouteError(
       500,
       "archive_preserved_after_failure",
-      `Failed to finish moving directory and source cleanup may be incomplete. Your archived copy was NOT deleted and remains preserved at: ${archiveDir}`,
+      `目录未能完整移动，归档副本保存在 ${archiveDir}。`,
     );
   }
 }
@@ -424,17 +423,17 @@ async function readStoredArchive(input: {
   readonly archiveRoot: string;
 }) {
   if (!/^arc-[a-z0-9-]+$/.test(input.archiveId)) {
-    throw new SubagentArchiveRouteError(400, "invalid_archive_id", "Invalid archiveId.");
+    throw new SubagentArchiveRouteError(400, "invalid_archive_id", "归档编号无效。");
   }
   const archiveRootReal = await statRealDirectory(input.archiveRoot);
   if (!archiveRootReal) {
-    throw new SubagentArchiveRouteError(404, "archive_not_found", "Archive not found.");
+    throw new SubagentArchiveRouteError(404, "archive_not_found", "找不到这个归档。");
   }
 
   const archiveDir = NodePath.join(archiveRootReal, input.archiveId);
   const archiveDirReal = await statRealDirectory(archiveDir);
   if (!archiveDirReal || !isInside(archiveDirReal, archiveRootReal)) {
-    throw new SubagentArchiveRouteError(404, "archive_not_found", "Archive not found.");
+    throw new SubagentArchiveRouteError(404, "archive_not_found", "找不到这个归档。");
   }
 
   const manifestPath = NodePath.join(archiveDirReal, "manifest.json");
@@ -444,41 +443,29 @@ async function readStoredArchive(input: {
     statRealDirectory(payloadPath),
   ]);
   if (!manifestStat || manifestStat.isSymbolicLink() || !manifestStat.isFile() || !payloadReal) {
-    throw new SubagentArchiveRouteError(
-      400,
-      "archive_corrupt",
-      "Archive manifest or payload is missing.",
-    );
+    throw new SubagentArchiveRouteError(400, "archive_corrupt", "找不到归档记录或文件。");
   }
 
   const rawManifest = await NodeFSP.readFile(manifestPath, "utf8").catch(() => null);
   if (rawManifest === null) {
-    throw new SubagentArchiveRouteError(400, "archive_corrupt", "Could not read archive manifest.");
+    throw new SubagentArchiveRouteError(400, "archive_corrupt", "无法读取归档记录。");
   }
   let parsedJson: unknown;
   try {
     parsedJson = JSON.parse(rawManifest);
   } catch {
-    throw new SubagentArchiveRouteError(
-      400,
-      "archive_corrupt",
-      "Archive manifest is not valid JSON.",
-    );
+    throw new SubagentArchiveRouteError(400, "archive_corrupt", "归档记录格式无效。");
   }
   const decoded = decodeManifest(parsedJson);
   if (Option.isNone(decoded) || decoded.value.id !== input.archiveId) {
-    throw new SubagentArchiveRouteError(
-      400,
-      "archive_corrupt",
-      "Archive manifest schema is invalid.",
-    );
+    throw new SubagentArchiveRouteError(400, "archive_corrupt", "归档记录缺少有效信息。");
   }
   if (
     NodePath.dirname(archiveDirReal) !== archiveRootReal ||
     NodePath.dirname(payloadReal) !== archiveDirReal ||
     NodePath.basename(payloadReal) !== "payload"
   ) {
-    throw new SubagentArchiveRouteError(400, "archive_corrupt", "Archive paths are invalid.");
+    throw new SubagentArchiveRouteError(400, "archive_corrupt", "归档路径无效。");
   }
   return {
     archiveRootReal,
@@ -508,11 +495,7 @@ async function restoreSubagentArchive(input: {
     isInside(manifest.originalPath, archiveRootReal) ||
     isInside(archiveRootReal, manifest.originalPath)
   ) {
-    throw new SubagentArchiveRouteError(
-      400,
-      "invalid_restore_target",
-      "Restore destination is not allowed.",
-    );
+    throw new SubagentArchiveRouteError(400, "invalid_restore_target", "无法恢复到这个位置。");
   }
 
   // Require originalPath to land inside an allowed matching archive container, not anywhere in stateDir.
@@ -540,7 +523,7 @@ async function restoreSubagentArchive(input: {
     throw new SubagentArchiveRouteError(
       400,
       "invalid_restore_target",
-      "Restore destination must be inside an allowed subagent archive directory.",
+      "请恢复到允许的子智能体目录。",
     );
   }
 
@@ -567,7 +550,7 @@ async function restoreSubagentArchive(input: {
     throw new SubagentArchiveRouteError(
       409,
       "target_exists",
-      "Original path already exists; restore refused to avoid overwriting data.",
+      "原位置已有文件，恢复会覆盖现有数据。",
     );
   }
 
@@ -579,11 +562,7 @@ async function restoreSubagentArchive(input: {
     computeSha256Sample: false,
   });
   if (!payloadCheck.ok) {
-    throw new SubagentArchiveRouteError(
-      400,
-      payloadCheck.reason,
-      `Archive payload failed safety check: ${payloadCheck.reason}.`,
-    );
+    throw new SubagentArchiveRouteError(400, payloadCheck.reason, `无法安全恢复归档文件。`);
   }
 
   let cursor = matchedRestore.scanRootReal;
@@ -595,14 +574,14 @@ async function restoreSubagentArchive(input: {
       throw new SubagentArchiveRouteError(
         400,
         "symlink_detected",
-        "Restore parent directory is a symlink.",
+        "恢复位置的上级目录是符号链接。",
       );
     }
     if (!segmentStat.isDirectory()) {
       throw new SubagentArchiveRouteError(
         400,
         "invalid_restore_target",
-        "Restore parent path is not a directory.",
+        "恢复位置的上级路径不是目录。",
       );
     }
   }
@@ -618,7 +597,7 @@ async function restoreSubagentArchive(input: {
     throw new SubagentArchiveRouteError(
       400,
       "invalid_restore_target",
-      "Restore parent directory escaped allowed root.",
+      "恢复位置超出允许的目录范围。",
     );
   }
 
@@ -669,6 +648,30 @@ export function createSubagentArchiveRouteLayer(options?: {
     return { scanRoots, archiveRoot };
   });
 
+  const readProtectedIds = Effect.fn("SubagentArchive.readProtectedIds")(function* (
+    scanRoots: ReadonlyArray<string>,
+  ) {
+    const manager = yield* ProviderSessionManagerV2;
+    const { antigravity } = yield* readProtectedNativeIds(manager.isLive);
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const buckets = await discoverAllowedContainers(scanRoots);
+        return expandAntigravityProtection(
+          buckets
+            .filter(({ sourceKind }) => sourceKind === "antigravity-brain")
+            .map(({ containerRealPath }) => containerRealPath),
+          antigravity,
+        );
+      },
+      catch: () =>
+        new SubagentArchiveRouteError(
+          500,
+          "protection_failed",
+          "读取会话保护信息失败，请稍后重试。",
+        ),
+    });
+  });
+
   const getRoute = HttpRouter.add(
     "GET",
     SUBAGENT_ARCHIVES_PATH,
@@ -677,18 +680,29 @@ export function createSubagentArchiveRouteLayer(options?: {
       const { scanRoots, archiveRoot } = yield* resolveRoots;
       const nowMs = options?.nowMs ? options.nowMs() : yield* Clock.currentTimeMillis;
       const cacheKey = `${archiveRoot}\0${options?.staleAfterDays ?? DEFAULT_STALE_AFTER_DAYS}\0${scanRoots.join("\0")}`;
+      const protectedIds = yield* readProtectedIds(scanRoots);
       const cached = scanCache.get(cacheKey);
       if (cached && nowMs < cached.expiresAtMs) {
-        return HttpServerResponse.jsonUnsafe(cached.response, {
-          status: 200,
-          headers: JSON_HEADERS,
-        });
+        return HttpServerResponse.jsonUnsafe(
+          {
+            ...cached.response,
+            candidates: cached.response.candidates.filter(
+              ({ sourceKind, name }) =>
+                sourceKind !== "antigravity-brain" || !protectedIds.has(name.toLowerCase()),
+            ),
+          },
+          {
+            status: 200,
+            headers: JSON_HEADERS,
+          },
+        );
       }
       const scanGeneration = scanCacheGeneration;
       const payload = yield* Effect.tryPromise({
         try: () =>
           scanSubagentArchives({
             scanRoots,
+            protectedIds,
             archiveRoot,
             staleAfterDays: options?.staleAfterDays,
             nowMs,
@@ -699,7 +713,7 @@ export function createSubagentArchiveRouteLayer(options?: {
             : new SubagentArchiveRouteError(
                 500,
                 "scan_failed",
-                "Failed to scan subagent archives.",
+                "读取子智能体归档失败，请稍后重试。",
               ),
       });
       if (scanGeneration === scanCacheGeneration) {
@@ -714,14 +728,12 @@ export function createSubagentArchiveRouteLayer(options?: {
         SubagentArchiveRouteError: (cause) =>
           Effect.succeed(jsonError(cause.status, cause.message, cause.code)),
         EnvironmentAuthInvalidError: () =>
-          Effect.succeed(jsonError(401, "Authentication required.", "unauthorized")),
+          Effect.succeed(jsonError(401, "请重新连接主机后再试。", "unauthorized")),
         EnvironmentScopeRequiredError: () =>
-          Effect.succeed(
-            jsonError(403, "Missing required orchestration:read permission.", "forbidden"),
-          ),
+          Effect.succeed(jsonError(403, "当前连接没有查看归档的权限。", "forbidden")),
       }),
       Effect.orElseSucceed(() =>
-        jsonError(500, "Unexpected error while handling subagent archives.", "internal_error"),
+        jsonError(500, "处理子智能体归档失败，请稍后重试。", "internal_error"),
       ),
     ),
   );
@@ -735,26 +747,28 @@ export function createSubagentArchiveRouteLayer(options?: {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawJson = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
       if (rawJson === undefined) {
-        return jsonError(400, "Request body must be valid JSON.", "invalid_json");
+        return jsonError(400, "请求内容格式无效。", "invalid_json");
       }
       const decoded = yield* decodeArchiveBody(rawJson).pipe(
         Effect.map((body) => ({ ok: true as const, body })),
         Effect.orElseSucceed(() => ({ ok: false as const })),
       );
       if (!decoded.ok) {
-        return jsonError(400, "Provide a valid candidateId.", "invalid_body");
+        return jsonError(400, "请选择要归档的目录。", "invalid_body");
       }
       const { scanRoots, archiveRoot } = yield* resolveRoots;
       if (archiveRoot === "") {
-        return jsonError(500, "Archive directory is not configured.", "archive_root_unavailable");
+        return jsonError(500, "主机尚未配置归档目录。", "archive_root_unavailable");
       }
       const nowMs = options?.nowMs ? options.nowMs() : yield* Clock.currentTimeMillis;
       invalidateScanCache();
+      const protectedIds = yield* readProtectedIds(scanRoots);
       const archive = yield* Effect.tryPromise({
         try: () =>
           archiveSubagentCandidate({
             candidateId: decoded.body.candidateId,
             scanRoots,
+            protectedIds,
             archiveRoot,
             staleAfterDays: options?.staleAfterDays,
             nowMs,
@@ -764,7 +778,7 @@ export function createSubagentArchiveRouteLayer(options?: {
         catch: (cause) =>
           cause instanceof SubagentArchiveRouteError
             ? cause
-            : new SubagentArchiveRouteError(500, "archive_failed", "Failed to archive directory."),
+            : new SubagentArchiveRouteError(500, "archive_failed", "归档目录失败，请稍后重试。"),
       }).pipe(Effect.uninterruptible);
       return HttpServerResponse.jsonUnsafe({ archive }, { status: 200, headers: JSON_HEADERS });
     }).pipe(
@@ -773,14 +787,12 @@ export function createSubagentArchiveRouteLayer(options?: {
         SubagentArchiveRouteError: (cause) =>
           Effect.succeed(jsonError(cause.status, cause.message, cause.code)),
         EnvironmentAuthInvalidError: () =>
-          Effect.succeed(jsonError(401, "Authentication required.", "unauthorized")),
+          Effect.succeed(jsonError(401, "请重新连接主机后再试。", "unauthorized")),
         EnvironmentScopeRequiredError: () =>
-          Effect.succeed(
-            jsonError(403, "Missing required orchestration:operate permission.", "forbidden"),
-          ),
+          Effect.succeed(jsonError(403, "当前连接没有管理归档的权限。", "forbidden")),
       }),
       Effect.orElseSucceed(() =>
-        jsonError(500, "Unexpected error while handling subagent archives.", "internal_error"),
+        jsonError(500, "处理子智能体归档失败，请稍后重试。", "internal_error"),
       ),
     ),
   );
@@ -793,18 +805,18 @@ export function createSubagentArchiveRouteLayer(options?: {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const rawJson = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
       if (rawJson === undefined) {
-        return jsonError(400, "Request body must be valid JSON.", "invalid_json");
+        return jsonError(400, "请求内容格式无效。", "invalid_json");
       }
       const decoded = yield* decodeRestoreBody(rawJson).pipe(
         Effect.map((body) => ({ ok: true as const, body })),
         Effect.orElseSucceed(() => ({ ok: false as const })),
       );
       if (!decoded.ok) {
-        return jsonError(400, "Provide a valid archiveId.", "invalid_body");
+        return jsonError(400, "请选择有效的归档。", "invalid_body");
       }
       const { scanRoots, archiveRoot } = yield* resolveRoots;
       if (archiveRoot === "") {
-        return jsonError(500, "Archive directory is not configured.", "archive_root_unavailable");
+        return jsonError(500, "主机尚未配置归档目录。", "archive_root_unavailable");
       }
       invalidateScanCache();
       const restored = yield* Effect.tryPromise({
@@ -818,7 +830,7 @@ export function createSubagentArchiveRouteLayer(options?: {
         catch: (cause) =>
           cause instanceof SubagentArchiveRouteError
             ? cause
-            : new SubagentArchiveRouteError(500, "restore_failed", "Failed to restore archive."),
+            : new SubagentArchiveRouteError(500, "restore_failed", "恢复归档失败，请稍后重试。"),
       }).pipe(Effect.uninterruptible);
       return HttpServerResponse.jsonUnsafe({ restored }, { status: 200, headers: JSON_HEADERS });
     }).pipe(
@@ -827,14 +839,12 @@ export function createSubagentArchiveRouteLayer(options?: {
         SubagentArchiveRouteError: (cause) =>
           Effect.succeed(jsonError(cause.status, cause.message, cause.code)),
         EnvironmentAuthInvalidError: () =>
-          Effect.succeed(jsonError(401, "Authentication required.", "unauthorized")),
+          Effect.succeed(jsonError(401, "请重新连接主机后再试。", "unauthorized")),
         EnvironmentScopeRequiredError: () =>
-          Effect.succeed(
-            jsonError(403, "Missing required orchestration:operate permission.", "forbidden"),
-          ),
+          Effect.succeed(jsonError(403, "当前连接没有管理归档的权限。", "forbidden")),
       }),
       Effect.orElseSucceed(() =>
-        jsonError(500, "Unexpected error while handling subagent archives.", "internal_error"),
+        jsonError(500, "处理子智能体归档失败，请稍后重试。", "internal_error"),
       ),
     ),
   );
@@ -847,11 +857,9 @@ export function createSubagentArchiveRouteLayer(options?: {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const raw = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
       const decoded = yield* decodeRestoreBody(raw).pipe(Effect.option);
-      if (Option.isNone(decoded))
-        return jsonError(400, "Provide a valid archiveId.", "invalid_body");
+      if (Option.isNone(decoded)) return jsonError(400, "请选择有效的归档。", "invalid_body");
       const { archiveRoot } = yield* resolveRoots;
-      if (!archiveRoot)
-        return jsonError(500, "Archive directory is not configured.", "archive_root_unavailable");
+      if (!archiveRoot) return jsonError(500, "主机尚未配置归档目录。", "archive_root_unavailable");
       const archiveId = decoded.value.archiveId;
       invalidateScanCache();
       const deletedManifest = yield* Effect.tryPromise({
@@ -863,7 +871,7 @@ export function createSubagentArchiveRouteLayer(options?: {
         catch: (cause) =>
           cause instanceof SubagentArchiveRouteError
             ? cause
-            : new SubagentArchiveRouteError(500, "delete_failed", "Failed to delete archive."),
+            : new SubagentArchiveRouteError(500, "delete_failed", "删除归档失败，请稍后重试。"),
       }).pipe(Effect.ensuring(Effect.sync(invalidateScanCache)), Effect.uninterruptible);
       return HttpServerResponse.jsonUnsafe(
         {
@@ -880,12 +888,11 @@ export function createSubagentArchiveRouteLayer(options?: {
         SubagentArchiveRouteError: (cause) =>
           Effect.succeed(jsonError(cause.status, cause.message, cause.code)),
         EnvironmentAuthInvalidError: () =>
-          Effect.succeed(jsonError(401, "Authentication required.", "unauthorized")),
+          Effect.succeed(jsonError(401, "请重新连接主机后再试。", "unauthorized")),
         EnvironmentScopeRequiredError: () =>
-          Effect.succeed(
-            jsonError(403, "Missing required orchestration:operate permission.", "forbidden"),
-          ),
+          Effect.succeed(jsonError(403, "当前连接没有管理归档的权限。", "forbidden")),
       }),
+      Effect.orElseSucceed(() => jsonError(500, "删除归档失败，请稍后重试。", "internal_error")),
     ),
   );
 

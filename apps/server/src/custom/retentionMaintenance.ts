@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Schedule from "effect/Schedule";
 
 import * as ServerConfig from "../config.ts";
@@ -33,6 +34,17 @@ export const runArchivedToolOutputRetention = Effect.fn(
   return items;
 });
 
+export const prunePeerDispatchHistory = Effect.fn("RetentionMaintenance.prunePeerDispatchHistory")(
+  function* (now: number) {
+    const sql = yield* SqlClient.SqlClient;
+    const cutoff = now - 30 * INTERVAL_MS;
+    yield* sql`
+      DELETE FROM peer_thread_tasks
+      WHERE status IN ('completed', 'cancelled') AND updated_at_ms < ${cutoff}
+    `;
+  },
+);
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -40,6 +52,9 @@ export const layer = Layer.effectDiscard(
     const storage = yield* DatabaseStorage.DatabaseStorage;
     const run = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
+      yield* prunePeerDispatchHistory(now).pipe(
+        Effect.catch(() => Effect.logWarning("派单历史自动清理未完成")),
+      );
       yield* cleanAntigravityCache(stateDir, now, sessions.isLive).pipe(
         Effect.matchEffect({
           onFailure: () => Effect.logWarning("Gemini 缓存自动清理未完成"),

@@ -27,7 +27,11 @@ async function withTestSubEnv(
     readonly token: string;
     readonly handler: (request: Request) => Promise<Response>;
   }) => Promise<void>,
-  options?: { readonly configuredDir?: "environment" | "missing"; readonly origin?: string },
+  options?: {
+    readonly configuredDir?: "environment" | "missing";
+    readonly origin?: string;
+    readonly surgeFile?: string;
+  },
 ) {
   const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "glimmer-profile-sub-"));
   const releaseDir = NodePath.join(dir, "releases");
@@ -45,7 +49,8 @@ async function withTestSubEnv(
     "utf8",
   );
 
-  const token = await ensureProfileSubToken(tokenFilePath);
+  const token =
+    options?.configuredDir === "missing" ? "" : await ensureProfileSubToken(tokenFilePath);
   const configLayer = Layer.succeed(ServerConfig, {
     secretsDir,
   } as unknown as ServerConfig["Service"]);
@@ -59,6 +64,7 @@ async function withTestSubEnv(
           ...(options?.configuredDir === "environment"
             ? { GLIMMER_PROFILE_SUB_DIR: releaseDir }
             : {}),
+          ...(options?.surgeFile ? { GLIMMER_PROFILE_SUB_SURGE_FILE: options.surgeFile } : {}),
           ...(options?.origin ? { GLIMMER_PROFILE_SUB_ORIGIN: options.origin } : {}),
         },
       }),
@@ -116,7 +122,7 @@ describe("profileSubRoute", () => {
         { configuredDir: "environment", origin: "https://profiles.example" },
       );
       await withTestSubEnv(
-        async ({ handler, token }) => {
+        async ({ handler, token, tokenFilePath }) => {
           const res = await handler(
             new Request("http://localhost/api/custom/sub/android", {
               headers: { authorization: `Bearer ${token}` },
@@ -124,6 +130,7 @@ describe("profileSubRoute", () => {
           );
           expect(res.status).toBe(503);
           expect(await res.text()).toContain("GLIMMER_PROFILE_SUB_DIR");
+          await expect(NodeFSP.stat(tokenFilePath)).rejects.toMatchObject({ code: "ENOENT" });
         },
         { configuredDir: "missing" },
       );
@@ -222,4 +229,23 @@ describe("profileSubRoute", () => {
       expect(missingLoon.status).toBe(404);
     });
   });
+});
+
+it("serves a configured filename and preserves its managed header on loopback", async () => {
+  await withTestSubEnv(
+    async ({ handler, token, releaseDir }) => {
+      const content = "#!MANAGED-CONFIG https://original.example/conf interval=60\r\n[General]\r\n";
+      await NodeFSP.writeFile(NodePath.join(releaseDir, "custom.conf"), content);
+      for (const host of ["localhost:3773", "127.0.0.1", "[::1]:3773"]) {
+        const result = await handler(
+          new Request(`http://${host}/api/custom/sub/surge?token=${token}`, {
+            headers: { host },
+          }),
+        );
+        expect(result.status).toBe(200);
+        expect(await result.text()).toBe(content);
+      }
+    },
+    { surgeFile: "custom.conf" },
+  );
 });

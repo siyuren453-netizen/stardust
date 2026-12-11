@@ -213,8 +213,14 @@ describe("cleanProviderSessionData safety guards", () => {
             const agConvOldFile = NodePath.join(agConvOldDir, "state.pb");
             const agConvRecentDir = NodePath.join(agAcp, "conversations", "conv-recent");
             const agConvRecentFile = NodePath.join(agConvRecentDir, "state.pb");
-            const agBrainActiveDir = NodePath.join(agAcp, "brain", "native-active-123");
+            const agBrainActiveDir = NodePath.join(
+              agAcp,
+              "brain",
+              "12345678-1234-4234-8234-abcdef123456",
+            );
             const agBrainActiveFile = NodePath.join(agBrainActiveDir, "artifact.md");
+            const childId = "12345678-1234-4234-8234-123456789abc";
+            const agChildFile = NodePath.join(agAcp, "brain", childId, "artifact.md");
             const agBrainOldDir = NodePath.join(agAcp, "brain", "native-old-999");
             const agBrainOldFile = NodePath.join(agBrainOldDir, "artifact.md");
             const agTmpOldDir = NodePath.join(agAcp, "tmp", "tmp-expired");
@@ -265,6 +271,18 @@ describe("cleanProviderSessionData safety guards", () => {
               await createFileWithMtime(agConvRecentFile, "recent-conv-bytes", recentTime);
               await NodeFSP.utimes(agConvRecentDir, recentTimeSec, recentTimeSec);
               await createFileWithMtime(agBrainActiveFile, "keep-active-native", oldTime);
+              await createFileWithMtime(
+                NodePath.join(
+                  agBrainActiveDir,
+                  ".system_generated",
+                  "subagents",
+                  childId + ".json",
+                ),
+                "{}",
+                oldTime,
+              );
+              await createFileWithMtime(agChildFile, "keep-child", oldTime);
+              await NodeFSP.utimes(NodePath.dirname(agChildFile), oldTimeSec, oldTimeSec);
               await NodeFSP.utimes(agBrainActiveDir, oldTimeSec, oldTimeSec);
               await createFileWithMtime(agBrainOldFile, "old-brain-bytes", oldTime);
               await NodeFSP.utimes(agBrainOldDir, oldTimeSec, oldTimeSec);
@@ -310,14 +328,19 @@ describe("cleanProviderSessionData safety guards", () => {
                 )
               `;
               yield* sql`
+                INSERT INTO orchestration_v2_projection_nodes (
+                  node_id, thread_id, root_node_id, kind, status, payload_json
+                ) VALUES ('node-1', 'thread-keep', 'node-1', 'provider', 'completed', '{}')
+              `;
+              yield* sql`
                 INSERT INTO orchestration_v2_projection_provider_threads (
-                  provider_thread_id, thread_id, owner_node_id, provider, provider_session_id,
+                  provider_thread_id, thread_id, owner_node_id, provider, driver, provider_session_id,
                   status, updated_at, payload_json
                 ) VALUES (
-                  'pt-1', 'thread-keep', 'node-1', 'antigravity', 'ps-1',
-                  'idle', ${nowIso}, '{"nativeThreadRef":{"nativeId":"native-active-123"}}'
+                  'pt-1', NULL, 'node-1', 'gemini-account', 'antigravity', 'ps-1',
+                  'idle', ${nowIso}, '{"nativeThreadRef":{"nativeId":"12345678-1234-4234-8234-abcdef123456"}}'
                 ), (
-                  'pt-codex', 'thread-codex', 'node-1', 'codex', 'ps-codex',
+                  'pt-codex', 'thread-codex', 'node-1', 'codex-account', 'codex', 'ps-codex',
                   'idle', ${nowIso}, '{"nativeThreadRef":{"nativeId":"codex-active-456"}}'
                 )
               `;
@@ -375,6 +398,7 @@ describe("cleanProviderSessionData safety guards", () => {
                 outsideImportantFile,
                 agConvRecentFile,
                 agBrainActiveFile,
+                agChildFile,
                 agTmpLink,
                 keptAttachment,
                 pendingAttachment,
@@ -854,7 +878,7 @@ describe("Session Data HTTP routes", () => {
                 const settingsReads = harness.overviewSettingsReads.mock.calls.length;
                 expect((await overviewRequest()).status).toBe(200);
                 expect(harness.overviewSettingsReads).toHaveBeenCalledTimes(settingsReads + 1);
-                expect(harness.maintenanceLockCalls).toHaveBeenCalledTimes(1);
+                expect(harness.maintenanceLockCalls).toHaveBeenCalledTimes(2);
 
                 const badCleanRes = await handler(
                   new Request(`http://127.0.0.1:3773${SESSION_DATA_CLEAN_PROVIDER_PATH}`, {
@@ -876,6 +900,7 @@ describe("Session Data HTTP routes", () => {
                   }),
                 );
                 expect(cleanRes.status).toBe(200);
+                expect(harness.maintenanceLockCalls).toHaveBeenCalledTimes(3);
                 const cleanJson = (await cleanRes.json()) as {
                   readonly ok: boolean;
                   readonly removedCount: number;

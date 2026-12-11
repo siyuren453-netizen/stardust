@@ -137,6 +137,10 @@ export async function listTidyVolumes(
       /* Offline or unreadable. */
     }
   };
+  if (platform === "linux") {
+    await add("/", "System disk", true);
+    return rows;
+  }
   let internalName = "Macintosh HD";
   const names = await NodeFSP.readdir("/Volumes").catch(() => [] as string[]);
   for (const name of names) {
@@ -180,14 +184,15 @@ export async function listWindowsDevCaches(
   env: NodeJS.ProcessEnv,
   protectedDirs: ReadonlyArray<string>,
 ): Promise<Array<{ path: string; name: string }>> {
-  const localAppData = env.LOCALAPPDATA?.trim() || NodePath.win32.join(home, "AppData", "Local");
+  const path = NodePath.isAbsolute(home) ? NodePath : NodePath.win32;
+  const localAppData = env.LOCALAPPDATA?.trim() || path.join(home, "AppData", "Local");
   const candidates = [
-    { name: "npm cache", path: NodePath.win32.join(localAppData, "npm-cache") },
-    { name: "npm _cacache", path: NodePath.win32.join(home, ".npm", "_cacache") },
-    { name: "pnpm store", path: NodePath.win32.join(localAppData, "pnpm", "store") },
-    { name: "pip cache", path: NodePath.win32.join(localAppData, "pip", "cache") },
-    { name: "uv cache", path: NodePath.win32.join(localAppData, "uv", "cache") },
-    { name: "Yarn cache", path: NodePath.win32.join(localAppData, "Yarn", "Cache") },
+    { name: "npm cache", path: path.join(localAppData, "npm-cache") },
+    { name: "npm _cacache", path: path.join(home, ".npm", "_cacache") },
+    { name: "pnpm store", path: path.join(localAppData, "pnpm", "store") },
+    { name: "pip cache", path: path.join(localAppData, "pip", "cache") },
+    { name: "uv cache", path: path.join(localAppData, "uv", "cache") },
+    { name: "Yarn cache", path: path.join(localAppData, "Yarn", "Cache") },
   ] as const;
 
   const seen = new Set<string>();
@@ -233,8 +238,15 @@ function resolveProtectedDataDirs(input: {
   const normalizedBaseDir = normalizePathForCompare(input.baseDir);
   const defaultOriginalUserdata = NodePath.join(input.home, ".t3", "userdata");
 
-  const dataDirs = [input.stateDir, defaultOriginalUserdata];
-  const worktreeExclusions = [input.stateDir, defaultOriginalUserdata];
+  const stardustHome = NodePath.join(input.home, ".stardust-custom");
+  const stardustUserdata = NodePath.join(stardustHome, "userdata");
+  const dataDirs = [input.stateDir, defaultOriginalUserdata, stardustHome, stardustUserdata];
+  const worktreeExclusions = [
+    input.stateDir,
+    defaultOriginalUserdata,
+    stardustHome,
+    stardustUserdata,
+  ];
 
   const rawT3Home = input.env.T3CODE_HOME?.trim();
   if (rawT3Home && rawT3Home.length > 0) {
@@ -263,7 +275,7 @@ function resolveProtectedDataDirs(input: {
 
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
-  if (platform !== "darwin" && platform !== "win32") {
+  if (platform !== "darwin" && platform !== "win32" && platform !== "linux") {
     const unavailable = Effect.fail(new StorageTidyError({ message: "unsupported-platform" }));
     return StorageTidy.of({
       state: unavailable,
@@ -301,31 +313,36 @@ const make = Effect.gen(function* () {
       home,
       applications: isWin32
         ? env.LOCALAPPDATA?.trim() || NodePath.win32.join(home, "AppData", "Local")
-        : "/Applications",
+        : platform === "linux"
+          ? NodePath.join(home, ".local", "share", "applications")
+          : "/Applications",
       tmp: isWin32 ? NodeOS.tmpdir() : "/tmp",
       stateDir: config.stateDir,
-      rescueRoot: NodePath.join(home, "Documents", "T3 Stardust 抢救"),
+      rescueRoot: (isWin32 ? NodePath.win32 : NodePath).join(home, "Documents", "T3 Stardust 抢救"),
       codexSessions: NodePath.join(home, ".codex", "sessions"),
       claudeProjects: NodePath.join(home, ".claude", "projects"),
       t3Data: [config.dbPath, config.attachmentsDir, config.logsDir],
+      protectedDataDirs,
+      xdgDataHome: env.XDG_DATA_HOME,
       stagingDir: safeStagingDir,
     },
     now: Date.now,
     uid: isWin32 ? null : (userId ?? null),
     git: runGit,
     tar: createRunTar(platform, env),
-    mole: isWin32
-      ? () => Promise.resolve({ status: "missing" as const })
-      : async () => {
-          const preview = await previewWithMole({ home });
-          if (preview.status !== "found") return preview;
-          return {
-            ...preview,
-            items: preview.items.filter(
-              (entry) => !overlapsProtectedPath(entry.path, protectedDataDirs),
-            ),
-          };
-        },
+    mole:
+      platform !== "darwin"
+        ? () => Promise.resolve({ status: "missing" as const })
+        : async () => {
+            const preview = await previewWithMole({ home });
+            if (preview.status !== "found") return preview;
+            return {
+              ...preview,
+              items: preview.items.filter(
+                (entry) => !overlapsProtectedPath(entry.path, protectedDataDirs),
+              ),
+            };
+          },
     devCaches: isWin32
       ? () => listWindowsDevCaches(home, env, protectedDataDirs)
       : async () =>
@@ -368,15 +385,18 @@ const make = Effect.gen(function* () {
           return;
         }
         // Fixed program; the folder was recorded by this app inside its own rescue root.
-        NodeChildProcess.execFile("/usr/bin/open", [target], { windowsHide: true }, (error) =>
-          error ? reject(error) : resolve(),
+        NodeChildProcess.execFile(
+          platform === "linux" ? "xdg-open" : "/usr/bin/open",
+          [target],
+          { windowsHide: true },
+          (error) => (error ? reject(error) : resolve()),
         );
       }),
   });
 
   const fail = (error: unknown) => new StorageTidyError({ message: guardCode(error) });
   const state = Effect.tryPromise({ try: () => engine.state(), catch: fail });
-  const logged = (name: string, work: () => Promise<unknown>) =>
+  const logged = (name: string, work: (signal: AbortSignal) => Promise<unknown>) =>
     Effect.tryPromise({ try: work, catch: fail }).pipe(
       Effect.catch((error) =>
         Effect.logWarning(`Storage tidy ${name} failed`, { error: error.message }),
@@ -386,8 +406,7 @@ const make = Effect.gen(function* () {
   const act = Effect.fn("StorageTidy.act")(function* (input: StorageTidyActionInput) {
     switch (input.action) {
       case "scan":
-        // Starts at once so the next state read already reports "scanning".
-        yield* Effect.sync(() => void engine.scan().catch(() => undefined));
+        yield* logged("scan", engine.scan).pipe(Effect.forkIn(scope, { startImmediately: true }));
         break;
       case "execute":
         yield* cleanup

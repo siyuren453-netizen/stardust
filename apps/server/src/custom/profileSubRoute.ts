@@ -245,6 +245,14 @@ export function makeProfileSubRoutes(options?: ProfileSubRouteOptions) {
         return jsonNoStore({ ok: false, error: "Unsupported subscription target." }, 404);
       }
 
+      const releaseDir =
+        options?.releaseDir?.trim() ||
+        (yield* Config.String("GLIMMER_PROFILE_SUB_DIR").pipe(Config.withDefault(""))).trim() ||
+        (yield* Config.String("GLIMMER_SUB_RELEASE_DIR").pipe(Config.withDefault(""))).trim();
+      if (!releaseDir) {
+        return jsonNoStore({ ok: false, error: "请先配置订阅目录 GLIMMER_PROFILE_SUB_DIR。" }, 503);
+      }
+
       const serverConfig = yield* ServerConfig;
       const tokenFilePath =
         options?.tokenFilePath?.trim() || NodePath.join(serverConfig.secretsDir, TOKEN_FILENAME);
@@ -261,14 +269,14 @@ export function makeProfileSubRoutes(options?: ProfileSubRouteOptions) {
       }
 
       const spec = TARGET_SPECS[target];
-      const releaseDir =
-        options?.releaseDir?.trim() ||
-        (yield* Config.String("GLIMMER_PROFILE_SUB_DIR").pipe(Config.withDefault(""))).trim() ||
-        (yield* Config.String("GLIMMER_SUB_RELEASE_DIR").pipe(Config.withDefault(""))).trim();
-      if (!releaseDir) {
-        return jsonNoStore({ ok: false, error: "请先配置订阅目录 GLIMMER_PROFILE_SUB_DIR。" }, 503);
+      const configuredFileName = (yield* Config.String(
+        `GLIMMER_PROFILE_SUB_${target.toUpperCase()}_FILE`,
+      ).pipe(Config.withDefault(""))).trim();
+      const fileName = configuredFileName || spec.fileName;
+      if (fileName === "." || fileName === ".." || /[\\/:]/u.test(fileName)) {
+        return jsonNoStore({ ok: false, error: "订阅文件名无效，请检查配置。" }, 503);
       }
-      const filePath = NodePath.join(releaseDir, spec.fileName);
+      const filePath = NodePath.join(releaseDir, fileName);
 
       const fileStat = yield* Effect.tryPromise({
         try: () => NodeFSP.stat(filePath),
@@ -286,14 +294,22 @@ export function makeProfileSubRoutes(options?: ProfileSubRouteOptions) {
         const configured = yield* Config.String("GLIMMER_PROFILE_SUB_ORIGIN").pipe(
           Config.withDefault(""),
         );
-        const origin = resolveRequestOrigin(request, configured.trim());
-        if (!origin)
+        const configuredOrigin = configured.trim();
+        const host = request.headers.host ?? Option.getOrUndefined(requestUrl(request))?.host;
+        const loopback = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/iu.test(host ?? "");
+        const origin =
+          configuredOrigin || !loopback
+            ? resolveRequestOrigin(request, configuredOrigin)
+            : undefined;
+        if (origin === null)
           return jsonNoStore(
             { ok: false, error: "订阅地址无效，请检查 GLIMMER_PROFILE_SUB_ORIGIN。" },
             400,
           );
-        const managedUrl = `${origin}/api/custom/sub/surge?token=${encodeURIComponent(expectedToken)}`;
-        content = injectSurgeManagedConfigHeader(content, managedUrl);
+        if (origin !== undefined) {
+          const managedUrl = `${origin}/api/custom/sub/surge?token=${encodeURIComponent(expectedToken)}`;
+          content = injectSurgeManagedConfigHeader(content, managedUrl);
+        }
       }
 
       const headers: Record<string, string> = {
