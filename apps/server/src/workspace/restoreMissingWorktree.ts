@@ -283,13 +283,13 @@ export const layerThreadWorktreeRestore = Layer.effect(
           : withWorkspaceLease(path.resolve(thread.worktreePath), restore(thread));
         if (result !== undefined) recreated.set(thread.id, result);
       }),
-      takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function* (
-        threadId: ThreadId,
-      ) {
-        const result = recreated.get(threadId);
-        recreated.delete(threadId);
-        return result;
-      }),
+      takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")((threadId: ThreadId) =>
+        Effect.sync(() => {
+          const result = recreated.get(threadId);
+          recreated.delete(threadId);
+          return result;
+        }),
+      ),
     };
   }),
 );

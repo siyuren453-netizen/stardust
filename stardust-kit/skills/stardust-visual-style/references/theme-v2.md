@@ -1,6 +1,6 @@
 # Stardust theme colors · v1.2.4
 
-These values apply when the desktop app uses `data-theme-id="stardust"`. The website and standalone workshop demos have their own styles. [Released stylesheet](https://github.com/zds-xiaoxin/stardust/blob/v1.2.4/apps/web/src/themes/stardust.css)
+These values apply when the desktop app uses `data-theme-id="stardust"`. The website and standalone workshop demos have their own styles. [Released stylesheet](https://github.com/siyuren453-netizen/stardust/blob/v1.2.4/apps/web/src/themes/stardust.css)
 
 | Workbench token | Light | Dark |
 |---|---|---|

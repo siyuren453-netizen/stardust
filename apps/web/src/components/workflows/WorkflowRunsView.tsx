@@ -1,3 +1,4 @@
+import { STARDUST_REPOSITORY_URL } from "@t3tools/shared/cliRelease";
 import { type EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { WorkflowIcon } from "lucide-react";
@@ -40,8 +41,7 @@ import {
   workflowRunInvolves,
 } from "@t3tools/client-runtime/workflows";
 
-const WORKFLOWS_GUIDE_URL =
-  "https://github.com/zds-xiaoxin/stardust/blob/main/docs/user/workflows.md";
+const WORKFLOWS_GUIDE_URL = `${STARDUST_REPOSITORY_URL}/blob/main/docs/user/workflows.md`;
 const EVERY_WORKFLOW = "";
 // Never a kind: the questions of no kind are filtered by the empty kind.
 const EVERY_KIND = "*";

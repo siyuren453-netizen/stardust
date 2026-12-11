@@ -173,7 +173,7 @@ When the install cannot self-update, the card links to the GitHub release instea
 
 ## Download & Install
 
-[macOS ARM64 ZIP](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.9/Stardust-v1.2.9-macOS-arm64.zip) · [Windows x64 Setup](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.9/Stardust-v1.2.9-Windows-x64-Setup.exe) · [GitHub Releases / SHA256SUMS.txt](https://github.com/zds-xiaoxin/stardust/releases/latest)
+[macOS ARM64 ZIP](https://github.com/siyuren453-netizen/stardust/releases/download/v1.2.9/Stardust-v1.2.9-macOS-arm64.zip) · [Windows x64 Setup](https://github.com/siyuren453-netizen/stardust/releases/download/v1.2.9/Stardust-v1.2.9-Windows-x64-Setup.exe) · [GitHub Releases / SHA256SUMS.txt](https://github.com/siyuren453-netizen/stardust/releases/latest)
 
 ### macOS · Apple Silicon
 
@@ -209,4 +209,4 @@ In the download folder, compute the digest with PowerShell and compare it with t
 
 <img src="assets/community/v1.2.6/author.png" width="56" height="56" alt="OpenSource Xiaoxin">
 
-Stardust Agent is an independent project maintained by **OpenSource Xiaoxin** and contributors. It is distributed under the [MIT License](LICENSE). See [NOTICE](NOTICE.md) for project origins, copyright and third-party components. Please report Stardust Agent issues in [this repository](https://github.com/zds-xiaoxin/stardust/issues).
+Stardust Agent is an independent project maintained by **OpenSource Xiaoxin** and contributors. It is distributed under the [MIT License](LICENSE). See [NOTICE](NOTICE.md) for project origins, copyright and third-party components. Please report Stardust Agent issues in [this repository](https://github.com/siyuren453-netizen/stardust/issues).

@@ -37,7 +37,7 @@ cp -R skills/stardust-motion-audit skills/ui-screenshot-matrix skills/stardust-v
 
 ## 许可与署名
 
-MIT。动效标准与 token 由 Stardust 项目撰写，来自[星尘 v1.2.4 的动效定义](https://github.com/zds-xiaoxin/stardust/blob/v1.2.4/apps/web/src/lib/workbenchMotion.ts)。
+MIT。动效标准与 token 由 Stardust 项目撰写，来自[星尘 v1.2.4 的动效定义](https://github.com/siyuren453-netizen/stardust/blob/v1.2.4/apps/web/src/lib/workbenchMotion.ts)。
 品牌素材（星宝 T2）为星尘项目自有，同样按 MIT 发布。示例中只用样例数据。
 
 ---
@@ -84,5 +84,5 @@ stays around 150 lines or fewer.
 
 ### License and attribution
 
-MIT. The motion standards and tokens were authored by the Stardust project and come from the [v1.2.4 motion definitions](https://github.com/zds-xiaoxin/stardust/blob/v1.2.4/apps/web/src/lib/workbenchMotion.ts). The brand assets (mascot 星宝, T2) are the project's own and are
+MIT. The motion standards and tokens were authored by the Stardust project and come from the [v1.2.4 motion definitions](https://github.com/siyuren453-netizen/stardust/blob/v1.2.4/apps/web/src/lib/workbenchMotion.ts). The brand assets (mascot 星宝, T2) are the project's own and are
 released under MIT as well. Examples use sample data only.

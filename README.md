@@ -173,7 +173,7 @@ macOS 原生全屏时，星尘按窗口状态布置顶栏。Windows x64 的工�
 
 ## 下载与安装
 
-[macOS ARM64 ZIP](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.9/Stardust-v1.2.9-macOS-arm64.zip) · [Windows x64 Setup](https://github.com/zds-xiaoxin/stardust/releases/download/v1.2.9/Stardust-v1.2.9-Windows-x64-Setup.exe) · [GitHub Releases / SHA256SUMS.txt](https://github.com/zds-xiaoxin/stardust/releases/latest)
+[macOS ARM64 ZIP](https://github.com/siyuren453-netizen/stardust/releases/download/v1.2.9/Stardust-v1.2.9-macOS-arm64.zip) · [Windows x64 Setup](https://github.com/siyuren453-netizen/stardust/releases/download/v1.2.9/Stardust-v1.2.9-Windows-x64-Setup.exe) · [GitHub Releases / SHA256SUMS.txt](https://github.com/siyuren453-netizen/stardust/releases/latest)
 
 ### macOS · Apple Silicon
 
@@ -209,4 +209,4 @@ Windows 10/11 x64 测试版。核对 SHA-256 后运行安装程序。如遇 Smar
 
 <img src="assets/community/v1.2.6/author.png" width="56" height="56" alt="开源小新">
 
-星尘 Agent 是由**开源小新**和贡献者维护的独立项目，采用 [MIT 许可](LICENSE)。项目来源、版权与第三方组件见 [NOTICE](NOTICE.md)。星尘 Agent 的问题请在[本仓库](https://github.com/zds-xiaoxin/stardust/issues)反馈。
+星尘 Agent 是由**开源小新**和贡献者维护的独立项目，采用 [MIT 许可](LICENSE)。项目来源、版权与第三方组件见 [NOTICE](NOTICE.md)。星尘 Agent 的问题请在[本仓库](https://github.com/siyuren453-netizen/stardust/issues)反馈。

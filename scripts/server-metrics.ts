@@ -1524,7 +1524,8 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
   let stopping = false;
   let sequence = 0;
   const work = Effect.fn("serverMetrics.workingThread")(function* (threadId: string) {
-    while (!stopping) {
+    for (;;) {
+      if (stopping) break;
       const marker = `bench-run-${firstMarker + sequence++}`;
       const messageId = `bench-message-${marker}`;
       const done = yield* Deferred.make<string>();

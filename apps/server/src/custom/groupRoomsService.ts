@@ -62,11 +62,19 @@ export const layer = Layer.effect(
       function* (refresh: boolean) {
         const before = cachedSnapshot;
         const cached = refresh ? undefined : before;
-        // Other instances can write the row. Only transfer its JSON when the revision changes.
+        // Other instances can write to the same database. Only read payloads when the revision changes.
         const [row] = yield* sql<{ version: number; updatedAt: string; rooms: string | null }>`
           SELECT version, updated_at AS updatedAt,
             CASE WHEN version = ${cached?.version ?? null} AND updated_at = ${cached?.updatedAt ?? null}
-              THEN NULL ELSE rooms END AS rooms
+              THEN NULL ELSE (
+                SELECT json_group_array(json(record.payload) ORDER BY ordered.position)
+                FROM (
+                  SELECT key AS position, value AS room_id,
+                    row_number() OVER (PARTITION BY value ORDER BY key) AS occurrence
+                  FROM json_each(group_rooms.room_order)
+                ) AS ordered
+                JOIN group_room_records AS record USING (room_id, occurrence)
+              ) END AS rooms
           FROM group_rooms WHERE id = 1
         `.pipe(NodeSqliteClient.readOnly);
         if (row?.rooms === null && cached !== undefined) return cached;
@@ -91,13 +99,44 @@ export const layer = Layer.effect(
         const serialized = yield* encodeRooms(input.rooms).pipe(
           Effect.mapError((cause) => new GroupRoomsStorageError({ cause })),
         );
-        const rows = yield* sql<{ version: number }>`
-          UPDATE group_rooms SET version = version + 1, rooms = ${serialized}, updated_at = ${snapshot.updatedAt}
-          WHERE id = 1 AND (${input.expectedVersion ?? null} IS NULL OR version = ${input.expectedVersion ?? null})
-          RETURNING version
-        `.pipe(Effect.mapError((cause) => new GroupRoomsStorageError({ cause })));
-        if (!rows[0]) return yield* new GroupRoomsConflict({ snapshot: yield* read(true) });
-        const next = { ...snapshot, version: rows[0].version };
+        const roomOrder = JSON.stringify(input.rooms.map(({ id }) => id));
+        const version = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const [updated] = yield* sql<{ version: number }>`
+                UPDATE group_rooms SET version = version + 1, updated_at = ${snapshot.updatedAt},
+                  room_order = ${roomOrder}
+                WHERE id = 1 AND (${input.expectedVersion ?? null} IS NULL OR version = ${input.expectedVersion ?? null})
+                RETURNING version
+              `;
+              if (!updated) return undefined;
+
+              // The existing API accepts repeated IDs, so track each occurrence within an ID.
+              const incoming = sql`
+                SELECT value ->> '$.id' AS room_id,
+                  row_number() OVER (PARTITION BY value ->> '$.id' ORDER BY key) AS occurrence,
+                  value AS payload
+                FROM json_each(${serialized})
+              `;
+              yield* sql`
+                DELETE FROM group_room_records
+                WHERE (room_id, occurrence) NOT IN (
+                  SELECT room_id, occurrence FROM (${incoming})
+                )
+              `;
+              yield* sql`
+                INSERT INTO group_room_records (room_id, occurrence, payload)
+                SELECT room_id, occurrence, payload FROM (${incoming}) WHERE true
+                ON CONFLICT (room_id, occurrence) DO UPDATE SET payload = excluded.payload
+                WHERE group_room_records.payload <> excluded.payload
+              `;
+              return updated.version;
+            }),
+          )
+          .pipe(Effect.mapError((cause) => new GroupRoomsStorageError({ cause })));
+        if (version === undefined)
+          return yield* new GroupRoomsConflict({ snapshot: yield* read(true) });
+        const next = { ...snapshot, version };
         cachedSnapshot = next;
         yield* PubSub.publish(changes, next);
         return next;

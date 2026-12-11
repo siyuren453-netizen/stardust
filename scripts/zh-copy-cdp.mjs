@@ -11,7 +11,8 @@ ws.onmessage = (e) => {
   if (d.id) {
     const f = pending.get(d.id);
     pending.delete(d.id);
-    d.error ? f.reject(d.error) : f.resolve(d.result);
+    if (d.error) f.reject(d.error);
+    else f.resolve(d.result);
   }
 };
 export const send = (method, params = {}) =>

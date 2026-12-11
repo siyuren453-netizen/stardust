@@ -4,5 +4,5 @@
   "description": "Allows Stardust to capture the focused window, identify it for optional accessibility text, and animate it into Stardust. Disable this extension to revoke access.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
   "version": 3,
-  "url": "https://github.com/zds-xiaoxin/stardust"
+  "url": "https://github.com/siyuren453-netizen/stardust"
 }

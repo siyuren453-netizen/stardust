@@ -31,7 +31,7 @@
 | `theme-toggle/` | **主题开关** · 一枚 36 像素的图标瓦片，太阳与月亮是同一个形状变过去的。 | **设计稿** | `demo.html` · `PROMPT.zh.md` |
 | `stardust-icon/` | **星环星宝图标** · 紫夜底、自发光的五角星、两只竖条眼和一圈柔光星环。 | **已在星尘里** | `demo.html` · `PROMPT.zh.md` · `StardustMark.tsx` |
 
-> **状态说明**：「已在星尘里」= 随应用发布，可在 [Stardust v1.2.4](https://github.com/zds-xiaoxin/stardust/releases/tag/v1.2.4) 核对；「设计稿」= 只是演示与提示词，应用里没有，可以用提示词做出来。一键装配的积木面板还没有，仍在设计中。
+> **状态说明**：「已在星尘里」= 随应用发布，可在 [Stardust v1.2.4](https://github.com/siyuren453-netizen/stardust/releases/tag/v1.2.4) 核对；「设计稿」= 只是演示与提示词，应用里没有，可以用提示词做出来。一键装配的积木面板还没有，仍在设计中。
 > 每个 `demo.html` 都能直接用浏览器打开，支持双语的原稿可加 `?lang=en` 查看英文。部分原稿保留了中文界面。
 
 ---
@@ -64,5 +64,5 @@ This directory packages every reasoning-effort slider animation explored while b
 | `theme-toggle/` | **Theme toggle** · A 36px icon tile where sun and moon are one shape morphing. | **Design draft** | `demo.html` · `PROMPT.en.md` |
 | `stardust-icon/` | **Ringed-star icon** · A violet night tile, a self-lit star, two bar eyes and a soft ring. | **In Stardust** | `demo.html` · `PROMPT.en.md` · `StardustMark.tsx` |
 
-> **Status**: “In Stardust” ships in the app, as documented in [Stardust v1.2.4](https://github.com/zds-xiaoxin/stardust/releases/tag/v1.2.4). “Design draft” is a demo plus prompt only; it is not in the app and can be built with the prompt. The one-click block panel does not exist yet and is still being designed.
+> **Status**: “In Stardust” ships in the app, as documented in [Stardust v1.2.4](https://github.com/siyuren453-netizen/stardust/releases/tag/v1.2.4). “Design draft” is a demo plus prompt only; it is not in the app and can be built with the prompt. The one-click block panel does not exist yet and is still being designed.
 > Every `demo.html` opens directly in a browser; add `?lang=en` where the original supports English. Some originals retain their Chinese interface.

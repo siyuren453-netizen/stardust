@@ -1,3 +1,4 @@
+import { STARDUST_RAW_MAIN_URL } from "@t3tools/shared/cliRelease";
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
 
@@ -17,9 +18,9 @@ export function InstallT3Commands({
   return (
     <div className={cn("space-y-2", className)}>
       <p className="text-xs text-muted-foreground">macOS, Linux</p>
-      <CommandBlock command="curl -fsSL https://raw.githubusercontent.com/zds-xiaoxin/stardust/main/scripts/install.sh | sh" />
+      <CommandBlock command={`curl -fsSL ${STARDUST_RAW_MAIN_URL}/scripts/install.sh | sh`} />
       <p className="text-xs text-muted-foreground">Windows (PowerShell)</p>
-      <CommandBlock command="irm https://raw.githubusercontent.com/zds-xiaoxin/stardust/main/scripts/install.ps1 | iex" />
+      <CommandBlock command={`irm ${STARDUST_RAW_MAIN_URL}/scripts/install.ps1 | iex`} />
       <p className="text-xs text-muted-foreground">
         <T>Then</T>
       </p>

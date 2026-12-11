@@ -500,7 +500,7 @@ describe("subagentArchiveRoute", () => {
       const preservedDirs = await NodeFSP.readdir(archiveRoot);
       expect(preservedDirs).toHaveLength(1);
       const preservedArchiveDir = NodePath.join(archiveRoot, preservedDirs[0]!);
-      expect(errorBody.error).toContain(preservedArchiveDir);
+      expect(errorBody.error).toBe(`归档未完成，文件保存在 ${preservedArchiveDir}。`);
       expect(
         await NodeFSP.readFile(
           NodePath.join(preservedArchiveDir, "payload", "important.txt"),
@@ -551,7 +551,7 @@ describe("subagentArchiveRoute", () => {
       const preservedDirs = await NodeFSP.readdir(archiveRoot);
       expect(preservedDirs).toHaveLength(1);
       const preservedArchiveDir = NodePath.join(archiveRoot, preservedDirs[0]!);
-      expect(errorBody.error).toContain(preservedArchiveDir);
+      expect(errorBody.error).toBe(`目录未能完整移动，归档副本保存在 ${preservedArchiveDir}。`);
       expect(
         await NodeFSP.readFile(NodePath.join(preservedArchiveDir, "payload", "a.txt"), "utf8"),
       ).toBe("file-a");

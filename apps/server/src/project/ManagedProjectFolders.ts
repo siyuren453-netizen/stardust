@@ -1,3 +1,4 @@
+import { STARDUST_REPOSITORY_URL } from "@t3tools/shared/cliRelease";
 import {
   CommandId,
   GitCommandError,
@@ -199,7 +200,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in [T3 Code](https://github.com/zds-xiaoxin/xiaoxin-t3code).",
+    `Created in [T3 Code](${STARDUST_REPOSITORY_URL}).`,
     "",
   ].join("\n");
 }

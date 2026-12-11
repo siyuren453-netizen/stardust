@@ -58,7 +58,7 @@ it.effect("checks Stardust release pages without forwarding a GitHub token", () 
     const httpClient = HttpClient.make((request) => {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/zds-xiaoxin/stardust/releases");
+      assert.equal(url.pathname, "/repos/siyuren453-netizen/stardust/releases");
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, undefined);
       const page = url.searchParams.get("page") ?? "";

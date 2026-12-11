@@ -1,3 +1,4 @@
+import { STARDUST_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalConsole:off
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
@@ -666,7 +667,7 @@ try {
       await openRoute(page, "/settings/about");
       await page.locator("#about").waitFor({ timeout: 60_000 });
       await page.route(
-        "https://api.github.com/repos/zds-xiaoxin/stardust/releases/latest",
+        `https://api.github.com/repos/${STARDUST_RELEASE_REPOSITORY}/releases/latest`,
         (route) => route.fulfill({ json: fixtureRelease }),
       );
       if (windows) {

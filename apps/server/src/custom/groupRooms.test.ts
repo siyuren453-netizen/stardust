@@ -12,11 +12,15 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Path from "effect/Path";
 import { HttpRouter } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import migration from "../persistence/Migrations/123_GroupRooms.ts";
+import legacyMigration from "../persistence/Migrations/123_GroupRooms.ts";
+import recordMigration from "../persistence/Migrations/125_GroupRoomRecords.ts";
 import * as BodyLimit from "./customJsonBodyLimit.ts";
 import * as GroupRoomsRoute from "./groupRoomsRoute.ts";
 import * as GroupRooms from "./groupRoomsService.ts";
+
+const migration = legacyMigration.pipe(Effect.andThen(recordMigration));
 
 const url = "http://localhost/api/custom/group-rooms";
 async function readSaved(response: Response) {
@@ -64,7 +68,14 @@ const auth = Layer.mock(EnvironmentAuth.EnvironmentAuth)({
 
 const open = Effect.fn("GroupRoomsTest.open")(function* (filename = ":memory:", initialize = true) {
   const db = NodeSqliteClient.layer({ filename, readerWorker: true });
-  const storage = initialize ? Layer.effectDiscard(migration).pipe(Layer.provideMerge(db)) : db;
+  const initializeStorage = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`PRAGMA journal_mode = WAL`;
+    yield* migration;
+  });
+  const storage = initialize
+    ? Layer.effectDiscard(initializeStorage).pipe(Layer.provideMerge(db))
+    : db;
   const services = Layer.merge(auth, GroupRooms.layer.pipe(Layer.provide(storage)));
   const app = HttpRouter.toWebHandler(
     GroupRoomsRoute.layer.pipe(Layer.provide(BodyLimit.layer), HttpRouter.provideRequest(services)),
@@ -198,6 +209,64 @@ it.effect(
       expect(yield* Effect.promise(() => recovered.json())).toEqual(winner);
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("migrates an existing snapshot with its version, room order and repeated IDs", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = path.join(yield* fs.makeTempDirectoryScoped(), "rooms.sqlite");
+    const legacy = {
+      version: 7,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      rooms: [rooms[0]!, { id: "r2", title: "第二间" }, { ...rooms[0]!, title: "另一份记录" }],
+    };
+    const db = NodeSqliteClient.layer({ filename: file });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA journal_mode = WAL`;
+      yield* legacyMigration;
+      yield* sql`
+        UPDATE group_rooms SET version = ${legacy.version}, updated_at = ${legacy.updatedAt},
+          rooms = ${JSON.stringify(legacy.rooms)} WHERE id = 1
+      `;
+      yield* sql.withTransaction(recordMigration);
+    }).pipe(Effect.provide(db));
+
+    const send = yield* open(file, false);
+    const response = yield* send("GET", "read");
+    expect(yield* Effect.promise(() => readSaved(response))).toEqual({ ok: true, ...legacy });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("writes only changed rooms and rolls back rejected writes", () => {
+  const db = NodeSqliteClient.layer({ filename: ":memory:" });
+  const storage = Layer.effectDiscard(migration).pipe(Layer.provideMerge(db));
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const service = yield* GroupRooms.GroupRoomsService;
+    const second = { id: "r2", title: "无需修改", messages: [{ text: "保留" }] };
+    yield* service.update({ rooms: [rooms[0]!, second] });
+    yield* sql`
+      CREATE TRIGGER protect_room_payload BEFORE UPDATE ON group_room_records
+      WHEN OLD.room_id = 'r2'
+      BEGIN SELECT RAISE(ABORT, 'untouched room was rewritten'); END
+    `;
+
+    const edited = { ...rooms[0]!, title: "新标题" };
+    const saved = yield* service.update({ expectedVersion: 1, rooms: [edited, second] });
+    expect(saved).toMatchObject({ version: 2, rooms: [edited, second] });
+    yield* Effect.flip(
+      service.update({ expectedVersion: 2, rooms: [edited, { ...second, title: "拒绝修改" }] }),
+    );
+    expect(yield* service.read).toEqual(saved);
+
+    const reordered = yield* service.update({ expectedVersion: 2, rooms: [second, edited] });
+    expect(reordered).toMatchObject({ version: 3, rooms: [second, edited] });
+    const removed = yield* service.update({ expectedVersion: 3, rooms: [second] });
+    expect(removed).toMatchObject({ version: 4, rooms: [second] });
+    expect(yield* sql`SELECT room_id FROM group_room_records`).toEqual([{ room_id: "r2" }]);
+  }).pipe(Effect.provide(GroupRooms.layer.pipe(Layer.provideMerge(storage))));
+});
 
 it.effect("refreshes a cached snapshot after another service instance writes", () =>
   Effect.gen(function* () {

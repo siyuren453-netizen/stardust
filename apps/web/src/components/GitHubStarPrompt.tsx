@@ -1,3 +1,4 @@
+import { STARDUST_RELEASE_REPOSITORY, STARDUST_REPOSITORY_URL } from "@t3tools/shared/cliRelease";
 import { type EnvironmentId, SourceControlProviderKind } from "@t3tools/contracts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
@@ -14,7 +15,6 @@ import { toastManager } from "./ui/toast";
 // Separate keys so a count written by another tab can never undo a dismissal.
 const SENT_KEY = "t3code:github-star-prompt:sent";
 const DISMISSED_KEY = "t3code:github-star-prompt:dismissed";
-const REPOSITORY = "zds-xiaoxin/xiaoxin-t3code";
 const PROMPTS_BEFORE_ASKING = 5;
 const IDLE_MS = 30_000;
 // User-driven actions (send, navigate, type, scroll) start with one of these; touch fires pointerdown.
@@ -34,7 +34,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
   const openInBrowser = () => {
     close();
     void readLocalApi()
-      ?.shell.openExternal(`https://github.com/${REPOSITORY}`)
+      ?.shell.openExternal(STARDUST_REPOSITORY_URL)
       .catch(() => undefined);
   };
   const starInPlace = async () => {
@@ -118,7 +118,7 @@ const starInput = (environmentId: EnvironmentId) => ({
   input: {
     provider: SourceControlProviderKind.make("github"),
     host: "github.com",
-    repository: REPOSITORY,
+    repository: STARDUST_RELEASE_REPOSITORY,
   },
 });
 

@@ -5,13 +5,11 @@ import {
   ProviderTurnId,
   RunId,
   type OrchestrationV2ProviderTurn,
-  type ServerProvider,
   type TurnTokenUsage,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { modelLabel } from "./ProviderDimensions.ts";
 import {
   RequestUsageLedger,
   providerTurnProperties,
@@ -19,28 +17,14 @@ import {
   type ProviderTurnSegment,
 } from "./ProviderUsageAnalytics.ts";
 
-const providers = [
-  { driver: "codex", models: [{ slug: "gpt-6-sol" }] },
-  { driver: "pi", models: [{ slug: "/Users/jane/models/llama.gguf", aliases: ["pi-local"] }] },
-  { driver: "claudeAgent", models: [{ slug: "claude-opus-5-5" }, { slug: "claude-haiku-4-5" }] },
-  // Antigravity ships models before the bundled manifest lists them.
-  {
-    driver: "antigravity",
-    models: [
-      { slug: "gemini-4-neon", aliases: ["antigravity-default"] },
-      { slug: "gemini-4-hydrogen" },
-    ],
-  },
-].map(
-  ({ driver, models }) =>
-    ({
-      instanceId: ProviderInstanceId.make(driver),
-      driver,
-      auth: { status: "authenticated" },
-      models: models.map((model) => ({ ...model, isCustom: false })),
-    }) as unknown as ServerProvider,
-);
-const label = (driver: string, model: string) => modelLabel(providers, driver, model);
+const modelLabels = new Map([
+  ["codex:gpt-6-sol", "gpt-6-sol"],
+  ["claudeAgent:claude-opus-5-5", "claude-opus-5-5"],
+  ["claudeAgent:claude-haiku-4-5-20251001", "claude-haiku-4-5"],
+  ["opencode:my-proxy/claude-opus-5-5", "claude-opus-5-5"],
+]);
+const label = (driver: string, model: string) =>
+  modelLabels.get(`${driver}:${model}`) ?? `custom:${driver}`;
 
 const at = (ms: number) => DateTime.makeUnsafe(ms);
 const complete = (input: number, output: number, extra: Partial<TurnTokenUsage> = {}) =>
@@ -211,7 +195,7 @@ describe("provider usage reporting", () => {
     });
   });
 
-  it("reports catalog models by slug, custom models by driver, and closed efforts only", () => {
+  it("uses the supplied model labels and only reports known effort levels", () => {
     const routed = (model: string, variant: string) =>
       providerTurnProperties(
         {
@@ -238,13 +222,6 @@ describe("provider usage reporting", () => {
       observedModel: "custom:opencode",
     });
     expect(local).not.toHaveProperty("effort");
-  });
-
-  it("maps vendor catalog aliases to their slug and user-configured models to their driver", () => {
-    expect(label("antigravity", "gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
-    expect(label("antigravity", "antigravity-default")).toBe("gemini-4-neon");
-    expect(label("pi", "pi-local")).toBe("custom:pi");
-    expect(label("pi", "/Users/jane/models/qwen-coder.gguf")).toBe("custom:pi");
   });
 
   it("reports closed service tiers from a tier option or a fast mode toggle", () => {

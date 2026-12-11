@@ -259,8 +259,9 @@ function makeSwarmFileReader<A>(parse: (raw: string, readFromTail: boolean) => A
         evict(filePath);
         cache.set(filePath, entry);
         cachedBytes += size;
-        while (cache.size > MAX_CACHED_FILES || cachedBytes > MAX_CACHED_FILE_BYTES) {
-          evict(cache.keys().next().value!);
+        for (const key of cache.keys()) {
+          if (cache.size <= MAX_CACHED_FILES && cachedBytes <= MAX_CACHED_FILE_BYTES) break;
+          evict(key);
         }
         return entry;
       } finally {
