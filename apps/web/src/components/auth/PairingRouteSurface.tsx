@@ -18,18 +18,6 @@ import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { m, type MessageResolver } from "../../i18n/messages";
 
-export function PairingPendingSurface() {
-  const gt = useGT();
-  return (
-    <StandalonePage>
-      <StandalonePageHeader
-        title={gt("Pairing with this environment")}
-        description={gt("Validating the pairing link and preparing your session.")}
-      />
-    </StandalonePage>
-  );
-}
-
 export function PairingRouteSurface({
   auth,
   initialErrorMessage,

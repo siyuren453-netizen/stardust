@@ -18,7 +18,10 @@ import { memo } from "react";
 
 import { useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { StardustMark } from "../components/sidebar/StardustMark";
-import { SidebarStatusGlyph, type SidebarGlyphStatus } from "../components/shell/AgentStatusMark";
+import {
+  SidebarStatusGlyph,
+  type SidebarGlyphStatus,
+} from "../components/shell/SidebarStatusGlyph";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useSidebar } from "../components/ui/sidebar";
 import { useUiText } from "../i18n/useUiText";
@@ -28,7 +31,7 @@ import { useEnvironments } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { usePrimaryNavigationState } from "./AssistantSidebarEntry";
 import { useCustomText } from "./i18n/customText";
-import { QuickPromptsPopover } from "./QuickPromptsPopover";
+import { QuickPromptsPopoverHost as QuickPromptsPopover } from "./QuickPromptsPopoverHost";
 
 function assistantGlyphStatus(
   kind: "waiting" | "error" | "working" | "unread",

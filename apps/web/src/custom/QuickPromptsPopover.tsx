@@ -51,10 +51,33 @@ export function QuickPromptsPopover({
   trigger,
   side = "right",
   align = "start",
+  defaultOpen = false,
 }: {
   readonly trigger: ReactElement<Record<string, unknown>>;
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly align?: "start" | "center" | "end";
+  readonly defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={trigger} />
+      {open ? (
+        <QuickPromptsPopoverPopup side={side} align={align} onClose={() => setOpen(false)} />
+      ) : null}
+    </Popover>
+  );
+}
+
+export function QuickPromptsPopoverPopup({
+  side = "right",
+  align = "start",
+  onClose,
+}: {
+  readonly side?: "top" | "bottom" | "left" | "right";
+  readonly align?: "start" | "center" | "end";
+  readonly onClose: () => void;
 }) {
   const t = useCustomText();
   const { quickPrompts } = usePersonalPreferences();
@@ -62,7 +85,6 @@ export function QuickPromptsPopover({
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
   const { isMobile, setOpenMobile } = useSidebar();
-  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [editor, setEditor] = useState<EditorState>(null);
   const [draftTitle, setDraftTitle] = useState("");
@@ -101,16 +123,6 @@ export function QuickPromptsPopover({
     setDraftTitle("");
     setDraftTag("");
     setDraftContent("");
-  };
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    setOpen(nextOpen);
-    if (!nextOpen) {
-      resetEditor();
-      setQuery("");
-      setConfirmingReset(false);
-      setUndoChange(null);
-    }
   };
 
   const startCreate = () => {
@@ -223,7 +235,7 @@ export function QuickPromptsPopover({
   const applyPrompt = async (item: QuickPromptItem) => {
     const activeResult = insertTextIntoActiveComposer(item.content);
     if (activeResult.inserted) {
-      setOpen(false);
+      onClose();
       if (isMobile) setOpenMobile(false);
       toastManager.add({
         type: "success",
@@ -238,7 +250,7 @@ export function QuickPromptsPopover({
       const target = routeTarget.kind === "server" ? routeTarget.threadRef : routeTarget.draftId;
       const existingPrompt = store.getComposerDraft(target)?.prompt ?? "";
       store.setPrompt(target, appendPromptText(existingPrompt, item.content));
-      setOpen(false);
+      onClose();
       if (isMobile) setOpenMobile(false);
       toastManager.add({
         type: "success",
@@ -263,7 +275,7 @@ export function QuickPromptsPopover({
       return;
     }
 
-    setOpen(false);
+    onClose();
     if (isMobile) setOpenMobile(false);
     const opened = await handleNewThread(projectRef, { prompt: item.content });
     if (opened) {
@@ -285,210 +297,205 @@ export function QuickPromptsPopover({
   const canSave = draftTitle.trim().length > 0 && draftContent.trim().length > 0;
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger render={trigger} />
-      <PopoverPopup side={side} align={align} width="md" padding="compact">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <PopoverTitle>{t("Quick prompts")}</PopoverTitle>
-            <span className="text-2xs tabular-nums text-muted-foreground">
-              {quickPrompts.length}
-            </span>
-          </div>
+    <PopoverPopup side={side} align={align} width="md" padding="compact">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <PopoverTitle>{t("Quick prompts")}</PopoverTitle>
+          <span className="text-2xs tabular-nums text-muted-foreground">{quickPrompts.length}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {confirmingReset ? (
+            <>
+              <Button size="xs" variant="ghost" onClick={() => setConfirmingReset(false)}>
+                {t("Cancel")}
+              </Button>
+              <Button size="xs" variant="destructive" onClick={handleResetDefaults}>
+                {t("Confirm reset?")}
+              </Button>
+            </>
+          ) : (
+            <>
+              {editor === null ? (
+                <Button size="xs" variant="ghost" onClick={startCreate}>
+                  <PlusIcon />
+                  <span>{t("Add")}</span>
+                </Button>
+              ) : null}
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={t("Reset default prompts")}
+                title={t("Reset default prompts")}
+                onClick={() => setConfirmingReset(true)}
+              >
+                <RotateCcwIcon />
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {undoChange !== null ? (
+        <div
+          role="status"
+          className="mt-2 flex items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-foreground"
+        >
+          <span className="min-w-0 truncate">{undoChange.label}</span>
           <div className="flex shrink-0 items-center gap-1">
-            {confirmingReset ? (
-              <>
-                <Button size="xs" variant="ghost" onClick={() => setConfirmingReset(false)}>
-                  {t("Cancel")}
-                </Button>
-                <Button size="xs" variant="destructive" onClick={handleResetDefaults}>
-                  {t("Confirm reset?")}
-                </Button>
-              </>
-            ) : (
-              <>
-                {editor === null ? (
-                  <Button size="xs" variant="ghost" onClick={startCreate}>
-                    <PlusIcon />
-                    <span>{t("Add")}</span>
-                  </Button>
-                ) : null}
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={t("Reset default prompts")}
-                  title={t("Reset default prompts")}
-                  onClick={() => setConfirmingReset(true)}
-                >
-                  <RotateCcwIcon />
-                </Button>
-              </>
-            )}
+            <Button size="xs" variant="outline" onClick={undoChange.applyUndo}>
+              <Undo2Icon />
+              <span>{t("Undo")}</span>
+            </Button>
+            <Button
+              size="icon-micro"
+              variant="ghost-muted"
+              aria-label={t("Cancel")}
+              onClick={() => clearPendingUndo(false)}
+            >
+              <XIcon />
+            </Button>
           </div>
         </div>
+      ) : null}
 
-        {undoChange !== null ? (
-          <div
-            role="status"
-            className="mt-2 flex items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-foreground"
-          >
-            <span className="min-w-0 truncate">{undoChange.label}</span>
-            <div className="flex shrink-0 items-center gap-1">
-              <Button size="xs" variant="outline" onClick={undoChange.applyUndo}>
-                <Undo2Icon />
-                <span>{t("Undo")}</span>
-              </Button>
+      {editor !== null ? (
+        <div className="mt-2.5 flex flex-col gap-2">
+          <div className="flex items-center gap-1.5">
+            <Input
+              size="compact"
+              className="min-w-0 flex-1"
+              value={draftTitle}
+              onChange={(event) => setDraftTitle(event.currentTarget.value)}
+              placeholder={t("Prompt title placeholder")}
+              aria-label={t("Prompt title")}
+            />
+            <Input
+              size="compact"
+              className="w-20 shrink-0"
+              value={draftTag}
+              onChange={(event) => setDraftTag(event.currentTarget.value)}
+              placeholder={t("Tag")}
+              aria-label={t("Prompt tag")}
+            />
+          </div>
+          <Textarea
+            size="sm"
+            rows={4}
+            value={draftContent}
+            onChange={(event) => setDraftContent(event.currentTarget.value)}
+            placeholder={t("Prompt content placeholder")}
+            aria-label={t("Prompt content")}
+          />
+          <div className="flex items-center justify-end gap-1.5">
+            <Button size="xs" variant="ghost" onClick={resetEditor}>
+              {t("Cancel")}
+            </Button>
+            <Button size="xs" variant="default" disabled={!canSave} onClick={handleSaveEditor}>
+              <CheckIcon />
+              <span>{editor.mode === "create" ? t("Add prompt") : t("Save changes")}</span>
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2 flex flex-col gap-2">
+          <div className="relative flex items-center gap-1.5">
+            <div className="relative min-w-0 flex-1">
+              <Input
+                size="compact"
+                value={query}
+                onChange={(event) => setQuery(event.currentTarget.value)}
+                placeholder={t("Search prompts placeholder")}
+                aria-label={t("Search quick prompts")}
+              />
+            </div>
+            {query.length > 0 ? (
               <Button
-                size="icon-micro"
+                size="icon-xs"
                 variant="ghost-muted"
-                aria-label={t("Cancel")}
-                onClick={() => clearPendingUndo(false)}
+                aria-label={t("Clear prompt search")}
+                onClick={() => setQuery("")}
               >
                 <XIcon />
               </Button>
-            </div>
-          </div>
-        ) : null}
-
-        {editor !== null ? (
-          <div className="mt-2.5 flex flex-col gap-2">
-            <div className="flex items-center gap-1.5">
-              <Input
-                size="compact"
-                className="min-w-0 flex-1"
-                value={draftTitle}
-                onChange={(event) => setDraftTitle(event.currentTarget.value)}
-                placeholder={t("Prompt title placeholder")}
-                aria-label={t("Prompt title")}
-              />
-              <Input
-                size="compact"
-                className="w-20 shrink-0"
-                value={draftTag}
-                onChange={(event) => setDraftTag(event.currentTarget.value)}
-                placeholder={t("Tag")}
-                aria-label={t("Prompt tag")}
-              />
-            </div>
-            <Textarea
-              size="sm"
-              rows={4}
-              value={draftContent}
-              onChange={(event) => setDraftContent(event.currentTarget.value)}
-              placeholder={t("Prompt content placeholder")}
-              aria-label={t("Prompt content")}
-            />
-            <div className="flex items-center justify-end gap-1.5">
-              <Button size="xs" variant="ghost" onClick={resetEditor}>
-                {t("Cancel")}
-              </Button>
-              <Button size="xs" variant="default" disabled={!canSave} onClick={handleSaveEditor}>
-                <CheckIcon />
-                <span>{editor.mode === "create" ? t("Add prompt") : t("Save changes")}</span>
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="mt-2 flex flex-col gap-2">
-            <div className="relative flex items-center gap-1.5">
-              <div className="relative min-w-0 flex-1">
-                <Input
-                  size="compact"
-                  value={query}
-                  onChange={(event) => setQuery(event.currentTarget.value)}
-                  placeholder={t("Search prompts placeholder")}
-                  aria-label={t("Search quick prompts")}
-                />
-              </div>
-              {query.length > 0 ? (
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={t("Clear prompt search")}
-                  onClick={() => setQuery("")}
-                >
-                  <XIcon />
-                </Button>
-              ) : (
-                <SearchIcon
-                  aria-hidden
-                  className="pointer-events-none mr-1 size-3.5 shrink-0 text-muted-foreground"
-                />
-              )}
-            </div>
-
-            <Separator />
-
-            {filteredPrompts.length > 0 ? (
-              <ul className="flex max-h-68 flex-col gap-1 overflow-y-auto pr-0.5">
-                {filteredPrompts.map((item) => (
-                  <li
-                    key={item.id}
-                    className="group flex items-start gap-1 rounded-md border border-border/60 p-1 transition-colors hover:bg-accent/50"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void applyPrompt(item)}
-                      className="min-w-0 flex-1 cursor-pointer rounded-sm px-1.5 py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                          {item.title}
-                        </span>
-                        {item.tag.length > 0 ? (
-                          <Badge size="sm" variant="secondary" className="shrink-0">
-                            {item.tag}
-                          </Badge>
-                        ) : null}
-                      </span>
-                      <span className="mt-0.5 line-clamp-2 block text-2xs text-muted-foreground">
-                        {item.content}
-                      </span>
-                    </button>
-                    <div className="flex shrink-0 items-center gap-0.5 pt-0.5 opacity-75 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-                      <Button
-                        size="icon-micro"
-                        variant="ghost-muted"
-                        aria-label={t("Edit {title}", { title: item.title })}
-                        title={t("Edit prompt")}
-                        onClick={() => startEdit(item)}
-                      >
-                        <PencilIcon />
-                      </Button>
-                      <Button
-                        size="icon-micro"
-                        variant="ghost-destructive"
-                        aria-label={t("Delete {title}", { title: item.title })}
-                        title={t("Delete prompt")}
-                        onClick={() => handleDelete(item)}
-                      >
-                        <Trash2Icon />
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
             ) : (
-              <div className="flex flex-col items-center gap-2 py-5 text-center">
-                <p className="text-xs text-muted-foreground">
-                  {quickPrompts.length === 0
-                    ? t("No quick prompts yet")
-                    : t("No matching prompts found")}
-                </p>
-                {quickPrompts.length === 0 ? (
-                  <Button size="xs" variant="outline" onClick={handleResetDefaults}>
-                    {t("Reset default prompts")}
-                  </Button>
-                ) : (
-                  <Button size="xs" variant="ghost" onClick={() => setQuery("")}>
-                    {t("Clear search")}
-                  </Button>
-                )}
-              </div>
+              <SearchIcon
+                aria-hidden
+                className="pointer-events-none mr-1 size-3.5 shrink-0 text-muted-foreground"
+              />
             )}
           </div>
-        )}
-      </PopoverPopup>
-    </Popover>
+
+          <Separator />
+
+          {filteredPrompts.length > 0 ? (
+            <ul className="flex max-h-68 flex-col gap-1 overflow-y-auto pr-0.5">
+              {filteredPrompts.map((item) => (
+                <li
+                  key={item.id}
+                  className="group flex items-start gap-1 rounded-md border border-border/60 p-1 transition-colors hover:bg-accent/50"
+                >
+                  <button
+                    type="button"
+                    onClick={() => void applyPrompt(item)}
+                    className="min-w-0 flex-1 cursor-pointer rounded-sm px-1.5 py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                        {item.title}
+                      </span>
+                      {item.tag.length > 0 ? (
+                        <Badge size="sm" variant="secondary" className="shrink-0">
+                          {item.tag}
+                        </Badge>
+                      ) : null}
+                    </span>
+                    <span className="mt-0.5 line-clamp-2 block text-2xs text-muted-foreground">
+                      {item.content}
+                    </span>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-0.5 pt-0.5 opacity-75 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                    <Button
+                      size="icon-micro"
+                      variant="ghost-muted"
+                      aria-label={t("Edit {title}", { title: item.title })}
+                      title={t("Edit prompt")}
+                      onClick={() => startEdit(item)}
+                    >
+                      <PencilIcon />
+                    </Button>
+                    <Button
+                      size="icon-micro"
+                      variant="ghost-destructive"
+                      aria-label={t("Delete {title}", { title: item.title })}
+                      title={t("Delete prompt")}
+                      onClick={() => handleDelete(item)}
+                    >
+                      <Trash2Icon />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="flex flex-col items-center gap-2 py-5 text-center">
+              <p className="text-xs text-muted-foreground">
+                {quickPrompts.length === 0
+                  ? t("No quick prompts yet")
+                  : t("No matching prompts found")}
+              </p>
+              {quickPrompts.length === 0 ? (
+                <Button size="xs" variant="outline" onClick={handleResetDefaults}>
+                  {t("Reset default prompts")}
+                </Button>
+              ) : (
+                <Button size="xs" variant="ghost" onClick={() => setQuery("")}>
+                  {t("Clear search")}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </PopoverPopup>
   );
 }

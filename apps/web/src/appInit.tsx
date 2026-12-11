@@ -18,18 +18,16 @@ import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { retainThreadOverlaysForThread } from "./components/chat/threadOverlayRetention";
 import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
 import { startBackgroundThreadAnnouncements } from "./components/BackgroundThreadAnnouncer";
-import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
+import { startSshPasswordPromptQueue } from "./components/desktop/sshPasswordPromptQueue";
 import { startHostFreezeToasts } from "./components/HostFreezeToastCoordinator";
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
 import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrationToast";
 import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
 import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
-import { startDesktopUpdateLaunchNotice } from "./components/sidebar/updateEverythingRun";
 import { startSlowRpcRequestToasts } from "./components/SlowRpcRequestToastCoordinator";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
-import { startWebPushSync } from "./custom/webPushClient";
-import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
+import { startGuideRunNotificationsLazy } from "./components/pullRequest/guide/startGuideRunNotificationsLazy";
 import { resolveWindowTitle } from "./branding.logic";
 import { displayThreadTitle, uiText } from "./i18n";
 import { isChineseLocale } from "./i18n/customLocale";
@@ -371,9 +369,15 @@ export function startAppServices(): AppRouter {
   startLegacyThreadMigrationToast();
   startPermissionUpdateNotices(router);
   startThreadNotifications(appAtomRegistry, router);
-  if (!isElectron) startWebPushSync(router);
-  startGuideRunNotifications(appAtomRegistry, router);
-  if (isElectron) startDesktopUpdateLaunchNotice();
+  if (!isElectron) {
+    void import("./custom/webPushClient").then((mod) => mod.startWebPushSync(router));
+  }
+  startGuideRunNotificationsLazy(appAtomRegistry, router);
+  if (isElectron) {
+    void import("./components/sidebar/updateEverythingRun").then((mod) =>
+      mod.startDesktopUpdateLaunchNotice(),
+    );
+  }
 
   return router;
 }

@@ -6,8 +6,11 @@ import {
   isCommandPaletteMounted,
   useCommandPaletteStore,
 } from "../commandPaletteStore";
-import { overlayModeForCommand } from "../components/CommandPalette.logic";
-import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
+import { overlayModeForCommand } from "../components/commandPaletteState";
+import {
+  APPEARANCE_MODE_ORDER,
+  notifyThemeSaveFailure,
+} from "../components/themeAppearanceActions";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
@@ -69,8 +72,8 @@ export function installCommandPaletteCommands(
         consume(event);
         if (event.repeat) return;
         const { appearanceMode } = getThemeSnapshot();
-        const index = APPEARANCE_OPTIONS.findIndex((option) => option.mode === appearanceMode);
-        const nextMode = APPEARANCE_OPTIONS[(index + 1) % APPEARANCE_OPTIONS.length]!.mode;
+        const index = APPEARANCE_MODE_ORDER.indexOf(appearanceMode);
+        const nextMode = APPEARANCE_MODE_ORDER[(index + 1) % APPEARANCE_MODE_ORDER.length]!;
         if (!setAppearanceMode(nextMode)) {
           notifyThemeSaveFailure();
           return;

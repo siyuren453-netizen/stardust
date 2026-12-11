@@ -1,6 +1,8 @@
-import { useSyncExternalStore } from "react";
-import { SidebarHostStatusRow } from "../sidebar/SidebarHostStatusRow";
-import { ShellQuotaSummary } from "../usage/QuotaTopbar";
+import { lazy, Suspense, useSyncExternalStore } from "react";
+
+const LazyShellStatusBarContent = lazy(() =>
+  import("./ShellStatusBarContent").then((module) => ({ default: module.ShellStatusBarContent })),
+);
 
 let mountedShellStatusBars = 0;
 const shellStatusBarListeners = new Set<() => void>();
@@ -33,8 +35,9 @@ export function useHasShellStatusBar(): boolean {
 export function ShellStatusBar() {
   return (
     <footer ref={attachShellStatusBar} className="shell-status-bar">
-      <ShellQuotaSummary />
-      <SidebarHostStatusRow />
+      <Suspense fallback={null}>
+        <LazyShellStatusBarContent />
+      </Suspense>
     </footer>
   );
 }

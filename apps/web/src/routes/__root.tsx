@@ -1,6 +1,4 @@
-import { CommunityUpdateCoordinator } from "../components/settings/CommunityUpdates";
 import { ReleaseNotesDialogHost } from "../components/settings/ReleaseNotesDialogHost";
-import { StardustStatsCoordinator } from "../components/settings/StardustStats";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -15,7 +13,7 @@ import {
 } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { appDisplayName, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
@@ -23,22 +21,14 @@ import { CommandPaletteHost as CommandPalette } from "../components/CommandPalet
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { GuestShareDialogHost } from "../components/chat/GuestShareDialogHost";
 import { UseInAnotherAppDialogHost } from "../components/mcp/useInAnotherAppState";
-import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
+import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialogHost";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { WorktreeLayoutApprovalDialogHost } from "../components/WorktreeLayoutApprovalDialogHost";
-import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
 import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
 import { RelayClientInstallDialog } from "../components/cloud/RelayClientInstallDialog";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
-import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
-import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
-import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
-import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
-import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
-import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
-import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
 import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { Button } from "../components/ui/button";
@@ -54,11 +44,10 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
-import { configureClientTracing } from "../observability/clientTracing";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
-import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
+import { useHostedPromptLinkLanding } from "../components/promptLinks/useHostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerConfigAtom, primaryServerWelcomeAtom } from "../state/server";
@@ -67,6 +56,59 @@ import { readProject } from "../state/entities";
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
+
+const LazySnapShotCoordinator = lazy(() =>
+  import("../components/desktop/SnapShotCoordinator").then((module) => ({
+    default: module.SnapShotCoordinator,
+  })),
+);
+const LazyDesktopAppActivationCoordinator = lazy(() =>
+  import("../components/desktop/DesktopAppActivationCoordinator").then((module) => ({
+    default: module.DesktopAppActivationCoordinator,
+  })),
+);
+const LazyDesktopWebLinkCoordinator = lazy(() =>
+  import("../components/desktop/DesktopWebLinkCoordinator").then((module) => ({
+    default: module.DesktopWebLinkCoordinator,
+  })),
+);
+const LazyReopenClosedViewShortcut = lazy(() =>
+  import("../components/ReopenClosedViewShortcut").then((module) => ({
+    default: module.ReopenClosedViewShortcut,
+  })),
+);
+const LazyCommunityUpdateCoordinator = lazy(() =>
+  import("../components/settings/CommunityUpdates").then((module) => ({
+    default: module.CommunityUpdateCoordinator,
+  })),
+);
+const LazyStardustStatsCoordinator = lazy(() =>
+  import("../components/settings/StardustStats").then((module) => ({
+    default: module.StardustStatsCoordinator,
+  })),
+);
+const LazyProjectCloneToastCoordinator = lazy(() =>
+  import("../components/ProjectCloneToastCoordinator").then((module) => ({
+    default: module.ProjectCloneToastCoordinator,
+  })),
+);
+const LazyConnectDeviceApprovalCoordinator = lazy(() =>
+  import("../components/ConnectDeviceApprovalCoordinator").then((module) => ({
+    default: module.ConnectDeviceApprovalCoordinator,
+  })),
+);
+const LazyChatGptWelcomeCoordinator = lazy(() =>
+  import("../components/settings/ChatGptWelcomeCoordinator").then((module) => ({
+    default: module.ChatGptWelcomeCoordinator,
+  })),
+);
+const LazyDevReplayHost = import.meta.env.DEV
+  ? lazy(() =>
+      import("../components/DevReplayHost").then((module) => ({
+        default: module.DevReplayHost,
+      })),
+    )
+  : null;
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -99,7 +141,9 @@ export const Route = createRootRoute({
     const authGateState = await resolveInitialServerAuthGateState();
     if (authGateState.status === "authenticated") {
       // Idempotent, so every navigation can ask for it.
-      void configureClientTracing();
+      void import("../observability/clientTracing").then((module) =>
+        module.configureClientTracing(),
+      );
     }
     if (
       authGateState.status === "authenticated" &&
@@ -197,32 +241,37 @@ function RootRouteBranch() {
 
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
   // first-run gate and the event router, whose first navigation would leave the page.
+  const hasDesktopBridge =
+    isElectron || (typeof window !== "undefined" && window.desktopBridge !== undefined);
+  const hasSnapShotBridge = getDesktopSnapShotBridge() !== null;
   const appHosts = (
     <>
-      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
-        <>
-          <DesktopAppActivationCoordinator />
-          <DesktopWebLinkCoordinator />
-        </>
-      ) : null}
+      <Suspense fallback={null}>
+        {(primaryEnvironmentAuthenticated || localEnvironmentDisabled) && hasDesktopBridge ? (
+          <>
+            <LazyDesktopAppActivationCoordinator />
+            <LazyDesktopWebLinkCoordinator />
+          </>
+        ) : null}
+        {hasSnapShotBridge ? <LazySnapShotCoordinator /> : null}
+        <LazyReopenClosedViewShortcut />
+        <LazyCommunityUpdateCoordinator />
+        <LazyStardustStatsCoordinator />
+        <LazyProjectCloneToastCoordinator />
+        <LazyConnectDeviceApprovalCoordinator />
+        {LazyDevReplayHost && primaryEnvironmentAuthenticated ? <LazyDevReplayHost /> : null}
+      </Suspense>
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RelayClientInstallDialog />
       <ConnectOnboardingDialog />
       <SshPasswordPromptDialog />
-      <SnapShotCoordinator />
-      <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
-      <CommunityUpdateCoordinator />
       <ReleaseNotesDialogHost allowAutoOpen={!isWelcome && import.meta.env.MODE !== "test"} />
-      <StardustStatsCoordinator />
       <GuestShareDialogHost />
-      <ProjectCloneToastCoordinator />
-      <ConnectDeviceApprovalCoordinator />
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />
-      {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
   const appShell = (
@@ -236,7 +285,9 @@ function RootRouteBranch() {
 
   return (
     <>
-      <ChatGptWelcomeCoordinator />
+      <Suspense fallback={null}>
+        <LazyChatGptWelcomeCoordinator />
+      </Suspense>
       {isWelcome ? (
         <>
           {appHosts}
