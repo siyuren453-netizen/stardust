@@ -2,7 +2,7 @@ import { uiText } from "~/i18n";
 import { ModelSelection, type ServerProvider } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Equal from "effect/Equal";
-import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
+import { getLocalStorageItem } from "../../hooks/useLocalStorage";
 
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80));
 export const WorkPresetSchema = Schema.Struct({ name: Name, selection: ModelSelection });
@@ -29,7 +29,7 @@ export const WorkbenchSchema = Schema.Struct({
 export type WorkbenchState = typeof WorkbenchSchema.Type;
 export const WORKBENCH_KEY = "t3code:workbench-presets:v1";
 export const EMPTY_WORKBENCH: WorkbenchState = { scopes: {}, changes: [] };
-export const EMPTY_PRESET_SCOPE: typeof ScopeSchema.Type = {
+const EMPTY_PRESET_SCOPE: typeof ScopeSchema.Type = {
   presets: {},
   selectedId: null,
   initialized: false,
@@ -92,19 +92,6 @@ export function undoPresetChange(state: WorkbenchState, id: string, now: number)
 
 export function readWorkbench(): WorkbenchState {
   return getLocalStorageItem(WORKBENCH_KEY, WorkbenchSchema) ?? EMPTY_WORKBENCH;
-}
-
-// Config and journal share one storage write. Undo always rereads the current item,
-// including writes from another tab, before comparing only the owned preset.
-export function writeWorkbench(update: (state: WorkbenchState) => WorkbenchState): void {
-  setLocalStorageItem(
-    WORKBENCH_KEY,
-    pruneChanges(update(readWorkbench()), Date.now()),
-    WorkbenchSchema,
-  );
-  window.dispatchEvent(
-    new CustomEvent("t3code:local_storage_change", { detail: { key: WORKBENCH_KEY } }),
-  );
 }
 
 export function starterPresets(providers: readonly ServerProvider[]): readonly WorkPreset[] {

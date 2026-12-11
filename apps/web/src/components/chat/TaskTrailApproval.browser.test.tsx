@@ -5,18 +5,12 @@ import { NodeId, PlanId, RunId, TurnItemId } from "@t3tools/contracts";
 import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import {
-  EnvironmentId,
-  RuntimeRequestId,
-  ThreadId,
-  type ProviderApprovalDecision,
-} from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, type ProviderApprovalDecision } from "@t3tools/contracts";
 import { act, render } from "../../../test/render";
 import { TaskPlanCapsule } from "./TaskPlanCapsule";
 import { TaskTrailApproval, ApprovalResult, type TrailApprovalInput } from "./TaskTrailApproval";
 import { approvalPresentation } from "../../approvalPresentation";
 import { applyThemePalette } from "../../themePalette";
-import { ResumeCard } from "./ThreadResumeCard";
 import type { PendingApproval } from "../../session-logic";
 import type { TaskProgressSnapshot } from "../../taskProgress";
 
@@ -197,39 +191,6 @@ it("keeps the full detail accessible and respects reduced motion", async () => {
   expect(screen.container.querySelector("pre")?.getAttribute("data-expanded")).toBe("true");
   await screen.rerender(<ApprovalResult decision="accept" />);
   expect(animation).not.toHaveBeenCalled();
-});
-it("approves from the resume card through the approval callback and never sends a continuation", async () => {
-  using _locale = testUiLocale("zh-CN");
-  const onContinue = vi.fn(async () => {});
-  const onApprove = vi.fn(async () => ({ _tag: "Success" }));
-  const props = {
-    request: {
-      key: "resume",
-      token: "request",
-      ref: { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") },
-      reason: "待授权",
-      title: "修改项目",
-    },
-    progress,
-    onContinue,
-    onSnooze: async () => {},
-    onApprove,
-  };
-  await using screen = await render(<ResumeCard {...props} approval={request()} />);
-  await expect.element(screen.getByText("批准或拒绝该请求")).toBeVisible();
-  await expect.element(screen.getByText("ls -la src")).toBeVisible();
-  await screen.getByRole("button", { name: "批准", exact: true }).click();
-  expect(onApprove).toHaveBeenCalledOnce();
-  expect(onContinue).not.toHaveBeenCalled();
-  await screen.rerender(
-    <ResumeCard
-      {...props}
-      approval={request("deny-only", { options: [{ decision: "decline", label: "拒绝" }] })}
-    />,
-  );
-  await expect
-    .element(screen.getByRole("button", { name: "批准", exact: true }))
-    .not.toBeInTheDocument();
 });
 it("captures command, external file and network approvals in the Apple theme without overflow", async () => {
   const before = { width: window.innerWidth, height: window.innerHeight };

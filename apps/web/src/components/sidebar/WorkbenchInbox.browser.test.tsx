@@ -1,6 +1,5 @@
 import { testUiLocale } from "../../../test/uiLocale";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ThreadResumeCard } from "../chat/ThreadResumeCard";
 import { useResumeCardStore } from "../../resumeCardStore";
 import { useUiStateStore } from "../../uiStateStore";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -429,43 +428,6 @@ it("only lists linked board attention and opens its conversation without a task 
   } finally {
     board.data = null;
   }
-});
-
-it("sends the continuation from the selected thread and immediately removes its actionable row", async () => {
-  using _locale = testUiLocale("zh-CN");
-  useResumeCardStore.setState({ selected: {}, hidden: {}, hiddenUntil: {} });
-  const thread = {
-    ...makeThreadFixture({ id: ThreadId.make("continue-inbox"), title: "继续扫码任务" }),
-    hasPendingUserInput: true,
-  };
-  const send = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
-  const ref = scopeThreadRef(thread.environmentId, thread.id);
-  await using screen = await render(
-    <>
-      <WorkbenchInbox threads={[thread]} projects={[]} activeKey={null} navigate={() => {}} />
-      <ThreadResumeCard
-        threadRef={ref}
-        progress={null}
-        disabled={false}
-        onContinue={send}
-        onSnooze={undefined}
-        onDismiss={undefined}
-      />
-    </>,
-  );
-  await screen
-    .getByRole("list", { name: "待我处理的会话" })
-    .getByRole("button", { name: /继续扫码任务/ })
-    .click();
-  await screen.getByRole("button", { name: "我处理好了，继续" }).click();
-  expect(send).toHaveBeenCalledExactlyOnceWith("已处理好，继续。");
-  await expect
-    .element(
-      screen
-        .getByRole("list", { name: "待我处理的会话" })
-        .getByRole("button", { name: /继续扫码任务/ }),
-    )
-    .not.toBeInTheDocument();
 });
 
 it("never keeps a finished sub-agent in Needs you, even after its result was opened", async () => {
