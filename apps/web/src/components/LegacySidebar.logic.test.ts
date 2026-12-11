@@ -476,7 +476,7 @@ describe("resolveThreadStatusPill", () => {
           },
         },
       }),
-    ).toMatchObject({ label: "\u6709\u65B0\u7ED3\u679C", pulse: false });
+    ).toMatchObject({ label: "Completed", kind: "completed", pulse: false });
   });
   it("shows failed, not completed, when the unseen run failed", () => {
     expect(
@@ -825,14 +825,14 @@ describe("unseen completion with background work", () => {
       task: { kind: "command" },
       status: "ready",
       receded: false,
-      pill: "有新结果",
+      pill: "Completed",
     },
     {
       roster: "dev server watchdog",
       task: { kind: "monitor" },
       status: "ready",
       receded: false,
-      pill: "有新结果",
+      pill: "Completed",
     },
     {
       roster: "awaited command",

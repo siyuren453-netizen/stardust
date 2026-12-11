@@ -589,20 +589,31 @@ function filterSidebarV2VisibleThreads<
   );
 }
 
+export type ThreadStatusPillKind =
+  | "pending_approval"
+  | "awaiting_input"
+  | "guest_request"
+  | "working"
+  | "connecting"
+  | "waiting"
+  | "failed"
+  | "plan_ready"
+  | "completed";
+
 export interface ThreadStatusPill {
-  label:
-    | "Working"
-    | "Connecting"
-    | "有新结果"
-    | "Failed"
-    | "Pending Approval"
-    | "Awaiting Input"
-    | "Guest Request"
-    | "Waiting"
-    | "Plan Ready";
+  /** A `msg()` string; render it through `useMessages()`. */
+  label: string;
+  kind: ThreadStatusPillKind;
   colorClass: string;
   dotClass: string;
   pulse: boolean;
+}
+
+export function resolveThreadStatusPillLabel(
+  pill: Pick<ThreadStatusPill, "label">,
+  resolve: MessageResolver = m,
+): string {
+  return resolve(pill.label);
 }
 
 type ThreadStatusInput = Pick<
@@ -986,7 +997,8 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {
-      label: "Pending Approval",
+      label: msg("Pending Approval"),
+      kind: "pending_approval",
       colorClass: "text-warning-foreground",
       dotClass: "bg-warning",
       pulse: false,
@@ -995,7 +1007,8 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
     return {
-      label: "Awaiting Input",
+      label: msg("Awaiting Input"),
+      kind: "awaiting_input",
       colorClass: "text-primary",
       dotClass: "bg-primary",
       pulse: false,
@@ -1004,7 +1017,8 @@ export function resolveThreadStatusPill(input: {
 
   if ((thread.pendingGuestMessageCount ?? 0) > 0) {
     return {
-      label: "Guest Request",
+      label: msg("Guest Request"),
+      kind: "guest_request",
       colorClass: "text-guest-foreground",
       dotClass: "bg-guest",
       pulse: false,
@@ -1016,7 +1030,8 @@ export function resolveThreadStatusPill(input: {
     thread.runtime?.status === "waiting"
   ) {
     return {
-      label: "Working",
+      label: msg("Working"),
+      kind: "working",
       colorClass: "text-primary",
       dotClass: "bg-sidebar-running-dot",
       pulse: true,
@@ -1029,7 +1044,8 @@ export function resolveThreadStatusPill(input: {
     thread.runtime?.status === "queued"
   ) {
     return {
-      label: "Connecting",
+      label: msg("Connecting"),
+      kind: "connecting",
       colorClass: "text-primary",
       dotClass: "bg-sidebar-running-dot",
       pulse: true,
@@ -1041,7 +1057,8 @@ export function resolveThreadStatusPill(input: {
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
   ) {
     return {
-      label: "Waiting",
+      label: msg("Waiting"),
+      kind: "waiting",
       colorClass: "text-sidebar-muted-foreground",
       dotClass: "bg-sidebar-muted-foreground",
       pulse: false,
@@ -1050,7 +1067,8 @@ export function resolveThreadStatusPill(input: {
 
   if (hasUnseenFailure(thread)) {
     return {
-      label: "Failed",
+      label: msg("Failed"),
+      kind: "failed",
       colorClass: "text-destructive-foreground",
       dotClass: "bg-destructive",
       pulse: false,
@@ -1064,7 +1082,8 @@ export function resolveThreadStatusPill(input: {
     thread.hasActionableProposedPlan;
   if (hasPlanReadyPrompt) {
     return {
-      label: "Plan Ready",
+      label: msg("Plan Ready"),
+      kind: "plan_ready",
       colorClass: "text-primary",
       dotClass: "bg-primary",
       pulse: false,
@@ -1073,7 +1092,8 @@ export function resolveThreadStatusPill(input: {
 
   if (hasUnseenCompletion(thread)) {
     return {
-      label: "有新结果",
+      label: msg("Completed"),
+      kind: "completed",
       colorClass: "text-success-foreground",
       dotClass: "bg-success",
       pulse: false,
@@ -1270,7 +1290,7 @@ export function resolveProjectStatusIndicator(
     if (status === null) continue;
     if (
       highestPriorityStatus === null ||
-      THREAD_STATUS_PRIORITY[status.label] > THREAD_STATUS_PRIORITY[highestPriorityStatus.label]
+      THREAD_STATUS_PRIORITY[status.kind] > THREAD_STATUS_PRIORITY[highestPriorityStatus.kind]
     ) {
       highestPriorityStatus = status;
     }
@@ -1302,16 +1322,16 @@ export function sortProjectsForSidebar<
   );
 }
 
-const THREAD_STATUS_PRIORITY: Record<ThreadStatusPill["label"], number> = {
-  "Pending Approval": 5,
-  "Awaiting Input": 4,
-  "Guest Request": 3.75,
-  Failed: 3.5,
-  Working: 3,
-  Connecting: 3,
-  Waiting: 2.5,
-  "Plan Ready": 2,
-  有新结果: 1,
+const THREAD_STATUS_PRIORITY: Record<ThreadStatusPillKind, number> = {
+  pending_approval: 5,
+  awaiting_input: 4,
+  guest_request: 3.75,
+  failed: 3.5,
+  working: 3,
+  connecting: 3,
+  waiting: 2.5,
+  plan_ready: 2,
+  completed: 1,
 };
 
 export interface ProjectMachineLabel {

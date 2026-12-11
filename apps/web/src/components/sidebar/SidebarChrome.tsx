@@ -21,7 +21,7 @@ import { useGT } from "gt-react";
 import { memo, useState } from "react";
 import { useNavigateToMainApp } from "./mainAppLocation";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { useEnvironmentIdentificationMode, useLegacySidebarEnabled } from "../../hooks/useSettings";
+import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -317,7 +317,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebar();
   const pullRequestsSupported = usePullRequestsSupported();
-  const legacySidebarEnabled = useLegacySidebarEnabled();
   const { compactSidebar, showSidebarQuickBar } = usePersonalPreferences();
   const petPreferences = usePetPreferences();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -379,13 +378,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   };
   return (
     <SidebarMenu className="flex-row items-center">
-      {!compactSidebar && !legacySidebarEnabled && pullRequestsSupported ? (
-        <SidebarUtilityItem
-          icon={<PullRequestGlyph.pullRequest />}
-          label={gt("Pull requests")}
-          onClick={handlePullRequestsClick}
-        />
-      ) : null}
       {!compactSidebar && issuesSupported ? (
         <SidebarUtilityItem
           icon={<IssueGlyph.issue />}
@@ -472,21 +464,19 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 <MessagesSquareIcon />
                 <span>{orchT("Group chat rooms")}</span>
               </Button>
-              {legacySidebarEnabled ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    openRecentWork();
-                  }}
-                >
-                  <HistoryIcon />
-                  <span>{uiText("Recent and saved for later")}</span>
-                </Button>
-              ) : null}
-              {(compactSidebar || legacySidebarEnabled) && pullRequestsSupported ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
+                  openRecentWork();
+                }}
+              >
+                <HistoryIcon />
+                <span>{uiText("Recent and saved for later")}</span>
+              </Button>
+              {pullRequestsSupported ? (
                 <Button
                   size="sm"
                   variant="ghost"

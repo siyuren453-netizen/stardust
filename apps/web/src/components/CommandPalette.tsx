@@ -2,7 +2,6 @@ import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import * as DateTime from "effect/DateTime";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { buildProjectActionItems } from "./CommandPalette.logic";
-import { useLegacySidebarEnabled } from "../hooks/useSettings";
 import { useAssistantText } from "../custom/i18n/assistantText";
 import { useFileTransferText } from "../custom/i18n/fileTransferText";
 import { useOrchestratorRoomsText } from "../custom/i18n/orchestratorRoomsText";
@@ -502,7 +501,6 @@ function OpenCommandPaletteDialog(props: {
   const messages = useMessages();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const legacySidebarEnabled = useLegacySidebarEnabled();
   const { openChildSearch, setOpen } = props;
   // Keyed by palette session: the intent and restored search only seed this
   // mount, and closing must not change what the closing palette shows.
@@ -1517,7 +1515,7 @@ function OpenCommandPaletteDialog(props: {
     if (firstOption) startNewProject(firstOption.environmentId, null);
   };
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> =
-    legacySidebarEnabled && !pathname.startsWith("/settings")
+    !pathname.startsWith("/settings")
       ? [
           {
             kind: "action",
