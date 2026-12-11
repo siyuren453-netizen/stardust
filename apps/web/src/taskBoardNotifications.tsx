@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { uiText } from "./i18n";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
@@ -13,8 +14,11 @@ import {
   shouldPresentBoardSummary,
 } from "./taskBoard.logic";
 import { useRightPanelStore } from "./rightPanelStore";
-import { TaskBoardSnooze } from "./components/TaskBoardIndicators";
 import { toastManager } from "./components/ui/toast";
+
+const LazyTaskBoardSnooze = lazy(() =>
+  import("./components/TaskBoardIndicators").then((mod) => ({ default: mod.TaskBoardSnooze })),
+);
 const STORAGE_KEY = "t3code:task-board-notifications:v1";
 export function startTaskBoardNotifications(
   registry: AtomRegistry.AtomRegistry,
@@ -86,7 +90,9 @@ export function startTaskBoardNotifications(
                   <span className="block space-y-2">
                     <span className="block">{task.title}</span>
                     <span className="block">{task.blocked || task.next}</span>
-                    <TaskBoardSnooze task={task} environmentId={ref?.environmentId} />
+                    <Suspense fallback={null}>
+                      <LazyTaskBoardSnooze task={task} environmentId={ref?.environmentId} />
+                    </Suspense>
                   </span>
                 ),
                 ...(ref

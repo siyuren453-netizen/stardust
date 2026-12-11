@@ -1,3 +1,4 @@
+import { Dialog as CommandDialogPrimitive } from "@base-ui/react/dialog";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 
 import {
@@ -8,8 +9,7 @@ import {
 import { ComposerHandleContext } from "../composerHandleContext";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import type { CommandPaletteReturnContext } from "./CommandPalette.logic";
-import { CommandDialog } from "./ui/command";
+import type { CommandPaletteReturnContext } from "./commandPaletteState";
 
 const LazyCommandPaletteDialog = lazy(() =>
   import("./CommandPalette").then((module) => ({ default: module.CommandPaletteDialog })),
@@ -30,7 +30,7 @@ export function CommandPaletteHost({ children }: { children: ReactNode }) {
   return (
     <ComposerHandleContext value={composerHandleRef}>
       <ThreadContextDragGhost />
-      <CommandDialog
+      <CommandDialogPrimitive.Root
         open={state.open}
         onOpenChange={(open, eventDetails) => {
           // Held Escape emits repeat keydowns; only a fresh press should step back or close.
@@ -59,7 +59,7 @@ export function CommandPaletteHost({ children }: { children: ReactNode }) {
             />
           </Suspense>
         ) : null}
-      </CommandDialog>
+      </CommandDialogPrimitive.Root>
     </ComposerHandleContext>
   );
 }

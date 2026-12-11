@@ -22,13 +22,13 @@ import {
   assistantThreadKey,
   summarizeAssistantHubStatus,
   type AssistantHubStatusSummary,
-} from "./assistantHub.logic";
+} from "./assistantHubStatus.logic";
 import { useAssistantText } from "./i18n/assistantText";
 import { useFileTransferText } from "./i18n/fileTransferText";
 import { useOverviewText } from "./i18n/overviewText";
 import { useSystemMetricsText } from "./i18n/systemMetricsText";
 import { useMultiHostEnvironments, useScopedMultiHostTargets } from "./multiHostEnvironments";
-import { useWebFileTransferBadge } from "./webFileTransferManager";
+import { useWebFileTransferBadge } from "./webFileTransferBadgeStore";
 
 const MAX_SIDEBAR_ACTIVE_FAMILY_ROOTS = 16;
 

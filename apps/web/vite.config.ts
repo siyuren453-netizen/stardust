@@ -785,8 +785,30 @@ export default defineConfig(({ command }) => {
                     },
                     ...vendorChunkGroups.map((group) => ({ ...group, name: `${group.name}-lazy` })),
                     {
+                      name: "vendor-clerk-lazy",
+                      test: /[/\\]node_modules[/\\]@clerk[/\\]/,
+                      priority: 32,
+                    },
+                    {
+                      name: "vendor-pierre-words-lazy",
+                      test: /[/\\]node_modules[/\\]@pierre[/\\]words[/\\]/,
+                      priority: 24,
+                    },
+                    {
+                      name: "composer-editor",
+                      test: /[/\\]node_modules[/\\](?:@tiptap|prosemirror-|linkifyjs)[/\\]/,
+                      priority: 22,
+                    },
+                    {
+                      name: "StardustParticles",
+                      test: /[/\\]apps[/\\]web[/\\]src[/\\]components[/\\]chat[/\\](?:StardustParticles\.tsx|stardustParticlesCanvas\.ts)$/,
+                      includeDependenciesRecursively: false,
+                      minSize: 0,
+                      priority: 20,
+                    },
+                    {
                       name: "app-lazy-shared",
-                      test: /[/\\](?:packages[/\\](?:contracts|shared)[/\\]|packages[/\\]client-runtime[/\\]src[/\\](?!(?:device|zip)[/\\])|apps[/\\]web[/\\]src[/\\](?:components[/\\]ui[/\\](?!calendar)|hooks[/\\]|lib[/\\](?!lucideIconByName|syntaxHighlighting|incrementalHighlighting|diffRendering|readableSyntaxTheme)|state[/\\]|environments[/\\]|i18n[/\\]|rpc[/\\]|cloud[/\\](?!ConnectOnboarding|RelayClientInstall)|custom[/\\](?:i18n[/\\]|(?:customEventsClient|customHttpClient|ergonomicsPreferences|personalPreferences|multiHostEnvironments|activeComposerRegistry|pet[/\\]petPreferences)\.ts$)))/,
+                      test: /[/\\](?:packages[/\\](?:contracts|shared)[/\\]|packages[/\\]client-runtime[/\\]src[/\\](?!(?:device|zip)[/\\])|apps[/\\]web[/\\]src[/\\](?:composerDraft[/\\]|components[/\\]ui[/\\](?!calendar)|hooks[/\\]|lib[/\\](?!lucideIconByName|syntaxHighlighting|incrementalHighlighting|diffRendering|readableSyntaxTheme)|state[/\\]|environments[/\\]|i18n[/\\]|rpc[/\\]|cloud[/\\](?!ConnectOnboarding|RelayClientInstall|useCloudLinkController)|custom[/\\](?:i18n[/\\]|(?:customEventsClient|customHttpClient|ergonomicsPreferences|personalPreferences|multiHostEnvironments|activeComposerRegistry|pet[/\\]petPreferences)\.ts$)))/,
                       minShareCount: 2,
                       priority: 15,
                     },

@@ -22,7 +22,7 @@ import {
   getReasoningTraitStep,
   type PromptUltrathink,
   type TraitsSelectionInput,
-} from "./TraitsPicker";
+} from "./traitsLogic";
 
 type ComposerProviderStateInput = {
   provider: ProviderDriverKind;

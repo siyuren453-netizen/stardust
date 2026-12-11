@@ -1,10 +1,9 @@
-import { T, msg, useGT, useLocale, useMessages } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 
 import { uiText } from "~/i18n";
 import { DESKTOP_THEMES } from "@t3tools/shared/themePalettes";
 import { MonitorIcon, MoonIcon, PaletteIcon, SunIcon } from "lucide-react";
 
-import { m } from "../i18n/messages";
 import { useCustomThemes } from "../hooks/useCustomThemes";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { useTheme } from "../hooks/useTheme";
@@ -17,9 +16,9 @@ import {
 } from "./CommandPalette.logic";
 import { toggleThemeEditorForTheme } from "./settings/themeEditorStore";
 import { getThemeCardDefinition, ThemePreviewCircle } from "./settings/ThemePreviewCircles";
-import { stackedThreadToast, toastManager } from "./ui/toast";
+import { notifyThemeSaveFailure } from "./themeAppearanceActions";
 
-export const APPEARANCE_OPTIONS = [
+const APPEARANCE_OPTIONS = [
   {
     mode: "system",
     get label() {
@@ -42,16 +41,6 @@ export const APPEARANCE_OPTIONS = [
     icon: MoonIcon,
   },
 ] as const;
-
-export function notifyThemeSaveFailure(): void {
-  toastManager.add(
-    stackedThreadToast({
-      type: "error",
-      title: m(msg("Couldn't save theme selection")),
-      description: m(msg("Try again.")),
-    }),
-  );
-}
 
 // Reads its own source hooks so the compiler caches the cards on them. Taking the
 // sources as arguments would leave it hook-free, and the compiler would cache nothing.

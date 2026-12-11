@@ -69,11 +69,16 @@ export interface WebFileTransferManagerSnapshot {
   readonly hostDownloadErrors: readonly WebHostDownloadError[];
 }
 
-export interface WebFileTransferBadgeState {
-  readonly activeCount: number;
-  readonly progressPercent: number | null;
-  readonly hasError: boolean;
-}
+import {
+  publishWebFileTransferBadge,
+  resetWebFileTransferBadgeForTests,
+} from "./webFileTransferBadgeStore";
+
+export {
+  getWebFileTransferBadgeSnapshot,
+  subscribeWebFileTransferBadge,
+  type WebFileTransferBadgeState,
+} from "./webFileTransferBadgeStore";
 
 export type WebFileTransferCompletionEvent = {
   readonly environmentId: EnvironmentId | null | undefined;
@@ -147,18 +152,10 @@ const INITIAL_SNAPSHOT: WebFileTransferManagerSnapshot = Object.freeze({
   hostDownloadErrors: Object.freeze([]),
 });
 
-const INITIAL_BADGE: WebFileTransferBadgeState = Object.freeze({
-  activeCount: 0,
-  progressPercent: null,
-  hasError: false,
-});
-
 const stateListeners = new Set<() => void>();
-const badgeListeners = new Set<() => void>();
 const completionListeners = new Set<(event: WebFileTransferCompletionEvent) => void>();
 
 let currentSnapshot: WebFileTransferManagerSnapshot = INITIAL_SNAPSHOT;
-let currentBadge: WebFileTransferBadgeState = INITIAL_BADGE;
 let transferNotifier: WebFileTransferNotifier | null = null;
 
 let managerGeneration = 0;
@@ -194,17 +191,7 @@ function setSnapshot(next: WebFileTransferManagerSnapshot): void {
     listener();
   }
 
-  const nextBadge = computeWebFileTransferBadge(currentSnapshot);
-  if (
-    nextBadge.activeCount !== currentBadge.activeCount ||
-    nextBadge.progressPercent !== currentBadge.progressPercent ||
-    nextBadge.hasError !== currentBadge.hasError
-  ) {
-    currentBadge = nextBadge;
-    for (const listener of badgeListeners) {
-      listener();
-    }
-  }
+  publishWebFileTransferBadge(computeWebFileTransferBadge(currentSnapshot));
 }
 
 function withActiveHostDownloads(
@@ -482,29 +469,6 @@ export function useWebFileTransferSnapshot(): WebFileTransferManagerSnapshot {
     subscribeWebFileTransferManager,
     getWebFileTransferSnapshot,
     () => INITIAL_SNAPSHOT,
-  );
-}
-
-export function getWebFileTransferBadgeSnapshot(): WebFileTransferBadgeState {
-  return currentBadge;
-}
-
-export function subscribeWebFileTransferBadge(listener: () => void): () => void {
-  badgeListeners.add(listener);
-  return () => {
-    badgeListeners.delete(listener);
-  };
-}
-
-export function useWebFileTransferBadge(): {
-  readonly activeCount: number;
-  readonly progressPercent: number | null;
-  readonly hasError: boolean;
-} {
-  return useSyncExternalStore(
-    subscribeWebFileTransferBadge,
-    getWebFileTransferBadgeSnapshot,
-    () => INITIAL_BADGE,
   );
 }
 
@@ -971,8 +935,7 @@ export function __resetWebFileTransferManagerForTests(): void {
   activeHostDownloadHandles.clear();
 
   stateListeners.clear();
-  badgeListeners.clear();
   completionListeners.clear();
   currentSnapshot = INITIAL_SNAPSHOT;
-  currentBadge = INITIAL_BADGE;
+  resetWebFileTransferBadgeForTests();
 }

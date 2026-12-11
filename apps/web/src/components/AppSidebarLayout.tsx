@@ -53,7 +53,7 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
-import { SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { SidebarChromeHeader } from "./sidebar/SidebarChromeHeader";
 
 const LegacyThreadSidebar = lazy(() => import("./LegacySidebar"));
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
