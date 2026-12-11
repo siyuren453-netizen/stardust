@@ -198,6 +198,7 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   archiveCloudComposerDrafts,
+  clearComposerDraft,
   clearComposerDraftContent,
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
@@ -214,6 +215,7 @@ import {
   findNewTaskDraftKeys,
   flushComposerDrafts,
   getComposerDraftSnapshot,
+  getRetainedComposerDraftSelectionCount,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
@@ -2928,5 +2930,69 @@ describe("mobile composer drafts", () => {
       },
     });
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+  });
+
+  it("releases retained composer draft selections on clear/environment removal and bounds historical entries", async () => {
+    const envA = EnvironmentId.make("selection-env-a");
+    const envB = EnvironmentId.make("selection-env-b");
+    const keyA = `${envA}:thread-1`;
+    const keyB = `${envA}:thread-2`;
+    const keyC = `${envB}:thread-3`;
+
+    setComposerDraftText(keyA, "Hello world");
+    rememberComposerDraftSelection(keyA, "Hello world", { start: 2, end: 5 });
+    expect(captureComposerDraftInsertion(keyA)).toEqual({
+      text: "Hello world",
+      start: 2,
+      end: 5,
+    });
+
+    // Clearing draft content immediately drops its retained caret selection.
+    clearComposerDraftContent(keyA);
+    setComposerDraftText(keyA, "Hello world");
+    expect(captureComposerDraftInsertion(keyA)).toEqual({
+      text: "Hello world",
+      start: 11,
+      end: 11,
+    });
+
+    // Clearing an entire draft or environment removes retained selections for those keys.
+    setComposerDraftText(keyB, "Draft B");
+    rememberComposerDraftSelection(keyB, "Draft B", { start: 1, end: 3 });
+    setComposerDraftText(keyC, "Draft C");
+    rememberComposerDraftSelection(keyC, "Draft C", { start: 0, end: 4 });
+    clearComposerDraft(keyC);
+    setComposerDraftText(keyC, "Draft C");
+    expect(captureComposerDraftInsertion(keyC)).toEqual({
+      text: "Draft C",
+      start: 7,
+      end: 7,
+    });
+
+    await clearComposerDraftsEnvironment(envA);
+    setComposerDraftText(keyB, "Draft B");
+    expect(captureComposerDraftInsertion(keyB)).toEqual({
+      text: "Draft B",
+      start: 7,
+      end: 7,
+    });
+
+    // Visiting many historical drafts does not accumulate selection entries without bound.
+    for (let i = 0; i < 100; i += 1) {
+      rememberComposerDraftSelection(`hist-env:thread-${i}`, `text-${i}`, { start: 1, end: 2 });
+    }
+    expect(getRetainedComposerDraftSelectionCount()).toBe(64);
+    setComposerDraftText("hist-env:thread-0", "text-0");
+    expect(captureComposerDraftInsertion("hist-env:thread-0")).toEqual({
+      text: "text-0",
+      start: 6,
+      end: 6,
+    });
+    setComposerDraftText("hist-env:thread-99", "text-99");
+    expect(captureComposerDraftInsertion("hist-env:thread-99")).toEqual({
+      text: "text-99",
+      start: 1,
+      end: 2,
+    });
   });
 });

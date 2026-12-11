@@ -97,13 +97,60 @@ interface ComposerDraftSelection {
   readonly end: number;
 }
 
+const MAX_COMPOSER_DRAFT_SELECTIONS = 64;
+const savedComposerDraftSelections = new Map<string, ComposerDraftSelection>();
+const mountedComposerDraftSelectionUpdaters = new Map<
+  string,
+  Set<(selection: ComposerDraftSelection | null) => void>
+>();
+
+function notifyComposerDraftSelection(
+  draftKey: string,
+  selection: ComposerDraftSelection | null,
+): void {
+  const updaters = mountedComposerDraftSelectionUpdaters.get(draftKey);
+  if (!updaters) return;
+  for (const update of updaters) {
+    update(selection);
+  }
+}
+
+function clearComposerDraftSelection(draftKey: string): void {
+  const hadSaved = savedComposerDraftSelections.delete(draftKey);
+  if (hadSaved || mountedComposerDraftSelectionUpdaters.has(draftKey)) {
+    notifyComposerDraftSelection(draftKey, null);
+  }
+}
+
+export function getRetainedComposerDraftSelectionCount(): number {
+  return savedComposerDraftSelections.size;
+}
+
 // Keyed by draft so a caret move in one composer neither replaces another draft's caret
-// nor notifies its readers. Kept alive so the caret survives the composer unmounting.
-const composerDraftSelectionAtom = Atom.family((_draftKey: string) =>
-  Atom.make<ComposerDraftSelection | null>(null).pipe(
-    Atom.keepAlive,
-    Atom.withLabel("mobile:composer-draft-selection"),
-  ),
+// nor notifies its readers. Backed by a bounded LRU map instead of permanent Atom.keepAlive
+// so unmounted composers release their registry nodes while preserving recent caret positions.
+const composerDraftSelectionAtom = Atom.family((draftKey: string) =>
+  Atom.writable(
+    (get) => {
+      const update = (selection: ComposerDraftSelection | null) => get.setSelf(selection);
+      let updaters = mountedComposerDraftSelectionUpdaters.get(draftKey);
+      if (!updaters) {
+        updaters = new Set();
+        mountedComposerDraftSelectionUpdaters.set(draftKey, updaters);
+      }
+      updaters.add(update);
+      get.addFinalizer(() => {
+        const current = mountedComposerDraftSelectionUpdaters.get(draftKey);
+        if (!current) return;
+        current.delete(update);
+        if (current.size === 0) {
+          mountedComposerDraftSelectionUpdaters.delete(draftKey);
+        }
+      });
+      return savedComposerDraftSelections.get(draftKey) ?? null;
+    },
+    (ctx, selection: ComposerDraftSelection | null) => ctx.setSelf(selection),
+  ).pipe(Atom.withLabel("mobile:composer-draft-selection")),
 );
 const NO_COMPOSER_DRAFT_SELECTION_ATOM = Atom.make<ComposerDraftSelection | null>(null);
 
@@ -147,7 +194,18 @@ export function rememberComposerDraftSelection(
   text: string,
   selection: { start: number; end: number },
 ): void {
-  appAtomRegistry.set(composerDraftSelectionAtom(draftKey), { text, ...selection });
+  const next: ComposerDraftSelection = { text, ...selection };
+  if (savedComposerDraftSelections.has(draftKey)) {
+    savedComposerDraftSelections.delete(draftKey);
+  } else if (savedComposerDraftSelections.size >= MAX_COMPOSER_DRAFT_SELECTIONS) {
+    const oldestKey = savedComposerDraftSelections.keys().next().value;
+    if (oldestKey !== undefined) {
+      savedComposerDraftSelections.delete(oldestKey);
+      notifyComposerDraftSelection(oldestKey, null);
+    }
+  }
+  savedComposerDraftSelections.set(draftKey, next);
+  notifyComposerDraftSelection(draftKey, next);
 }
 
 function matchingComposerDraftSelection(
@@ -163,10 +221,7 @@ function readComposerDraftSelection(
   draftKey: string,
   text: string,
 ): { start: number; end: number } | null {
-  return matchingComposerDraftSelection(
-    appAtomRegistry.get(composerDraftSelectionAtom(draftKey)),
-    text,
-  );
+  return matchingComposerDraftSelection(savedComposerDraftSelections.get(draftKey) ?? null, text);
 }
 
 export function useComposerDraftSelection(
@@ -242,7 +297,7 @@ function contextInsertionRange(
   draft: ComposerDraft,
   target?: ComposerDraftInsertion,
 ) {
-  const captured = target ?? appAtomRegistry.get(composerDraftSelectionAtom(draftKey));
+  const captured = target ?? savedComposerDraftSelections.get(draftKey) ?? null;
   // Follow edits made during writes; append when an edit touched the captured range.
   const selection = captured ? mapCapturedRange(captured, draft.text) : null;
   const start = Math.max(0, Math.min(selection?.start ?? draft.text.length, draft.text.length));
@@ -1205,6 +1260,7 @@ export async function archiveCloudComposerDrafts(
     if (environmentId !== null && environmentIds.has(environmentId)) {
       savedDrafts[key] = draft;
       delete remaining[key];
+      clearComposerDraftSelection(key);
     }
   }
   const savedMessages = new Map(
@@ -1377,6 +1433,12 @@ function updateComposerDrafts(
   const next = update(current);
   if (next === current) {
     return;
+  }
+  for (const draftKey of Object.keys(current)) {
+    const nextDraft = next[draftKey];
+    if (nextDraft === undefined || nextDraft.text.length === 0) {
+      clearComposerDraftSelection(draftKey);
+    }
   }
   appAtomRegistry.set(composerDraftsAtom, next);
   schedulePersistComposerState();
@@ -1982,6 +2044,7 @@ export function clearComposerDraftContent(
   },
 ): void {
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
+  clearComposerDraftSelection(draftKey);
   markComposerDraftReset(draftKey);
   updateComposerDrafts((current) => clearComposerDraftContentState(current, draftKey, options));
   if (!options?.deferAttachmentCleanup) {
@@ -1994,6 +2057,7 @@ export function clearComposerDraft(
   options?: { readonly deferAttachmentCleanup?: boolean },
 ): void {
   abortComposerDraftOperations(draftKey);
+  clearComposerDraftSelection(draftKey);
   markComposerDraftReset(draftKey);
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {
@@ -2126,6 +2190,14 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
     .flatMap(([, draft]) => draft.attachments);
   // Keys with no stored draft yet (an empty thread composer) can still have a pick running.
   const environmentPrefix = `${environmentId}:`;
+  for (const draftKey of savedComposerDraftSelections.keys()) {
+    if (
+      draftKey.startsWith(environmentPrefix) ||
+      (current[draftKey] !== undefined && next[draftKey] === undefined)
+    ) {
+      clearComposerDraftSelection(draftKey);
+    }
+  }
   abortComposerDraftOperationsWhere(
     (draftKey) =>
       draftKey.startsWith(environmentPrefix) ||

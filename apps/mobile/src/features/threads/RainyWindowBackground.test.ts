@@ -45,7 +45,7 @@ import {
   getGlimmerHeroTimerStyle,
   resolveGlimmerSkyIntensity,
 } from "../../lib/glimmerDepthSurface";
-import DefaultRainyWindowBackground, { RainyWindowBackground } from "./RainyWindowBackground";
+import { RainyWindowBackground } from "./RainyWindowBackground";
 
 describe("RainyWindowBackground", () => {
   const source = NodeFS.readFileSync(
@@ -125,7 +125,6 @@ describe("RainyWindowBackground", () => {
   });
 
   it("exports a React.memo-wrapped minimal radial sky canvas with touch pass-through", () => {
-    expect(RainyWindowBackground).toBe(DefaultRainyWindowBackground);
     const memoComponent = RainyWindowBackground as unknown as {
       $$typeof?: symbol;
       compare?: unknown;

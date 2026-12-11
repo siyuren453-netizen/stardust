@@ -61,6 +61,8 @@ import {
   type MobileSwarmBoardSummary,
 } from "./threadSwarm";
 import {
+  SWARM_BOARDS_QUERY_LIMIT,
+  SWARM_BOARDS_QUERY_TAIL,
   SWARM_OPEN_POLL_MS,
   createThreadSwarmPoller,
   formatSwarmProviderInstanceLabel,
@@ -142,6 +144,7 @@ describe("ThreadSwarmSheet gating and poller", () => {
     const calls: Array<{
       readonly activeOnly: boolean;
       readonly limit: number;
+      readonly boardTail: number;
       readonly signal: AbortSignal;
       readonly deferred: ReturnType<typeof createDeferred<FetchMobileSwarmBoardsResult>>;
     }> = [];
@@ -151,9 +154,9 @@ describe("ThreadSwarmSheet gating and poller", () => {
     }> = [];
 
     const poller = createThreadSwarmPoller({
-      fetchBoards: ({ activeOnly, limit, signal }) => {
+      fetchBoards: ({ activeOnly, limit, boardTail, signal }) => {
         const deferred = createDeferred<FetchMobileSwarmBoardsResult>();
-        calls.push({ activeOnly, limit, signal, deferred });
+        calls.push({ activeOnly, limit, boardTail, signal, deferred });
         return deferred.promise;
       },
       onBoards: (payload) => delivered.push(payload),
@@ -163,8 +166,9 @@ describe("ThreadSwarmSheet gating and poller", () => {
     poller.start({ connection, connectionKey: "k1", sheetOpen: false });
     expect(poller.isRunning()).toBe(false);
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.activeOnly).toBe(true);
-    expect(calls[0]?.limit).toBe(8);
+    expect(calls[0]?.activeOnly).toBe(false);
+    expect(calls[0]?.limit).toBe(SWARM_BOARDS_QUERY_LIMIT);
+    expect(calls[0]?.boardTail).toBe(SWARM_BOARDS_QUERY_TAIL);
 
     calls[0]!.deferred.resolve({
       ok: true,

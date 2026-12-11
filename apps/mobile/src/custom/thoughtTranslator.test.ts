@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "@effect/vitest";
 import { type CustomServerConnection } from "./customHttp";
 import {
   DEFAULT_THOUGHT_TRANSLATOR_CONFIG,
+  MAX_CONCURRENT_THOUGHT_TRANSLATIONS,
   THOUGHT_TRANSLATOR_STORAGE_FILE,
   __resetThoughtTranslatorStateForTests,
   clearThoughtTranslationCache,
@@ -297,5 +298,177 @@ describe("mobile thoughtTranslator persistence & cache behavior", () => {
 
     clearThoughtTranslationCache();
     expect(getThoughtTranslationCacheSize()).toBe(0);
+  });
+
+  it("caps concurrent translation requests at 3 and drains queued requests cleanly", async () => {
+    let activeCount = 0;
+    let maxActiveCount = 0;
+    let onNextStart: (() => void) | null = null;
+    const pendingRequests: Array<{
+      readonly text: string;
+      readonly signal: AbortSignal | null | undefined;
+      readonly deferred: ReturnType<typeof createDeferred<Response>>;
+    }> = [];
+
+    const waitForStartedCount = async (expected: number): Promise<void> => {
+      while (pendingRequests.length < expected) {
+        await new Promise<void>((resolve) => {
+          onNextStart = resolve;
+        });
+      }
+    };
+
+    const fetchImpl = vi.fn<typeof fetch>((_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { readonly text: string };
+      activeCount += 1;
+      maxActiveCount = Math.max(maxActiveCount, activeCount);
+      const deferred = createDeferred<Response>();
+      pendingRequests.push({ text: body.text, signal: init?.signal, deferred });
+      const notify = onNextStart;
+      onNextStart = null;
+      notify?.();
+      return deferred.promise.finally(() => {
+        activeCount -= 1;
+      });
+    });
+
+    const total = 10;
+    const cancelQueued = new AbortController();
+    const promises = Array.from({ length: total }, (_, index) =>
+      requestThoughtTranslation({
+        text: `English thought header number ${index}`,
+        kind: "title",
+        connection: TEST_CONNECTION,
+        fetchImpl,
+        ...(index === 5 ? { signal: cancelQueued.signal } : {}),
+      }),
+    );
+
+    await waitForStartedCount(3);
+    expect(MAX_CONCURRENT_THOUGHT_TRANSLATIONS).toBe(3);
+    expect(activeCount).toBe(3);
+    expect(pendingRequests).toHaveLength(3);
+
+    // Cancel a queued item before it reaches fetch; it must never hit the network.
+    cancelQueued.abort(new Error("user scrolled away"));
+    const cancelledResult = await promises[5];
+    expect(cancelledResult).toMatchObject({ ok: false, error: "user scrolled away" });
+
+    // Resolve requests one by one and confirm concurrency never exceeds 3.
+    const expectedNetworkCalls = total - 1;
+    for (let cursor = 0; cursor < expectedNetworkCalls; cursor += 1) {
+      await waitForStartedCount(cursor + 1);
+      expect(activeCount).toBeLessThanOrEqual(3);
+      const current = pendingRequests[cursor]!;
+      current.deferred.resolve(
+        makeJsonResponse({ ok: true, translatedText: `译:${current.text}` }),
+      );
+      await promises.find((_, idx) => `English thought header number ${idx}` === current.text);
+    }
+
+    const results = await Promise.all(promises);
+    expect(maxActiveCount).toBe(3);
+    expect(fetchImpl).toHaveBeenCalledTimes(expectedNetworkCalls);
+    for (let index = 0; index < total; index += 1) {
+      if (index === 5) {
+        expect(results[index]?.ok).toBe(false);
+      } else {
+        expect(results[index]).toEqual({
+          ok: true,
+          translatedText: `译:English thought header number ${index}`,
+          fromCache: false,
+        });
+      }
+    }
+  });
+
+  it("keeps shared in-flight request alive when one waiter aborts and aborts network only after the last waiter cancels", async () => {
+    const firstFetchStarted = createDeferred<void>();
+    const firstFetchGate = createDeferred<Response>();
+    let capturedSignal: AbortSignal | null | undefined;
+    const fetchImpl = vi.fn<typeof fetch>((_url, init) => {
+      capturedSignal = init?.signal;
+      firstFetchStarted.resolve();
+      return new Promise<Response>((resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(new Error("underlying fetch aborted")),
+          { once: true },
+        );
+        void firstFetchGate.promise.then(resolve, reject);
+      });
+    });
+
+    const waiterA = new AbortController();
+    const waiterB = new AbortController();
+    const reqA = requestThoughtTranslation({
+      text: "Shared reasoning block across views",
+      connection: TEST_CONNECTION,
+      fetchImpl,
+      signal: waiterA.signal,
+    });
+    const reqB = requestThoughtTranslation({
+      text: "Shared reasoning block across views",
+      connection: TEST_CONNECTION,
+      fetchImpl,
+      signal: waiterB.signal,
+    });
+
+    await firstFetchStarted.promise;
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // First caller aborts: waiterA settles immediately as cancelled, but network stays alive for waiterB.
+    waiterA.abort(new Error("panel A unmounted"));
+    expect(await reqA).toMatchObject({ ok: false, error: "panel A unmounted" });
+    expect(capturedSignal?.aborted).toBe(false);
+
+    firstFetchGate.resolve(makeJsonResponse({ ok: true, translatedText: "共享思考块译文" }));
+    expect(await reqB).toEqual({
+      ok: true,
+      translatedText: "共享思考块译文",
+      fromCache: false,
+    });
+    expect(getThoughtTranslationCacheSize()).toBe(1);
+
+    // Second scenario: all waiters abort -> underlying fetch MUST abort once the last waiter cancels.
+    const secondFetchStarted = createDeferred<void>();
+    let secondSignal: AbortSignal | null | undefined;
+    const secondFetch = vi.fn<typeof fetch>((_url, init) => {
+      secondSignal = init?.signal;
+      secondFetchStarted.resolve();
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("second fetch aborted")), {
+          once: true,
+        });
+      });
+    });
+
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    const p1 = requestThoughtTranslation({
+      text: "Abort when everyone leaves",
+      connection: TEST_CONNECTION,
+      fetchImpl: secondFetch,
+      signal: c1.signal,
+    });
+    const p2 = requestThoughtTranslation({
+      text: "Abort when everyone leaves",
+      connection: TEST_CONNECTION,
+      fetchImpl: secondFetch,
+      signal: c2.signal,
+    });
+
+    await secondFetchStarted.promise;
+    expect(secondFetch).toHaveBeenCalledTimes(1);
+    expect(secondSignal?.aborted).toBe(false);
+
+    c1.abort(new Error("first left"));
+    expect(await p1).toMatchObject({ ok: false, error: "first left" });
+    expect(secondSignal?.aborted).toBe(false);
+
+    c2.abort(new Error("last left"));
+    expect(await p2).toMatchObject({ ok: false, error: "last left" });
+    expect(secondSignal?.aborted).toBe(true);
   });
 });

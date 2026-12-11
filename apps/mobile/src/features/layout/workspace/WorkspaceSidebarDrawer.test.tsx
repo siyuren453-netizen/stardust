@@ -25,6 +25,26 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => new Map(),
 }));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: <T,>(props: {
+    readonly data: readonly T[];
+    readonly ListHeaderComponent?: ReactNode;
+    readonly ListEmptyComponent?: ReactNode;
+    readonly keyExtractor?: (item: T, index: number) => string;
+    readonly renderItem: (input: { item: T; index: number }) => ReactNode;
+  }) => (
+    <div>
+      {props.ListHeaderComponent}
+      {props.data.length === 0
+        ? props.ListEmptyComponent
+        : props.data.map((item, index) => (
+            <div key={props.keyExtractor?.(item, index) ?? String(index)}>
+              {props.renderItem({ item, index })}
+            </div>
+          ))}
+    </div>
+  ),
+}));
 vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("react-native-svg", () => ({
   default: (props: { children?: ReactNode }) => <svg>{props.children}</svg>,
@@ -317,6 +337,9 @@ vi.mock("../../../components/ui/ListRow", () => ({
 }));
 vi.mock("../../../components/ui/ScreenScrollView", () => ({
   ScreenScrollView: ({ children }: { children?: ReactNode }) => children,
+}));
+vi.mock("../../../native/NativeScrollViewMarker", () => ({
+  NativeScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 import { ToolHost } from "./ToolHost";
 import { DrawerMenuButton, WorkspaceDrawerProvider } from "./WorkspaceDrawerContext";
