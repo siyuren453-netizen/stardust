@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m, type MessageResolver } from "~/i18n/messages";
 import { useUiText } from "~/i18n/useUiText";
 
 import { Toolbar } from "@base-ui/react/toolbar";
@@ -22,19 +24,32 @@ export type ModelPickerAgent = {
   reason?: string;
 };
 
-export function describeUnavailableInstance(entry: ProviderInstanceEntry): string {
+export function describeUnavailableInstance(
+  entry: ProviderInstanceEntry,
+  resolve: MessageResolver = m,
+): string {
   const label = entry.displayName;
   // An unavailable instance (a driver this build lacks or the policy leaves out) says why instead.
   if ((!entry.enabled && entry.isAvailable) || entry.status === "disabled") {
-    return `${label}: Disabled in settings.`;
+    return resolve(msg("{label}: Disabled in settings.", { label }));
   }
   if (entry.status === "ready" && entry.isAvailable) {
     return label;
   }
-  const kind =
-    entry.status === "error" ? "Unavailable" : entry.status === "warning" ? "Limited" : "Not ready";
-  const msg = entry.snapshot.message?.trim();
-  return msg ? `${label}: ${kind}. ${msg}` : `${label}: ${kind}.`;
+  const detail = entry.snapshot.message?.trim();
+  if (entry.status === "error") {
+    return detail
+      ? resolve(msg("{label}: Unavailable. {detail}", { label, detail }))
+      : resolve(msg("{label}: Unavailable.", { label }));
+  }
+  if (entry.status === "warning") {
+    return detail
+      ? resolve(msg("{label}: Limited. {detail}", { label, detail }))
+      : resolve(msg("{label}: Limited.", { label }));
+  }
+  return detail
+    ? resolve(msg("{label}: Not ready. {detail}", { label, detail }))
+    : resolve(msg("{label}: Not ready.", { label }));
 }
 
 export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {

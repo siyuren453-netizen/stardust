@@ -273,10 +273,10 @@ export function OpenSourceLicensesPanel() {
     <SettingsPageContainer>
       <SettingsSection title={text("Stardust licenses")}>
         {[
-          { title: "MIT License", contents: stardustLicense },
-          { title: "NOTICE", contents: stardustNotice },
-        ].map(({ title, contents }) => (
-          <Collapsible key={title}>
+          { key: "mit", title: gt("MIT License"), contents: stardustLicense },
+          { key: "notice", title: "NOTICE", contents: stardustNotice },
+        ].map(({ key, title, contents }) => (
+          <Collapsible key={key}>
             <CollapsibleTrigger className="flex min-h-10 items-center gap-2 px-3 text-left sm:px-4">
               <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
               {title}

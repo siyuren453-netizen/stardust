@@ -1,5 +1,6 @@
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import type { SidebarCategoryPreset, SidebarCategorySettings } from "@t3tools/contracts/settings";
+import { msg } from "gt-react";
 import { uiText } from "./i18n";
 import { useSyncExternalStore } from "react";
 
@@ -17,10 +18,10 @@ export type ThreadCategoryGroup = string;
 export type EditableCategoryPreset = Exclude<SidebarCategoryPreset, "project">;
 export const UNSORTED_CATEGORY_ID = "unsorted";
 export const SIDEBAR_CATEGORY_PRESETS = {
-  general: { label: "General preset", description: "A bit of everything" },
-  developer: { label: "Developer", description: "Mostly code" },
-  creator: { label: "Creator", description: "Writing, video, and publishing" },
-  project: { label: "By project", description: "Organize by folder" },
+  general: { label: msg("General preset"), description: msg("A bit of everything") },
+  developer: { label: msg("Developer"), description: msg("Mostly code") },
+  creator: { label: msg("Creator"), description: msg("Writing, video, and publishing") },
+  project: { label: msg("By project"), description: msg("Organize by folder") },
 } as const satisfies Record<SidebarCategoryPreset, { label: string; description: string }>;
 
 function category(id: string, label: string, keywords: string): ThreadCategory {
@@ -53,7 +54,11 @@ const PRESET_CATEGORIES: Record<SidebarCategoryPreset, readonly ThreadCategory[]
   ],
   project: [],
 };
-const UNSORTED: ThreadCategory = { id: UNSORTED_CATEGORY_ID, label: "Unsorted", keywords: [] };
+const UNSORTED: ThreadCategory = {
+  id: UNSORTED_CATEGORY_ID,
+  label: msg("Unsorted"),
+  keywords: [],
+};
 
 export function categoryDefinitions(settings: SidebarCategorySettings): readonly ThreadCategory[] {
   if (settings.preset === "project") return [];

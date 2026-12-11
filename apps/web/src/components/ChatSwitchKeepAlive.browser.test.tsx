@@ -311,13 +311,16 @@ describe("ChatSwitchKeepAlive", () => {
       );
       expect(activeUtilitySlot).not.toBeNull();
       expect(activeUtilitySlot?.getAttribute("data-keep-alive-hidden")).toBeNull();
-      const activeUtilityDragRegions = Array.from(
-        activeUtilitySlot?.querySelectorAll<HTMLElement>(".drag-region") ?? [],
-      );
-      expect(activeUtilityDragRegions.length, key).toBeGreaterThan(0);
-      expect(activeUtilityDragRegions.some((dragEl) => readAppRegion(dragEl) === "drag")).toBe(
-        true,
-      );
+      await expect
+        .poll(
+          () =>
+            Array.from(activeUtilitySlot?.querySelectorAll<HTMLElement>(".drag-region") ?? []).some(
+              (dragEl) => readAppRegion(dragEl) === "drag",
+            ),
+          { message: key },
+        )
+        .toBe(true);
+      expect(document.querySelectorAll("[data-keep-alive-utility]").length).toBeLessThanOrEqual(2);
       utilityDomByKey.set(key, activeUtilitySlot!);
 
       // Deferred quiescing clears parked composer data-testid and parked workbench .drag-region classes after paint.
@@ -368,7 +371,13 @@ describe("ChatSwitchKeepAlive", () => {
 
     // With the 2-page LRU cap, /transfer & /metrics remain retained while older utility pages are evicted.
     // Re-visiting /transfer reuses its retained DOM; re-visiting /overview remounts cleanly and parks across Settings.
+    const retainedAfterSweep = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-keep-alive-utility]"),
+    ).map((node) => node.dataset.keepAliveUtility);
+    expect(retainedAfterSweep).toEqual(["transfer", "metrics"]);
     expect(document.querySelector('[data-keep-alive-utility="overview"]')).toBeNull();
+    expect(document.querySelector('[data-keep-alive-utility="board"]')).toBeNull();
+    expect(document.querySelector('[data-keep-alive-utility="bots"]')).toBeNull();
     await act(() => router.navigate({ href: "/transfer" }));
     await expect
       .poll(() =>
@@ -385,10 +394,20 @@ describe("ChatSwitchKeepAlive", () => {
         remountedOverview = document.querySelector<HTMLElement>(
           '[data-keep-alive-utility="overview"][data-keep-alive-utility-state="visible"]',
         );
-        return remountedOverview !== null && remountedOverview !== utilityDomByKey.get("overview");
+        return (
+          remountedOverview !== null &&
+          remountedOverview !== utilityDomByKey.get("overview") &&
+          Array.from(remountedOverview.querySelectorAll<HTMLElement>(".drag-region")).some(
+            (dragEl) => readAppRegion(dragEl) === "drag",
+          )
+        );
       })
       .toBe(true);
-    expect(document.querySelectorAll("[data-keep-alive-utility]").length).toBeLessThanOrEqual(2);
+    const retainedAfterOverview = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-keep-alive-utility]"),
+    ).map((node) => node.dataset.keepAliveUtility);
+    expect(retainedAfterOverview).toEqual(["overview", "transfer"]);
+    expect(document.querySelector('[data-keep-alive-utility="metrics"]')).toBeNull();
     assertNoHeaderLockedByContentVisibility();
     for (const parkedSlot of document.querySelectorAll<HTMLElement>(
       '[data-keep-alive-hidden="true"]',

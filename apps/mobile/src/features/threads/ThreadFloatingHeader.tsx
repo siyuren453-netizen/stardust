@@ -1,6 +1,6 @@
 import type { AssistantPreset } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { useGT } from "gt-react-native";
+import { msg, useGT } from "gt-react-native";
 import { Pressable, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
@@ -8,6 +8,7 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlimmerPixelFox, type GlimmerFoxPose } from "../../components/ui/GlimmerPixelFox";
 import { AssistantAvatarSvg } from "../../custom/AssistantHubPanel";
+import { m } from "../../i18n/messages";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { DrawerMenuButton } from "../layout/workspace/WorkspaceDrawerContext";
@@ -18,12 +19,19 @@ export function formatCompactModelShortName(
   slug?: string | null | undefined,
 ): string {
   const raw = `${slug ?? ""} ${displayName}`.toLowerCase();
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
   if (raw.includes("opus")) return "Opus";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
   if (raw.includes("sonnet")) return "Sonnet";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
   if (raw.includes("haiku")) return "Haiku";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
   if (raw.includes("neon")) return "Neon";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
   if (raw.includes("carbon")) return "Carbon";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
   if (raw.includes("astra")) return "Astra";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
   if (raw.includes("sol")) return "Sol";
   const gptMatch =
     displayName.match(/gpt[-\s]?\d+(?:\.\d+)?/i) ?? slug?.match(/gpt[-\s]?\d+(?:\.\d+)?/i);
@@ -47,16 +55,16 @@ export function formatCompactEffortLabel(
     return zh ? "极高" : "XHigh";
   }
   if (lower.includes("max") || trimmed.includes("最大")) {
-    return zh ? "最大" : "Max";
+    return zh ? "最大" : m(msg("Max", { $context: "compact reasoning effort" }));
   }
   if (lower.includes("high") || trimmed.includes("高")) {
-    return zh ? "高" : "High";
+    return zh ? "高" : m(msg("High", { $context: "compact reasoning effort" }));
   }
   if (lower.includes("med") || trimmed.includes("中")) {
-    return zh ? "中" : "Med";
+    return zh ? "中" : m(msg("Med", { $context: "compact reasoning effort" }));
   }
   if (lower.includes("low") || trimmed.includes("低")) {
-    return zh ? "低" : "Low";
+    return zh ? "低" : m(msg("Low", { $context: "compact reasoning effort" }));
   }
   return trimmed.length <= 4 ? trimmed : trimmed.slice(0, 4);
 }

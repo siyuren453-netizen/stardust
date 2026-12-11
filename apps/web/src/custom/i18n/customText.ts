@@ -8,6 +8,7 @@ import { readUiLocale, type UiLocale } from "~/i18n";
 export const DEFAULT_QUICK_PROMPTS: readonly QuickPromptItem[] = Object.freeze([
   Object.freeze({
     id: "debug-root-cause",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- built-in Chinese quick prompt template title
     title: "排查 Bug 找根因",
     tag: "调试",
     content:
@@ -15,6 +16,7 @@ export const DEFAULT_QUICK_PROMPTS: readonly QuickPromptItem[] = Object.freeze([
   }),
   Object.freeze({
     id: "paper-polish",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- built-in Chinese quick prompt template title
     title: "改论文降 AI 味",
     tag: "写作",
     content:
@@ -22,6 +24,7 @@ export const DEFAULT_QUICK_PROMPTS: readonly QuickPromptItem[] = Object.freeze([
   }),
   Object.freeze({
     id: "data-analysis-chart",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- built-in Chinese quick prompt template title
     title: "数据分析与画图",
     tag: "数据",
     content:
@@ -29,6 +32,7 @@ export const DEFAULT_QUICK_PROMPTS: readonly QuickPromptItem[] = Object.freeze([
   }),
   Object.freeze({
     id: "change-self-check",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- built-in Chinese quick prompt template title
     title: "改动自查与收尾",
     tag: "验收",
     content:

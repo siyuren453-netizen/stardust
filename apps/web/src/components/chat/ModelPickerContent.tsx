@@ -1,3 +1,4 @@
+import { useMessages } from "gt-react";
 import { useUiText } from "~/i18n/useUiText";
 
 import { useLegendListRef } from "~/hooks/useLegendListRef";
@@ -454,6 +455,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   /** Closes the list column, inside the popup's fixed height. */
   listFooter?: ReactNode;
 }) {
+  const m = useMessages();
   const uiText = useUiText();
   const codexText = useCodexSwitchText();
   const codexQuotaPoolEnabled = useEnvironmentSettings(
@@ -803,7 +805,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             name: label,
           })
         : unavailable
-          ? describeUnavailableInstance(entry)
+          ? describeUnavailableInstance(entry, m)
           : undefined;
       const agent = (
         candidates: ReadonlyArray<ModelPickerItem>,
