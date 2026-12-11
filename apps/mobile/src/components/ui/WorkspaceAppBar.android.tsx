@@ -52,6 +52,7 @@ export interface WorkspaceAppBarProps {
   /** Stays trailing while searching, so it never moves and still narrows the results. */
   readonly filter?: {
     readonly accessibilityLabel: string;
+    readonly disabled?: boolean;
     readonly customized: boolean;
     readonly actions: MenuAction[];
     readonly onSelect: (id: string) => void;
@@ -173,6 +174,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: b
         searching ? (
           <AndroidHeaderIconButton
             accessibilityLabel={filter.accessibilityLabel}
+            disabled={filter.disabled}
             icon={
               filter.customized
                 ? "line.3.horizontal.decrease.circle.fill"
@@ -184,6 +186,7 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: b
           // The bar draws the icon; this takes the touch so the menu can anchor to the slot.
           <Pressable
             accessibilityLabel={filter.accessibilityLabel}
+            disabled={filter.disabled}
             accessibilityRole="button"
             android_ripple={{ borderless: true, radius: 20 }}
             onPress={open}

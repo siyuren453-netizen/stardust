@@ -58,6 +58,7 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { resolveSniffedImageMimeType } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -4402,9 +4403,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   }),
               ),
             );
+            const mimeType = resolveSniffedImageMimeType(bytes, attachment.mimeType);
+            if (mimeType === "image/bmp") return null;
             return {
               type: "image" as const,
-              url: `data:${attachment.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
+              url: `data:${mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
             } satisfies CodexSchema.V2TurnStartParams__UserInput;
           },
         );
@@ -4438,7 +4441,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             resolveCodexAttachment,
             { concurrency: 1 },
           );
-          inputItems.push(...attachmentItems);
+          inputItems.push(...attachmentItems.filter((item) => item !== null));
           if (inputItems.length === 0) {
             return yield* toProtocolError("Turn requires non-empty text or attachments.");
           }

@@ -49,6 +49,7 @@ export interface AppBarMenu {
   readonly title: string;
   readonly icon: AppSymbolName;
   readonly status?: string;
+  readonly disabled?: boolean;
   readonly separateBackground?: boolean;
   readonly items: ReadonlyArray<AppBarMenuItem>;
 }

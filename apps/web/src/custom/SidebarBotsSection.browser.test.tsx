@@ -6,13 +6,17 @@ import { SidebarBotsSection } from "./SidebarBotsSection";
 import { createAssistantPreset } from "./assistantHub.logic";
 import { useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
+import { useEnvironments, type EnvironmentPresentation } from "../state/environments";
 
 const deleteConversationMock = vi.fn();
 const deleteBotMock = vi.fn();
 
 vi.mock("../state/entities", () => ({ useVisibleThreadShells: vi.fn() }));
 vi.mock("../state/session", () => ({ useEnvironmentScope: vi.fn(() => false) }));
-vi.mock("../state/environments", () => ({ useEnvironment: () => null }));
+vi.mock("../state/environments", () => ({
+  useEnvironment: () => null,
+  useEnvironments: vi.fn(() => ({ environments: [] })),
+}));
 vi.mock("../components/ThreadRouteView", () => ({ useOpenThreadFamily: () => undefined }));
 vi.mock("./botHomeClient", () => ({
   useBotAvatarUrl: () => undefined,
@@ -105,4 +109,39 @@ it("deletes a Bot's child conversation or the Bot itself from the sidebar when p
   await screen.getByRole("menuitem", { name: "Delete assistant" }).click();
   expect(deleteBotMock).toHaveBeenCalledTimes(1);
   expect(deleteBotMock.mock.calls[0]?.[0]?.id).toBe(bot.id);
+});
+
+it("shows the owning computer and opens the matching conversation for same-named assistants", async () => {
+  const remote = EnvironmentId.make("remote");
+  const profile = createAssistantPreset("butler", "en").profile;
+  const date = "2026-12-01T10:00:00.000Z";
+  vi.mocked(useVisibleThreadShells).mockReturnValue([
+    thread("Butler", date, { assistantProfile: profile }),
+    thread("Butler", date, { assistantProfile: profile, environmentId: remote }),
+  ]);
+  vi.mocked(useEnvironmentScope).mockReturnValue(false);
+  vi.mocked(useEnvironments).mockReturnValue({
+    environments: [
+      {
+        environmentId: local,
+        label: "Local",
+        serverConfig: { environment: { label: "Mac mini" } },
+      } as EnvironmentPresentation,
+      { environmentId: remote, label: "DESKTOP-GKL51MT" } as EnvironmentPresentation,
+    ],
+    isReady: true,
+    networkStatus: "online",
+    presentationById: new Map(),
+  });
+  try {
+    await using screen = await render(<SidebarBotsSection environmentId={local} />);
+    await expect
+      .element(screen.getByRole("link", { name: "Butler Mac mini" }))
+      .toHaveAttribute("href", "/local/Butler");
+    await expect
+      .element(screen.getByRole("link", { name: "Butler DESKTOP-GKL51MT" }))
+      .toHaveAttribute("href", "/remote/Butler");
+  } finally {
+    vi.mocked(useEnvironments).mockReset();
+  }
 });

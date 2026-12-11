@@ -307,11 +307,11 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     ),
   );
 
-  it.effect("sends image attachments to Claude, not only their metadata", () =>
+  it.effect("sends the actual image format to Claude for text generation", () =>
     withFakeClaudeEnv(
       {
         output: JSON.stringify({ structured_output: { branch: "fix/login-button" } }),
-        stdinMustContain: Buffer.from("hello").toString("base64"),
+        stdinMustContain: '"media_type":"image/jpeg","data":"/9j/4A=="',
       },
       (textGeneration) =>
         Effect.gen(function* () {
@@ -321,7 +321,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           const attachmentId = "thread-1-claude-attachment";
           const imagePath = path.join(attachmentsDir, `${attachmentId}.png`);
           yield* fs.makeDirectory(attachmentsDir, { recursive: true });
-          yield* fs.writeFile(imagePath, Buffer.from("hello"));
+          yield* fs.writeFile(imagePath, Uint8Array.of(0xff, 0xd8, 0xff, 0xe0));
 
           yield* textGeneration
             .generateBranchName({
@@ -333,7 +333,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
                   id: attachmentId,
                   name: "screen.png",
                   mimeType: "image/png",
-                  sizeBytes: 5,
+                  sizeBytes: 4,
                 },
               ],
               modelSelection: {

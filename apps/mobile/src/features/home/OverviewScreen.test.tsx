@@ -13,9 +13,21 @@ const { Children, useEnvironments, useThreadShells, useAtomValue } = vi.hoisted(
 
 vi.mock("expo-haptics", () => ({}));
 vi.mock("react-native", () => ({
-  View: Children,
-  Pressable: ({ children, testID }: { children?: ReactNode; testID?: string }) => (
-    <button data-testid={testID}>{children}</button>
+  View: ({ children, testID }: { children?: ReactNode; testID?: string }) => (
+    <div data-testid={testID}>{children}</div>
+  ),
+  Pressable: ({
+    accessibilityHint,
+    children,
+    testID,
+  }: {
+    accessibilityHint?: string;
+    children?: ReactNode;
+    testID?: string;
+  }) => (
+    <button aria-description={accessibilityHint} data-testid={testID}>
+      {children}
+    </button>
   ),
   Platform: { OS: "ios" },
   StyleSheet: { hairlineWidth: 1 },
@@ -133,4 +145,49 @@ it("shows phone-local separately and reports offline only for paired computers",
     isReady: true,
   });
   expect(renderToStaticMarkup(<OverviewScreen />)).toContain("Computers offline");
+});
+
+it("identifies each board card by status and marks only the active subagent", () => {
+  setup();
+  const environmentId = EnvironmentId.make("computer");
+  const thread = (id: string, overrides: Partial<EnvironmentThreadShell> = {}) => ({
+    environmentId,
+    id: ThreadId.make(id),
+    projectId: ProjectId.make("project"),
+    title: id,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    pendingBackgroundTasks: [],
+    ...overrides,
+  });
+  const delegatedFrom = {
+    environmentId,
+    threadId: ThreadId.make("Parent task"),
+    title: "Parent task",
+  };
+  useThreadShells.mockReturnValue([
+    thread("Parent task"),
+    thread("Active agent", {
+      delegatedFrom,
+      runtime: { status: "running" } as EnvironmentThreadShell["runtime"],
+    }),
+    thread("Finished agent", { delegatedFrom }),
+    thread("Approval task", { hasPendingApprovals: true }),
+    thread("Failed task", { runtime: { status: "failed" } as EnvironmentThreadShell["runtime"] }),
+    thread("Done task"),
+  ]);
+
+  const markup = renderToStaticMarkup(<OverviewScreen initialViewMode="board" />);
+  for (const [title, status] of [
+    ["Parent task", "In progress"],
+    ["Approval task", "Waiting for approval"],
+    ["Failed task", "Failed"],
+    ["Done task", "Completed"],
+  ]) {
+    const card = markup
+      .split(`data-testid="board-card-computer:${title}"`)[1]
+      ?.split("board-card-")[0];
+    expect(card).toContain(status);
+  }
+  expect(markup.match(/aria-description="In progress"/g)).toHaveLength(1);
+  expect(markup).toMatch(/aria-description="In progress"[^>]*>[^]*?Active agent/);
 });

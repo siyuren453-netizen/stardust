@@ -30,6 +30,12 @@ function iosIcon(icon: AppSymbolName) {
   return typeof icon === "string" ? icon : icon.ios;
 }
 
+function disableMenuItem(item: AppBarMenuItem): AppBarMenuItem {
+  return "items" in item
+    ? { ...item, items: item.items.map(disableMenuItem) }
+    : { ...item, disabled: true };
+}
+
 type MailMenu = NonNullable<HeaderBarButtonMailSearchToolbarItem["filterMenu"]>;
 function mailMenuItems(items: ReadonlyArray<AppBarMenuItem>): MailMenu["items"] {
   return items.map((item) =>
@@ -109,7 +115,7 @@ export function AppBar(props: AppBarProps) {
   const { colors } = useControlTheme();
   const usesNativeMailSearchToolbar = useNativeMailSearchToolbar();
   const { search, menus } = props;
-  const menu = menus?.[0];
+  const menu = menus?.[0]?.disabled ? undefined : menus?.[0];
   const searchBarRef = useRef<SearchBarCommands>(null);
   const nativeSearchText = useRef(search?.value ?? "");
   const searchValue = search?.value;
@@ -127,7 +133,7 @@ export function AppBar(props: AppBarProps) {
     search !== undefined &&
     (search.compactToolbar ?? !layout.usesSplitView) &&
     usesNativeMailSearchToolbar;
-  const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
+  const trailingMenus = compactSearch && menu ? (menus?.slice(1) ?? []) : (menus ?? []);
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
   // and a Live Activity pushes them down further. More than one tool shares one menu there.
   const groupTrailing =
@@ -156,7 +162,7 @@ export function AppBar(props: AppBarProps) {
               id: menu.title,
               title: menu.title,
               icon: iosIcon(menu.icon),
-              items: menu.items,
+              items: menu.disabled ? menu.items.map(disableMenuItem) : menu.items,
             })),
           ],
         },

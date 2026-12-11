@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { useGT, useLocale } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { createContext, use, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
@@ -8,13 +8,16 @@ import Svg, { Path } from "react-native-svg";
 import { ProviderIcon, resolveAgentProductName } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import {
-  isChineseLocale,
   type UnifiedQuotaAccountItem,
   type UnifiedQuotaCardModel,
   type UnifiedQuotaDetailTarget,
   type UnifiedQuotaWindowItem,
 } from "../../custom/codexQuotaPool";
-import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import {
+  GLIMMER_TABULAR_NUM_STYLE,
+  getGlimmerDepthTokens,
+  type GlimmerDepthTokens,
+} from "../../lib/glimmerDepthSurface";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 const FIVE_HOURS_MS = 5 * 3_600_000;
@@ -54,16 +57,16 @@ function inferWindowDurationMs(window: UnifiedQuotaWindowItem): number | null {
 }
 
 export function computeUsageWindowMetrics(window: UnifiedQuotaWindowItem): {
-  readonly usedPercent: number | null;
-  readonly pacePercent: number | null;
+  readonly remainingPercent: number | null;
+  readonly expectedRemainingPercent: number | null;
   readonly overPace: boolean;
 } {
-  const usedPercent =
+  const remainingPercent =
     window.percent !== null && Number.isFinite(window.percent)
-      ? Math.max(0, Math.min(100, Math.round(100 - window.percent)))
+      ? Math.max(0, Math.min(100, Math.round(window.percent)))
       : null;
   const durationMs = inferWindowDurationMs(window);
-  let pacePercent: number | null = null;
+  let expectedRemainingPercent: number | null = null;
   if (
     durationMs !== null &&
     window.resetsInMs !== null &&
@@ -71,10 +74,13 @@ export function computeUsageWindowMetrics(window: UnifiedQuotaWindowItem): {
     window.resetsInMs >= 0
   ) {
     const elapsedRatio = 1 - Math.min(durationMs, window.resetsInMs) / durationMs;
-    pacePercent = Math.max(0, Math.min(100, Math.round(elapsedRatio * 100)));
+    expectedRemainingPercent = Math.round(100 - elapsedRatio * 100);
   }
-  const overPace = usedPercent !== null && pacePercent !== null && usedPercent > pacePercent;
-  return { usedPercent, pacePercent, overPace };
+  const overPace =
+    remainingPercent !== null &&
+    expectedRemainingPercent !== null &&
+    remainingPercent < expectedRemainingPercent;
+  return { remainingPercent, expectedRemainingPercent, overPace };
 }
 
 function formatDetailedResetCopy(
@@ -102,24 +108,6 @@ function formatDetailedResetCopy(
   return gt("Resets in {days}d {hours}h", { days, hours: remHours });
 }
 
-function normalizeWindowTitle(
-  window: UnifiedQuotaWindowItem,
-  driver: string | null,
-  zh: boolean,
-): string {
-  let label = window.label.trim();
-  if (driver === "antigravity") {
-    label = label.replace(/^Gemini\s*·\s*/i, "");
-  }
-  const lower = label.toLowerCase();
-  if (zh) {
-    if (lower === "5h" || lower === "5小时" || lower === "session") return "5 小时";
-    if (lower === "weekly" || lower === "每周" || lower === "7d") return "本周";
-    if (lower === "monthly" || lower === "每月") return "本月";
-  }
-  return label;
-}
-
 export const UsageAccountNavigationContext = createContext<
   | ((
       target: UnifiedQuotaDetailTarget,
@@ -128,371 +116,427 @@ export const UsageAccountNavigationContext = createContext<
   | null
 >(null);
 
+export function primaryUsageWindow(windows: readonly UnifiedQuotaWindowItem[]) {
+  return windows.find(({ key }) => /^(session|5h)(:|$)/i.test(key)) ?? windows[0];
+}
+
+export function isWeeklyUsageWindow(window: UnifiedQuotaWindowItem) {
+  return /^(weekly|7d)(:|$)/i.test(window.key);
+}
+
+export function usageWindowTitle(
+  window: UnifiedQuotaWindowItem,
+  gt: ReturnType<typeof useGT>,
+): string {
+  const label = window.label.trim().replace(/^Gemini\s*·\s*/i, "");
+  if (/^(5h|5[- ]hours?|5\s*小时|session)$/i.test(label)) return gt("5 hours");
+  if (/^(weekly|7d|每周|本周)$/i.test(label)) return gt("This week");
+  return label;
+}
+
+export function usageCardTitle(card: UnifiedQuotaCardModel, gt: ReturnType<typeof useGT>) {
+  const product = card.driver ? resolveAgentProductName({ provider: card.driver }) : card.title;
+  return card.driver === "codex" && (card.accounts.length > 1 || card.id.startsWith("codex-pool:"))
+    ? gt("{provider} pool", { provider: product })
+    : product;
+}
+
+type UsageTone = "neutral" | "warning" | "critical";
+
+export function usageQuotaTone(
+  metrics: ReturnType<typeof computeUsageWindowMetrics>,
+  hasError = false,
+): UsageTone {
+  if (hasError || (metrics.remainingPercent !== null && metrics.remainingPercent <= 5)) {
+    return "critical";
+  }
+  return metrics.overPace ? "warning" : "neutral";
+}
+
+export function usageToneColor(tone: UsageTone, tokens: GlimmerDepthTokens, neutralColor: string) {
+  if (tone === "critical") return tokens.paceOverText;
+  if (tone === "warning") return tokens.warn;
+  return neutralColor;
+}
+
+export function useOpenUsageAccount(
+  environmentIds: ReadonlyArray<EnvironmentId> | null,
+  fallback: (target: UnifiedQuotaDetailTarget) => void,
+) {
+  const openUsageAccount = use(UsageAccountNavigationContext);
+  return (target: UnifiedQuotaDetailTarget) => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    if (openUsageAccount) openUsageAccount(target, environmentIds);
+    else fallback(target);
+  };
+}
+
+function usageAccountNames(accounts: readonly UnifiedQuotaAccountItem[]) {
+  const nameCounts = new Map<string, number>();
+  for (const { name } of accounts) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  const usedNames = new Set(nameCounts.keys());
+  return accounts.map(({ name, environmentLabel, identityLabel }, index) => {
+    if (nameCounts.get(name) === 1) return name;
+    const labels = [environmentLabel, identityLabel].filter(Boolean);
+    const preferredName = labels.length > 0 ? `${name} · ${labels[0]}` : name;
+    const qualifiedName =
+      usedNames.has(preferredName) && labels.length > 1
+        ? `${preferredName} · ${labels[1]}`
+        : preferredName;
+    let uniqueName = qualifiedName;
+    let suffix = index + 1;
+    while (usedNames.has(uniqueName)) {
+      uniqueName = `${qualifiedName} · ${suffix}`;
+      suffix += 1;
+    }
+    usedNames.add(uniqueName);
+    return uniqueName;
+  });
+}
+
+function QuotaWindowBar(props: {
+  readonly title: string;
+  readonly window: UnifiedQuotaWindowItem;
+  readonly metrics: ReturnType<typeof computeUsageWindowMetrics>;
+  readonly tokens: GlimmerDepthTokens;
+}) {
+  const gt = useGT();
+  const { title, window, metrics, tokens } = props;
+  const { remainingPercent, expectedRemainingPercent } = metrics;
+  const resetCopy = formatDetailedResetCopy(window.resetsInMs, gt);
+  const tone = usageQuotaTone(metrics);
+  const width = remainingPercent ?? 0;
+  return (
+    <View style={{ gap: 4 }}>
+      <View style={styles.line}>
+        <View style={[styles.inline, { flex: 1, minWidth: 0 }]}>
+          <Text style={{ fontSize: 13, fontWeight: "500", color: tokens.t1 }}>{title}</Text>
+          {resetCopy ? (
+            <Text
+              numberOfLines={1}
+              style={[GLIMMER_TABULAR_NUM_STYLE, { flexShrink: 1, fontSize: 12, color: tokens.t3 }]}
+            >
+              · {resetCopy}
+            </Text>
+          ) : null}
+        </View>
+        <Text
+          style={[
+            GLIMMER_TABULAR_NUM_STYLE,
+            { fontSize: 13, fontWeight: "600", color: usageToneColor(tone, tokens, tokens.t2) },
+          ]}
+        >
+          {remainingPercent === null ? "–" : gt("{percent}% left", { percent: remainingPercent })}
+        </Text>
+      </View>
+      <View style={{ height: 12, justifyContent: "center" }}>
+        <View style={{ height: 6, borderRadius: 3, backgroundColor: tokens.trackBg }}>
+          {width > 0 ? (
+            <View
+              style={{
+                width: `${width}%`,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: usageToneColor(tone, tokens, tokens.quotaFill),
+              }}
+            />
+          ) : null}
+        </View>
+        {expectedRemainingPercent !== null ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: `${expectedRemainingPercent}%`,
+              marginLeft: -1,
+              width: 2,
+              height: 12,
+              borderRadius: 1,
+              backgroundColor: tokens.quotaPace,
+            }}
+          />
+        ) : null}
+      </View>
+      {window.description ? (
+        <Text style={{ fontSize: 12, color: tokens.t3 }}>{window.description}</Text>
+      ) : null}
+    </View>
+  );
+}
+
+function QuotaAccountRow(props: {
+  readonly account: UnifiedQuotaAccountItem;
+  readonly name: string;
+  readonly grid: boolean;
+  readonly tokens: GlimmerDepthTokens;
+  readonly openDetail: (target: UnifiedQuotaDetailTarget) => void;
+}) {
+  const gt = useGT();
+  const { account, name, grid, tokens } = props;
+  const target = account.detailTarget;
+  const primary = primaryUsageWindow(account.windows);
+  const remainingPercent = primary ? computeUsageWindowMetrics(primary).remainingPercent : null;
+  const tone = account.windows.reduce<UsageTone>(
+    (current, window) => {
+      const next = usageQuotaTone(computeUsageWindowMetrics(window));
+      return current === "critical" || next === "neutral" ? current : next;
+    },
+    account.isErrorStatus ? "critical" : "neutral",
+  );
+  const dot = usageToneColor(tone, tokens, account.usable ? tokens.ok : tokens.t4);
+  const value =
+    remainingPercent === null
+      ? "–"
+      : grid
+        ? `${remainingPercent}%`
+        : gt("{percent}% left", { percent: remainingPercent });
+
+  return (
+    <Pressable
+      testID={grid ? "usage-account-grid-cell" : undefined}
+      accessibilityRole={target ? "button" : undefined}
+      accessibilityLabel={gt("{account} · {quota} · {status}", {
+        account: name,
+        quota:
+          remainingPercent === null ? "–" : gt("{percent}% left", { percent: remainingPercent }),
+        status: account.statusLabel,
+      })}
+      disabled={!target}
+      onPress={() => {
+        if (target) props.openDetail(target);
+      }}
+      style={({ pressed }) => [
+        styles.accountRow,
+        grid
+          ? [styles.gridCell, { backgroundColor: tokens.surfaceSubtle }]
+          : { borderTopColor: tokens.line, borderTopWidth: StyleSheet.hairlineWidth },
+        { opacity: pressed ? 0.7 : 1 },
+      ]}
+    >
+      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dot }} />
+      <Text
+        numberOfLines={name === account.name ? 1 : 2}
+        style={{ flex: 1, fontSize: 13, color: tokens.t1 }}
+      >
+        {name}
+      </Text>
+      <Text
+        style={[
+          GLIMMER_TABULAR_NUM_STYLE,
+          { fontSize: 12, fontWeight: "600", color: usageToneColor(tone, tokens, tokens.t2) },
+        ]}
+      >
+        {value}
+      </Text>
+      {!grid && target ? <QuotaChevron color={tokens.t3} /> : null}
+    </Pressable>
+  );
+}
+
+export function QuotaChevron({ color }: { readonly color: string }) {
+  return (
+    <Svg width={12} height={12} viewBox="0 0 12 12" fill="none" accessible={false}>
+      <Path
+        d="m4.5 2.5 3.5 3.5-3.5 3.5"
+        stroke={color}
+        strokeWidth={1.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 export function UsageV3LimitsCard(props: {
   readonly card: UnifiedQuotaCardModel;
   readonly environmentIds: ReadonlyArray<EnvironmentId> | null;
   readonly onOpenDetail: (target: UnifiedQuotaDetailTarget) => void;
 }) {
   const gt = useGT();
-  const locale = useLocale();
-  const zh = isChineseLocale(locale);
   const { themeAppearance } = useAppearancePreferences();
   const tokens = getGlimmerDepthTokens(themeAppearance);
   const [expanded, setExpanded] = useState(false);
-
-  const openUsageAccount = use(UsageAccountNavigationContext);
-  const openDetail = (target: UnifiedQuotaDetailTarget) => {
-    if (openUsageAccount) {
-      openUsageAccount(target, props.environmentIds);
-    } else {
-      props.onOpenDetail(target);
-    }
-  };
-  const isPool = props.card.accounts.length > 1;
-  const singleAccount = isPool ? undefined : props.card.accounts[0];
-  const singleAccountTarget = props.card.singleAccountDetailTarget ?? singleAccount?.detailTarget;
-  const productName = resolveAgentProductName({ provider: props.card.driver });
-  const headingTitle = isPool
-    ? gt("{provider} pool", { provider: productName })
-    : productName || props.card.title;
-  const kindLabel = isPool
-    ? gt("{count} accounts", { count: props.card.accounts.length })
-    : singleAccount?.plan;
-
-  const windowMetrics = props.card.windows.map((win) => ({
-    win,
-    title: normalizeWindowTitle(win, props.card.driver, zh),
-    resetCopy: formatDetailedResetCopy(win.resetsInMs, gt),
-    ...computeUsageWindowMetrics(win),
+  const openDetail = useOpenUsageAccount(props.environmentIds, props.onOpenDetail);
+  const { card } = props;
+  const count = card.accounts.length;
+  const singleAccount = count === 1 ? card.accounts[0] : undefined;
+  const singleTarget = card.singleAccountDetailTarget ?? singleAccount?.detailTarget;
+  const headingTitle = usageCardTitle(card, gt);
+  const kindLabel = count > 1 ? gt("{count} accounts", { count }) : singleAccount?.plan;
+  const windowMetrics = card.windows.map((window) => ({
+    window,
+    title: usageWindowTitle(window, gt),
+    metrics: computeUsageWindowMetrics(window),
   }));
-
-  const overPaceWindow = windowMetrics.find((entry) => entry.overPace);
-  const stateLabel = props.card.authIssue
-    ? gt("Needs attention")
-    : singleAccount && (!singleAccount.usable || singleAccount.isErrorStatus)
-      ? singleAccount.statusLabel
+  const lowWindow = windowMetrics.find(({ metrics }) => usageQuotaTone(metrics) === "critical");
+  const overPaceWindow = windowMetrics.find(({ metrics }) => metrics.overPace);
+  const hasError = Boolean(card.authIssue || singleAccount?.isErrorStatus);
+  const tone = hasError || lowWindow ? "critical" : overPaceWindow ? "warning" : "neutral";
+  const stateLabel = hasError
+    ? card.authIssue
+      ? gt("Needs attention")
+      : singleAccount?.statusLabel
+    : lowWindow
+      ? gt("Almost out")
       : overPaceWindow
-        ? gt("{window} ahead", { window: overPaceWindow.title })
-        : (singleAccount?.statusLabel ?? props.card.badges[0]?.text ?? gt("Unavailable"));
-  const isOverState = Boolean(
-    overPaceWindow ||
-    props.card.authIssue ||
-    singleAccount?.isErrorStatus ||
-    singleAccount?.usable === false,
-  );
-
-  const card = (
-    <View
-      testID={`usage-v3-card-${props.card.id}`}
-      style={{
-        backgroundColor: tokens.surfaceCard,
-        borderRadius: 18,
-        paddingHorizontal: 15,
-        paddingVertical: 13,
-        gap: 11,
-      }}
-    >
-      {/* Head: real icon + product name + plan kind | state */}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-        }}
-      >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1, minWidth: 0 }}>
-          <ProviderIcon provider={props.card.driver} size={16} />
-          <Text
-            numberOfLines={1}
-            style={{ fontSize: 15, fontWeight: "500", color: tokens.t1, flexShrink: 1 }}
-          >
-            {headingTitle}
-          </Text>
-          {kindLabel ? (
-            <Text
-              numberOfLines={1}
-              style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t3 }]}
-            >
-              {kindLabel}
-            </Text>
-          ) : null}
-        </View>
-        <Text
-          numberOfLines={1}
-          style={{
-            fontSize: 12.5,
-            fontWeight: isOverState ? "500" : "400",
-            color: isOverState ? tokens.paceOverText : tokens.t2,
-          }}
-        >
-          {stateLabel}
-        </Text>
-      </View>
-
-      {/* Auth issue fallback */}
-      {props.card.authIssue ? (
-        <Text style={{ fontSize: 13, color: tokens.t2 }}>{props.card.authIssue}</Text>
-      ) : null}
-
-      {/* Quota windows with pace marker & red over-pace segment */}
-      {windowMetrics.map(({ win, title, resetCopy, usedPercent, pacePercent, overPace }) => {
-        const clampedUsed = usedPercent ?? 0;
-        const clampedPace = pacePercent ?? null;
-        const baseFillWidth = overPace && clampedPace !== null ? clampedPace : clampedUsed;
-        const overWidth =
-          overPace && clampedPace !== null ? Math.max(0, clampedUsed - clampedPace) : 0;
-        const valueLabel =
-          usedPercent === null
-            ? "--"
-            : clampedPace !== null
-              ? gt("{used}% · pace {pace}%", { used: usedPercent, pace: clampedPace })
-              : `${usedPercent}%`;
-
-        return (
-          <View key={win.key} style={{ gap: 6 }}>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "baseline",
-                justifyContent: "space-between",
-                gap: 8,
-              }}
-            >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "baseline",
-                  gap: 6,
-                  flex: 1,
-                  minWidth: 0,
-                }}
-              >
-                <Text style={{ fontSize: 13, color: tokens.t1 }}>{title}</Text>
-                {resetCopy ? (
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      GLIMMER_TABULAR_NUM_STYLE,
-                      { fontSize: 12, color: tokens.t3, flexShrink: 1 },
-                    ]}
-                  >
-                    {resetCopy}
-                  </Text>
-                ) : null}
-              </View>
-              <Text
-                style={[
-                  GLIMMER_TABULAR_NUM_STYLE,
-                  {
-                    fontSize: 13,
-                    fontWeight: overPace ? "500" : "400",
-                    color: overPace ? tokens.paceOverText : tokens.t2,
-                  },
-                ]}
-              >
-                {valueLabel}
-              </Text>
-            </View>
-
-            {/* 6px track with 2px x 12px pace tick */}
-            <View style={{ height: 12, justifyContent: "center" }}>
-              <View
-                style={{
-                  height: 6,
-                  borderRadius: 9999,
-                  backgroundColor: tokens.trackBg,
-                  overflow: "hidden",
-                  flexDirection: "row",
-                }}
-              >
-                {baseFillWidth > 0 ? (
-                  <View
-                    style={{
-                      width: `${baseFillWidth}%`,
-                      height: "100%",
-                      backgroundColor: tokens.quotaFill,
-                      borderTopLeftRadius: 9999,
-                      borderBottomLeftRadius: 9999,
-                      borderTopRightRadius: overWidth > 0 ? 0 : 9999,
-                      borderBottomRightRadius: overWidth > 0 ? 0 : 9999,
-                    }}
-                  />
-                ) : null}
-                {overWidth > 0 ? (
-                  <View
-                    style={{
-                      width: `${overWidth}%`,
-                      height: "100%",
-                      backgroundColor: tokens.paceOver,
-                      borderTopRightRadius: 9999,
-                      borderBottomRightRadius: 9999,
-                    }}
-                  />
-                ) : null}
-              </View>
-              {clampedPace !== null ? (
-                <View
-                  pointerEvents="none"
-                  style={{
-                    position: "absolute",
-                    left: `${clampedPace}%`,
-                    marginLeft: -1,
-                    width: 2,
-                    height: 12,
-                    borderRadius: 1,
-                    backgroundColor: tokens.quotaPace,
-                  }}
-                />
-              ) : null}
-            </View>
-          </View>
-        );
-      })}
-
-      {/* Expandable pool accounts row matching 手机-10-用量.html (m-expand-row) */}
-      {isPool ? (
-        <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tokens.line }}>
-          <Pressable
-            testID={`usage-v3-expand-${props.card.id}`}
-            accessibilityRole="button"
-            accessibilityState={{ expanded }}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setExpanded((current) => !current);
-            }}
-            style={({ pressed }) => ({
-              minHeight: 38,
-              paddingTop: 8,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              opacity: pressed ? 0.7 : 1,
-            })}
-          >
-            <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t2 }]}>
-              {expanded
-                ? gt("Hide {count} accounts", { count: props.card.accounts.length })
-                : gt("Expand {count} accounts", { count: props.card.accounts.length })}
-            </Text>
-            <Svg width={14} height={14} viewBox="0 0 16 16" fill="none">
-              <Path
-                d={expanded ? "m4 10 4-4 4 4" : "m6 4 4 4-4 4"}
-                stroke={tokens.t3}
-                strokeWidth={1.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </Svg>
-          </Pressable>
-
-          {expanded ? (
-            <View style={{ gap: 6, paddingTop: 6 }}>
-              {props.card.accounts.map((account: UnifiedQuotaAccountItem) => {
-                const primaryWin = account.windows[0];
-                const used =
-                  primaryWin?.percent !== null && primaryWin?.percent !== undefined
-                    ? Math.max(0, Math.min(100, Math.round(100 - primaryWin.percent)))
-                    : null;
-                return (
-                  <Pressable
-                    key={account.key}
-                    accessibilityRole="button"
-                    disabled={!account.detailTarget}
-                    onPress={() => {
-                      if (account.detailTarget) openDetail(account.detailTarget);
-                    }}
-                    style={({ pressed }) => ({
-                      minHeight: 36,
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                      borderRadius: 10,
-                      backgroundColor: tokens.surfaceSubtle,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                      opacity: pressed ? 0.72 : 1,
-                    })}
-                  >
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text
-                        numberOfLines={1}
-                        style={{ fontSize: 13, fontWeight: "500", color: tokens.t1 }}
-                      >
-                        {account.name}
-                      </Text>
-                      <Text numberOfLines={1} style={{ fontSize: 11.5, color: tokens.t3 }}>
-                        {account.active ? gt("In use") : account.statusLabel}
-                      </Text>
-                    </View>
-                    <Text
-                      style={[
-                        GLIMMER_TABULAR_NUM_STYLE,
-                        {
-                          fontSize: 12.5,
-                          fontWeight: "500",
-                          color: account.isErrorStatus ? tokens.paceOverText : tokens.t2,
-                        },
-                      ]}
-                    >
-                      {used !== null ? `${used}%` : account.statusLabel}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
-  );
-
-  return singleAccountTarget ? (
-    <Pressable
-      accessibilityRole="button"
-      onPress={() => openDetail(singleAccountTarget)}
-      style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
-    >
-      {card}
-    </Pressable>
-  ) : (
-    card
-  );
-}
-
-export function UsageV3SummaryLine(props: { readonly cards: readonly UnifiedQuotaCardModel[] }) {
-  const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
-
-  const personalCount = props.cards.filter((card) => card.accounts.length <= 1).length;
-  const poolCards = props.cards.filter((card) => card.accounts.length > 1);
-  const poolCount = poolCards.length;
-  const poolAccountCount = poolCards.reduce((sum, card) => sum + card.accounts.length, 0);
-
-  if (props.cards.length === 0) return null;
-
-  const text =
-    poolCount > 0 && personalCount > 0
-      ? gt("{personal} personal plans · {pools} pools ({accounts} accounts total)", {
-          personal: personalCount,
-          pools: poolCount,
-          accounts: poolAccountCount,
-        })
-      : poolCount > 0
-        ? gt("{pools} pools ({accounts} accounts total)", {
-            pools: poolCount,
-            accounts: poolAccountCount,
+        ? gt("{window} quota going fast", {
+            window: /^(session|5h)(:|$)/i.test(overPaceWindow.window.key)
+              ? gt("5h")
+              : overPaceWindow.title,
           })
-        : gt("{personal} personal plans", { personal: personalCount });
+        : (singleAccount?.statusLabel ?? card.badges.find(({ tone }) => tone !== "muted")?.text);
+  const stateBackground =
+    tone === "critical"
+      ? tokens.statusErrorBg
+      : tone === "warning"
+        ? tokens.isDark
+          ? "#382C1B"
+          : "#FFF0D7"
+        : tokens.surfaceSubtle;
+  const accountNames = usageAccountNames(card.accounts);
+  const largePool = count > 6;
+  const grid = count > 2 && (largePool || !expanded);
+  const visibleAccounts = largePool && !expanded ? card.accounts.slice(0, 5) : card.accounts;
+  const toggleAccounts = () => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    setExpanded((current) => !current);
+  };
+  const renderAccount = (account: UnifiedQuotaAccountItem, index: number) => (
+    <QuotaAccountRow
+      key={account.key}
+      account={account}
+      name={accountNames[index] ?? account.name}
+      grid={grid}
+      tokens={tokens}
+      openDetail={openDetail}
+    />
+  );
+  const rows = visibleAccounts.map(renderAccount);
+  const showToggle = expanded || largePool || (grid && count % 2 === 1);
+  const toggleLabel = expanded
+    ? largePool
+      ? gt("Show fewer accounts")
+      : gt("Show account grid")
+    : largePool
+      ? gt("All {count} accounts", { count })
+      : gt("Account details");
+  const toggle = (cell: boolean) => (
+    <Pressable
+      key="toggle"
+      testID={cell ? "usage-account-grid-cell" : undefined}
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      onPress={toggleAccounts}
+      style={({ pressed }) => [
+        styles.accountRow,
+        cell
+          ? [
+              styles.gridCell,
+              { borderStyle: "dashed", borderWidth: 1, borderColor: tokens.hairlineStrong },
+            ]
+          : { borderTopColor: tokens.line, borderTopWidth: StyleSheet.hairlineWidth },
+        { justifyContent: "center", opacity: pressed ? 0.7 : 1 },
+      ]}
+    >
+      <Text
+        numberOfLines={1}
+        style={{ flexShrink: 1, fontSize: 12, fontWeight: "500", color: tokens.t2 }}
+      >
+        {toggleLabel}
+      </Text>
+      {!expanded ? <QuotaChevron color={tokens.t3} /> : null}
+    </Pressable>
+  );
+  const toggleInGrid = grid && rows.length % 2 === 1;
+  const gridCells = toggleInGrid ? [...rows, toggle(true)] : rows;
 
   return (
-    <Text
-      testID="usage-v3-summary-line"
-      style={[GLIMMER_TABULAR_NUM_STYLE, { paddingHorizontal: 2, fontSize: 13, color: tokens.t2 }]}
+    <View
+      testID={`usage-v3-card-${card.id}`}
+      style={[styles.card, { backgroundColor: tokens.surfaceCard, borderColor: tokens.line }]}
     >
-      {text}
-    </Text>
+      <View style={styles.line}>
+        <View style={[styles.inline, { flex: 1, flexWrap: "wrap" }]}>
+          <ProviderIcon provider={card.driver} size={16} />
+          <Text style={{ fontSize: 15, fontWeight: "600", color: tokens.t1 }}>{headingTitle}</Text>
+          {kindLabel ? <Text style={{ fontSize: 12, color: tokens.t3 }}>{kindLabel}</Text> : null}
+          {card.environmentLabel ? (
+            <Text style={{ fontSize: 12, color: tokens.t3 }}>{card.environmentLabel}</Text>
+          ) : null}
+        </View>
+        {stateLabel ? (
+          <View
+            style={{
+              flexShrink: 1,
+              paddingHorizontal: 8,
+              paddingVertical: 4,
+              borderRadius: 10,
+              backgroundColor: stateBackground,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 12,
+                fontWeight: "500",
+                color: usageToneColor(tone, tokens, tokens.t2),
+              }}
+            >
+              {stateLabel}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      {card.authIssue ? (
+        <Text style={{ fontSize: 13, color: tokens.t2 }}>{card.authIssue}</Text>
+      ) : null}
+      {windowMetrics.map(({ window, title, metrics }) => (
+        <QuotaWindowBar
+          key={window.key}
+          window={window}
+          title={title}
+          metrics={metrics}
+          tokens={tokens}
+        />
+      ))}
+
+      {grid ? (
+        <View style={{ gap: 6 }}>
+          {gridCells.map((cell, index) =>
+            index % 2 === 0 ? (
+              <View key={cell.key} testID="usage-account-grid-row" style={styles.inline}>
+                {cell}
+                {gridCells[index + 1]}
+              </View>
+            ) : null,
+          )}
+        </View>
+      ) : count > 1 ? (
+        <View>{rows}</View>
+      ) : singleAccount ? (
+        <QuotaAccountRow
+          account={{ ...singleAccount, detailTarget: singleTarget }}
+          name={singleAccount.name}
+          grid={false}
+          tokens={tokens}
+          openDetail={openDetail}
+        />
+      ) : null}
+      {showToggle && !toggleInGrid ? toggle(false) : null}
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  card: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  inline: { flexDirection: "row", alignItems: "center", gap: 6 },
+  line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  accountRow: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 42 },
+  gridCell: { flex: 1, alignSelf: "stretch", minWidth: 0, paddingHorizontal: 8, borderRadius: 9 },
+});

@@ -30,6 +30,7 @@ import {
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type { AcpSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";
+import { resolveSniffedImageMimeType } from "@t3tools/shared/image";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
@@ -438,7 +439,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       attachment.source?._tag === "pasted-text";
     // The text already carries the path; keep folded pastes lazy so agents can search without embedding the whole file.
     const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-    const image = attachment.type === "image" && IMAGE_MIME_TYPES.has(mimeType);
+    const image = attachment.type === "image";
     const audio = attachment.type === "file" && AUDIO_MIME_TYPES.has(mimeType);
     const pdf = attachment.type === "file" && mimeType === "application/pdf";
     const textFile =
@@ -447,7 +448,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
         TEXT_MIME_TYPES.has(mimeType) ||
         TEXT_FILE_EXTENSIONS.has(path.extname(attachment.name).toLowerCase()));
     const isPathOnly =
-      (attachment.type === "image" && (!image || input.promptCapabilities?.image !== true)) ||
+      (image && input.promptCapabilities?.image !== true) ||
       (attachment.type === "file" &&
         (isPastedText ||
           (audio
@@ -474,6 +475,9 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       );
     }
     if (isPathOnly) continue;
+    if (image) {
+      if (!IMAGE_MIME_TYPES.has(mimeType)) continue;
+    }
     const size = Number(info.size);
     const limit = image
       ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
@@ -520,7 +524,12 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       );
     }
     if (image) {
-      blocks.push({ type: "image", data: Buffer.from(bytes).toString("base64"), mimeType });
+      const actualMimeType = resolveSniffedImageMimeType(bytes, mimeType);
+      if (!IMAGE_MIME_TYPES.has(actualMimeType)) {
+        totalBytes -= bytes.length;
+        continue;
+      }
+      blocks.push({ type: "image", data: bytes.toString("base64"), mimeType: actualMimeType });
     } else if (audio) {
       blocks.push({ type: "audio", data: Buffer.from(bytes).toString("base64"), mimeType });
     } else {

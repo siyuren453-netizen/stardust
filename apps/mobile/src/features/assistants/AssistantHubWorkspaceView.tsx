@@ -27,12 +27,12 @@ import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { BackHandler, Keyboard, Platform, Pressable, ScrollView, View } from "react-native";
+import { BackHandler, Keyboard, Platform, ScrollView, View } from "react-native";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
 import * as Dialog from "../../components/ui/Dialog";
@@ -81,12 +81,12 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { DrawerMenuButton } from "../layout/workspace/WorkspaceDrawerContext";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 
 import { AssistantConversationView } from "./AssistantConversationView";
+import { AssistantHubAndroidHeader } from "./AssistantHubAndroidHeader";
 import { AssistantActionsMenu, AssistantPresetPicker } from "./AssistantHubMenus";
 import {
   buildAssistantCardMenu,
@@ -304,6 +304,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const hostEnvironments = environments.filter(
     (entry) => !isPhoneLocalEnvironmentId(entry.environmentId),
   );
+  const showMachineLabels = hostEnvironments.length > 1;
   const activeEnvironment = resolveActiveAssistantEnvironment(
     hostEnvironments,
     selectedEnvironmentId,
@@ -324,7 +325,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     threads,
     environmentId: activeEnvironmentId,
     localVisitsByKey,
-    includeUninstalledPresets: true,
+    includeUninstalledPresets: !showMachineLabels || activeEnvironmentId !== null,
   });
   const familyRootsKey = JSON.stringify(collectMobileAssistantFamilyRoots(hubSnapshot.groups));
 
@@ -710,6 +711,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   };
 
   const openPresetPicker = () => {
+    if (showMachineLabels && activeEnvironmentId === null) {
+      Dialog.alert(gt("Select a connected environment."));
+      return;
+    }
     void Haptics.selectionAsync().catch(() => undefined);
     setPresetPickerOpen(true);
   };
@@ -724,7 +729,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     projects,
     environments,
   });
-
   const rooms = useDiscussionRooms(activeEnvironmentId);
   const canManageBots = botClient !== null && !botWriteDenied;
   return (
@@ -747,111 +751,15 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           ]}
         />
       ) : (
-        <View
-          style={{
-            paddingHorizontal: 16,
-            paddingTop: 4,
-            paddingBottom: 6,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 10,
-          }}
-        >
-          <View
-            style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}
-          >
-            {props.mode === "route" && props.onBack ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt("Back")}
-                onPress={() => {
-                  void Haptics.selectionAsync().catch(() => undefined);
-                  props.onBack?.();
-                }}
-                style={({ pressed }) => ({
-                  width: 44,
-                  height: 44,
-                  borderRadius: 22,
-                  backgroundColor: depthTokens.surfacePill,
-                  borderWidth: 1,
-                  borderColor: depthTokens.pillEdge,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: pressed ? 0.72 : 1,
-                })}
-              >
-                <SymbolView name="chevron.left" size={18} tintColor={depthTokens.t1} />
-              </Pressable>
-            ) : (
-              <DrawerMenuButton />
-            )}
-            <AppText
-              accessibilityRole="header"
-              numberOfLines={1}
-              style={{
-                fontSize: 22,
-                lineHeight: 28,
-                fontWeight: "600",
-                letterSpacing: -0.44,
-                color: depthTokens.t1,
-                flexShrink: 1,
-              }}
-            >
-              {gt("Assistants")}
-            </AppText>
-          </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Search")}
-              onPress={toggleSearch}
-              style={({ pressed }) => ({
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                backgroundColor: searchOpen ? depthTokens.chipActiveBg : depthTokens.surfacePill,
-                borderWidth: 1,
-                borderColor: depthTokens.pillEdge,
-                alignItems: "center",
-                justifyContent: "center",
-                opacity: pressed ? 0.72 : 1,
-              })}
-            >
-              <SymbolView
-                name="magnifyingglass"
-                size={18}
-                tintColor={searchOpen ? depthTokens.chipActiveFg : depthTokens.t1}
-              />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Add a specialist assistant")}
-              onPress={openPresetPicker}
-              style={({ pressed }) => ({
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                backgroundColor: depthTokens.surfacePill,
-                borderWidth: 1,
-                borderColor: depthTokens.pillEdge,
-                alignItems: "center",
-                justifyContent: "center",
-                opacity: pressed ? 0.72 : 1,
-              })}
-            >
-              <SymbolView name="plus" size={18} tintColor={depthTokens.t1} />
-            </Pressable>
-          </View>
-        </View>
+        <AssistantHubAndroidHeader
+          showBackButton={props.mode === "route"}
+          onBack={props.onBack}
+          searchOpen={searchOpen}
+          onToggleSearch={toggleSearch}
+          onOpenPresetPicker={openPresetPicker}
+          depthTokens={depthTokens}
+        />
       )}
-      {!activeEnvironment || activeEnvironment.connection.phase !== "connected" ? (
-        <AppText className="px-4 py-2 text-foreground-muted">
-          {activeEnvironment
-            ? gt("{name} offline", { name: activeEnvironment.label })
-            : gt("Select a connected environment.")}
-        </AppText>
-      ) : null}
       <View className="flex-1">
         <AssistantHubPanel
           threads={threads}
@@ -862,6 +770,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           localVisitsByKey={localVisitsByKey}
           projectTitleByKey={projectTitleByKey}
           environmentLabelById={environmentLabelById}
+          showMachineLabels={showMachineLabels}
           appearance={themeAppearance}
           isRainyWindow={isRainyWindow}
           accentColor={activeAccentColor}
@@ -871,37 +780,64 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           onQueryChange={setSearchQuery}
           creatingPreset={creatingPreset}
           titleHeader={
-            hostEnvironments.length > 0 && (hostEnvironments.length > 1 || !activeEnvironment) ? (
-              <View className="pb-1 pt-1">
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 8,
-                    paddingHorizontal: 16,
-                    paddingVertical: 4,
-                  }}
-                >
-                  {hostEnvironments.map((entry) => (
+            <>
+              {activeEnvironment && activeEnvironment.connection.phase !== "connected" ? (
+                <AppText className="px-4 py-2 text-foreground-muted">
+                  {gt("{name} offline", {
+                    name:
+                      environmentLabelById.get(activeEnvironment.environmentId) ??
+                      activeEnvironment.environmentId,
+                  })}
+                </AppText>
+              ) : hostEnvironments.length === 0 ? (
+                <AppText className="px-4 py-2 text-foreground-muted">
+                  {gt("Select a connected environment.")}
+                </AppText>
+              ) : null}
+              {showMachineLabels ? (
+                <View className="pb-1 pt-1">
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      paddingHorizontal: 16,
+                      paddingVertical: 4,
+                    }}
+                  >
                     <Chip
-                      key={entry.environmentId}
-                      label={
-                        entry.connection.phase === "connected"
-                          ? entry.label
-                          : gt("{name} offline", { name: entry.label })
-                      }
-                      selected={entry.environmentId === activeEnvironmentId}
+                      label={gt("All")}
+                      selected={activeEnvironmentId === null}
                       onPress={() => {
                         void Haptics.selectionAsync().catch(() => undefined);
-                        setSelectedEnvironmentId(entry.environmentId);
+                        setSelectedEnvironmentId(null);
                       }}
                     />
-                  ))}
-                </ScrollView>
-              </View>
-            ) : undefined
+                    {hostEnvironments.map((entry) => {
+                      const name =
+                        environmentLabelById.get(entry.environmentId) ?? entry.environmentId;
+                      return (
+                        <Chip
+                          key={entry.environmentId}
+                          label={
+                            entry.connection.phase === "connected"
+                              ? name
+                              : gt("{name} offline", { name })
+                          }
+                          selected={entry.environmentId === activeEnvironmentId}
+                          onPress={() => {
+                            void Haptics.selectionAsync().catch(() => undefined);
+                            setSelectedEnvironmentId(entry.environmentId);
+                          }}
+                        />
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+              ) : null}
+            </>
           }
           onRooms={
             activeEnvironmentId

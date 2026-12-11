@@ -3,7 +3,7 @@ import { repositoryFilePath, turnChanges } from "@t3tools/client-runtime/state/t
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
 import { ThreadHeader, type ThreadHeaderProps } from "./ThreadHeader";
-import { ThreadBotActions } from "../assistants/ThreadBotActions";
+import { ThreadBotActions, useThreadBotActions } from "../assistants/ThreadBotActions";
 import { assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import {
@@ -1624,7 +1624,7 @@ function ThreadDetailBody(
   const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [quotaOpen, setQuotaOpen] = useState(false);
-  const [assistantHistoryOpen, setAssistantHistoryOpen] = useState(false);
+  const assistantActions = useThreadBotActions(props.draftMode ? null : props.selectedThread);
   const [stepsSheetTarget, setStepsSheetTarget] = useState<
     { readonly kind: "all" } | { readonly kind: "run"; readonly runId: RunId } | null
   >(null);
@@ -2108,6 +2108,7 @@ function ThreadDetailBody(
     void refreshEnvironmentLimits(appAtomRegistry, props.environmentId, { automatic: true });
   };
   const conversationTools: Extract<AppBarMenuItem, { readonly onPress: () => void }>[] = [
+    ...(assistantActions?.menuItems ?? []),
     ...(stepCount > 0
       ? [
           {
@@ -2136,19 +2137,6 @@ function ThreadDetailBody(
       icon: "bolt.circle",
       onPress: handleOpenQuickPrompts,
     },
-    ...(props.selectedThread.assistantProfile || props.selectedThread.assistantConversationOf
-      ? [
-          {
-            id: "assistant-history",
-            title: gt("Conversation history"),
-            icon: "clock.arrow.circlepath",
-            onPress: () => {
-              Keyboard.dismiss();
-              setAssistantHistoryOpen(true);
-            },
-          },
-        ]
-      : []),
   ];
   const handleFeedInteractiveTouch = () => {
     suppressedFeedTouchAtRef.current = Date.now();
@@ -2460,11 +2448,8 @@ function ThreadDetailBody(
                   effortShortLabel={compactEffortShortLabel}
                   canOperateThread={props.canOperateThread}
                   onPressTitle={() => {
-                    if (
-                      props.selectedThread.assistantProfile ||
-                      props.selectedThread.assistantConversationOf
-                    ) {
-                      setAssistantHistoryOpen(true);
+                    if (assistantActions) {
+                      assistantActions.history.onPress();
                     } else if (props.onOpenGitInspector) {
                       props.onOpenGitInspector();
                     } else if (stepCount > 0) {
@@ -2553,14 +2538,10 @@ function ThreadDetailBody(
               ) : null}
             </View>
           ) : null}
-          {!props.draftMode &&
-          (props.selectedThread.assistantProfile ||
-            props.selectedThread.assistantConversationOf) ? (
+          {assistantActions ? (
             <ThreadBotActions
-              key={selectedThreadKey}
               thread={props.selectedThread}
-              historyOpen={assistantHistoryOpen}
-              onCloseHistory={() => setAssistantHistoryOpen(false)}
+              actions={assistantActions}
               onPrompt={(text) => {
                 if (props.composerDraftKey) {
                   insertComposerDraftText(

@@ -11,7 +11,7 @@ import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-works
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
-import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
+import { AppBarMenuButton } from "./AppBarMenuButton.android";
 import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
 import { Button } from "./Button";
 import { SearchField } from "./SearchField";
@@ -139,6 +139,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           menu
             ? {
                 accessibilityLabel: menu.title,
+                disabled: menu.disabled,
                 customized: icon?.endsWith(".fill") === true,
                 actions: menuActionsFromAppBarItems(menu.items),
                 onSelect: (id) => selectMenuItem(menu.items, id),
@@ -149,18 +150,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     );
   }
 
-  const menuView = props.menus?.map((menu) => (
-    <AndroidAnchoredMenu
-      key={menu.title}
-      actions={menuActionsFromAppBarItems(menu.items)}
-      title={menu.status ?? menu.title}
-      onPressAction={({ nativeEvent }) => selectMenuItem(menu.items, nativeEvent.event)}
-    >
-      {(open) => (
-        <ScreenHeaderButton accessibilityLabel={menu.title} icon={menu.icon} onPress={open} />
-      )}
-    </AndroidAnchoredMenu>
-  ));
+  const menuView = props.menus?.map((menu) => <AppBarMenuButton key={menu.title} menu={menu} />);
   const confirmButton = props.confirm ? (
     <View className="self-center">
       <Button

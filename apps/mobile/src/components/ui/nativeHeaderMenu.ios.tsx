@@ -41,6 +41,7 @@ export function createNativeHeaderMenu(menu: AppBarMenu) {
       accessibilityLabel={menu.title}
       icon={typeof menu.icon === "string" ? menu.icon : menu.icon.ios}
       separateBackground={menu.separateBackground ?? true}
+      disabled={menu.disabled}
     >
       {menu.status ? <Toolbar.Label>{menu.status}</Toolbar.Label> : null}
       {renderMenuItems(menu.items)}

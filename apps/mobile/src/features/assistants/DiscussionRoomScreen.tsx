@@ -37,7 +37,6 @@ import { useProjects, useThreadShells } from "../../state/entities";
 import { DiscussionStarterScreen } from "./DiscussionStarterScreen";
 import {
   DiscussionComposerPill,
-  DiscussionMembersHeaderButton,
   DiscussionMemberStrip,
   DiscussionStarterTemplatesBody,
   formatDiscussionProductLabel,
@@ -673,9 +672,13 @@ function Discussion({
     ? projects.find((entry) => entry.environmentId === environmentId && entry.id === project)?.title
     : undefined;
   const hostLabel =
-    environments.find((env) => env.environmentId === environmentId)?.label ?? gt("This computer");
+    environments.find((env) => env.environmentId === environmentId)?.label ??
+    gt("Remote", { $context: "machine location" });
   const maxRounds = Math.max(2, room.rounds.length);
   const subtitle = [
+    gt("{count, plural, one {{count} member} other {{count} members}}", {
+      count: room.members.length,
+    }),
     ...(projectTitle ? [projectTitle] : []),
     hostLabel,
     gt("Read-only"),
@@ -724,39 +727,37 @@ function Discussion({
       <WorkspacePageBar
         title={room.title}
         subtitle={subtitle}
-        trailing={
-          <DiscussionMembersHeaderButton
-            accessibilityLabel={gt("Discussion settings and members")}
-            onPress={() => {
+        actions={[
+          {
+            accessibilityLabel: gt("Discussion settings and members"),
+            icon: "person.badge.plus",
+            onPress: () => {
               Keyboard.dismiss();
               setOpenSheet("members");
-            }}
-          />
-        }
-      />
-      <DiscussionMemberStrip
-        members={memberChips}
-        onMention={(mention) => setPrompt((current) => `${mention}${current}`)}
+            },
+          },
+        ]}
       />
       <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
         <ScreenScrollView
+          contentInsetAdjustmentBehavior="automatic"
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           className="flex-1"
-          contentContainerStyle={
-            room.rounds.length === 0
-              ? { flexGrow: 1 }
-              : { gap: 14, paddingHorizontal: 16, paddingVertical: 10 }
-          }
+          contentContainerStyle={room.rounds.length === 0 ? { flexGrow: 1 } : undefined}
         >
+          <DiscussionMemberStrip
+            members={memberChips}
+            onMention={(mention) => setPrompt((current) => `${mention}${current}`)}
+          />
           {room.rounds.length === 0 ? (
             <DiscussionStarterTemplatesBody
               memberProviders={memberChips.map((chip) => chip.provider)}
               onSelectTemplate={(tpl) => setPrompt(tpl)}
             />
           ) : (
-            <>
+            <View style={{ gap: 14, paddingHorizontal: 16, paddingVertical: 10 }}>
               <View className="flex-row flex-wrap items-center gap-2">
                 <BotAction label={gt("Work items")} onPress={() => setOpenSheet("items")} />
                 <BotAction
@@ -918,7 +919,7 @@ function Discussion({
                   </Pressable>
                 </SettingsSection>
               ) : null}
-            </>
+            </View>
           )}
         </ScreenScrollView>
         {failure ? (

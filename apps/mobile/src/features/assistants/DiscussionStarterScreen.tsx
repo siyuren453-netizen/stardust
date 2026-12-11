@@ -18,7 +18,6 @@ import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   DiscussionComposerPill,
-  DiscussionMembersHeaderButton,
   DiscussionMemberStrip,
   DiscussionStarterTemplatesBody,
   formatDiscussionProductLabel,
@@ -46,7 +45,7 @@ export function DiscussionStarterScreen(props: {
 
   const hostLabel =
     environments.find((env) => env.environmentId === props.environmentId)?.label ??
-    gt("This computer");
+    gt("Remote", { $context: "machine location" });
   const primaryProject = projects.find(
     (entry) => entry.environmentId === props.environmentId && !entry.isScratch,
   )?.title;
@@ -99,6 +98,9 @@ export function DiscussionStarterScreen(props: {
         ];
 
   const subtitle = [
+    gt("{count, plural, one {{count} member} other {{count} members}}", {
+      count: memberChips.length,
+    }),
     ...(primaryProject ? [primaryProject] : []),
     hostLabel,
     gt("Read-only"),
@@ -138,25 +140,27 @@ export function DiscussionStarterScreen(props: {
       <WorkspacePageBar
         title={gt("Multi-model review group")}
         subtitle={subtitle}
-        trailing={
-          <DiscussionMembersHeaderButton
-            accessibilityLabel={gt("Discussion settings and members")}
-            onPress={props.onOpenCreate}
-          />
-        }
-      />
-      <DiscussionMemberStrip
-        members={memberChips}
-        onMention={(mention) => setPrompt((current) => `${mention}${current}`)}
+        actions={[
+          {
+            accessibilityLabel: gt("Discussion settings and members"),
+            icon: "person.badge.plus",
+            onPress: props.onOpenCreate,
+          },
+        ]}
       />
       <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
         <ScreenScrollView
+          contentInsetAdjustmentBehavior="automatic"
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           className="flex-1"
           contentContainerStyle={{ flexGrow: 1 }}
         >
+          <DiscussionMemberStrip
+            members={memberChips}
+            onMention={(mention) => setPrompt((current) => `${mention}${current}`)}
+          />
           <DiscussionStarterTemplatesBody
             memberProviders={memberChips.map((chip) => chip.provider)}
             onSelectTemplate={(tpl) => setPrompt(tpl)}

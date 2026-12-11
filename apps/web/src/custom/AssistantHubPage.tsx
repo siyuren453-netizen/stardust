@@ -1,3 +1,4 @@
+import { resolveEnvironmentMachineName } from "@t3tools/client-runtime/connection";
 import { useCreateBotThread } from "./botConversations";
 import type { BotHomeSummary } from "@t3tools/shared/custom/orca-bot-types";
 import { useBotAvatarUrl, useBotHomes } from "./botHomeClient";
@@ -308,6 +309,7 @@ function avatarStatus(mood: AssistantGroupStatusSummary["mood"]) {
 
 function PinnedButlerRow({
   group,
+  machineName,
   statusSummary,
   selected,
   canOperate,
@@ -316,6 +318,7 @@ function PinnedButlerRow({
   bot,
 }: {
   group: AssistantGroup;
+  machineName: string | null;
   statusSummary: AssistantGroupStatusSummary;
   selected: boolean;
   canOperate: boolean;
@@ -371,6 +374,12 @@ function PinnedButlerRow({
               </time>
             </span>
           </span>
+          {machineName ? (
+            <span className="block wrap-anywhere text-xs font-semibold text-foreground">
+              {" "}
+              {machineName}
+            </span>
+          ) : null}
           {subtitle ? (
             <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
               {subtitle}
@@ -392,6 +401,7 @@ function PinnedButlerRow({
 
 function AssistantRow({
   group,
+  machineName,
   statusSummary,
   selected,
   canOperate,
@@ -400,6 +410,7 @@ function AssistantRow({
   bot,
 }: {
   group: AssistantGroup;
+  machineName: string | null;
   statusSummary: AssistantGroupStatusSummary;
   selected: boolean;
   canOperate: boolean;
@@ -464,6 +475,12 @@ function AssistantRow({
               </time>
             ) : null}
           </span>
+          {machineName ? (
+            <span className="block wrap-anywhere text-xs font-semibold text-foreground">
+              {" "}
+              {machineName}
+            </span>
+          ) : null}
           <span className="block truncate text-xs leading-4 text-muted-foreground">
             {statusSummary.mood === "working" ? t("Running") + " · " : ""}
             {subtitle ?? "\u00A0"}
@@ -710,6 +727,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const initialEnvironmentId = primaryEnvironmentId ?? connected[0] ?? null;
   const environmentId = search.host ? EnvironmentId.make(search.host) : initialEnvironmentId;
   const environment = useEnvironment(environmentId);
+  const machineName =
+    environments.length > 1 && environment ? resolveEnvironmentMachineName(environment) : null;
   const shellStatus = useEnvironmentShellStatus(environmentId);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -756,7 +775,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const quickAdding = useRef(false);
   const hubStatus = summarizeAssistantHubStatus({
     threads,
-    environmentId: canRead ? environmentId : null,
+    environmentId,
+    environmentIds: canRead && environmentId !== null ? [environmentId] : [],
     localVisitsByKey,
   });
   const groups = hubStatus.groups;
@@ -900,12 +920,12 @@ const AssistantHubContent = memo(function AssistantHubContent({
                     }
                   >
                     <SelectTrigger size="compact" variant="ghost" aria-label={t("Environment")}>
-                      <SelectValue>{environment?.label}</SelectValue>
+                      <SelectValue>{machineName ?? environment?.label}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup>
-                      {environments.map(({ environmentId: id, label }) => (
-                        <SelectItem key={id} value={id}>
-                          {label}
+                      {environments.map((entry) => (
+                        <SelectItem key={entry.environmentId} value={entry.environmentId}>
+                          {resolveEnvironmentMachineName(entry)}
                         </SelectItem>
                       ))}
                     </SelectPopup>
@@ -1053,6 +1073,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
           {pinned && !assistantOnly ? (
             <PinnedButlerRow
               group={pinned}
+              machineName={machineName}
               bot={botHomesByThread.get(pinned.assistant.id)}
               statusSummary={
                 hubStatus.byAssistantKey.get(assistantThreadKey(pinned.assistant)) ??
@@ -1106,6 +1127,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
                   <AssistantRow
                     key={group.assistant.id}
                     group={group}
+                    machineName={machineName}
                     bot={botHomesByThread.get(group.assistant.id)}
                     statusSummary={
                       hubStatus.byAssistantKey.get(assistantThreadKey(group.assistant)) ??

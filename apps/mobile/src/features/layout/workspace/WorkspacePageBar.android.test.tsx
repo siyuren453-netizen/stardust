@@ -44,6 +44,58 @@ vi.mock("react-native", () => ({
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: (props: { children?: ReactNode }) => <span>{props.children}</span>,
 }));
+vi.mock("../../../components/ui/AndroidScreenHeader.android", () => ({
+  AndroidHeaderIconButton: (props: {
+    accessibilityLabel: string;
+    disabled?: boolean;
+    onPress?: () => void;
+  }) => (
+    <button
+      type="button"
+      aria-label={props.accessibilityLabel}
+      disabled={props.disabled}
+      onClick={props.onPress}
+    />
+  ),
+}));
+vi.mock("../../../components/ui/AppActivityIndicator", () => ({
+  AppActivityIndicator: () => null,
+}));
+vi.mock("../../../components/ui/AndroidAnchoredMenu.android", async () => {
+  const { useState } = await import("react");
+  return {
+    AndroidAnchoredMenu: (props: {
+      children: (open: () => void) => ReactNode;
+      actions: ReadonlyArray<{ id: string; title: string; attributes?: { disabled?: boolean } }>;
+      onPressAction: (event: { nativeEvent: { event: string } }) => void;
+    }) => {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          {props.children(() => setOpen(true))}
+          {open ? (
+            <div role="menu">
+              {props.actions.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  disabled={item.attributes?.disabled}
+                  onClick={() => {
+                    setOpen(false);
+                    props.onPressAction({ nativeEvent: { event: item.id } });
+                  }}
+                >
+                  {item.title}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </>
+      );
+    },
+  };
+});
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light" as const }),
 }));
@@ -123,5 +175,48 @@ describe("WorkspacePageBar (Android)", () => {
     );
     expect(container.querySelector('[data-testid="workspace-page-back-button"]')).toBeNull();
     expect(container.querySelector('[data-testid="workspace-drawer-trigger"]')).not.toBeNull();
+  });
+
+  it("runs toolbar actions and opens only the selected, enabled menu", () => {
+    const refresh = vi.fn();
+    const chooseFile = vi.fn();
+    const deleteFile = vi.fn();
+    const container = renderBar(
+      <WorkspacePageBar
+        title="File Transfer"
+        actions={[{ accessibilityLabel: "Refresh", icon: "arrow.clockwise", onPress: refresh }]}
+        menus={[
+          {
+            title: "Upload",
+            icon: "square.and.arrow.up",
+            items: [
+              { id: "files", title: "Choose files", onPress: chooseFile },
+              {
+                id: "delete",
+                title: "Delete",
+                disabled: true,
+                destructive: true,
+                onPress: deleteFile,
+              },
+            ],
+          },
+          { title: "Offline upload", icon: "square.and.arrow.up", disabled: true, items: [] },
+        ]}
+      />,
+    );
+
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click());
+    expect(refresh).toHaveBeenCalledOnce();
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Offline upload"]')!.click());
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Upload"]')!.click());
+    const items = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    expect(items.map((item) => item.textContent)).toEqual(["Choose files", "Delete"]);
+    act(() => items[1]!.click());
+    expect(deleteFile).not.toHaveBeenCalled();
+    act(() => items[0]!.click());
+    expect(chooseFile).toHaveBeenCalledOnce();
+    expect(container.querySelector('[role="menu"]')).toBeNull();
   });
 });

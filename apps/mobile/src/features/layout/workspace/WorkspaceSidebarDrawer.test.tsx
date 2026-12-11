@@ -467,7 +467,7 @@ describe("WorkspaceSidebarDrawer", () => {
       const groupTag = container.querySelector(
         '[data-testid="drawer-group-machine-project:env-1:proj-1"]',
       );
-      expect(groupTag?.textContent).toBe("Local");
+      expect(groupTag?.textContent).toBe("Local PC");
       expect(
         container.querySelector('[data-testid="drawer-group-machine-project:env-2:proj-2"]')
           ?.textContent,

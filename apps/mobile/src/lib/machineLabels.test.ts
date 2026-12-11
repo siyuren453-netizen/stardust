@@ -50,7 +50,7 @@ describe("machineLabels", () => {
     ).toBeNull();
   });
 
-  it("labels primary computer as Local, remote computers by name, and merged groups consistently", () => {
+  it("uses computer names for both primary and secondary environments and merged groups", () => {
     const envs: MachineEnvironmentLike[] = [
       {
         environmentId: envMac,
@@ -60,7 +60,7 @@ describe("machineLabels", () => {
       },
       {
         environmentId: envLocal,
-        label: "本地电脑",
+        label: "DESKTOP-GKL51MT",
         relayManaged: false,
         connection: { phase: "connected" },
       },
@@ -73,7 +73,6 @@ describe("machineLabels", () => {
     ];
     const ctx = buildMobileMachineContext(envs);
     expect(ctx.showMachineLabels).toBe(true);
-    // Prefers non-relay primary computer
     expect(ctx.primaryEnvironmentId).toBe(envLocal);
 
     expect(
@@ -81,22 +80,22 @@ describe("machineLabels", () => {
         { environmentIds: [envLocal], context: ctx },
         identityResolve,
       ),
-    ).toBe("Local");
+    ).toBe("DESKTOP-GKL51MT");
     expect(
       resolveProjectGroupMachineLabel({ environmentIds: [envMac], context: ctx }, identityResolve),
     ).toBe("rensiyu的Mac Mini");
     expect(
       resolveProjectGroupMachineLabel(
-        { environmentIds: [envLocal, envMac], context: ctx },
+        { environmentIds: [envMac, envLocal, envLocal], context: ctx },
         identityResolve,
       ),
-    ).toBe("Local + rensiyu的Mac Mini");
+    ).toBe("DESKTOP-GKL51MT + rensiyu的Mac Mini");
     expect(
       resolveProjectGroupMachineLabel(
         { environmentIds: [envLocal, envMac, envLinux], context: ctx },
         identityResolve,
       ),
-    ).toBe("Local +2");
+    ).toBe("DESKTOP-GKL51MT +2");
     expect(
       resolveProjectGroupMachineLabel(
         { environmentIds: [envMac, envLinux], context: ctx },
@@ -104,7 +103,6 @@ describe("machineLabels", () => {
       ),
     ).toBe("rensiyu的Mac Mini + Ubuntu Server");
 
-    // Thread row trailing badge: null on local, name on remote
     expect(
       resolveRemoteThreadMachineLabel({ environmentId: envLocal, context: ctx }, identityResolve),
     ).toBeNull();
@@ -112,12 +110,31 @@ describe("machineLabels", () => {
       resolveRemoteThreadMachineLabel({ environmentId: envMac, context: ctx }, identityResolve),
     ).toBe("rensiyu的Mac Mini");
 
-    // Thread header subtitle label: Local for primary, remote name for remote
     expect(
       resolveSingleMachineLabel({ environmentId: envLocal, context: ctx }, identityResolve),
-    ).toBe("Local");
+    ).toBe("DESKTOP-GKL51MT");
     expect(
       resolveSingleMachineLabel({ environmentId: envMac, context: ctx }, identityResolve),
     ).toBe("rensiyu的Mac Mini");
+  });
+
+  it("prefers the row name, falls back to the registry, and reserves Phone Local for the device", () => {
+    const ctx = buildMobileMachineContext(
+      [{ environmentId: envLocal, label: "  DESKTOP-GKL51MT  " }],
+      [envLocal, envMac],
+    );
+    for (const [environmentId, environmentLabel, expected] of [
+      [envLocal, "  Office PC  ", "Office PC"],
+      [envLocal, "  ", "DESKTOP-GKL51MT"],
+      [envMac, null, "Remote"],
+      [envPhone, null, "Phone Local"],
+    ] as const) {
+      expect(
+        resolveSingleMachineLabel(
+          { environmentId, environmentLabel, context: ctx },
+          identityResolve,
+        ),
+      ).toBe(expected);
+    }
   });
 });

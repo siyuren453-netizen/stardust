@@ -1343,7 +1343,7 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
         const ws = yield* Effect.acquireRelease(Effect.sync(makeTempWorkspace), (workspace) =>
           Effect.sync(workspace.cleanup),
         );
-        const imageBytes = Buffer.from("test image");
+        const imageBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
         const imagePath = NodePath.join(ws.dir, "original.png");
         NodeFS.writeFileSync(imagePath, imageBytes);
         const requests: Array<string> = [];
@@ -1442,7 +1442,7 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
         );
         expect(requests).toHaveLength(3);
         const encodedImage = imageBytes.toString("base64");
-        expect(requests[0]).toContain(encodedImage);
+        expect(requests[0]).toContain(`data:image/jpeg;base64,${encodedImage}`);
         expect(requests[1]).toContain(encodedImage);
         expect(requests[2]).not.toContain(encodedImage);
         expect(requests[2]).toContain("original.png");

@@ -66,28 +66,8 @@ function readEnvironmentLabel(
   return trimmed.length > 0 ? trimmed : null;
 }
 
-export function resolveHomeGlimmerHeroSubtitle<
-  TThread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId">,
->(input: {
-  readonly thread: TThread;
-  readonly project?: HomeProjectLike | null | undefined;
-  readonly getProjectLabel?: ((thread: TThread) => string | null) | undefined;
-  readonly environmentLabelById?:
-    | ReadonlyMap<string, string>
-    | Readonly<Record<string, string>>
-    | null
-    | undefined;
-  readonly hasMultipleEnvironments?: boolean | undefined;
-  readonly resolve?: MessageResolver | undefined;
-}): string {
-  const resolve = input.resolve ?? m;
-  const customLabel = input.getProjectLabel?.(input.thread)?.trim() ?? "";
-  const projectLabel =
-    customLabel.length > 0 ? customLabel : resolveHomeProjectLabel(input.project, resolve);
-  const environmentLabel = input.hasMultipleEnvironments
-    ? readEnvironmentLabel(input.environmentLabelById, String(input.thread.environmentId))
-    : null;
-  return environmentLabel ? `${projectLabel} · ${environmentLabel}` : projectLabel;
+function homeRecentActivityTimestamp(thread: EnvironmentThreadShell): string {
+  return resolveThreadActivityTimestamp(thread) ?? thread.createdAt;
 }
 
 export function buildHomeDisplayListItems(input: {
@@ -113,10 +93,36 @@ export function buildHomeDisplayListItems(input: {
     return true;
   });
 
-  return filtered.map((entry, index): ThreadListV2ListItem => {
-    const groupPosition = resolveHomeRowGroupPosition(filtered, index);
+  const recent = input.showGlimmerHero
+    ? filtered
+        .flatMap((entry) =>
+          entry.type === "v2-thread" && entry.item.variant === "card" && !entry.item.pinned
+            ? [
+                {
+                  entry,
+                  time:
+                    toSortableTimestamp(homeRecentActivityTimestamp(entry.item.thread)) ??
+                    Number.NEGATIVE_INFINITY,
+                },
+              ]
+            : [],
+        )
+        .sort((left, right) => right.time - left.time)
+    : [];
+  let recentIndex = 0;
+  const ordered =
+    recent.length > 1
+      ? filtered.map((entry) =>
+          entry.type === "v2-thread" && entry.item.variant === "card" && !entry.item.pinned
+            ? recent[recentIndex++]!.entry
+            : entry,
+        )
+      : filtered;
+
+  return ordered.map((entry, index): ThreadListV2ListItem => {
+    const groupPosition = resolveHomeRowGroupPosition(ordered, index);
     if (entry.type === "v2-pending") {
-      const next = filtered[index + 1];
+      const next = ordered[index + 1];
       const showTrailingDivider =
         (next?.type === "v2-pending" && !next.showPendingDivider) ||
         (next?.type === "v2-thread" && next.item.variant === "card");
@@ -126,7 +132,7 @@ export function buildHomeDisplayListItems(input: {
         : { ...entry, showTrailingDivider, groupPosition };
     }
     if (entry.type !== "v2-thread") return entry;
-    const next = filtered[index + 1];
+    const next = ordered[index + 1];
     const showTrailingDivider =
       entry.item.variant === "card" &&
       next?.type === "v2-thread" &&
@@ -139,13 +145,16 @@ export function buildHomeDisplayListItems(input: {
       entry.item.wokeAt === null &&
       resolveThreadListV2RowStatus(entry.item.thread) === "ready" &&
       threadHasUnseenCompletion(entry.item.thread);
-    const timeLabel = needsUnreadTimeLabel
-      ? relativeTime(
-          resolveThreadActivityTimestamp(entry.item.thread) ?? entry.item.thread.createdAt,
-          Number.isFinite(input.nowMs) ? input.nowMs : undefined,
-          keepMarked,
-        )
-      : entry.timeLabel;
+    const hasRecentTimeLabel =
+      input.showGlimmerHero && entry.item.variant === "card" && entry.timeLabel !== "";
+    const timeLabel =
+      needsUnreadTimeLabel || hasRecentTimeLabel
+        ? relativeTime(
+            homeRecentActivityTimestamp(entry.item.thread),
+            Number.isFinite(input.nowMs) ? input.nowMs : undefined,
+            keepMarked,
+          )
+        : entry.timeLabel;
     if (
       showTrailingDivider === entry.showTrailingDivider &&
       timeLabel === entry.timeLabel &&
@@ -205,14 +214,6 @@ export interface CompactHomeQuotaRingLike {
   readonly percent: number | null;
 }
 
-export function resolveCompactQuotaShortCode(item: CompactHomeQuotaRingLike): string {
-  if (item.kind === "claude") return "C";
-  if (item.kind === "codex") return "X";
-  if (item.kind === "gemini") return "G";
-  const trimmed = item.label.trim();
-  return trimmed.length > 0 ? trimmed.slice(0, 1).toUpperCase() : "?";
-}
-
 const COMPACT_QUOTA_ALERT_THRESHOLD = 25;
 
 export function selectCompactHomeQuotaRing<T extends CompactHomeQuotaRingLike>(
@@ -228,36 +229,6 @@ export function selectCompactHomeQuotaRing<T extends CompactHomeQuotaRingLike>(
     ring: lowest,
     isAlert: lowest.percent <= COMPACT_QUOTA_ALERT_THRESHOLD,
   };
-}
-
-export function resolveHomeHeroPreviewText(
-  thread: Pick<EnvironmentThreadShell, "assistantReply">,
-): string | null {
-  const raw = thread.assistantReply?.text?.trim() ?? "";
-  if (raw.length === 0) return null;
-  const paragraphs = raw
-    .replace(/```[\s\S]*?```/g, "")
-    .split(/\r?\n[^\S\r\n]*\r?\n/)
-    .map((part) =>
-      part
-        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-        .replace(/^[ \t]*(?:#{1,6}|[-*+•]|\d+[.)]|\d+、|>)[ \t]+/gm, "")
-        .replace(/`+|\*\*|~~/g, "")
-        .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?![\w*])/g, "$1$2")
-        .replace(/\s+/g, " ")
-        .trim(),
-    )
-    .filter((part) => part.length > 0);
-  return paragraphs.at(-1) ?? null;
-}
-
-export function formatHomeHeroElapsed(elapsedMs: number): string {
-  const totalSeconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
 }
 
 export type HomeRowGroupPosition = "solo" | "first" | "middle" | "last";

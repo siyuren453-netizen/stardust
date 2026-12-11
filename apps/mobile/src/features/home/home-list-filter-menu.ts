@@ -13,10 +13,13 @@ export interface HomeListFilterMenuEnvironment {
   readonly label: string;
 }
 
-export function homeListFilterEnvironments(environments: ReadonlyArray<WorkspaceEnvironment>) {
+export function homeListFilterEnvironments(
+  environments: ReadonlyArray<WorkspaceEnvironment>,
+  options?: { readonly includeDisabled: boolean },
+) {
   return Arr.sort(
     environments
-      .filter((environment) => environment.isEnabled)
+      .filter((environment) => options?.includeDisabled || environment.isEnabled)
       .map((environment) => ({
         environmentId: environment.environmentId,
         label: environment.environmentLabel,

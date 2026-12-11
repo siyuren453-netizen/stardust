@@ -1,17 +1,7 @@
-import { isLocalUsageAddress } from "./usageSourceLabels";
-import { useAtomValue } from "@effect/atom-react";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import {
-  EnvironmentId,
-  isPhoneLocalEnvironmentId,
-  ProviderInstanceId,
-  USAGE_CONTRACT_VERSION,
-  type ServerProvider,
-  type UsageProviderKind,
-} from "@t3tools/contracts";
-import * as Option from "effect/Option";
+import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
 import {
   type RouteProp,
   type StaticScreenProps,
@@ -23,6 +13,8 @@ import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { pushSettings } from "../settings/push-settings";
 import Svg, { Path } from "react-native-svg";
 import { Pressable } from "react-native";
+import { useBarOverlap } from "../../components/ui/useBarInset";
+import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -50,14 +42,13 @@ import {
 } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import * as Haptics from "expo-haptics";
-import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { use, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { ProviderIcon, resolveAgentProductName } from "../../components/ProviderIcon";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { resolveAgentProductName } from "../../components/ProviderIcon";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
@@ -70,26 +61,10 @@ import {
   getGlimmerDepthTokens,
   type GlimmerDepthTokens,
 } from "../../lib/glimmerDepthSurface";
-import {
-  extractCustomApiProviderMetadata,
-  groupCustomApiBalanceProviders,
-  isCustomApiBalanceEligibleProvider,
-  type CustomApiBalanceProviderGroup,
-  type CustomApiBalanceProviderMetadata,
-} from "@t3tools/shared/customApiBalance";
-import { CustomApiBalancePanel } from "../../custom/CustomApiBalancePanel";
-import {
-  CUSTOM_API_BALANCE_TTL_MS,
-  fetchCachedCustomApiBalance,
-  getLatestGroupCachedCustomApiBalance,
-} from "../../custom/customApiBalanceStore";
-import { resolveMobileCustomApiConnection } from "../../custom/customApiClient";
 import type { MessageResolver } from "../../i18n/messages";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
-import { environmentPresentations } from "../../state/presentation";
-import { usePreparedConnection } from "../../state/session";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
@@ -98,6 +73,7 @@ import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import { UsageAccountNavigationContext } from "./UsageV3LimitsCard";
+import { UsageCustomApiBalancesSection } from "./UsageCustomApiBalancesSection";
 import type { UsageChartMetric } from "./usageChartData";
 import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
 
@@ -165,6 +141,11 @@ function UsageScreen(props: {
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const reduceMotion = useReduceMotionEnabled();
+  const headerOverlap = useBarOverlap();
+  const workspaceBottomClearance = useWorkspaceTabs()?.bottomClearance ?? 0;
+  const scrollContent = useRef<ComponentRef<typeof View>>(null);
+  const usageScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const { themeId, themeAppearance } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   const tokens = getGlimmerDepthTokens(themeAppearance);
@@ -344,49 +325,156 @@ function UsageScreen(props: {
     providerFilterOptions.find((entry) => entry.id === providerFilter)?.label ??
     gt("All providers");
 
-  const bottomPadding = Math.max(insets.bottom, 20) + 28;
+  const bottomPadding = Math.max(Math.max(insets.bottom, 20) + 28, workspaceBottomClearance);
+  const refreshAction = {
+    accessibilityLabel: showingLimits ? gt("Refresh limits") : gt("Refresh usage"),
+    icon: "arrow.clockwise" as const,
+    disabled: !canRefreshCurrentView || isRefreshingCurrentView,
+    loading: isRefreshingCurrentView,
+    onPress: () => {
+      void Haptics.selectionAsync().catch(() => undefined);
+      if (showingLimits) void limits.refresh();
+      else refreshWindow();
+    },
+  };
 
-  const refreshBtn = (
-    <Pressable
-      testID="usage-refresh-button"
-      accessibilityRole="button"
-      accessibilityLabel={showingLimits ? gt("Refresh limits") : gt("Refresh usage")}
-      disabled={!canRefreshCurrentView || isRefreshingCurrentView}
-      onPress={() => {
-        void Haptics.selectionAsync();
-        if (showingLimits) void limits.refresh();
-        else refreshWindow();
-      }}
-      style={({ pressed }) => ({
-        width: 44,
-        height: 44,
-        borderRadius: 9999,
+  const revealQuotaCard = (node: ComponentRef<typeof View>) => {
+    const content = scrollContent.current;
+    if (!content) return;
+    node.measureLayout(content, (_x, y) => {
+      usageScroll.current?.scrollTo({ y: Math.max(0, y - headerOverlap), animated: !reduceMotion });
+    });
+  };
+
+  const usageControls = (
+    <View
+      style={{
+        flexDirection: "row",
         alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: tokens.pillBg,
-        borderWidth: 1,
-        borderColor: tokens.line,
-        opacity: !canRefreshCurrentView || isRefreshingCurrentView ? 0.45 : pressed ? 0.78 : 1,
-        ...tokens.cardShadow,
-      })}
+        justifyContent: "space-between",
+        gap: 8,
+      }}
     >
-      <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
-        <Path
-          d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5M13.2 2.8v2.5h-2.5"
-          stroke={tokens.t1}
-          strokeWidth={1.55}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </Pressable>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
+        <Menu
+          actions={environmentMenu.items.map((item) => ({
+            id: item.id,
+            title: item.title,
+            state: item.selected ? "on" : "off",
+          }))}
+          onPressAction={({ nativeEvent }) => selectEnvironment(nativeEvent.event)}
+        >
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
+            style={({ pressed }) => ({
+              minHeight: 34,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRadius: 9999,
+              backgroundColor: tokens.surfaceCard,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              opacity: pressed ? 0.78 : 1,
+            })}
+          >
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.25}
+              style={{ fontSize: 13, color: tokens.t1 }}
+            >
+              {selectedEnvLabel}
+            </Text>
+            <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
+              <Path
+                d="M3 4.5 6 7.5l3-3"
+                stroke={tokens.t2}
+                strokeWidth={1.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
+          </Pressable>
+        </Menu>
+
+        {showingLimits ? (
+          <Menu
+            actions={providerFilterOptions.map((option) => ({
+              id: option.id,
+              title: option.label,
+              state: providerFilter === option.id ? "on" : "off",
+            }))}
+            onPressAction={({ nativeEvent }) => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              setProviderFilter(nativeEvent.event);
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
+              style={({ pressed }) => ({
+                minHeight: 34,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 9999,
+                backgroundColor: tokens.surfaceCard,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                opacity: pressed ? 0.78 : 1,
+              })}
+            >
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.25}
+                style={{ fontSize: 13, color: tokens.t1 }}
+              >
+                {selectedProviderLabel}
+              </Text>
+              <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
+                <Path
+                  d="M3 4.5 6 7.5l3-3"
+                  stroke={tokens.t2}
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Svg>
+            </Pressable>
+          </Menu>
+        ) : null}
+      </View>
+
+      <Pressable
+        testID="usage-manage-accounts-button"
+        accessibilityRole="button"
+        hitSlop={{ top: 5, bottom: 5, left: 6, right: 6 }}
+        onPress={() => {
+          void Haptics.selectionAsync().catch(() => undefined);
+          pushSettings(navigation, "SettingsProviderAccounts");
+        }}
+        style={({ pressed }) => ({
+          minHeight: 34,
+          paddingHorizontal: 6,
+          justifyContent: "center",
+          opacity: pressed ? 0.65 : 1,
+        })}
+      >
+        <Text maxFontSizeMultiplier={1.25} style={{ fontSize: 13, color: tokens.t2 }}>
+          {gt("Manage accounts")}
+        </Text>
+      </Pressable>
+    </View>
   );
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
-      <WorkspacePageBar title={largeTitle} trailing={refreshBtn} />
+      <WorkspacePageBar title={largeTitle} actions={[refreshAction]} />
       {headerOnly ? null : (
         <ScrollView
+          ref={usageScroll}
+          contentInsetAdjustmentBehavior="automatic"
           maxContentWidth={null}
           showsVerticalScrollIndicator={false}
           className="flex-1"
@@ -406,7 +494,12 @@ function UsageScreen(props: {
             ) : undefined
           }
         >
-          <View className="w-full self-center" style={{ maxWidth: MAX_CONTENT_WIDTH, gap: 12 }}>
+          <View
+            ref={scrollContent}
+            collapsable={false}
+            className="w-full self-center"
+            style={{ maxWidth: MAX_CONTENT_WIDTH, gap: 12 }}
+          >
             {/* 3-segment switcher matching 手机-10-用量.html (m-seg): 限额 / 文本用量 / 费用 */}
             <View
               testID="usage-v3-segment-control"
@@ -428,7 +521,7 @@ function UsageScreen(props: {
                     accessibilityState={{ selected: active }}
                     hitSlop={{ top: 4, bottom: 4 }}
                     onPress={() => {
-                      void Haptics.selectionAsync();
+                      void Haptics.selectionAsync().catch(() => undefined);
                       setView(option.value);
                     }}
                     style={({ pressed }) => ({
@@ -472,126 +565,7 @@ function UsageScreen(props: {
               })}
             </View>
 
-            {/* Filter & Manage accounts row matching 手机-10-用量.html (m-filter-row) */}
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 8,
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
-                <Menu
-                  actions={environmentMenu.items.map((item) => ({
-                    id: item.id,
-                    title: item.title,
-                    state: item.selected ? "on" : "off",
-                  }))}
-                  onPressAction={({ nativeEvent }) => selectEnvironment(nativeEvent.event)}
-                >
-                  <Pressable
-                    accessibilityRole="button"
-                    hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
-                    style={({ pressed }) => ({
-                      minHeight: 34,
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                      borderRadius: 9999,
-                      backgroundColor: tokens.surfaceCard,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      opacity: pressed ? 0.78 : 1,
-                    })}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      maxFontSizeMultiplier={1.25}
-                      style={{ fontSize: 13, color: tokens.t1 }}
-                    >
-                      {selectedEnvLabel}
-                    </Text>
-                    <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
-                      <Path
-                        d="M3 4.5 6 7.5l3-3"
-                        stroke={tokens.t2}
-                        strokeWidth={1.5}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </Svg>
-                  </Pressable>
-                </Menu>
-
-                {showingLimits ? (
-                  <Menu
-                    actions={providerFilterOptions.map((option) => ({
-                      id: option.id,
-                      title: option.label,
-                      state: providerFilter === option.id ? "on" : "off",
-                    }))}
-                    onPressAction={({ nativeEvent }) => {
-                      void Haptics.selectionAsync();
-                      setProviderFilter(nativeEvent.event);
-                    }}
-                  >
-                    <Pressable
-                      accessibilityRole="button"
-                      hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
-                      style={({ pressed }) => ({
-                        minHeight: 34,
-                        paddingHorizontal: 10,
-                        paddingVertical: 6,
-                        borderRadius: 9999,
-                        backgroundColor: tokens.surfaceCard,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 4,
-                        opacity: pressed ? 0.78 : 1,
-                      })}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        maxFontSizeMultiplier={1.25}
-                        style={{ fontSize: 13, color: tokens.t1 }}
-                      >
-                        {selectedProviderLabel}
-                      </Text>
-                      <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
-                        <Path
-                          d="M3 4.5 6 7.5l3-3"
-                          stroke={tokens.t2}
-                          strokeWidth={1.5}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </Svg>
-                    </Pressable>
-                  </Menu>
-                ) : null}
-              </View>
-
-              <Pressable
-                testID="usage-manage-accounts-button"
-                accessibilityRole="button"
-                hitSlop={{ top: 5, bottom: 5, left: 6, right: 6 }}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  pushSettings(navigation, "SettingsProviderAccounts");
-                }}
-                style={({ pressed }) => ({
-                  minHeight: 34,
-                  paddingHorizontal: 6,
-                  justifyContent: "center",
-                  opacity: pressed ? 0.65 : 1,
-                })}
-              >
-                <Text maxFontSizeMultiplier={1.25} style={{ fontSize: 13, color: tokens.t2 }}>
-                  {gt("Manage accounts")}
-                </Text>
-              </Pressable>
-            </View>
+            {showingLimits ? null : usageControls}
 
             <Animated.View
               key={showingLimits ? "limits" : view}
@@ -608,14 +582,9 @@ function UsageScreen(props: {
                     now={limits.now}
                     failedLabels={limits.failedLabels}
                     selectedEnvironmentIds={effectiveEnvironmentIds}
-                    wide={wide}
-                    refreshing={limits.refreshing}
-                    lastRefreshedAt={limits.lastRefreshedAt}
                     providerFilter={providerFilter}
-                    onSwitchToTokens={() => setView("tokens")}
-                    onRefresh={
-                      limits.hasConnectedEnvironments ? () => void limits.refresh() : undefined
-                    }
+                    controls={usageControls}
+                    onRevealCard={revealQuotaCard}
                   />
                 </UsageAccountNavigationContext.Provider>
               ) : (
@@ -745,7 +714,7 @@ function UsageScreen(props: {
                 </>
               )}
             </Animated.View>
-            <CustomApiBalancesSection
+            <UsageCustomApiBalancesSection
               selectedEnvironmentIds={effectiveEnvironmentIds}
               active={screenActive}
             />
@@ -793,235 +762,6 @@ function UsageUpdating({
         </Animated.View>
       ) : null}
     </View>
-  );
-}
-
-interface UsageCustomApiBalanceMember extends CustomApiBalanceProviderMetadata {
-  readonly environmentLabel: string;
-  readonly provider: ServerProvider;
-}
-
-type UsageCustomApiBalanceSiteGroup = CustomApiBalanceProviderGroup<UsageCustomApiBalanceMember>;
-
-function UsageCustomApiBalanceRow(props: {
-  readonly site: UsageCustomApiBalanceSiteGroup;
-  readonly showEnvironmentLabel: boolean;
-  readonly active: boolean;
-  readonly isFirst: boolean;
-  readonly isRainyWindow: boolean;
-  readonly rainyLineColor: string | null;
-  readonly rainyT1: string | null;
-  readonly rainyT3: string | null;
-}) {
-  const { site, isRainyWindow } = props;
-  const primary = site.primaryProvider;
-  const preparedOption = usePreparedConnection(primary.environmentId);
-  const connection = resolveMobileCustomApiConnection(Option.getOrNull(preparedOption));
-  const memberInstanceIds = site.providers
-    .filter((member) => member.environmentId === primary.environmentId)
-    .map((member) => member.instanceId);
-  const memberKey = memberInstanceIds.join("|");
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-fetches stale site balance once under the 5-minute TTL cache when opening Usage directly
-  useEffect(() => {
-    if (!props.active || !connection) return;
-    const ids = memberKey
-      .split("|")
-      .filter((id) => id.length > 0)
-      .map((id) => ProviderInstanceId.make(id));
-    const latest = getLatestGroupCachedCustomApiBalance(primary.environmentId, ids);
-    const nowMs = Date.now();
-    const fresh =
-      latest !== null &&
-      (latest.loading ||
-        (latest.fetchedAt > 0 && nowMs - latest.fetchedAt < CUSTOM_API_BALANCE_TTL_MS));
-    if (!fresh) {
-      void fetchCachedCustomApiBalance({
-        environmentId: primary.environmentId,
-        instanceId: primary.instanceId,
-        connection,
-      });
-    }
-  }, [props.active, connection, memberKey, primary.environmentId, primary.instanceId]);
-
-  const showHost =
-    site.host !== null &&
-    !isLocalUsageAddress(site.host) &&
-    site.host.toLowerCase() !== site.siteName.trim().toLowerCase();
-  const gt = useGT();
-  const siteName = isLocalUsageAddress(site.siteName) ? gt("Service balance") : site.siteName;
-  const serviceNames = [...new Set(site.providers.map((member) => member.displayName))].filter(
-    (name) => !isLocalUsageAddress(name),
-  );
-  const subtitleParts = [
-    serviceNames.length > 1
-      ? gt("Used by {services}", { services: serviceNames.join(" · ") })
-      : null,
-    showHost ? site.host : null,
-    props.showEnvironmentLabel ? primary.environmentLabel : null,
-  ].filter((part): part is string => Boolean(part));
-
-  const header = (
-    <View className="min-w-0 gap-0.5">
-      <View className="flex-row items-center gap-2">
-        {primary.provider.driver === "customApi" ? (
-          <SymbolView
-            name="cable.connector"
-            size={14}
-            tintColor={props.rainyT3 ?? undefined}
-            tintColorClassName={isRainyWindow ? undefined : "accent-icon-muted"}
-            type="monochrome"
-          />
-        ) : (
-          <ProviderIcon
-            iconUrl={primary.provider.iconUrl}
-            provider={primary.provider.driver}
-            size={15}
-          />
-        )}
-        <Text
-          numberOfLines={1}
-          className={cn(
-            "min-w-0 flex-1 text-sm font-t3-semibold",
-            !isRainyWindow && "text-foreground",
-          )}
-          style={
-            props.rainyT1
-              ? { fontSize: 15, lineHeight: 20, fontWeight: "600", color: props.rainyT1 }
-              : undefined
-          }
-        >
-          {siteName}
-        </Text>
-      </View>
-      {subtitleParts.length > 0 ? (
-        <Text
-          className={cn("pl-[23px] text-2xs", !isRainyWindow && "text-foreground-muted")}
-          style={props.rainyT3 ? { fontSize: 12, lineHeight: 16, color: props.rainyT3 } : undefined}
-        >
-          {subtitleParts.join(" · ")}
-        </Text>
-      ) : null}
-    </View>
-  );
-
-  return (
-    <View
-      className={cn(
-        !isRainyWindow && "px-4 py-3",
-        !isRainyWindow && !props.isFirst && "border-t border-border-subtle",
-      )}
-      style={
-        isRainyWindow
-          ? {
-              paddingHorizontal: 16,
-              paddingVertical: 12,
-              ...(!props.isFirst && props.rainyLineColor
-                ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: props.rainyLineColor }
-                : null),
-            }
-          : undefined
-      }
-    >
-      <CustomApiBalancePanel
-        environmentId={primary.environmentId}
-        connection={connection}
-        queryInput={{ instanceId: primary.provider.instanceId }}
-        memberInstanceIds={memberInstanceIds}
-        providerLabel={siteName}
-        header={header}
-        flatRainySurface={isRainyWindow}
-      />
-    </View>
-  );
-}
-
-function CustomApiBalancesSection(props: {
-  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
-  readonly active: boolean;
-}) {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const gt = useGT();
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
-  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
-
-  const selected =
-    props.selectedEnvironmentIds === null
-      ? presentations
-      : new Map([...presentations].filter(([id]) => props.selectedEnvironmentIds!.has(id)));
-
-  const members: UsageCustomApiBalanceMember[] = [];
-  for (const [environmentId, presentation] of selected) {
-    if (isPhoneLocalEnvironmentId(environmentId)) continue;
-    const serverConfig = presentation.serverConfig;
-    if (!serverConfig) continue;
-    const providerInstances = serverConfig.settings?.providerInstances;
-    for (const provider of serverConfig.providers) {
-      if (!isCustomApiBalanceEligibleProvider(provider, providerInstances)) continue;
-      members.push({
-        ...extractCustomApiProviderMetadata(provider, environmentId, providerInstances),
-        environmentLabel: presentation.entry.target.label,
-        provider,
-      });
-    }
-  }
-
-  const sites = groupCustomApiBalanceProviders(members);
-  if (sites.length === 0) return null;
-
-  // Hermes lacks Array#toSorted; copy before sorting.
-  const ordered = [...sites].sort((left, right) => {
-    const envDiff = left.primaryProvider.environmentLabel.localeCompare(
-      right.primaryProvider.environmentLabel,
-    );
-    if (envDiff !== 0) return envDiff;
-    return left.siteName.localeCompare(right.siteName);
-  });
-  const showEnvironmentLabel =
-    [...presentations.entries()].filter(
-      ([environmentId, presentation]) =>
-        !isPhoneLocalEnvironmentId(environmentId) && presentation.connection.phase === "connected",
-    ).length > 1;
-
-  const rows = ordered.map((site, index) => (
-    <UsageCustomApiBalanceRow
-      key={site.key}
-      site={site}
-      showEnvironmentLabel={showEnvironmentLabel}
-      active={props.active}
-      isFirst={index === 0}
-      isRainyWindow={isRainyWindow}
-      rainyLineColor={rainyTokens?.line ?? null}
-      rainyT1={rainyTokens?.t1 ?? null}
-      rainyT3={rainyTokens?.t3 ?? null}
-    />
-  ));
-
-  if (rainyTokens) {
-    return (
-      <View style={{ marginTop: 14 }}>
-        <RainyUsageFlatSection title={gt("Third-party balances")} tokens={rainyTokens}>
-          {rows}
-        </RainyUsageFlatSection>
-      </View>
-    );
-  }
-
-  return (
-    <SettingsSection
-      title={gt("Third-party balances")}
-      titleIcon={
-        <SymbolView
-          name="cable.connector"
-          size={14}
-          tintColorClassName="accent-icon-muted"
-          type="monochrome"
-        />
-      }
-    >
-      {rows}
-    </SettingsSection>
   );
 }
 

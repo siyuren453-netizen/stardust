@@ -24,16 +24,12 @@ function normalizeMachineLabel(label: string | null | undefined): string | null 
   return trimmed && trimmed.length > 0 ? trimmed : null;
 }
 
-export function resolveLocalMachineLabel(resolve: MessageResolver): string {
-  return resolve(msg("Local", { $context: "machine location" }));
-}
-
 export function resolveRemoteMachineFallbackLabel(resolve: MessageResolver): string {
   return resolve(msg("Remote", { $context: "machine location" }));
 }
 
 /**
- * Resolves the primary ("local") computer environment and whether multi-machine labels
+ * Resolves the primary computer environment and whether multi-machine labels
  * should be displayed. Excludes the on-device `phone-local` runtime from computer counts.
  */
 export function buildMobileMachineContext(
@@ -91,10 +87,7 @@ export function buildMobileMachineContext(
   };
 }
 
-/**
- * Formats a single environment's machine label when multi-machine labels are active:
- * returns "Local" for the primary computer, or the remote machine name otherwise.
- */
+/** Shows the environment's name when multi-machine labels are active. */
 export function resolveSingleMachineLabel(
   input: {
     readonly environmentId: EnvironmentId;
@@ -104,23 +97,16 @@ export function resolveSingleMachineLabel(
   resolve: MessageResolver,
 ): string | null {
   if (!input.context.showMachineLabels) return null;
-  if (
-    input.context.primaryEnvironmentId !== null &&
-    input.environmentId === input.context.primaryEnvironmentId
-  ) {
-    return resolveLocalMachineLabel(resolve);
-  }
   return (
     normalizeMachineLabel(input.environmentLabel) ??
     input.context.environmentLabelById.get(input.environmentId) ??
-    resolveRemoteMachineFallbackLabel(resolve)
+    (isPhoneLocalEnvironmentId(input.environmentId)
+      ? resolve(msg("Phone Local"))
+      : resolveRemoteMachineFallbackLabel(resolve))
   );
 }
 
-/**
- * Formats a trailing machine badge for a thread row:
- * returns null when only one computer is connected or when the thread belongs to the primary computer.
- */
+/** Hides the primary computer's badge on a thread row to keep the list compact. */
 export function resolveRemoteThreadMachineLabel(
   input: {
     readonly environmentId: EnvironmentId;
@@ -128,23 +114,11 @@ export function resolveRemoteThreadMachineLabel(
   },
   resolve: MessageResolver,
 ): string | null {
-  if (!input.context.showMachineLabels) return null;
-  if (
-    input.context.primaryEnvironmentId !== null &&
-    input.environmentId === input.context.primaryEnvironmentId
-  ) {
-    return null;
-  }
-  return (
-    input.context.environmentLabelById.get(input.environmentId) ??
-    resolveRemoteMachineFallbackLabel(resolve)
-  );
+  if (input.environmentId === input.context.primaryEnvironmentId) return null;
+  return resolveSingleMachineLabel(input, resolve);
 }
 
-/**
- * Mirrors desktop `resolveProjectMachineLabel` for a project group spanning one or more environments.
- * Returns null when only one computer is connected.
- */
+/** Shows the primary computer first in a project group that spans multiple environments. */
 export function resolveProjectGroupMachineLabel(
   input: {
     readonly environmentIds: ReadonlyArray<EnvironmentId>;
@@ -152,51 +126,21 @@ export function resolveProjectGroupMachineLabel(
   },
   resolve: MessageResolver,
 ): string | null {
-  if (!input.context.showMachineLabels) return null;
-  if (input.environmentIds.length === 0) return null;
+  const { context, environmentIds } = input;
+  if (!context.showMachineLabels || environmentIds.length === 0) return null;
 
-  const localLabel = resolveLocalMachineLabel(resolve);
-  const remoteFallback = resolveRemoteMachineFallbackLabel(resolve);
+  const orderedIds = new Set<EnvironmentId>();
+  const primary = context.primaryEnvironmentId;
+  if (primary !== null && environmentIds.includes(primary)) orderedIds.add(primary);
+  for (const environmentId of environmentIds) orderedIds.add(environmentId);
 
-  let hasLocal = false;
-  const remoteLabels: string[] = [];
-  const seenRemoteIds = new Set<EnvironmentId>();
-
-  for (const environmentId of input.environmentIds) {
-    if (
-      input.context.primaryEnvironmentId !== null &&
-      environmentId === input.context.primaryEnvironmentId
-    ) {
-      hasLocal = true;
-      continue;
-    }
-    if (seenRemoteIds.has(environmentId)) continue;
-    seenRemoteIds.add(environmentId);
-    const label = input.context.environmentLabelById.get(environmentId) ?? remoteFallback;
-    if (!remoteLabels.includes(label)) {
-      remoteLabels.push(label);
-    }
+  const labels = new Set<string>();
+  for (const environmentId of orderedIds) {
+    const label = resolveSingleMachineLabel({ environmentId, context }, resolve);
+    if (label !== null) labels.add(label);
   }
-
-  if (hasLocal && remoteLabels.length === 0) {
-    return localLabel;
-  }
-  if (!hasLocal && remoteLabels.length === 1) {
-    return remoteLabels[0]!;
-  }
-  if (hasLocal && remoteLabels.length === 1) {
-    return resolve(msg("Local + {machine}", { machine: remoteLabels[0]! }));
-  }
-  if (hasLocal && remoteLabels.length > 1) {
-    return resolve(msg("Local +{count}", { count: remoteLabels.length }));
-  }
-  if (remoteLabels.length === 2) {
-    const [first, second] = remoteLabels as [string, string];
-    return resolve(msg("{first} + {second}", { first, second }));
-  }
-  if (remoteLabels.length > 2) {
-    const first = remoteLabels[0]!;
-    return resolve(msg("{first} +{count}", { first, count: remoteLabels.length - 1 }));
-  }
-  return localLabel;
+  const [first, second] = labels;
+  if (first === undefined || second === undefined) return first ?? null;
+  if (labels.size === 2) return resolve(msg("{first} + {second}", { first, second }));
+  return resolve(msg("{first} +{count}", { first, count: labels.size - 1 }));
 }

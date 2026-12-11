@@ -24,7 +24,7 @@ import {
 } from "./composerAttachmentFiles";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
-import { fitComposerImage, renderPhoto } from "./composerImageFit";
+import { fitComposerImage, renderPhoto, resolveComposerImageMimeType } from "./composerImageFit";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
 import { writeFileAtomically } from "./atomic-file";
@@ -250,6 +250,7 @@ async function ownedComposerImageAttachment(input: {
       ...input,
       id: uuidv4(),
       type: "image",
+      mimeType: await resolveComposerImageMimeType(input.fileUri, input.mimeType),
       sizeBytes,
       previewUri: input.fileUri,
     };
@@ -381,11 +382,16 @@ export async function pickComposerFiles(input: {
     // SAF can return blank display names, but the wire contract rejects them; fill before persisting.
     const name = file.name.trim().length > 0 ? file.name : "file";
     try {
-      const mimeType = imageMimeType({ name, mimeType: file.mimeType ?? "" });
+      const reportedMimeType = file.mimeType || "application/octet-stream";
+      const resolvedMimeType = await resolveComposerImageMimeType(file.uri, reportedMimeType);
+      const mimeType = imageMimeType({ name, mimeType: resolvedMimeType });
       const attachment = await createComposerFileAttachment({
         uri: file.uri,
         name,
-        mimeType: file.mimeType || "application/octet-stream",
+        mimeType:
+          resolvedMimeType === reportedMimeType.split(";", 1)[0]!.trim().toLowerCase()
+            ? reportedMimeType
+            : resolvedMimeType,
         sizeBytes: file.size ?? null,
         maxBytes:
           mimeType === null ? maxBytes : Math.max(maxBytes, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES),
@@ -505,7 +511,14 @@ async function processImagePickerAssets(input: {
       continue;
     }
 
-    const name = asset.fileName?.trim() || "photo.jpg";
+    let resolvedMimeType: string;
+    try {
+      resolvedMimeType = await resolveComposerImageMimeType(asset.uri, mimeType ?? "");
+    } catch {
+      error = m(msg("Failed to read ''{name}''.", { name: asset.fileName ?? "image" }));
+      continue;
+    }
+    const name = asset.fileName?.trim() || `photo.${resolvedMimeType.split("/")[1] || "jpg"}`;
     // Android content streams can exceed their reported size; measure the file before loading bytes into JS.
     let sourceBytes: number | null = null;
     try {
@@ -516,12 +529,11 @@ async function processImagePickerAssets(input: {
     }
     // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
     const originalMimeType =
-      mimeType !== undefined &&
-      isProviderSendTurnSupportedImageMimeType(mimeType) &&
+      isProviderSendTurnSupportedImageMimeType(resolvedMimeType) &&
       sourceBytes !== null &&
       sourceBytes > 0 &&
       sourceBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-        ? mimeType
+        ? resolvedMimeType
         : null;
 
     let image: {
@@ -854,6 +866,8 @@ function mimeTypeFromUri(uri: string): string {
       return "image/gif";
     case "webp":
       return "image/webp";
+    case "bmp":
+      return "image/bmp";
     case "heic":
       return "image/heic";
     default:
@@ -898,9 +912,10 @@ export async function convertPastedImagesToAttachments(input: {
       }
       const file = new File(uri);
       const reportedMimeType = file.type;
-      const sourceMimeType = reportedMimeType?.startsWith("image/")
-        ? reportedMimeType
-        : mimeTypeFromUri(uri);
+      const sourceMimeType = await resolveComposerImageMimeType(
+        uri,
+        reportedMimeType?.startsWith("image/") ? reportedMimeType : mimeTypeFromUri(uri),
+      );
       let mimeType = isProviderSendTurnSupportedImageMimeType(sourceMimeType)
         ? sourceMimeType
         : "image/jpeg";
@@ -935,6 +950,7 @@ export async function convertPastedImagesToAttachments(input: {
             : m(msg("Could not read a pasted image."));
         continue;
       }
+      mimeType = await resolveComposerImageMimeType(sourceUri, mimeType);
       const name = `pasted-image.${mimeType.split("/")[1] ?? "png"}`;
       const base64 = await new File(sourceUri).base64();
       const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");

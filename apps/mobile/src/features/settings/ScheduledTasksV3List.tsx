@@ -7,7 +7,6 @@ import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import Svg, { Path } from "react-native-svg";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -89,57 +88,6 @@ export function formatScheduledRunTime(
   if (dayDiff === 2) return gt("2 days ago {time}", { time: clock });
   const dayLabel = date.toLocaleDateString(locale, { month: "short", day: "numeric" });
   return `${dayLabel} ${clock}`;
-}
-
-export function ScheduledTaskNewPillButton(props: {
-  readonly appearance: MobileThemeAppearance;
-  readonly disabled?: boolean;
-  readonly onPress: () => void;
-}) {
-  const gt = useGT();
-  const tokens = getGlimmerDepthTokens(props.appearance);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt("New task")}
-      hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-      disabled={props.disabled}
-      onPress={() => {
-        void Haptics.selectionAsync();
-        props.onPress();
-      }}
-      style={({ pressed }) => ({
-        minHeight: 38,
-        paddingHorizontal: 14,
-        paddingVertical: 7,
-        borderRadius: 9999,
-        backgroundColor: tokens.accent,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 4,
-        opacity: props.disabled ? 0.45 : pressed ? 0.85 : 1,
-      })}
-    >
-      <Svg width={14} height={14} viewBox="0 0 16 16" fill="none">
-        <Path
-          d="M8 3.2v9.6M3.2 8h9.6"
-          stroke={tokens.accentFg}
-          strokeWidth={1.8}
-          strokeLinecap="round"
-        />
-      </Svg>
-      <Text
-        maxFontSizeMultiplier={1.25}
-        style={{
-          fontSize: 14,
-          fontWeight: "500",
-          color: tokens.accentFg,
-        }}
-      >
-        {gt("New", { $context: "button, create a new scheduled task" })}
-      </Text>
-    </Pressable>
-  );
 }
 
 export interface ScheduledTasksV3SectionProps {

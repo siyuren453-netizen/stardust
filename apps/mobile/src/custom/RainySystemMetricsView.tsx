@@ -1,7 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import Svg, { Path } from "react-native-svg";
 
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
@@ -159,7 +158,7 @@ export function RainySystemMetricsView({
     : paused
       ? gt("Monitoring paused")
       : snapshot
-        ? `${snapshot.hostname || props.environmentLabel || gt("This computer")} · ${formatPlatformLabel(snapshot.platform)} · ${gt("Up {uptime}", { uptime: formatHostUptime(snapshot.uptimeSec) })}`
+        ? `${snapshot.hostname || props.environmentLabel || gt("Remote", { $context: "machine location" })} · ${formatPlatformLabel(snapshot.platform)} · ${gt("Up {uptime}", { uptime: formatHostUptime(snapshot.uptimeSec) })}`
         : gt("Connecting to computer…");
 
   const activeTempC = hasGpuTemp
@@ -177,37 +176,6 @@ export function RainySystemMetricsView({
       : gt("{threads} threads", { threads: snapshot.cpu.logicalCores })
     : "";
 
-  const refreshTrailing = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt("Refresh performance data")}
-      disabled={!isConnected || manualRefreshing}
-      onPress={() => {
-        void Haptics.selectionAsync();
-        void handleManualRefresh();
-      }}
-      style={({ pressed }) => ({
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        backgroundColor: rainyTokens.surfaceCard,
-        alignItems: "center",
-        justifyContent: "center",
-        opacity: !isConnected || manualRefreshing ? 0.45 : pressed ? 0.72 : 1,
-      })}
-    >
-      <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
-        <Path
-          d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5M13.2 2.8v2.5h-2.5"
-          stroke={rainyTokens.t1}
-          strokeWidth={1.55}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </Pressable>
-  );
-
   const environments = props.environments ?? [];
   const showHostSwitcher = environments.length > 1 && props.onSelectEnvironment !== undefined;
 
@@ -216,40 +184,24 @@ export function RainySystemMetricsView({
       <WorkspacePageBar
         onBack={props.onBack}
         title={gt("System metrics")}
-        trailing={
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={paused ? gt("Resume") : gt("Pause")}
-              disabled={!isConnected && !paused}
-              onPress={() => {
-                void Haptics.selectionAsync().catch(() => undefined);
-                handleTogglePause();
-              }}
-              style={({ pressed }) => ({
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                backgroundColor: rainyTokens.surfaceCard,
-                alignItems: "center",
-                justifyContent: "center",
-                opacity: !isConnected && !paused ? 0.45 : pressed ? 0.72 : 1,
-              })}
-            >
-              <Svg width={16} height={16} viewBox="0 0 16 16">
-                <Path
-                  d={paused ? "M5 3v10l8-5z" : "M4 3h2.5v10H4zM9.5 3H12v10H9.5z"}
-                  fill={rainyTokens.t1}
-                />
-              </Svg>
-            </Pressable>
-            {refreshTrailing}
-          </View>
-        }
+        actions={[
+          {
+            accessibilityLabel: paused ? gt("Resume") : gt("Pause"),
+            icon: paused ? "play" : "pause",
+            disabled: !isConnected && !paused,
+            onPress: handleTogglePause,
+          },
+          {
+            accessibilityLabel: gt("Refresh"),
+            icon: "arrow.clockwise",
+            disabled: !isConnected || manualRefreshing,
+            onPress: () => void handleManualRefresh(),
+          },
+        ]}
       />
 
       <ScreenScrollView
-        contentInsetAdjustmentBehavior="never"
+        contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         refreshControl={

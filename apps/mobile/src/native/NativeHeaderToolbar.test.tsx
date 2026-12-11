@@ -4,6 +4,8 @@ import { act, createContext, startTransition, Suspense, type ReactElement } from
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
+vi.mock("expo-glass-effect", () => ({ GlassContainer: () => null }));
+
 type HeaderOptions = {
   unstable_headerLeftItems?: () => NativeStackHeaderItem[];
   unstable_headerRightItems?: () => NativeStackHeaderItem[];
@@ -55,6 +57,7 @@ vi.mock("@react-navigation/native", async () => {
   };
 });
 
+import { createNativeHeaderMenu } from "../components/ui/nativeHeaderMenu.ios";
 import { NativeHeaderToolbar } from "./NativeHeaderToolbar";
 import { NativeStackScreenOptions } from "./StackHeader";
 
@@ -258,4 +261,41 @@ it("isolates toolbar handlers and ignores retained actions after their toolbar u
   act(() => root!.render(null));
   second.onPress?.();
   expect(onPress).not.toHaveBeenCalled();
+});
+
+it("renders AppBar menus as native toolbar items with disabled and destructive actions", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  root = createRoot(document.createElement("div"));
+  const onDelete = vi.fn();
+  act(() => {
+    root!.render(
+      <NativeHeaderToolbar placement="right">
+        {createNativeHeaderMenu({
+          title: "More actions",
+          icon: "ellipsis",
+          items: [
+            {
+              id: "delete",
+              title: "Delete",
+              icon: "trash",
+              destructive: true,
+              disabled: true,
+              onPress: onDelete,
+            },
+          ],
+        })}
+        {createNativeHeaderMenu({
+          title: "Upload",
+          icon: "square.and.arrow.up",
+          disabled: true,
+          items: [],
+        })}
+      </NativeHeaderToolbar>,
+    );
+  });
+
+  const [more, upload] = harness.renderedItems;
+  if (more?.type !== "menu" || upload?.type !== "menu") throw new Error("Expected native menus");
+  expect(more.menu.items[0]).toMatchObject({ type: "action", destructive: true, disabled: true });
+  expect(upload.disabled).toBe(true);
 });

@@ -19,6 +19,10 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     NodePath.resolve(homeDir, "./HomeGlimmerHeroSection.tsx"),
     "utf8",
   );
+  const commandDeckSource = NodeFS.readFileSync(
+    NodePath.resolve(homeDir, "./HomeCommandDeck.tsx"),
+    "utf8",
+  );
   const homeThreadListSource = NodeFS.readFileSync(
     NodePath.resolve(homeDir, "./homeThreadList.ts"),
     "utf8",
@@ -44,14 +48,16 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     "utf8",
   );
 
-  it("bans both Reanimated withRepeat and Animated.loop directly inside home and thread list items, delegating running spinners to RunningStatusRing", () => {
-    for (const source of [itemsSource, statusBarSource, heroSectionSource]) {
+  it("bans both Reanimated withRepeat and Animated.loop directly inside home and thread list items, using clock-driven live activity labels", () => {
+    for (const source of [itemsSource, statusBarSource, heroSectionSource, commandDeckSource]) {
       expect(source).not.toContain("react-native-reanimated");
       expect(source).not.toContain("withRepeat");
       expect(source).not.toContain("Animated.loop");
     }
     expect(itemsSource).toContain("RunningStatusRing");
-    expect(heroSectionSource).toContain("RunningStatusRing");
+    expect(heroSectionSource).toContain("LiveActivityLabel");
+    expect(heroSectionSource).toContain("secondTick");
+    expect(heroSectionSource).toContain('gt("Thinking · {elapsed}"');
     expect(statusBarSource).toContain("GlimmerLampDot");
   });
 
@@ -84,13 +90,16 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(read("WorkspaceExtraTab.tsx")).toMatch(/props\.tab === "board" \? \(\s*<OverviewScreen/);
   });
 
-  it("shows at most two active shortcuts by default and leaves recent conversations reachable", () => {
-    expect(heroSectionSource).toContain("activities.slice(0, VISIBLE_ACTIVITY_COUNT)");
-    expect(heroSectionSource).toContain("const VISIBLE_ACTIVITY_COUNT = 2");
+  it("shows one active conversation by default and keeps recent conversations below the command deck", () => {
+    expect(heroSectionSource).toContain("activities.slice(0, 1)");
+    expect(heroSectionSource).toContain('gt("Show fewer active conversations")');
     expect(heroSectionSource).not.toContain("experimental_backgroundImage");
-    expect(homeScreenSource).toContain("HomeGlimmerStatusBar");
-    expect(homeScreenSource).toContain("HomeGlimmerQuotaSummary");
-    expect(homeScreenSource).toContain("HomeGlimmerThreadsSectionHeader");
+    expect(commandDeckSource).toContain("<HomeGlimmerStatusBar");
+    expect(commandDeckSource).toContain("<HomeCommandDeckQuota");
+    expect(commandDeckSource).toContain("<HomeGlimmerHeroSection");
+    expect(homeScreenSource).toMatch(
+      /<HomeCommandDeck\b[\s\S]*?<HomeGlimmerThreadsSectionHeader\b/,
+    );
     expect(homeScreenSource).not.toContain("HomeGlimmerActiveAssistantsCard");
     expect(homeScreenSource).not.toContain("HomeScopeSegmentedSwitch");
     expect(homeThreadListSource).toContain("if (isAssistantOwnedThread(thread)) continue;");

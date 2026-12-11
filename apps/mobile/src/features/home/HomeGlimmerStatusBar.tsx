@@ -1,103 +1,154 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { useGT } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
+import { Pressable, ScrollView, View } from "react-native";
 
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
-import { cn } from "../../lib/cn";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-import { useEnvironments } from "../../state/environments";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { resolveHomeGlimmerStatusEnvironment } from "./homeThreadList";
+import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+import {
+  buildMobileMachineContext,
+  resolveRemoteMachineFallbackLabel,
+} from "../../lib/machineLabels";
+import type { WorkspaceEnvironment } from "../../state/workspaceModel";
+import { HomePhoneLocalQuickBar } from "./HomePhoneLocalQuickBar";
+import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 
-export function HomeGlimmerStatusBar(props: {
+export type HomeDeviceEnvironment = HomeListFilterMenuEnvironment &
+  Pick<WorkspaceEnvironment, "connectionState">;
+
+export interface HomeGlimmerStatusBarProps {
+  readonly appearance: MobileThemeAppearance;
+  readonly environments: ReadonlyArray<HomeDeviceEnvironment>;
   readonly selectedEnvironmentId: EnvironmentId | null;
-  readonly compact?: boolean | undefined;
-  readonly onOpenSystemMetrics?: (() => void) | undefined;
+  readonly runningThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly attentionThreads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onOpenEnvironments?: (() => void) | undefined;
-}) {
+  readonly onOpenPhoneLocalControl?: (() => void) | undefined;
+  readonly onStartPhoneLocalChat?: (() => void) | undefined;
+}
+
+export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
   const gt = useGT();
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
-  const { environments } = useEnvironments();
-  const online =
-    resolveHomeGlimmerStatusEnvironment(environments, props.selectedEnvironmentId) !== null;
-  const onPress = online ? props.onOpenSystemMetrics : props.onOpenEnvironments;
-  const hasMultipleEnvironments = environments.length > 1;
-  const selectedEnvironment =
-    props.selectedEnvironmentId !== null
-      ? (environments.find((entry) => entry.environmentId === props.selectedEnvironmentId) ?? null)
-      : null;
-  const onlineCount = environments.filter((entry) => entry.connection.phase === "connected").length;
-  const selectedHostLabel = selectedEnvironment?.label?.trim() ?? "";
+  const m = useMessages();
+  const context = buildMobileMachineContext(
+    props.environments.map((environment) => ({
+      ...environment,
+      connection: { phase: environment.connectionState },
+    })),
+  );
+  const allOffline = context.connectedComputerEnvironments.length === 0;
+  const scrollable =
+    context.computerEnvironments.length + Number(props.onOpenPhoneLocalControl !== undefined) > 3;
+  const cellStyle = scrollable ? { width: 120 } : { flex: 1, minWidth: 0 };
+  const runningByEnvironment = new Map<EnvironmentId, number>();
+  for (const thread of props.runningThreads) {
+    runningByEnvironment.set(
+      thread.environmentId,
+      (runningByEnvironment.get(thread.environmentId) ?? 0) + 1,
+    );
+  }
+  const attentionEnvironments = new Set(
+    props.attentionThreads.map((thread) => thread.environmentId),
+  );
+  const approvalEnvironments = new Set(
+    props.attentionThreads
+      .filter((thread) => thread.hasPendingApprovals)
+      .map((thread) => thread.environmentId),
+  );
 
-  const label = !hasMultipleEnvironments
-    ? props.compact
-      ? online
-        ? gt("Online", { $context: "compact host status" })
-        : gt("Offline", { $context: "compact host status" })
-      : online
-        ? gt("Host online")
-        : gt("Host offline")
-    : selectedEnvironment !== null
-      ? selectedHostLabel.length > 0
-        ? online
-          ? gt("{host} online", { host: selectedHostLabel })
-          : gt("{host} offline", { host: selectedHostLabel })
-        : props.compact
-          ? online
-            ? gt("Online", { $context: "compact host status" })
-            : gt("Offline", { $context: "compact host status" })
-          : online
-            ? gt("Host online")
-            : gt("Host offline")
-      : onlineCount > 0
-        ? props.compact
-          ? `${onlineCount}/${environments.length}`
-          : gt("{online}/{total} hosts online", {
-              online: onlineCount,
-              total: environments.length,
-            })
-        : props.compact
+  const chips = (
+    <>
+      {context.computerEnvironments.map((environment) => {
+        const { environmentId } = environment;
+        const online = environment.connection?.phase === "connected";
+        const selected = environmentId === props.selectedEnvironmentId;
+        const count = runningByEnvironment.get(environmentId) ?? 0;
+        const attention = attentionEnvironments.has(environmentId);
+        const title =
+          context.environmentLabelById.get(environmentId) ?? resolveRemoteMachineFallbackLabel(m);
+        const subtitle = !online
           ? gt("Offline", { $context: "compact host status" })
-          : gt("All {count} hosts offline", { count: environments.length });
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityHint={online ? gt("View host performance") : gt("Manage host connections")}
-      disabled={onPress === undefined}
-      onPress={() => {
-        void Haptics.selectionAsync();
-        onPress?.();
-      }}
-      className="min-h-[44px] max-w-full shrink flex-row items-center gap-1.5 active:opacity-70"
-    >
-      {online ? (
-        isRainyWindow ? (
-          <GlimmerLampDot appearance={themeAppearance} size="sm" tone="ok" />
-        ) : (
-          <View className="size-1.5 shrink-0 rounded-full bg-adaptive-emerald-600-400" />
-        )
-      ) : (
-        <View
-          className={cn("size-1.5 shrink-0 rounded-full", !isRainyWindow && "bg-foreground-muted")}
-          style={
-            isRainyWindow
-              ? { backgroundColor: getGlimmerDepthTokens(themeAppearance).t3 }
-              : undefined
-          }
+          : approvalEnvironments.has(environmentId)
+            ? m(msg("Needs approval"))
+            : attention
+              ? gt("Needs your input")
+              : count > 0
+                ? gt("{running} in progress", { running: count })
+                : gt("Idle");
+        const manage = props.onOpenEnvironments;
+        return (
+          <Pressable
+            key={environmentId}
+            accessibilityRole="button"
+            accessibilityLabel={`${title}, ${subtitle}`}
+            accessibilityState={{ selected }}
+            accessibilityActions={
+              manage ? [{ name: "longpress", label: gt("Manage host connections") }] : undefined
+            }
+            onAccessibilityAction={({ nativeEvent }) => {
+              if (nativeEvent.actionName === "longpress") manage?.();
+            }}
+            onLongPress={manage}
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              if (allOffline && !selected && manage) {
+                manage();
+              } else {
+                props.onEnvironmentChange(selected ? null : environmentId);
+              }
+            }}
+            className={`min-h-[46px] justify-center gap-1 rounded-[12px] px-2.5 py-1.5 active:opacity-70 ${selected ? "bg-primary/10" : ""}`}
+            style={cellStyle}
+          >
+            <View className="flex-row items-center gap-1.5">
+              {online ? (
+                <GlimmerLampDot
+                  appearance={props.appearance}
+                  size="sm"
+                  tone={count > 0 && !attention ? "ok" : "accent"}
+                />
+              ) : (
+                <View className="size-[7px] shrink-0 rounded-full bg-foreground-muted" />
+              )}
+              <AppText
+                numberOfLines={1}
+                className="min-w-0 shrink text-[13px] font-t3-semibold text-foreground"
+              >
+                {title}
+              </AppText>
+            </View>
+            <AppText numberOfLines={1} className="text-[11px] text-foreground-muted">
+              {subtitle}
+            </AppText>
+          </Pressable>
+        );
+      })}
+      {props.onOpenPhoneLocalControl ? (
+        <HomePhoneLocalQuickBar
+          chipStyle={cellStyle}
+          onOpenSetup={props.onOpenPhoneLocalControl}
+          onStartLocalChat={props.onStartPhoneLocalChat}
         />
-      )}
-      <AppText textRole="micro" className="min-w-0 shrink text-foreground-muted" numberOfLines={1}>
-        {label}
-      </AppText>
-      {onPress !== undefined ? (
-        <SymbolView name="chevron.right" size={9} tintColorClassName="accent-icon-muted" />
       ) : null}
-    </Pressable>
+    </>
+  );
+
+  if (context.computerEnvironments.length === 0 && !props.onOpenPhoneLocalControl) return null;
+  return scrollable ? (
+    <ScrollView
+      horizontal
+      nestedScrollEnabled
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      className="bg-subtle"
+      contentContainerClassName="gap-1 px-1.5 py-1.5"
+    >
+      {chips}
+    </ScrollView>
+  ) : (
+    <View className="flex-row gap-1 bg-subtle px-1.5 py-1.5">{chips}</View>
   );
 }

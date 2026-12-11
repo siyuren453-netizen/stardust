@@ -857,7 +857,11 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
       session,
       { shareId, text: "" },
       yield* uploadsOf([
-        png("screen.png"),
+        {
+          name: "screen.png",
+          contentType: "image/png",
+          bytes: Uint8Array.of(0xff, 0xd8, 0xff, 0xe0),
+        },
         // A direction override would make this name read as a PDF.
         {
           name: "notes\u202Efdp.html",
@@ -880,7 +884,7 @@ it.effect("refuses too many files, too many bytes, and images that are not what 
         sizeBytes,
       })),
       [
-        { type: "image", name: "screen.png", mimeType: "image/png", sizeBytes: PNG.length },
+        { type: "image", name: "screen.png", mimeType: "image/jpeg", sizeBytes: 4 },
         { type: "file", name: "notes_fdp.html", mimeType: "text/html", sizeBytes: 3 },
         { type: "file", name: "notes.rtf", mimeType: "application/rtf", sizeBytes: 17 },
       ],

@@ -452,7 +452,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const handleFullSwipeArmedChange = useCallback(
     (armed: boolean) => {
       if (mountedRef.current && contentRef.current === content && armed) {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
       }
     },
     [content],

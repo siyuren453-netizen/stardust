@@ -3,6 +3,7 @@ import {
   downscalableImageMimeType,
   fitImageAttachmentSize,
 } from "@t3tools/client-runtime/image-attachment-size";
+import { IMAGE_SIGNATURE_BYTES, resolveSniffedImageMimeType } from "@t3tools/shared/image";
 import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
   readImageDimensions,
@@ -51,9 +52,13 @@ async function readSavedPhotoSizeBytes(
   return null;
 }
 
-async function readImageHeaderBytes(uri: string, base64?: string): Promise<Uint8Array | null> {
+async function readImageHeaderBytes(
+  uri: string,
+  length: number,
+  base64?: string,
+): Promise<Uint8Array | null> {
   if (base64 !== undefined) {
-    const header = atob(base64.slice(0, Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3) * 4));
+    const header = atob(base64.slice(0, Math.ceil(length / 3) * 4));
     const bytes = new Uint8Array(header.length);
     for (let index = 0; index < header.length; index += 1) bytes[index] = header.charCodeAt(index);
     return bytes;
@@ -64,11 +69,16 @@ async function readImageHeaderBytes(uri: string, base64?: string): Promise<Uint8
     return null;
   }
   try {
-    const bytes = await handle.readBytes(IMAGE_DIMENSIONS_HEADER_BYTES);
+    const bytes = await handle.readBytes(length);
     return bytes.byteLength > 0 ? bytes : null;
   } finally {
     handle.close();
   }
+}
+
+export async function resolveComposerImageMimeType(uri: string, mimeType: string): Promise<string> {
+  const bytes = await readImageHeaderBytes(uri, IMAGE_SIGNATURE_BYTES).catch(() => null);
+  return resolveSniffedImageMimeType(bytes, mimeType);
 }
 
 export async function renderPhoto(
@@ -115,11 +125,15 @@ export async function fitComposerImage(image: {
   readonly mimeType: string;
   readonly base64?: string;
 }): Promise<RenderedPhotoResult | null> {
-  const mimeType = downscalableImageMimeType(image.mimeType);
-  if (mimeType === null) return null;
   try {
-    const bytes = await readImageHeaderBytes(image.uri, image.base64);
+    const bytes = await readImageHeaderBytes(
+      image.uri,
+      IMAGE_DIMENSIONS_HEADER_BYTES,
+      image.base64,
+    );
     if (bytes === null) return null;
+    const mimeType = downscalableImageMimeType(resolveSniffedImageMimeType(bytes, image.mimeType));
+    if (mimeType === null) return null;
     const dimensions = readImageDimensions(bytes);
     if (dimensions === null || fitImageAttachmentSize(dimensions) === null) return null;
     return await renderPhoto(image.uri, mimeType === "image/png" ? "png" : "jpeg");

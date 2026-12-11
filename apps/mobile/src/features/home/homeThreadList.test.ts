@@ -20,7 +20,9 @@ import {
   shouldCollapseHomeQuotaCard,
 } from "./homeThreadList";
 import { makeThreadShellFixture } from "../../test-fixtures";
-import { buildThreadListV2Items } from "../threads/threadListV2";
+import { m } from "../../i18n/messages";
+import { buildHomeDisplayListItems } from "./glimmerHomeHero";
+import { buildThreadListV2Items, buildThreadListV2ListItems } from "../threads/threadListV2";
 
 function makeProject(
   input: Partial<EnvironmentProject> & Pick<EnvironmentProject, "environmentId" | "id" | "title">,
@@ -474,5 +476,65 @@ describe("home project scopes", () => {
     expect(shouldCollapseHomeQuotaCard({ hasHeroCard: true, hasActiveAssistantsCard: true })).toBe(
       true,
     );
+  });
+});
+
+describe("recent conversations", () => {
+  it("sorts by the displayed activity time across hosts while keeping pins first", () => {
+    const firstHost = EnvironmentId.make("first");
+    const secondHost = EnvironmentId.make("second");
+    const projectId = ProjectId.make("project");
+    const now = "2026-06-03T12:00:00.000Z";
+    const threads = [
+      makeThread({
+        environmentId: firstHost,
+        projectId,
+        id: ThreadId.make("twelve-hours"),
+        title: "Twelve hours",
+        createdAt: "2026-06-03T00:00:00.000Z",
+        latestUserMessageAt: "2026-06-03T00:00:00.000Z",
+      }),
+      makeThread({
+        environmentId: secondHost,
+        projectId,
+        id: ThreadId.make("two-days"),
+        title: "Two days",
+        createdAt: "2026-06-01T06:00:00.000Z",
+        latestUserMessageAt: "2026-06-01T06:00:00.000Z",
+      }),
+      makeThread({
+        environmentId: secondHost,
+        projectId,
+        id: ThreadId.make("eight-hours"),
+        title: "Eight hours",
+        latestUserMessageAt: "2026-06-03T12:00:00.000+08:00",
+        activeOrderKey: "zz",
+      }),
+      makeThread({
+        environmentId: firstHost,
+        projectId,
+        id: ThreadId.make("pinned"),
+        title: "Pinned",
+        pinnedAt: "2026-06-02T00:00:00.000Z",
+      }),
+    ];
+    const layout = buildThreadListV2Items({ threads, environmentId: null, searchQuery: "", now });
+    const display = buildHomeDisplayListItems({
+      items: buildThreadListV2ListItems({ items: layout.items, pendingTasks: [] }),
+      heroThreadKeys: new Set(),
+      showGlimmerHero: true,
+      isRainyWindow: false,
+      nowMs: Date.parse(now),
+    });
+    expect(
+      display.flatMap((row) =>
+        row.type === "v2-thread" ? [[row.item.thread.id, m(row.timeLabel)]] : [],
+      ),
+    ).toEqual([
+      ["pinned", "2d"],
+      ["eight-hours", "8h"],
+      ["twelve-hours", "12h"],
+      ["two-days", "2d"],
+    ]);
   });
 });

@@ -573,7 +573,9 @@ describe("composer file attachments", () => {
       { name: "photo.gif", mimeType: "binary/octet-stream", expected: "image/gif" },
       { name: "photo.webp", mimeType: "application/unknown", expected: "image/webp" },
       { name: "photo.jpg", mimeType: "IMAGE/PNG; charset=binary", expected: "image/png" },
-    ])("prepares $name ($mimeType) as $expected", async ({ name, mimeType, expected }) => {
+      { name: "mislabeled.png", mimeType: "image/png", expected: "image/jpeg", base64: "/9j/" },
+    ])("prepares $name ($mimeType) as $expected", async ({ name, mimeType, expected, base64 }) => {
+      if (base64 !== undefined) imageFiles.set(`file:///picker/${name}`, base64);
       mocks.pickFile.mockResolvedValue({
         canceled: false,
         assets: [{ uri: `file:///picker/${name}`, name, mimeType, size: 3 }],

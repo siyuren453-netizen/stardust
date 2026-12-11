@@ -14,6 +14,7 @@ import {
   normalizeBalanceCurrencyKey,
   normalizeCustomApiSiteUrl,
   summarizeCustomApiBalancesBySite,
+  type CustomApiBalanceProviderGroup,
   type CustomApiBalanceProviderMetadata,
   type DeduplicatedCustomApiBalanceSite,
 } from "@t3tools/shared/customApiBalance";
@@ -32,7 +33,7 @@ import {
 } from "./customApiClient";
 import type { CustomServerConnection } from "./customHttp";
 
-export const CUSTOM_API_BALANCE_TTL_MS = 5 * 60_000;
+const CUSTOM_API_BALANCE_TTL_MS = 5 * 60_000;
 
 export interface CustomApiBalanceCacheEntry {
   readonly data: CustomApiBalanceData | null;
@@ -338,6 +339,33 @@ export function summarizeCustomApiBalances(
   };
 }
 
+export function useRefreshCustomApiBalanceGroups(
+  groups: ReadonlyArray<CustomApiBalanceProviderGroup<CustomApiBalanceProviderMetadata>>,
+  connection: CustomServerConnection | null,
+  enabled: boolean,
+): void {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes stale custom API balances in the shared cache while Home or Usage is visible
+  useEffect(() => {
+    if (!enabled || !connection) return;
+    const nowMs = Date.now();
+    for (const { primaryProvider, providers } of groups) {
+      const { environmentId, instanceId } = primaryProvider;
+      const hasFreshOrLoadingMember = providers.some((member) => {
+        if (member.environmentId !== environmentId) return false;
+        const existing = getCachedCustomApiBalance(environmentId, member.instanceId);
+        return (
+          existing !== null &&
+          (existing.loading ||
+            (existing.fetchedAt > 0 && nowMs - existing.fetchedAt < CUSTOM_API_BALANCE_TTL_MS))
+        );
+      });
+      if (!hasFreshOrLoadingMember) {
+        void fetchCachedCustomApiBalance({ environmentId, instanceId, connection });
+      }
+    }
+  }, [connection, enabled, groups]);
+}
+
 export function useMobileCustomApiBalances(
   environmentId: EnvironmentId | null,
   providers: ReadonlyArray<ServerProvider>,
@@ -383,34 +411,7 @@ export function useMobileCustomApiBalances(
     getCustomApiBalanceSnapshotVersion,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes stale custom API balances under the 5-minute TTL cache when Home or Usage views are visible
-  useEffect(() => {
-    if (
-      !enabled ||
-      !environmentId ||
-      isPhoneLocal ||
-      !connection ||
-      configuredGroups.length === 0
-    ) {
-      return;
-    }
-    const nowMs = Date.now();
-    for (const group of configuredGroups) {
-      const hasFreshOrLoadingMember = group.providers.some((member) => {
-        const existing = cache.get(balanceCacheKey(environmentId, member.instanceId));
-        if (!existing) return false;
-        if (existing.loading) return true;
-        return existing.fetchedAt > 0 && nowMs - existing.fetchedAt < CUSTOM_API_BALANCE_TTL_MS;
-      });
-      if (!hasFreshOrLoadingMember) {
-        void fetchCachedCustomApiBalance({
-          environmentId,
-          instanceId: group.primaryProvider.instanceId,
-          connection,
-        });
-      }
-    }
-  }, [configuredGroups, connection, enabled, environmentId, isPhoneLocal]);
+  useRefreshCustomApiBalanceGroups(configuredGroups, connection, enabled);
 
   const items =
     environmentId && !isPhoneLocal

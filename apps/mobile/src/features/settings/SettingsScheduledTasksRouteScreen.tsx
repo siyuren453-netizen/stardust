@@ -79,7 +79,7 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-import { ScheduledTaskNewPillButton, ScheduledTasksV3Section } from "./ScheduledTasksV3List";
+import { ScheduledTasksV3Section } from "./ScheduledTasksV3List";
 import {
   changeDraftProject,
   editDraft,
@@ -475,18 +475,19 @@ export function SettingsScheduledTasksRouteScreen() {
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
       <WorkspacePageBar
         title={gt("Scheduled tasks")}
-        trailing={
-          <ScheduledTaskNewPillButton
-            appearance={themeAppearance}
-            disabled={visibleEnvironments.length === 0}
-            onPress={newTask}
-          />
-        }
+        actions={[
+          {
+            accessibilityLabel: gt("New task"),
+            icon: "plus",
+            disabled: visibleEnvironments.length === 0,
+            onPress: newTask,
+          },
+        ]}
       />
       <ScrollView
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentInsetAdjustmentBehavior="never"
+        contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerStyle={{

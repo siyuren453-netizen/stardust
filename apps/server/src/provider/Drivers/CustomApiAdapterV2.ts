@@ -35,6 +35,7 @@ import {
   makeProviderFailureTurnItem,
 } from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+import { resolveSniffedImageMimeType } from "@t3tools/shared/image";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
@@ -104,7 +105,9 @@ async function readAttachedImages(
       const content = Buffer.alloc(stat.size);
       const { bytesRead } = await file.read(content);
       if (bytesRead !== stat.size) continue;
-      images.push({ mimeType: attachment.mimeType, base64: content.toString("base64") });
+      const mimeType = resolveSniffedImageMimeType(content, attachment.mimeType);
+      if (!isProviderSendTurnSupportedImageMimeType(mimeType)) continue;
+      images.push({ mimeType, base64: content.toString("base64") });
       remainingBytes -= bytesRead;
     } catch {
       // The file may have been removed after the attachment was queued.

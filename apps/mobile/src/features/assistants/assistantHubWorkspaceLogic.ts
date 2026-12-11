@@ -1,3 +1,7 @@
+import {
+  resolveEnvironmentMachineName,
+  type EnvironmentServerConfig,
+} from "@t3tools/client-runtime/connection";
 import { resolveToolHost } from "../../lib/tool-host";
 import type { EnvironmentId, AssistantPreset, OrchestrationV2RunStatus } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -649,7 +653,8 @@ export function resolveActiveAssistantEnvironment<
     readonly connection: { readonly phase: string };
   },
 >(environments: ReadonlyArray<T>, selectedEnvironmentId: EnvironmentId | null): T | null {
-  return resolveToolHost(environments, selectedEnvironmentId).selected ?? null;
+  const { selected, hosts } = resolveToolHost(environments, selectedEnvironmentId);
+  return selected ?? (hosts.length === 1 ? (hosts[0] ?? null) : null);
 }
 
 export function formatPreparedConnectionKey(
@@ -683,6 +688,7 @@ export function buildAssistantHubLookupMaps(input: {
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
+    readonly serverConfig?: EnvironmentServerConfig | null | undefined;
   }>;
 }): {
   readonly projectTitleByKey: Map<string, string>;
@@ -695,7 +701,9 @@ export function buildAssistantHubLookupMaps(input: {
       ),
     ),
     environmentLabelById: new Map(
-      input.environments.map((entry) => [entry.environmentId, entry.label] as const),
+      input.environments.map(
+        (entry) => [entry.environmentId, resolveEnvironmentMachineName(entry)] as const,
+      ),
     ),
   };
 }

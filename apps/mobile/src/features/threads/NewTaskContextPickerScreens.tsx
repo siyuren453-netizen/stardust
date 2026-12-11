@@ -62,6 +62,7 @@ function EnvironmentPickerRow(props: {
   title: string;
   selected: boolean;
   disabled: boolean;
+  requiresReconnect: boolean;
   isLast: boolean;
   onPress: () => void;
 }) {
@@ -84,7 +85,7 @@ function EnvironmentPickerRow(props: {
           accessibilityLabel={`${props.title}, ${status}`}
           accessibilityState={{ checked: props.selected }}
           disabled={props.disabled}
-          onPress={props.onPress}
+          onPress={props.requiresReconnect ? () => setExpanded(true) : props.onPress}
           className="min-h-16 flex-1 flex-row items-center gap-3 px-4 py-3 active:bg-subtle"
         >
           <EnvironmentMachineSymbol
@@ -218,6 +219,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
                 environmentId={environment.environmentId}
                 isLast={index === flow.environments.length - 1}
                 disabled={flow.switchingToEnvironmentId !== null}
+                requiresReconnect={environment.requiresReconnect}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   void flow.switchEnvironment(environment.environmentId).then((switched) => {

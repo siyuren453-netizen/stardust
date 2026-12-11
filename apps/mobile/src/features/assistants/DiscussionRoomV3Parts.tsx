@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Pressable, StyleSheet, View } from "react-native";
-import Svg, { Circle, Path } from "react-native-svg";
+import Svg, { Path } from "react-native-svg";
 
 import { ProviderIcon, resolveAgentProductName } from "../../components/ProviderIcon";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
@@ -65,51 +65,6 @@ export function resolveDiscussionMemberProvider(input: {
   return input.provider ?? "codex";
 }
 
-export function DiscussionMembersHeaderButton(props: {
-  readonly onPress: () => void;
-  readonly accessibilityLabel: string;
-}) {
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
-  return (
-    <Pressable
-      testID="discussion-members-button"
-      accessibilityRole="button"
-      accessibilityLabel={props.accessibilityLabel}
-      onPress={() => {
-        void Haptics.selectionAsync();
-        props.onPress();
-      }}
-      style={({ pressed }) => ({
-        width: 44,
-        height: 44,
-        borderRadius: 9999,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: tokens.pillBg,
-        borderWidth: 1,
-        borderColor: tokens.line,
-        opacity: pressed ? 0.78 : 1,
-        ...tokens.cardShadow,
-      })}
-    >
-      <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
-        <Circle cx={7.5} cy={7.2} r={2.7} stroke={tokens.t1} strokeWidth={1.55} />
-        <Path
-          d="M2.8 15.8a4.7 4.7 0 0 1 9.4 0M14.8 7.5v5M12.3 10h5"
-          stroke={tokens.t1}
-          strokeWidth={1.55}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </Pressable>
-  );
-}
-
-/**
- * 3-column member pill strip matching 手机-09-群聊.html (m-room-strip / m-member-chip).
- */
 export function DiscussionMemberStrip(props: {
   readonly members: readonly DiscussionMemberChipModel[];
   readonly onMention: (mentionText: string) => void;

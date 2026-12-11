@@ -2694,7 +2694,7 @@ describe("ClaudeAdapterV2 attachments", () => {
         });
         yield* fileSystem.writeFile(
           path.join(attachmentsDir, attachmentRelativePath(attachment)!),
-          Uint8Array.from([1, 2, 3, 4]),
+          Uint8Array.of(0xff, 0xd8, 0xff, 0xe0),
         );
         const pdfBytes = Buffer.from(
           "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R >> endobj\n%%EOF",
@@ -2916,8 +2916,8 @@ describe("ClaudeAdapterV2 attachments", () => {
           type: "image",
           source: {
             type: "base64",
-            media_type: "image/png",
-            data: "AQIDBA==",
+            media_type: "image/jpeg",
+            data: "/9j/4A==",
           },
         } as const;
         const expectedDocumentBlock = {

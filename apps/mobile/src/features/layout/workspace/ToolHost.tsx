@@ -68,7 +68,7 @@ function HostSelection(props: ToolHostProps & { initial: EnvironmentId | null })
   return (
     <View className="flex-1 bg-screen">
       <WorkspacePageBar title={props.title} />
-      <ScreenScrollView>
+      <ScreenScrollView contentInsetAdjustmentBehavior="automatic">
         <AppText className="p-4 text-foreground-muted">
           {selected
             ? gt("{name} offline", { name: selected.label })

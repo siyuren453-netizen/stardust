@@ -890,6 +890,7 @@ function codexReplayPreamble(input: {
   readonly nativeTurnId: string;
   readonly prompt: string;
   readonly sentPrompt?: string;
+  readonly turnInput?: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
   readonly effort?: string;
   readonly interactionMode?: "plan" | "default";
   readonly turnPolicy?: Pick<
@@ -987,7 +988,7 @@ function codexReplayPreamble(input: {
         method: "turn/start",
         params: {
           threadId: input.nativeThreadId,
-          input: [{ type: "text", text: input.sentPrompt ?? input.prompt }],
+          input: input.turnInput ?? [{ type: "text", text: input.sentPrompt ?? input.prompt }],
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
@@ -3110,6 +3111,78 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("sends the actual MIME in an image data URL", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "image-attachment-thread";
+      const nativeTurnId = "image-attachment-turn";
+      const prompt = "Describe this image.";
+      const expectedText = { type: "text" as const, text: prompt };
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "image-attachment-mime",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId,
+              prompt,
+              turnInput: [expectedText, { type: "image", url: "data:image/jpeg;base64,/9j/4A==" }],
+            }),
+            {
+              type: "emit_inbound",
+              label: "turn completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const attachment = {
+        type: "image",
+        id: "image-1",
+        name: "photo.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+      } as const;
+      const directory = harness.serverConfig.attachmentsDir;
+      const savedPath = path.join(directory, `${attachment.id}.png`);
+      yield* fileSystem.makeDirectory(directory, { recursive: true });
+      yield* fileSystem.writeFile(savedPath, Uint8Array.of(0xff, 0xd8, 0xff, 0xe0));
+      expectedText.text = `${prompt}
+
+[Attached image "photo.png" is saved at: ${savedPath}]`;
+      const turn = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("image-attachment-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn({
+        ...turn,
+        message: { ...turn.message, attachments: [attachment] },
+      });
+      yield* harness.firstTerminal;
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("keeps native image views available to the clients", () =>

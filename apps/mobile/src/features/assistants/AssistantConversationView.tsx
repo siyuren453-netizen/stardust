@@ -14,14 +14,13 @@ import * as Haptics from "expo-haptics";
 import { useNavigation } from "@react-navigation/native";
 import { Keyboard, Platform, Pressable, View } from "react-native";
 import Animated from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FilePreviewModal } from "../../components/ui/FilePreviewModal";
-import { Menu } from "../../components/ui/Menu";
+import type { AppBarMenu } from "../../components/ui/AppBar.types";
 import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { VideoPreviewModal } from "../../components/ui/VideoPreviewModal";
 import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
@@ -118,10 +117,8 @@ export function AssistantConversationView({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const markdownStyles = useMarkdownPreviewStyles();
-  const topHeaderInset = Math.max(insets.top, 8) + 4;
 
   const { assistantThreadId, conversationThreadId, name } = props.chat;
   const isMainConversation = assistantThreadId === conversationThreadId;
@@ -135,83 +132,51 @@ export function AssistantConversationView({
       ? displayThreadTitle(activeThreadTitle, m)
       : gt("Conversation");
 
-  const moreActions = (
-    <Menu
-      accessibilityRole="button"
-      accessibilityLabel={gt("More actions")}
-      actions={[
-        {
-          id: "conversations",
-          title: gt("Switch conversation"),
-          image: Platform.select({ ios: "bubble.left.and.bubble.right" }),
+  const moreActions: AppBarMenu = {
+    title: gt("More actions"),
+    icon: "ellipsis",
+    items: [
+      {
+        id: "conversations",
+        title: gt("Switch conversation"),
+        icon: "bubble.left.and.bubble.right",
+        onPress: openConversationSheet,
+      },
+      {
+        id: "open-full-thread",
+        title: gt("Open in full workspace"),
+        icon: "doc.text",
+        onPress: props.onOpenFullThread,
+      },
+      {
+        id: "settings",
+        title: gt("Edit settings"),
+        icon: "pencil",
+        onPress: () => {
+          Keyboard.dismiss();
+          navigation.navigate("AssistantSettings", {
+            environmentId,
+            threadId: props.chat.assistantThreadId,
+          });
         },
-        {
-          id: "open-full-thread",
-          title: gt("Open in full workspace"),
-          image: Platform.select({ ios: "doc.text" }),
-        },
-        {
-          id: "settings",
-          title: gt("Edit settings"),
-          image: Platform.select({ ios: "pencil" }),
-        },
-        {
-          id: "new",
-          title: gt("New conversation"),
-          image: Platform.select({ ios: "plus.bubble" }),
-          attributes: operateDenied || startingConversation ? { disabled: true } : undefined,
-        },
-        {
-          id: "delete",
-          title: gt("Delete assistant"),
-          image: Platform.select({ ios: "trash" }),
-          attributes: {
-            destructive: true,
-            ...(operateDenied || deletingAssistant ? { disabled: true } : undefined),
-          },
-        },
-      ]}
-      onPressAction={({ nativeEvent }) => {
-        void Haptics.selectionAsync().catch(() => undefined);
-        switch (nativeEvent.event) {
-          case "conversations":
-            openConversationSheet();
-            return;
-          case "open-full-thread":
-            props.onOpenFullThread();
-            return;
-          case "settings":
-            Keyboard.dismiss();
-            navigation.navigate("AssistantSettings", {
-              environmentId,
-              threadId: props.chat.assistantThreadId,
-            });
-            return;
-          case "new":
-            void handleStartNewConversation();
-            return;
-          case "delete":
-            confirmDeleteAssistant();
-            return;
-        }
-      }}
-    >
-      <View
-        style={{
-          width: 44,
-          height: 44,
-          borderRadius: 22,
-          backgroundColor: depthTokens.surfacePill,
-          borderWidth: 1,
-          borderColor: depthTokens.pillEdge,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <SymbolView name="ellipsis" size={16} tintColor={depthTokens.t1} />
-      </View>
-    </Menu>
-  );
+      },
+      {
+        id: "new",
+        title: gt("New conversation"),
+        icon: "plus.bubble",
+        disabled: operateDenied || startingConversation,
+        onPress: () => void handleStartNewConversation(),
+      },
+      {
+        id: "delete",
+        title: gt("Delete assistant"),
+        icon: "trash",
+        destructive: true,
+        disabled: operateDenied || deletingAssistant,
+        onPress: confirmDeleteAssistant,
+      },
+    ],
+  };
   return (
     <View
       collapsable={false}
@@ -219,95 +184,12 @@ export function AssistantConversationView({
     >
       {props.isRainyWindow ? <RainyWindowBackground appearance={props.themeAppearance} /> : null}
 
-      <View className="flex-1" style={{ paddingTop: Platform.OS === "ios" ? 0 : topHeaderInset }}>
-        {Platform.OS === "ios" ? (
-          <WorkspacePageBar
-            title={conversationTitle}
-            onBack={props.onBack}
-            trailing={moreActions}
-          />
-        ) : (
-          <View
-            style={{
-              paddingHorizontal: 10,
-              paddingVertical: 4,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Back to assistants")}
-              onPress={() => {
-                void Haptics.selectionAsync().catch(() => undefined);
-                props.onBack();
-              }}
-              style={({ pressed }) => ({
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                backgroundColor: depthTokens.surfacePill,
-                borderWidth: 1,
-                borderColor: depthTokens.pillEdge,
-                alignItems: "center",
-                justifyContent: "center",
-                opacity: pressed ? 0.72 : 1,
-              })}
-            >
-              <SymbolView name="chevron.left" size={18} tintColor={depthTokens.t1} />
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Switch conversation")}
-              onPress={() => {
-                void Haptics.selectionAsync().catch(() => undefined);
-                openConversationSheet();
-              }}
-              style={({ pressed }) => ({
-                flex: 1,
-                minWidth: 0,
-                minHeight: 44,
-                paddingVertical: 4,
-                borderRadius: 999,
-                paddingLeft: 10,
-                paddingRight: 13,
-                backgroundColor: depthTokens.surfacePill,
-                borderWidth: 1,
-                borderColor: depthTokens.pillEdge,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-                opacity: pressed ? 0.78 : 1,
-              })}
-            >
-              <AssistantAvatarSvg
-                preset={props.chat.preset}
-                seed={props.chat.assistantThreadId}
-                appearance={props.themeAppearance}
-                eyeColor={depthTokens.avatarEye}
-                size={26}
-                hideStatusDot
-              />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <AppText
-                  numberOfLines={1}
-                  maxFontSizeMultiplier={1.3}
-                  style={{ fontSize: 14, lineHeight: 17, fontWeight: "600", color: depthTokens.t1 }}
-                >
-                  {conversationTitle}
-                </AppText>
-              </View>
-              <SymbolView name="chevron.down" size={12} tintColor={depthTokens.t3} />
-            </Pressable>
-
-            {moreActions}
-          </View>
-        )}
+      <View className="flex-1">
+        <WorkspacePageBar title={conversationTitle} onBack={props.onBack} menus={[moreActions]} />
         <LegendList
           ref={scrollRef}
           renderScrollComponent={NativeScrollView}
+          contentInsetAdjustmentBehavior="automatic"
           className="flex-1"
           data={projection === null ? EMPTY_MOBILE_CHAT_BUBBLES : chatBubbles}
           extraData={{

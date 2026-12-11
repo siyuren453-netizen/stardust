@@ -1,24 +1,18 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { WorkspacePageBarProps } from "../features/layout/workspace/WorkspacePageBar";
 import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-const { togglePress } = vi.hoisted(() => ({ togglePress: vi.fn() }));
+const { toolbar } = vi.hoisted(() => ({
+  toolbar: vi.fn<(props: WorkspacePageBarProps) => void>(),
+}));
 
 vi.mock("expo-haptics", () => ({
   selectionAsync: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("react-native", () => ({
-  Pressable: ({
-    accessibilityLabel,
-    onPress,
-  }: {
-    accessibilityLabel?: string;
-    onPress?: () => void;
-  }) => {
-    if (accessibilityLabel === "Pause" || accessibilityLabel === "Resume") togglePress(onPress);
-    return createElement("button", { "aria-label": accessibilityLabel });
-  },
+  Pressable: () => null,
   ScrollView: () => null,
   StyleSheet: { hairlineWidth: 0.5 },
   View: ({ children }: { children?: ReactNode }) => children,
@@ -39,7 +33,10 @@ vi.mock("../components/ui/Notice", () => ({ Notice: () => null }));
 vi.mock("../components/ui/RefreshControl", () => ({ RefreshControl: () => null }));
 vi.mock("../components/ui/ScreenScrollView", () => ({ ScreenScrollView: () => null }));
 vi.mock("../features/layout/workspace/WorkspacePageBar", () => ({
-  WorkspacePageBar: ({ trailing }: { trailing?: ReactNode }) => trailing,
+  WorkspacePageBar: (props: WorkspacePageBarProps) => {
+    toolbar(props);
+    return null;
+  },
 }));
 vi.mock("../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
 vi.mock("./HeavyLoadQueueSettingsCard", () => ({ HeavyLoadQueueSettingsCard: () => null }));
@@ -97,35 +94,43 @@ describe("buildMetricsChartSeries", () => {
 });
 
 it.each([
-  { paused: false, label: "Pause" },
-  { paused: true, label: "Resume" },
-])("offers $label from the system metrics toolbar", ({ paused, label }) => {
-  togglePress.mockClear();
-  const handleTogglePause = vi.fn();
-  const markup = renderToStaticMarkup(
-    createElement(RainySystemMetricsView, {
-      props: { appearance: "light" } as Parameters<typeof RainySystemMetricsView>[0]["props"],
-      rainyTokens: getGlimmerDepthTokens("light"),
-      colors: {} as Parameters<typeof RainySystemMetricsView>[0]["colors"],
-      bottomPadding: 0,
-      isConnected: true,
-      paused,
-      errorMessage: null,
-      snapshot: null,
-      history: [],
-      manualRefreshing: false,
-      initialLoading: false,
-      handleTogglePause,
-      handleManualRefresh: async () => {},
-      hasGpuHistory: false,
-      hasTemperatureData: false,
-      hasCpuTemp: false,
-      hasGpuTemp: false,
-      connection: null,
-    }),
-  );
-  expect(markup).toContain(`aria-label="${label}"`);
-  const [onPress] = togglePress.mock.lastCall!;
-  onPress();
-  expect(handleTogglePause).toHaveBeenCalledOnce();
-});
+  { paused: false, isConnected: true, label: "Pause", disabled: false },
+  { paused: false, isConnected: false, label: "Pause", disabled: true },
+  { paused: true, isConnected: false, label: "Resume", disabled: false },
+])(
+  "offers $label on the toolbar (connected: $isConnected)",
+  ({ paused, isConnected, label, disabled }) => {
+    toolbar.mockClear();
+    const handleTogglePause = vi.fn();
+    renderToStaticMarkup(
+      createElement(RainySystemMetricsView, {
+        props: { appearance: "light" } as Parameters<typeof RainySystemMetricsView>[0]["props"],
+        rainyTokens: getGlimmerDepthTokens("light"),
+        colors: {} as Parameters<typeof RainySystemMetricsView>[0]["colors"],
+        bottomPadding: 0,
+        isConnected,
+        paused,
+        errorMessage: null,
+        snapshot: null,
+        history: [],
+        manualRefreshing: false,
+        initialLoading: false,
+        handleTogglePause,
+        handleManualRefresh: async () => {},
+        hasGpuHistory: false,
+        hasTemperatureData: false,
+        hasCpuTemp: false,
+        hasGpuTemp: false,
+        connection: null,
+      }),
+    );
+    const action = toolbar.mock.lastCall?.[0].actions?.find(
+      (item) => item.accessibilityLabel === label,
+    );
+    expect(action?.disabled).toBe(disabled);
+    if (!disabled) {
+      action?.onPress();
+      expect(handleTogglePause).toHaveBeenCalledOnce();
+    }
+  },
+);

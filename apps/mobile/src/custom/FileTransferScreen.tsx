@@ -3,8 +3,7 @@ import { useGT } from "gt-react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
 import { View, StyleSheet, Pressable } from "react-native";
-import Svg, { Path } from "react-native-svg";
-import { Menu } from "../components/ui/Menu";
+import type { AppBarMenu } from "../components/ui/AppBar.types";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
@@ -46,11 +45,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     ...data,
     ...actions,
   });
-  const content = { ...data, ...actions, sharedTopHeader };
-  const { downloadsHeaderElement, downloadsEmptyElement } =
-    fileTransferDownloadsSectionContent(content);
-  const { hostFsHeaderElement, hostFsEmptyElement } = fileTransferHostSectionContent(content);
-  const { dropboxHeaderElement, dropboxEmptyElement } = fileTransferDropboxSectionContent(content);
   const {
     hostKey,
     setFeedback,
@@ -117,6 +111,32 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     handleTakePhoto,
   } = actions;
 
+  const scrollHeader = (
+    <>
+      {displayFeedback ? (
+        <View style={{ paddingBottom: 6 }}>
+          <Notice
+            message={displayFeedback.message}
+            tone={displayFeedback.tone}
+            icon={
+              displayFeedback.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"
+            }
+            onDismiss={() => {
+              setFeedback(null);
+              clearFileTransferNotice(hostKey);
+            }}
+          />
+        </View>
+      ) : null}
+      {sharedTopHeader}
+    </>
+  );
+  const content = { ...data, ...actions, sharedTopHeader: scrollHeader };
+  const { downloadsHeaderElement, downloadsEmptyElement } =
+    fileTransferDownloadsSectionContent(content);
+  const { hostFsHeaderElement, hostFsEmptyElement } = fileTransferHostSectionContent(content);
+  const { dropboxHeaderElement, dropboxEmptyElement } = fileTransferDropboxSectionContent(content);
+
   const hostListExtraData = `${activeDownloadHostPath ?? ""}:${transferBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleHostEntries.length}`;
 
   const dropboxListExtraData = `${connectionKey ?? ""}:${copiedId ?? ""}:${loadingTextId ?? ""}:${activeDownloadItemId ?? ""}:${deletingId ?? ""}:${transferBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDropboxItems.length}`;
@@ -138,80 +158,27 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     b.createdAt.localeCompare(a.createdAt),
   );
 
-  const uploadPill = (
-    <Menu
-      actions={[
-        { id: "files", title: gt("Choose files") },
-        { id: "photos", title: gt("Choose photos") },
-        { id: "camera", title: gt("Take a photo") },
-      ]}
-      onPressAction={({ nativeEvent }) => {
-        if (!isConnected || transferBusy) return;
-        if (nativeEvent.event === "files") void handlePickDocuments();
-        if (nativeEvent.event === "photos") void handlePickMedia();
-        if (nativeEvent.event === "camera") void handleTakePhoto();
-      }}
-    >
-      <Pressable
-        testID="file-transfer-upload-button"
-        accessibilityRole="button"
-        accessibilityLabel={gt("Upload")}
-        hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-        disabled={!isConnected || transferBusy}
-        style={({ pressed }) => ({
-          minHeight: 38,
-          paddingHorizontal: 14,
-          paddingVertical: 7,
-          borderRadius: 9999,
-          backgroundColor: depthTokens.accent,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 5,
-          opacity: !isConnected || transferBusy ? 0.45 : pressed ? 0.82 : 1,
-        })}
-      >
-        <Svg width={14} height={14} viewBox="0 0 16 16" fill="none">
-          <Path
-            d="M8 10.8V3.2M4.8 6.4 8 3.2l3.2 3.2M2.8 12.8h10.4"
-            stroke="#FFFFFF"
-            strokeWidth={1.7}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </Svg>
-        <AppText style={{ fontSize: 14, fontWeight: "500", color: "#FFFFFF" }}>
-          {gt("Upload")}
-        </AppText>
-      </Pressable>
-    </Menu>
-  );
+  const uploadMenu: AppBarMenu = {
+    title: gt("Upload"),
+    icon: "square.and.arrow.up",
+    disabled: !isConnected || transferBusy,
+    items: [
+      { id: "files", title: gt("Choose files"), onPress: () => void handlePickDocuments() },
+      { id: "photos", title: gt("Choose photos"), onPress: () => void handlePickMedia() },
+      { id: "camera", title: gt("Take a photo"), onPress: () => void handleTakePhoto() },
+    ],
+  };
 
   return (
     <View collapsable={false} style={{ flex: 1, backgroundColor: depthTokens.bgCanvas }}>
-      <WorkspacePageBar onBack={props.onBack} title={gt("File Transfer")} trailing={uploadPill} />
-
-      {displayFeedback ? (
-        <View style={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 6 }}>
-          <Notice
-            message={displayFeedback.message}
-            tone={displayFeedback.tone}
-            icon={
-              displayFeedback.tone === "danger" ? "exclamationmark.triangle" : "checkmark.circle"
-            }
-            onDismiss={() => {
-              setFeedback(null);
-              clearFileTransferNotice(hostKey);
-            }}
-          />
-        </View>
-      ) : null}
+      <WorkspacePageBar onBack={props.onBack} title={gt("File Transfer")} menus={[uploadMenu]} />
 
       {activeTab === "downloads" ? (
         <LegendList
           key="downloads-list"
           renderScrollComponent={NativeScrollView}
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -261,7 +228,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         />
       ) : !isConnected ? (
         <ScreenScrollView
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -274,7 +241,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             gap: 12,
           }}
         >
-          {sharedTopHeader}
+          {scrollHeader}
           <View
             className={cn(
               "items-center gap-3 px-5 py-10",
@@ -330,7 +297,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           key="host-fs-list"
           renderScrollComponent={NativeScrollView}
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -380,7 +347,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           key="dropbox-list"
           renderScrollComponent={NativeScrollView}
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}

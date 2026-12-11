@@ -168,12 +168,15 @@ describe("resolveEnvironmentProjectMatch", () => {
   });
 
   it("falls back to workspace basename, then title, for unindexed projects", () => {
-    const selected = makeProject("t3code", "mac", { workspaceRoot: "/Users/me/t3code" });
+    const selected = makeProject("t3code", "mac", { workspaceRoot: "/Users/rensiyu/stardust/" });
     const byBasename = [
       makeProject("other", "server"),
-      makeProject("srv", "server", { workspaceRoot: "/home/me/t3code" }),
+      makeProject("srv", "windows", { workspaceRoot: "D:\\ai\\stardust" }),
     ];
     expect(resolveEnvironmentProjectMatch(byBasename, selected)).toBe(byBasename[1]);
+    expect(resolveEnvironmentProjectMatch([byBasename[0]!, selected], byBasename[1]!)).toBe(
+      selected,
+    );
     expect(isSameRepository(byBasename[1]!, selected)).toBe(false);
 
     const byTitle = [
@@ -195,7 +198,7 @@ describe("resolveEnvironmentProjectMatch", () => {
     });
     const unindexed = makeProject("unindexed", "server", { workspaceRoot: "/srv/t3code" });
     expect(resolveEnvironmentProjectMatch([fork, unindexed], selected)).toBe(unindexed);
-    expect(resolveEnvironmentProjectMatch([fork], selected)).toBe(fork);
+    expect(resolveEnvironmentProjectMatch([fork], selected)).toBeNull();
     expect(isSameRepository(fork, selected)).toBe(false);
   });
 });

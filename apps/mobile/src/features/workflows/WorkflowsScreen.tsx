@@ -489,7 +489,9 @@ export function WorkflowsScreen() {
     AuthSettingsWriteScope,
   );
   const primaryHostLabel =
-    connectedEnvironments[0]?.label ?? environments[0]?.label ?? gt("This computer");
+    connectedEnvironments[0]?.label ??
+    environments[0]?.label ??
+    gt("Remote", { $context: "machine location" });
   const anyWorkflowsEnabled = connectedEnvironments.some(
     (environment) =>
       serverConfigs.get(environment.environmentId)?.settings.workflowsEnabled === true,
@@ -576,25 +578,14 @@ export function WorkflowsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
-      <WorkspacePageBar
-        title={gt("Workflows")}
-        trailing={
-          <Text
-            numberOfLines={1}
-            style={{
-              fontSize: 13,
-              color: tokens.t3,
-              paddingRight: 6,
-              maxWidth: 130,
-            }}
-          >
-            {primaryHostLabel}
-          </Text>
-        }
-      />
+      <WorkspacePageBar title={gt("Workflows")} subtitle={primaryHostLabel} />
 
       {showOnboardingCard ? (
-        <View style={{ flex: 1, paddingBottom: Math.max(insets.bottom, 16) }}>
+        <ScreenScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          maxContentWidth={null}
+          contentContainerStyle={{ flexGrow: 1, paddingBottom: Math.max(insets.bottom, 16) }}
+        >
           <WorkflowsDisabledCard
             appearance={themeAppearance}
             enabled={anyWorkflowsEnabled}
@@ -603,10 +594,10 @@ export function WorkflowsScreen() {
             onEnable={handleEnableWorkflows}
             onOpenLabs={handleOpenLabs}
           />
-        </View>
+        </ScreenScrollView>
       ) : (
         <ScreenScrollView
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{
             paddingHorizontal: 16,
             paddingTop: 4,

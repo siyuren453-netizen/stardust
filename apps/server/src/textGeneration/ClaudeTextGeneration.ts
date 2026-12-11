@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { type ClaudeSettings, TextGenerationError } from "@t3tools/contracts";
+import { resolveSniffedImageMimeType } from "@t3tools/shared/image";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
 
@@ -193,11 +194,13 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         .readFile(attachmentPath)
         .pipe(Effect.orElseSucceed(() => null));
       if (!bytes) continue;
+      const mimeType = resolveSniffedImageMimeType(bytes, attachment.mimeType);
+      if (mimeType === "image/bmp") continue;
       blocks.push({
         type: "image",
         source: {
           type: "base64",
-          media_type: attachment.mimeType,
+          media_type: mimeType,
           data: Buffer.from(bytes).toString("base64"),
         },
       });

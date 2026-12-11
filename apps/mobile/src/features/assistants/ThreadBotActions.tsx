@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -10,8 +11,9 @@ import { useIsFocused, useNavigation } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Keyboard, Pressable, View } from "react-native";
+import { Keyboard, Platform, Pressable, View } from "react-native";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
@@ -27,7 +29,7 @@ import { useMobileBotClient, useMobileBotDirectory } from "../../custom/use-mobi
 import { m } from "../../i18n/messages";
 import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import { uuidv4 } from "../../lib/uuid";
-import { useProjects, useThreadShells } from "../../state/entities";
+import { useProjects, useThreadShell, useThreadShells } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -37,52 +39,34 @@ import { pushSettings } from "../settings/push-settings";
 import { AssistantConversationSheet } from "./AssistantConversationSheet";
 import { MobileBotHomeSheet } from "./MobileBotHomeSheet";
 
-export function ThreadBotActions(props: {
-  thread: EnvironmentThreadShell;
-  onPrompt: (text: string) => void;
-  historyOpen?: boolean | undefined;
-  onCloseHistory?: (() => void) | undefined;
-}) {
+export function useThreadBotActions(thread: EnvironmentThreadShell | null) {
   const gt = useGT();
-  const messages = useMessages();
-  const { thread } = props;
-  const environmentId = thread.environmentId;
-  const threads = useThreadShells();
-  const projects = useProjects();
-  const root = thread.assistantProfile
+  const parent = useThreadShell(
+    thread?.assistantConversationOf && !thread.assistantProfile
+      ? scopeThreadRef(thread.environmentId, ThreadId.make(thread.assistantConversationOf))
+      : null,
+  );
+  const root = thread?.assistantProfile
     ? thread
-    : threads.find(
-        (entry) =>
-          entry.environmentId === environmentId &&
-          entry.id === thread.assistantConversationOf &&
-          !entry.deletedAt &&
-          entry.assistantProfile,
-      );
-  const select = useSelectWorkspaceDetail();
-  const navigation = useNavigation();
-  const focused = useIsFocused();
-  const client = useMobileBotClient(environmentId);
-  const bots = useMobileBotDirectory(client, focused);
+    : parent?.assistantProfile && !parent.deletedAt
+      ? parent
+      : null;
+  const environmentId = root?.environmentId ?? null;
+  const botClient = useMobileBotClient(environmentId);
   const permitted = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const navigation = useNavigation();
+  const select = useSelectWorkspaceDetail();
   const create = useAtomCommand(threadEnvironment.create);
-  const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const creatingRef = useRef(false);
   const [creating, setCreating] = useState(false);
-  const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [sheet, setSheet] = useState<"home" | "history" | null>(null);
-  const [historyOpened] = useState(() => Date.now());
-  const close = () => {
-    setSheet(null);
-    props.onCloseHistory?.();
-  };
-  const isHistoryOpen = sheet === "history" || props.historyOpen === true;
+  const close = () => setSheet(null);
   const open = (threadId: string) => {
     close();
     Keyboard.dismiss();
-    if (threadId !== thread.id)
+    if (environmentId !== null && threadId !== thread?.id) {
       void select({ name: "Thread", params: { environmentId, threadId } });
+    }
   };
   const start = async () => {
     if (!root || !permitted || creatingRef.current) return;
@@ -90,7 +74,7 @@ export function ThreadBotActions(props: {
     setCreating(true);
     const threadId = ThreadId.make(uuidv4());
     await create({
-      environmentId,
+      environmentId: root.environmentId,
       input: {
         creationSource: "mobile",
         threadId,
@@ -113,6 +97,93 @@ export function ThreadBotActions(props: {
       });
   };
   if (!root) return null;
+
+  const newConversation = {
+    id: "assistant-new-conversation",
+    title: gt("New conversation"),
+    icon: "plus" as const,
+    disabled: !permitted || creating,
+    onPress: () => {
+      void Haptics.selectionAsync();
+      void start();
+    },
+  };
+  const history = {
+    id: "assistant-history",
+    title: gt("Conversation history"),
+    icon: "clock.arrow.circlepath",
+    onPress: () => {
+      Keyboard.dismiss();
+      setSheet("history");
+    },
+  };
+  const filesAndRules = {
+    id: "assistant-files-and-rules",
+    title: gt("Files & rules"),
+    icon: "doc.text" as const,
+    onPress: () => {
+      void Haptics.selectionAsync();
+      if (botClient) {
+        Keyboard.dismiss();
+        setSheet("home");
+      } else {
+        Dialog.alert(gt("Files & rules"), gt("Connect to a Glimmer host first."));
+      }
+    },
+  };
+  const settings = {
+    id: "assistant-settings",
+    title: gt("Edit settings"),
+    icon: "pencil" as const,
+    onPress: () => {
+      void Haptics.selectionAsync();
+      Keyboard.dismiss();
+      navigation.navigate("AssistantSettings", {
+        environmentId: root.environmentId,
+        threadId: root.id,
+      });
+    },
+  };
+
+  const showActionBar = Platform.OS === "android";
+  return {
+    root,
+    botClient,
+    permitted,
+    creating,
+    sheet,
+    close,
+    open,
+    start,
+    history,
+    menuItems: (showActionBar
+      ? [history]
+      : [newConversation, history, filesAndRules, settings]) satisfies AppBarMenuItem[],
+    showActionBar,
+    barItems: [filesAndRules, settings, newConversation] as const,
+  };
+}
+
+export function ThreadBotActions(props: {
+  thread: EnvironmentThreadShell;
+  actions: NonNullable<ReturnType<typeof useThreadBotActions>>;
+  onPrompt: (text: string) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { thread, actions } = props;
+  const { root, botClient, permitted, creating, sheet, close, open, start } = actions;
+  const environmentId = root.environmentId;
+  const threads = useThreadShells();
+  const projects = useProjects();
+  const navigation = useNavigation();
+  const focused = useIsFocused();
+  const bots = useMobileBotDirectory(botClient, focused);
+  const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
+  const [historyOpened] = useState(() => Date.now());
 
   const conversations = buildAssistantConversationItems({
     threads,
@@ -184,137 +255,58 @@ export function ThreadBotActions(props: {
   };
 
   return (
-    <View style={{ gap: 8 }}>
-      {/* 手机-08: 顶部 3 键动作栏（资料与规矩 / 编辑设定 / 新开对话） */}
-      <View
-        testID="assistant-action-bar"
-        style={{
-          height: 44,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-        }}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt("Files & rules")}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            if (client) {
-              Keyboard.dismiss();
-              setSheet("home");
-            } else {
-              Dialog.alert(gt("Files & rules"), gt("Connect to a Glimmer host first."));
-            }
+    <>
+      {actions.showActionBar ? (
+        <View
+          testID="assistant-action-bar"
+          style={{
+            height: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
           }}
-          style={({ pressed }) => ({
-            flex: 1,
-            minHeight: 44,
-            justifyContent: "center",
-            opacity: pressed ? 0.72 : 1,
-          })}
         >
-          <View
-            style={{
-              height: 32,
-              borderRadius: 999,
-              paddingHorizontal: 8,
-              backgroundColor: tokens.surfaceSubtle,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 5,
-            }}
-          >
-            <SymbolView name="doc.text" size={13} tintColor={tokens.t1} />
-            <AppText
-              numberOfLines={1}
-              style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: tokens.t1 }}
-            >
-              {gt("Files & rules")}
-            </AppText>
-          </View>
-        </Pressable>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt("Edit settings")}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            Keyboard.dismiss();
-            navigation.navigate("AssistantSettings", {
-              environmentId,
-              threadId: root.id,
-            });
-          }}
-          style={({ pressed }) => ({
-            flex: 1,
-            minHeight: 44,
-            justifyContent: "center",
-            opacity: pressed ? 0.72 : 1,
+          {actions.barItems.map((action) => {
+            const disabled = "disabled" in action && action.disabled;
+            return (
+              <Pressable
+                key={action.id}
+                accessibilityRole="button"
+                accessibilityLabel={action.title}
+                disabled={disabled}
+                onPress={action.onPress}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  minHeight: 44,
+                  justifyContent: "center",
+                  opacity: disabled ? 0.45 : pressed ? 0.72 : 1,
+                })}
+              >
+                <View
+                  style={{
+                    height: 32,
+                    borderRadius: 999,
+                    paddingHorizontal: 8,
+                    backgroundColor: tokens.surfaceSubtle,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 5,
+                  }}
+                >
+                  <SymbolView name={action.icon} size={13} tintColor={tokens.t1} />
+                  <AppText
+                    numberOfLines={1}
+                    style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: tokens.t1 }}
+                  >
+                    {action.title}
+                  </AppText>
+                </View>
+              </Pressable>
+            );
           })}
-        >
-          <View
-            style={{
-              height: 32,
-              borderRadius: 999,
-              paddingHorizontal: 8,
-              backgroundColor: tokens.surfaceSubtle,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 5,
-            }}
-          >
-            <SymbolView name="pencil" size={13} tintColor={tokens.t1} />
-            <AppText
-              numberOfLines={1}
-              style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: tokens.t1 }}
-            >
-              {gt("Edit settings")}
-            </AppText>
-          </View>
-        </Pressable>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt("New conversation")}
-          disabled={!permitted || creating}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            void start();
-          }}
-          style={({ pressed }) => ({
-            flex: 1,
-            minHeight: 44,
-            justifyContent: "center",
-            opacity: !permitted || creating ? 0.45 : pressed ? 0.72 : 1,
-          })}
-        >
-          <View
-            style={{
-              height: 32,
-              borderRadius: 999,
-              paddingHorizontal: 8,
-              backgroundColor: tokens.surfaceSubtle,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 5,
-            }}
-          >
-            <SymbolView name="plus" size={13} tintColor={tokens.t1} />
-            <AppText
-              numberOfLines={1}
-              style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: tokens.t1 }}
-            >
-              {gt("New conversation")}
-            </AppText>
-          </View>
-        </Pressable>
-      </View>
-
-      {/* 手机-08: 派出的独立任务单层卡片 */}
+        </View>
+      ) : null}
       {delegatedTasks.length > 0 ? (
         <View
           testID="assistant-dispatch-card"
@@ -449,9 +441,9 @@ export function ThreadBotActions(props: {
         </View>
       ) : null}
 
-      {sheet === "home" && client ? (
+      {sheet === "home" && botClient ? (
         <MobileBotHomeSheet
-          botApi={client}
+          botApi={botClient}
           root={root}
           directory={bots}
           canOperate={permitted}
@@ -469,7 +461,7 @@ export function ThreadBotActions(props: {
       ) : null}
 
       <AssistantConversationSheet
-        open={isHistoryOpen}
+        open={sheet === "history"}
         assistantName={root.title}
         conversations={conversations}
         currentConversationId={thread.id}
@@ -484,6 +476,6 @@ export function ThreadBotActions(props: {
         onDeleteConversation={handleDeleteConversation}
         onClose={close}
       />
-    </View>
+    </>
   );
 }

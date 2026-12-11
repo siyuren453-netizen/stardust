@@ -1,5 +1,6 @@
 import {
   DEFAULT_MODEL_FALLBACK_CHAINS,
+  EnvironmentId,
   ProviderInstanceId,
   RunId,
   type ModelSelection,
@@ -997,7 +998,7 @@ describe("unified quota card builders for mobile providers", () => {
       email: "user@example.com",
       plan: "Ultra",
       accentColor: undefined,
-      environments: [],
+      environments: [{ environmentId: EnvironmentId.make("env-1"), label: "Mac Mini" }],
       sourceLabel: null,
       redeem: null,
       limits: {
@@ -1042,6 +1043,10 @@ describe("unified quota card builders for mobile providers", () => {
     expect(agyCard.badges.map((badge) => badge.text)).toEqual(["可用"]);
     expect(agyCard.windows[0]?.percent).toBe(96);
     expect(agyCard.accounts).toHaveLength(1);
+    expect(agyCard.accounts[0]).toMatchObject({
+      environmentLabel: "Mac Mini",
+      identityLabel: "user@example.com",
+    });
     expect(agyCard.accounts[0]?.usable).toBe(true);
     expect(agyCard.singleAccountDetailTarget?.accountKey).toBe("env-1:antigravity");
 

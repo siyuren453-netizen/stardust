@@ -3,7 +3,7 @@ import { isLocalUsageAddress } from "./usageSourceLabels";
 import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, isCustomApiEndpointProvider } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   collectHttpQuotaSources,
@@ -20,7 +20,7 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -59,7 +59,8 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
-import { UsageV3LimitsCard, UsageV3SummaryLine } from "./UsageV3LimitsCard";
+import { UsageV3LimitsCard } from "./UsageV3LimitsCard";
+import { UsageDualRingSummaryCard } from "./UsageDualRingSummaryCard";
 
 function formatRainyQuotaLabel(label: string, driver: string | null, zh: boolean): string {
   let next = label.trim();
@@ -306,19 +307,18 @@ export function UsageLimitsSection({
   failedLabels,
   selectedEnvironmentIds,
   providerFilter = null,
-  onSwitchToTokens,
+  controls,
+  onRevealCard,
 }: {
   readonly now: number;
   readonly failedLabels: readonly string[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
-  readonly wide?: boolean;
-  readonly refreshing?: boolean;
-  readonly lastRefreshedAt?: number | null;
-  readonly onRefresh?: (() => void) | undefined;
   readonly providerFilter?: string | null | undefined;
-  readonly onSwitchToTokens?: (() => void) | undefined;
+  readonly controls: ReactNode;
+  readonly onRevealCard: (node: ComponentRef<typeof View>) => void;
 }) {
   const navigation = useNavigation();
+  const cardNodes = useRef(new Map<string, ComponentRef<typeof View>>());
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const selected =
     selectedEnvironmentIds === null
@@ -434,25 +434,6 @@ export function UsageLimitsSection({
     })
     .sort((left, right) => v3ProviderRank(left.driver) - v3ProviderRank(right.driver));
 
-  const reportedProducts = new Set(
-    cards.map((card) => resolveAgentProductName({ provider: card.driver })),
-  );
-  const unreportedNames = new Set<string>();
-  for (const [, presentation] of selected) {
-    for (const provider of presentation.serverConfig?.providers ?? []) {
-      if (isCustomApiEndpointProvider(provider)) continue;
-      if (provider.usageLimits && provider.usageLimits.windows.length > 0) continue;
-      const product = resolveAgentProductName({
-        provider: provider.driver,
-        displayName: provider.displayName,
-      });
-      if (product && !reportedProducts.has(product)) {
-        unreportedNames.add(product);
-      }
-    }
-  }
-  const unreportedList = [...unreportedNames].join(" · ");
-
   const openDetail = (target: UnifiedQuotaDetailTarget) => {
     navigation.navigate("SettingsUsageAccount", {
       accountKey: target.accountKey,
@@ -464,7 +445,16 @@ export function UsageLimitsSection({
 
   return (
     <View style={{ gap: 12 }}>
-      <UsageV3SummaryLine cards={orderedCards} />
+      <UsageDualRingSummaryCard
+        cards={orderedCards}
+        environmentIds={environmentIdsParam}
+        onOpenDetail={openDetail}
+        onRevealCard={(id) => {
+          const node = cardNodes.current.get(id);
+          if (node) onRevealCard(node);
+        }}
+      />
+      {controls}
 
       {orderedCards.length === 0 &&
       notices.length === 0 &&
@@ -488,12 +478,20 @@ export function UsageLimitsSection({
       ) : null}
 
       {orderedCards.map((card) => (
-        <UsageV3LimitsCard
+        <View
           key={card.id}
-          card={card}
-          environmentIds={environmentIdsParam}
-          onOpenDetail={openDetail}
-        />
+          collapsable={false}
+          ref={(node) => {
+            if (node) cardNodes.current.set(card.id, node);
+            else cardNodes.current.delete(card.id);
+          }}
+        >
+          <UsageV3LimitsCard
+            card={card}
+            environmentIds={environmentIdsParam}
+            onOpenDetail={openDetail}
+          />
+        </View>
       ))}
 
       {externalLinks.map((link) => (
@@ -557,21 +555,6 @@ export function UsageLimitsSection({
             ) : null}
           </View>
         </View>
-      ) : null}
-
-      {unreportedList.length > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          disabled={!onSwitchToTokens}
-          onPress={onSwitchToTokens}
-          style={{ paddingHorizontal: 4 }}
-        >
-          <Text style={{ fontSize: 12, color: tokens.t3 }}>
-            {gt("No limits reported: {providers} · Switch to Text usage to view records", {
-              providers: unreportedList,
-            })}
-          </Text>
-        </Pressable>
       ) : null}
     </View>
   );

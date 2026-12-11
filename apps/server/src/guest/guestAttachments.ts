@@ -3,6 +3,7 @@ import {
   GUEST_MESSAGE_MAX_ATTACHMENTS,
   isProviderSendTurnSupportedImageMimeType,
 } from "@t3tools/contracts";
+import { IMAGE_SIGNATURE_BYTES, sniffImageMimeType } from "@t3tools/shared/image";
 import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
 import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import { isAbsolutePath, isNetworkPath } from "@t3tools/shared/path";
@@ -34,23 +35,10 @@ export interface GuestAttachmentDraft {
 }
 
 /** Bytes of the file the signature check reads. */
-export const GUEST_UPLOAD_HEADER_BYTES = 12;
-
-const startsWith = (header: Uint8Array, bytes: ReadonlyArray<number>, offset = 0) =>
-  bytes.every((byte, index) => header[offset + index] === byte);
-const ascii = (text: string) => Array.from(text, (character) => character.charCodeAt(0));
-
-/** An image must be what its type says, so a renamed HTML page never travels as one. */
-const IMAGE_SIGNATURES: Readonly<Record<string, (header: Uint8Array) => boolean>> = {
-  "image/png": (header) => startsWith(header, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  "image/jpeg": (header) => startsWith(header, [0xff, 0xd8, 0xff]),
-  "image/gif": (header) => startsWith(header, ascii("GIF8")),
-  "image/webp": (header) =>
-    startsWith(header, ascii("RIFF")) && startsWith(header, ascii("WEBP"), 8),
-};
+export const GUEST_UPLOAD_HEADER_BYTES = IMAGE_SIGNATURE_BYTES;
 
 export const matchesImageSignature = (mimeType: string, header: Uint8Array) =>
-  IMAGE_SIGNATURES[mimeType]?.(header) === true;
+  isProviderSendTurnSupportedImageMimeType(mimeType) && sniffImageMimeType(header) === mimeType;
 
 const IMAGE_TYPE_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
   ["png", "image/png"],
@@ -117,16 +105,18 @@ export function classifyGuestUploads(
       upload.contentType.split(";", 1)[0]!.trim().toLowerCase() || "application/octet-stream";
     if (upload.sizeBytes === 0) return { ok: false, reason: "unsupported_file" };
     if (mimeType.startsWith("image/")) {
+      const actualMimeType = sniffImageMimeType(upload.header);
       if (
         !isProviderSendTurnSupportedImageMimeType(mimeType) ||
-        !matchesImageSignature(mimeType, upload.header)
+        actualMimeType === null ||
+        !isProviderSendTurnSupportedImageMimeType(actualMimeType)
       ) {
         return { ok: false, reason: "unsupported_file" };
       }
       attachments.push({
         type: "image",
         name: safeName(upload.name, "image"),
-        mimeType,
+        mimeType: actualMimeType,
         sizeBytes: upload.sizeBytes,
       });
       continue;

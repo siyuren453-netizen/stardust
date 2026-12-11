@@ -8,6 +8,8 @@ vi.mock("./room-store", () => ({
 vi.mock("../../custom/useFileTransferBadge", () => ({ useUnreadFileTransferCount: () => 0 }));
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   ComposerContextId,
@@ -44,13 +46,15 @@ vi.mock("react-native", () => ({
   Keyboard: { dismiss: vi.fn(), addListener: vi.fn(() => ({ remove: vi.fn() })) },
   Modal: () => null,
   Platform: { OS: "ios" },
-  Pressable: () => null,
+  Pressable: (props: { children?: ReactNode; accessibilityLabel?: string }) =>
+    createElement("button", { "aria-label": props.accessibilityLabel }, props.children),
   ScrollView: () => null,
   StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 0.5 },
   TextInput: () => null,
   TurboModuleRegistry: { getEnforcing: () => null },
   useColorScheme: () => "light",
-  View: () => null,
+  View: (props: { children?: ReactNode; testID?: string }) =>
+    createElement("div", { "data-testid": props.testID }, props.children),
 }));
 vi.mock("react-native-svg", () => ({
   default: () => null,
@@ -86,7 +90,7 @@ vi.mock("../../components/ui/AppSymbol", () => ({
   SymbolView: () => null,
 }));
 vi.mock("../../components/ui/AppText", () => ({
-  AppText: () => null,
+  AppText: (props: { children?: ReactNode }) => createElement("span", null, props.children),
 }));
 vi.mock("../../components/ComposerAttachmentStrip", () => ({
   ComposerAttachmentStrip: () => null,
@@ -142,7 +146,7 @@ vi.mock("../../lib/threadActivity", () => ({
   createThreadFeedCache: () => ({}),
 }));
 vi.mock("../../native/NativeScrollViewMarker", () => ({
-  NativeScrollView: () => null,
+  NativeScrollView: (props: { children?: ReactNode }) => props.children,
 }));
 vi.mock("../../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: () => null,
@@ -174,6 +178,7 @@ vi.mock("../../state/session", () => ({
   },
   usePreparedConnection: () => ({ _tag: "None" }),
   useEnvironmentScopeDenied: () => false,
+  useEnvironmentScope: () => true,
 }));
 vi.mock("../../state/threads", () => ({
   startOpeningEnvironmentThread: vi.fn(),
@@ -236,17 +241,33 @@ vi.mock("../threads/use-composer-command-menu", () => ({
   }),
 }));
 
+vi.mock("./MobileBotHomeSheet", () => ({ MobileBotHomeSheet: () => null }));
+vi.mock("../../custom/use-mobile-bots", () => ({
+  useMobileBotClient: () => null,
+  useMobileBotDirectory: () => [],
+}));
+vi.mock("../../custom/AssistantAvatar", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../custom/AssistantAvatar")>()),
+  AssistantAvatarSvg: () => null,
+}));
+
 import {
+  AssistantHubPanel,
   formatAssistantListTime,
   formatDelegatedTaskPreview,
   resolveAssistantThreadRunStartedAtMs,
   resolveGlimmerAvatarVisual,
   SPECIALIST_AVATAR_SLOTS,
 } from "../../custom/AssistantHubPanel";
-import { SPECIALIST_PRESETS } from "../../custom/assistantProfiles";
+import {
+  buildMobileAssistantCards,
+  createAssistantPresetDraft,
+  SPECIALIST_PRESETS,
+} from "../../custom/assistantProfiles";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
-import { buildAssistantCardMenu } from "./assistantHubWorkspaceLogic";
+import { buildAssistantCardMenu, buildAssistantHubLookupMaps } from "./assistantHubWorkspaceLogic";
+import { ThreadBotActions, useThreadBotActions } from "./ThreadBotActions";
 import {
   ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
   buildAssistantConversationItems,
@@ -905,6 +926,80 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     ).toBe(344);
   });
 
+  it("labels both butlers and both specialists when two computers use the same assistant names", () => {
+    const windows = EnvironmentId.make("windows");
+    const mac = EnvironmentId.make("mac");
+    const environments = [
+      { environmentId: windows, label: "DESKTOP-GKL51MT" },
+      { environmentId: mac, label: "Mac mini" },
+    ];
+    const { environmentLabelById } = buildAssistantHubLookupMaps({ environments, projects: [] });
+    const threads = environments.flatMap(({ environmentId }) => [
+      makeShell({
+        environmentId,
+        id: ThreadId.make("butler"),
+        title: "大管家",
+        assistantProfile: createAssistantPresetDraft("butler").profile,
+      }),
+      makeShell({
+        environmentId,
+        id: ThreadId.make("researcher"),
+        title: "情报员",
+        assistantProfile: createAssistantPresetDraft("intelligence").profile,
+      }),
+    ]);
+    const renderCards = (environmentId: EnvironmentId | null) =>
+      renderToStaticMarkup(
+        createElement(AssistantHubPanel, {
+          appearance: "dark",
+          showMachineLabels: true,
+          environmentLabelById,
+          precomputedData: buildMobileAssistantCards({
+            threads,
+            environmentId,
+            includeUninstalledPresets: false,
+          }),
+        }),
+      );
+
+    const all = renderCards(null);
+    for (const { label } of environments) {
+      expect(all).toContain(`aria-label="大管家 · ${label}"`);
+      expect(all).toContain(`aria-label="情报员 · ${label}"`);
+      expect(all.match(new RegExp(`>${label}<`, "g"))).toHaveLength(2);
+    }
+    const selected = renderCards(mac);
+    expect(selected).toContain('aria-label="大管家 · Mac mini"');
+    expect(selected).toContain('aria-label="情报员 · Mac mini"');
+    expect(selected).not.toContain("DESKTOP-GKL51MT");
+  });
+
+  it("puts assistant actions in the iOS conversation menu without rendering the floating action bar", () => {
+    const assistant = makeShell({ assistantProfile: createAssistantPresetDraft("butler").profile });
+    const Probe = () => {
+      const actions = useThreadBotActions(assistant);
+      if (!actions) throw new Error("Expected assistant actions");
+      expect(actions.menuItems.map(({ title }) => title)).toEqual([
+        "New conversation",
+        "Conversation history",
+        "Files & rules",
+        "Edit settings",
+      ]);
+      return createElement(ThreadBotActions, { thread: assistant, actions, onPrompt: vi.fn() });
+    };
+
+    const markup = renderToStaticMarkup(createElement(Probe));
+    expect(markup).toBe("");
+    const detailSource = NodeFS.readFileSync(
+      NodePath.resolve(__dirname, "../threads/ThreadDetailScreen.tsx"),
+      "utf8",
+    );
+    expect(detailSource).toMatch(
+      /const conversationTools[^\n]* = \[\s*\.\.\.\(assistantActions\?\.menuItems/,
+    );
+    expect(detailSource).toContain("conversationTools={conversationTools}");
+  });
+
   it("enforces frameless Teal Glimmer constraints with zero looping animations or legacy card shells", () => {
     const workspaceSource = readAssistantWorkspaceSource();
     const panelSource = NodeFS.readFileSync(
@@ -1357,7 +1452,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(workspaceSource).toContain("clock.arrow.circlepath");
     expect(workspaceSource).toContain('accessibilityLabel: gt("Switch conversation")');
     expect(workspaceSource).toContain("badgeText: conversationCountBadge");
-    expect(workspaceSource).toContain('accessibilityLabel={gt("Switch conversation")}');
+    expect(workspaceSource).toMatch(/id: "conversations",[\s\S]*?onPress: openConversationSheet,/);
     expect(workspaceSource).toContain("Switch conversation ({count})");
     expect(workspaceSource).toContain("Conversation history · {count}");
     expect(workspaceSource).toContain("主对话");

@@ -224,6 +224,7 @@ import {
   chatAttachmentStableKey,
   createDeterministicAttachmentId,
 } from "./attachmentStore.ts";
+import { resolveSniffedImageMimeType } from "@t3tools/shared/image";
 import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
@@ -561,7 +562,7 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
     input.attachments.map((attachment, index) => ({ attachment, index })),
     Effect.fn("ws.assets.persistChatAttachment")(function* ({ attachment, index }) {
       const parsed = parseBase64DataUrl(attachment.dataUrl);
-      if (parsed === null || parsed.mimeType !== attachment.mimeType.toLowerCase()) {
+      if (parsed === null || !parsed.mimeType.startsWith("image/")) {
         return yield* new PersistChatAttachmentsError({
           message: `Attachment ${attachment.name} has an invalid image payload.`,
         });
@@ -593,7 +594,7 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
         type: "image" as const,
         id: ChatAttachmentId.make(rawId),
         name: attachment.name,
-        mimeType: attachment.mimeType,
+        mimeType: resolveSniffedImageMimeType(bytes, attachment.mimeType),
         sizeBytes: attachment.sizeBytes,
       };
       yield* fileSystem

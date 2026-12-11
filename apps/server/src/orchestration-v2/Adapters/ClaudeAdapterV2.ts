@@ -79,6 +79,7 @@ import type {
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the SDK takes a Node ChildProcess for the CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
+import { resolveSniffedImageMimeType } from "@t3tools/shared/image";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
@@ -3716,12 +3717,6 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   input.pdfReservation.bytes += textBytes;
   for (const [index, attachment] of input.attachments.entries()) {
     if (attachment.type !== "image") continue;
-    if (!isSupportedClaudeImageMimeType(attachment.mimeType)) {
-      return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-        driver: CLAUDE_PROVIDER,
-        detail: `Unsupported Claude image attachment type '${attachment.mimeType}'`,
-      });
-    }
     const attachmentPath = resolveAttachmentPath({
       attachmentsDir: input.attachmentsDir,
       attachment,
@@ -3743,6 +3738,14 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
           }),
       ),
     );
+    const mimeType = resolveSniffedImageMimeType(bytes, attachment.mimeType);
+    if (mimeType === "image/bmp") continue;
+    if (!isSupportedClaudeImageMimeType(mimeType)) {
+      return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+        driver: CLAUDE_PROVIDER,
+        detail: `Unsupported Claude image attachment type '${mimeType}'`,
+      });
+    }
     const retainedBytes = 4 * Math.ceil(bytes.length / 3) + 128;
     if (retainedBytes > input.pdfReservation.budget.remainingBytes) continue;
     input.pdfReservation.budget.pending.bytes += retainedBytes;
@@ -3751,7 +3754,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       type: "image",
       source: {
         type: "base64",
-        media_type: attachment.mimeType,
+        media_type: mimeType,
         data: Buffer.from(bytes).toString("base64"),
       },
     };

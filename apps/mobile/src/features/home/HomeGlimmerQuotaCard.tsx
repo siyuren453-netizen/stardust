@@ -10,11 +10,11 @@ import { isPhoneLocalEnvironmentId, type EnvironmentId } from "@t3tools/contract
 import * as Haptics from "expo-haptics";
 import { useGT, useLocale } from "gt-react-native";
 import { useMemo } from "react";
-import { Pressable, Text as RNText, View } from "react-native";
-import Svg, { Circle } from "react-native-svg";
+import { Pressable, StyleSheet, Text as RNText, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { isChineseLocale, useCodexQuotaPoolText } from "../../custom/codexQuotaPool";
+import { inferWindowPacePercent } from "../../custom/quotaPaceModel";
 import { useMobileCustomApiBalances } from "../../custom/customApiBalanceStore";
 import { buildThreadQuotaOverview, type ThreadQuotaProviderCard } from "../../custom/threadQuota";
 import { useAppActive } from "../../lib/appState";
@@ -24,7 +24,6 @@ import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { environmentPresentations } from "../../state/presentation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
-  resolveCompactQuotaShortCode,
   resolveHomeQuotaThemeColors,
   selectCompactHomeQuotaRing,
   type HomeQuotaThemeColors,
@@ -130,7 +129,6 @@ export interface HomeGlimmerQuotaSummaryProps {
   readonly expanded?: boolean;
   readonly accounts?: boolean;
   readonly compactAlert?: boolean;
-  readonly ringBar?: boolean;
   readonly visible: boolean;
   readonly appearance: MobileThemeAppearance;
   readonly isRainyWindow?: boolean | undefined;
@@ -138,45 +136,89 @@ export interface HomeGlimmerQuotaSummaryProps {
   readonly onOpenUsage?: (() => void) | undefined;
 }
 
-const MINI_RING_RADIUS = 5.5;
-const MINI_RING_CIRCUMFERENCE = 2 * Math.PI * MINI_RING_RADIUS;
-
-function MiniQuotaProgressRing(props: {
-  readonly percent: number;
-  readonly color: string;
-  readonly trackColor: string;
+function HomeQuotaDeckBar(props: {
+  readonly cards: ReadonlyArray<ThreadQuotaProviderCard>;
+  readonly colors: HomeQuotaThemeColors;
+  readonly onOpenUsage: (() => void) | undefined;
 }) {
-  const clamped = Math.max(0, Math.min(100, props.percent));
-  const filled = (clamped / 100) * MINI_RING_CIRCUMFERENCE;
+  const gt = useGT();
+  const measured = props.cards.filter((card) => card.headlinePercent !== null);
+  const rings = selectHomeQuotaRings(measured);
+  const label = gt("Remaining quota");
+  if (rings.length === 0) return null;
+
   return (
-    <Svg width={14} height={14} viewBox="0 0 16 16" pointerEvents="none">
-      <Circle
-        cx={8}
-        cy={8}
-        r={MINI_RING_RADIUS}
-        fill="none"
-        stroke={props.trackColor}
-        strokeWidth={2.2}
-      />
-      <Circle
-        cx={8}
-        cy={8}
-        r={MINI_RING_RADIUS}
-        fill="none"
-        stroke={props.color}
-        strokeWidth={2.2}
-        strokeDasharray={`${filled.toFixed(2)} ${MINI_RING_CIRCUMFERENCE.toFixed(2)}`}
-        strokeLinecap="round"
-        transform="rotate(-90 8 8)"
-      />
-    </Svg>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[label, ...rings.map((ring) => `${ring.label} ${ring.percent}%`)].join(
+        ", ",
+      )}
+      disabled={!props.onOpenUsage}
+      onPress={() => {
+        void Haptics.selectionAsync().catch(() => undefined);
+        props.onOpenUsage?.();
+      }}
+      className="min-h-[49px] flex-row items-center border-t-border py-2 active:opacity-75"
+      style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+    >
+      {rings.map((ring, index) => {
+        const percent = Math.max(0, Math.min(100, Math.round(ring.percent ?? 0)));
+        const card = measured.find((item) => item.id === ring.id);
+        const limitingWindow = card?.primaryWindows.find(
+          (window) => window.percent === ring.percent,
+        );
+        const pace = inferWindowPacePercent(
+          limitingWindow?.resetsInMs ?? null,
+          limitingWindow?.key,
+        );
+        const color =
+          percent <= 30 || (pace !== null && 100 - percent > pace)
+            ? props.colors.warn
+            : percent >= 85
+              ? props.colors.ok
+              : props.colors.accent;
+        return (
+          <View
+            key={ring.id}
+            className="min-w-0 flex-1 gap-1.5 border-l-border px-2.5"
+            style={{ borderLeftWidth: index > 0 ? StyleSheet.hairlineWidth : 0 }}
+          >
+            <View className="flex-row items-center justify-between gap-1">
+              <RNText
+                numberOfLines={1}
+                className="min-w-0 shrink text-[11px] font-t3-medium text-foreground-muted"
+              >
+                {ring.label}
+              </RNText>
+              <RNText
+                className="shrink-0 text-right text-[11px] font-t3-semibold text-foreground"
+                style={GLIMMER_TABULAR_NUM_STYLE}
+              >
+                {`${percent}%`}
+              </RNText>
+            </View>
+            <View
+              className="h-[5px] overflow-hidden rounded-full"
+              style={{ backgroundColor: props.colors.mutedDot }}
+            >
+              <View
+                className="h-full rounded-full"
+                style={{ width: `${percent}%`, backgroundColor: color }}
+              />
+            </View>
+          </View>
+        );
+      })}
+    </Pressable>
   );
 }
 
-export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
-  const gt = useGT();
-  const locale = useLocale();
-  const balanceLocale = isChineseLocale(locale) ? "zh" : "en";
+type HomeQuotaSourceProps = Pick<
+  HomeGlimmerQuotaSummaryProps,
+  "visible" | "appearance" | "isRainyWindow" | "selectedEnvironmentId"
+>;
+
+function useHomeQuotaSource(props: HomeQuotaSourceProps) {
   const tPool = useCodexQuotaPoolText();
   const appActive = useAppActive();
   const nowMs = useNowMinuteMs(props.visible && appActive);
@@ -228,6 +270,26 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
     [connected, nowMs, serverConfig, tPool],
   );
 
+  return { overview, tokens, connected, appActive, activeEntry, serverConfig };
+}
+
+export function HomeCommandDeckQuota(
+  props: HomeQuotaSourceProps & {
+    readonly onOpenUsage?: (() => void) | undefined;
+  },
+) {
+  const { overview, tokens } = useHomeQuotaSource(props);
+  return (
+    <HomeQuotaDeckBar cards={overview.cards} colors={tokens} onOpenUsage={props.onOpenUsage} />
+  );
+}
+
+export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
+  const gt = useGT();
+  const locale = useLocale();
+  const balanceLocale = isChineseLocale(locale) ? "zh" : "en";
+  const { overview, tokens, connected, appActive, activeEntry, serverConfig } =
+    useHomeQuotaSource(props);
   const rings = useMemo(() => selectHomeQuotaRings(overview.cards), [overview.cards]);
 
   const summaryRings = rings.filter((item) => item.percent !== null);
@@ -522,7 +584,7 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
         accessibilityLabel={label}
         disabled={props.onOpenUsage === undefined}
         onPress={() => {
-          void Haptics.selectionAsync();
+          void Haptics.selectionAsync().catch(() => undefined);
           props.onOpenUsage?.();
         }}
         className="active:opacity-80"
@@ -652,64 +714,6 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
       </Pressable>
     );
   }
-  if (props.ringBar) {
-    const isDark = props.appearance === "dark";
-    const trackColor = isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(17, 19, 24, 0.11)";
-    const resolveMiniArcColor = (item: HomeQuotaRingItem) => {
-      if (item.percent === null) return tokens.mutedDot;
-      if (item.percent <= 15) return tokens.bad;
-      if (item.percent <= 25) return tokens.warn;
-      if (item.kind === "codex") return isDark ? "#2DD4BF" : "#0EA5A4";
-      if (item.kind === "gemini") return isDark ? "#60A5FA" : "#3B82F6";
-      return tokens.accent;
-    };
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={[
-          label,
-          ...summaryRings.map((item) => `${item.label} ${item.percent}%`),
-        ].join(", ")}
-        disabled={props.onOpenUsage === undefined}
-        onPress={() => {
-          void Haptics.selectionAsync();
-          props.onOpenUsage?.();
-        }}
-        className="min-h-[44px] shrink-0 flex-row items-center justify-end gap-2 active:opacity-70"
-      >
-        {summaryRings.length > 0 ? (
-          summaryRings.map((item) => {
-            const percent = item.percent ?? 0;
-            const isLow = percent <= 25;
-            const arcColor = resolveMiniArcColor(item);
-            return (
-              <View key={item.id} className="shrink-0 flex-row items-center gap-[3.5px]">
-                <MiniQuotaProgressRing percent={percent} color={arcColor} trackColor={trackColor} />
-                <RNText
-                  numberOfLines={1}
-                  style={[
-                    GLIMMER_TABULAR_NUM_STYLE,
-                    {
-                      fontSize: 11,
-                      fontWeight: "600",
-                      color: isLow ? resolveRingValueColor(item, tokens) : tokens.t2,
-                    },
-                  ]}
-                >
-                  {resolveCompactQuotaShortCode(item)} {percent}%
-                </RNText>
-              </View>
-            );
-          })
-        ) : (
-          <RNText numberOfLines={1} style={{ fontSize: 12, color: tokens.t2 }}>
-            {balanceSummary.displayLabel ?? label}
-          </RNText>
-        )}
-        <SymbolView name="chevron.right" size={9} tintColorClassName="accent-icon-muted" />
-      </Pressable>
-    );
-  }
   if (props.compactAlert) {
     const compactChoice = selectCompactHomeQuotaRing(summaryRings);
     return (
@@ -721,7 +725,7 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
         ].join(", ")}
         disabled={props.onOpenUsage === undefined}
         onPress={() => {
-          void Haptics.selectionAsync();
+          void Haptics.selectionAsync().catch(() => undefined);
           props.onOpenUsage?.();
         }}
         className="min-h-[44px] shrink-0 flex-row items-center justify-end gap-1.5 active:opacity-70"
@@ -768,7 +772,7 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
       ].join(", ")}
       disabled={props.onOpenUsage === undefined}
       onPress={() => {
-        void Haptics.selectionAsync();
+        void Haptics.selectionAsync().catch(() => undefined);
         props.onOpenUsage?.();
       }}
       className="min-h-[44px] max-w-full flex-row flex-wrap items-center justify-end gap-x-2 gap-y-1 active:opacity-70"

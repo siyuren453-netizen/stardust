@@ -142,7 +142,11 @@ vi.mock("./uuid", () => ({
   uuidv4: () => "attachment-id",
 }));
 
-import { convertPastedImagesToAttachments, persistComposerAttachmentFile } from "./composerImages";
+import {
+  attachComposerMediaAssets,
+  convertPastedImagesToAttachments,
+  persistComposerAttachmentFile,
+} from "./composerImages";
 
 const STORED = "file:///documents/t3-composer-attachments/attachment-id";
 
@@ -159,6 +163,44 @@ describe("native pasted image cleanup", () => {
   beforeEach(() => {
     files.clear();
     manipulator.state.renderedBase64 = "cmVuZGVyZWQ=";
+  });
+
+  it("corrects the MIME and saved name of a pasted JPEG reported as PNG", async () => {
+    const uri = "content://media/external/images/media/42";
+    const jpeg = "/9j/4A==";
+    files.set(uri, { base64: jpeg, deleted: false, mimeType: "image/png" });
+
+    const { attachments, error } = await convertPastedImagesToAttachments({ uris: [uri] });
+
+    expect(error).toBeNull();
+    expect(attachments).toEqual([
+      expect.objectContaining({
+        name: "pasted-image.jpeg",
+        mimeType: "image/jpeg",
+        fileUri: `${STORED}-pasted-image.jpeg`,
+      }),
+    ]);
+    expect(files.get(`${STORED}-pasted-image.jpeg`)?.base64).toBe(jpeg);
+  });
+
+  it("keeps a JPEG selected from the photo library in JPEG when resizing", async () => {
+    const uri = "file:///cache/photo.png";
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 7, 8, 0x20, 0, 0x10, 0]);
+    files.set(uri, { base64: jpeg.toString("base64"), deleted: false });
+    manipulator.state.sourceSize = { width: 4096, height: 8192 };
+    manipulator.state.renderedBase64 = "/9j/4A==";
+
+    const { attachments, error } = await attachComposerMediaAssets({
+      assets: [{ uri, fileName: "photo.png", mimeType: "image/png" }],
+      existingCount: 0,
+    });
+
+    expect(error).toBeNull();
+    expect(attachments).toEqual([
+      expect.objectContaining({ type: "image", mimeType: "image/jpeg" }),
+    ]);
+    expect(files.get("file:///cache/rendered.jpeg")?.deleted).toBe(true);
+    expect(files.has("file:///cache/rendered.png")).toBe(false);
   });
 
   it("preserves the reported image type of extensionless Android content URIs", async () => {

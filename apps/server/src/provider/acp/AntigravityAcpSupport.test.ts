@@ -398,6 +398,32 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
     }),
   );
 
+  it.effect.each([
+    { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0]), expectedMimeType: "image/jpeg" },
+    { bytes: Buffer.from("GIF89a"), expectedMimeType: null },
+  ])(
+    "uses the actual format of a mislabeled image: $expectedMimeType",
+    ({ bytes, expectedMimeType }) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeAttachmentFixture();
+        const upload = yield* fixture.write(imageAttachment, bytes);
+        const input = `Analyze the image at ${upload.filePath}`;
+        const prompt = yield* buildAntigravityPrompt({
+          input,
+          attachments: [imageAttachment],
+          resolveAttachmentPath: fixture.resolve,
+          promptCapabilities: { image: true },
+        });
+
+        expect(prompt).toEqual([
+          { type: "text", text: input },
+          ...(expectedMimeType === null
+            ? []
+            : [{ type: "image", data: bytes.toString("base64"), mimeType: expectedMimeType }]),
+        ]);
+      }),
+  );
+
   it.effect.each(["utf8", "utf16le", "utf16be"] as const)(
     "embeds %s code from the selected environment and keeps the upload in place",
     (encoding) =>

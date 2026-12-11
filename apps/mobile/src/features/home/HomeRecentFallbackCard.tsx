@@ -159,7 +159,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
-                    void Haptics.selectionAsync();
+                    void Haptics.selectionAsync().catch(() => undefined);
                     props.onOpenArchivedThread({
                       environmentId: entry.environmentId,
                       threadId: entry.threadId,
@@ -214,7 +214,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {
-                  void Haptics.selectionAsync();
+                  void Haptics.selectionAsync().catch(() => undefined);
                   props.onOpenArchive?.();
                 }}
                 className="min-h-[44px] flex-row items-center justify-between px-4 py-2.5 active:opacity-70"
@@ -238,7 +238,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
           <Pressable
             accessibilityRole="button"
             onPress={() => {
-              void Haptics.selectionAsync();
+              void Haptics.selectionAsync().catch(() => undefined);
               props.onOpenAssistants?.();
             }}
             className="min-h-[58px] flex-row items-center justify-between gap-3 px-4 py-3 active:opacity-70"
@@ -264,7 +264,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
             <Pressable
               accessibilityRole="button"
               onPress={() => {
-                void Haptics.selectionAsync();
+                void Haptics.selectionAsync().catch(() => undefined);
                 props.onStartNewTask?.();
               }}
               className="min-h-[56px] flex-row items-center justify-between gap-3 px-4 py-3 active:opacity-70"

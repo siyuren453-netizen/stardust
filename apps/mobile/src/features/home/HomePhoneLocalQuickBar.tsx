@@ -41,7 +41,8 @@ function quickBarSurfaceStyle(
 }
 
 export function HomePhoneLocalQuickBar(props: {
-  readonly appearance: MobileThemeAppearance;
+  readonly chipStyle?: ViewStyle | undefined;
+  readonly appearance?: MobileThemeAppearance | undefined;
   readonly isRainyWindow?: boolean | undefined;
   readonly compactMargin?: boolean | undefined;
   readonly onOpenSetup: () => void;
@@ -90,9 +91,62 @@ export function HomePhoneLocalQuickBar(props: {
       ? "bg-adaptive-emerald-600-400"
       : "bg-primary";
 
-  const tokens = props.isRainyWindow ? getGlimmerDepthTokens(props.appearance) : null;
-  const surfaceStyle = quickBarSurfaceStyle(props.appearance, tokens?.line);
-  const canStartLocalChat = hasConfiguredModels && props.onStartLocalChat !== undefined;
+  const appearance = props.appearance ?? "light";
+  const tokens = props.isRainyWindow ? getGlimmerDepthTokens(appearance) : null;
+  const surfaceStyle = quickBarSurfaceStyle(appearance, tokens?.line);
+  const startChat = hasConfiguredModels ? props.onStartLocalChat : undefined;
+  const canStartLocalChat = startChat !== undefined;
+
+  if (props.chipStyle) {
+    const device = Platform.select({
+      ios: "iPhone",
+      android: "Android",
+      default: gt("Phone Local"),
+    });
+    const action = startChat ? gt("Chat locally") : gt("Quick setup");
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${device}, ${action}`}
+        accessibilityActions={[{ name: "longpress", label: gt("On-Device & Phone Control") }]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === "longpress") props.onOpenSetup();
+        }}
+        onPress={() => {
+          void Haptics.selectionAsync().catch(() => undefined);
+          (startChat ?? props.onOpenSetup)();
+        }}
+        onLongPress={props.onOpenSetup}
+        className="min-h-[46px] justify-center gap-1 rounded-[12px] px-2.5 py-1.5 active:opacity-70"
+        style={props.chipStyle}
+      >
+        <View className="flex-row items-center gap-1.5">
+          <View
+            className={cn(
+              "size-[7px] shrink-0 rounded-full",
+              localReady || remoteConnected
+                ? "bg-adaptive-emerald-600-400"
+                : startChat
+                  ? "bg-primary"
+                  : "bg-foreground-muted",
+            )}
+          />
+          <AppText
+            numberOfLines={1}
+            className="min-w-0 shrink text-[13px] font-t3-semibold text-foreground"
+          >
+            {device}
+          </AppText>
+        </View>
+        <View className="flex-row items-center gap-1">
+          <AppText numberOfLines={1} className="shrink text-[11px] text-primary-text">
+            {action}
+          </AppText>
+          <SymbolView name="chevron.right" size={8} tintColorClassName="accent-primary" />
+        </View>
+      </Pressable>
+    );
+  }
 
   return (
     <View
@@ -107,7 +161,7 @@ export function HomePhoneLocalQuickBar(props: {
           accessibilityRole="button"
           accessibilityLabel={gt("On-Device & Phone Control")}
           onPress={() => {
-            void Haptics.selectionAsync();
+            void Haptics.selectionAsync().catch(() => undefined);
             props.onOpenSetup();
           }}
           className="min-w-0 flex-1 flex-row items-center gap-2.5 active:opacity-75"
@@ -136,7 +190,7 @@ export function HomePhoneLocalQuickBar(props: {
             accessibilityRole="button"
             accessibilityLabel={gt("Chat locally")}
             onPress={() => {
-              void Haptics.selectionAsync();
+              void Haptics.selectionAsync().catch(() => undefined);
               props.onStartLocalChat?.();
             }}
             className="min-h-[32px] shrink-0 flex-row items-center gap-1 rounded-[10px] bg-primary px-2.5 py-1.5 active:opacity-80"
@@ -153,7 +207,7 @@ export function HomePhoneLocalQuickBar(props: {
             accessibilityRole="button"
             accessibilityLabel={gt("Quick setup")}
             onPress={() => {
-              void Haptics.selectionAsync();
+              void Haptics.selectionAsync().catch(() => undefined);
               props.onOpenSetup();
             }}
             className="min-h-[32px] shrink-0 flex-row items-center gap-1 rounded-[10px] bg-subtle px-2.5 py-1.5 active:opacity-75"

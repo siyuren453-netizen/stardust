@@ -38,7 +38,11 @@ import {
 import { SubscriptionQuotaTrackList } from "../../custom/ThreadQuotaBar";
 import { buildThreadQuotaOverview } from "../../custom/threadQuota";
 import { useNowMinuteMs } from "../../lib/clock";
-import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import {
+  getGlimmerDepthTokens,
+  GLIMMER_TABULAR_NUM_STYLE,
+  type GlimmerDepthTokens,
+} from "../../lib/glimmerDepthSurface";
 import { buildMobileMachineContext, resolveSingleMachineLabel } from "../../lib/machineLabels";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
@@ -51,7 +55,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import type { OverviewViewMode } from "../layout/workspace/workspace-drawer-model";
+import {
+  classifyDrawerThreadStatus,
+  type OverviewViewMode,
+} from "../layout/workspace/workspace-drawer-model";
 import { DrawerMenuButton } from "../layout/workspace/WorkspaceDrawerContext";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -86,6 +93,62 @@ function formatCompactRunningTimer(elapsedMs: number): string {
   return `${minutes}:${pad(seconds)}`;
 }
 
+function overviewStatusColors(tokens: GlimmerDepthTokens) {
+  const { isDark } = tokens;
+  return {
+    running: {
+      text: tokens.accentText,
+      badge: tokens.chipActiveBg,
+      border: isDark ? "#2E5981" : "#A7C9EC",
+      surface: isDark ? "#18283A" : "#F2F8FF",
+    },
+    waiting: {
+      text: tokens.warn,
+      badge: isDark ? "#48351E" : "#FFEDCC",
+      border: isDark ? "#6D532F" : "#E5C791",
+      surface: isDark ? "#2C261D" : "#FFFAF0",
+    },
+    error: {
+      text: isDark ? tokens.paceOverText : tokens.delText,
+      badge: isDark ? "#492A2D" : "#FCE5E5",
+      border: isDark ? "#71434A" : "#E9B9B9",
+      surface: isDark ? "#302224" : "#FFF6F6",
+    },
+    completed: {
+      text: tokens.t3,
+      badge: tokens.sheet2,
+      border: tokens.line,
+      surface: tokens.sheet,
+    },
+  };
+}
+
+function OverviewStatusBadge(props: {
+  readonly status: OverviewBucketKind;
+  readonly colors: ReturnType<typeof overviewStatusColors>[OverviewBucketKind];
+}) {
+  const gt = useGT();
+  const label = {
+    running: gt("In progress"),
+    waiting: gt("Waiting for approval"),
+    error: gt("Failed"),
+    completed: gt("Completed"),
+  }[props.status];
+  return (
+    <View
+      style={{
+        alignSelf: "flex-start",
+        backgroundColor: props.colors.badge,
+        borderRadius: 999,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+      }}
+    >
+      <Text style={{ color: props.colors.text, fontSize: 12, fontWeight: "600" }}>{label}</Text>
+    </View>
+  );
+}
+
 function OverviewInlineApprovalCard(props: {
   readonly item: OverviewMainSessionItem;
   readonly projectLabel: string;
@@ -100,6 +163,7 @@ function OverviewInlineApprovalCard(props: {
   const gt = useGT();
   const m = useMessages();
   const tokens = getGlimmerDepthTokens(props.appearance);
+  const statusColors = overviewStatusColors(tokens).waiting;
   const targetThread = props.item.approvalThread ?? props.item.thread;
   const ref = { environmentId: targetThread.environmentId, threadId: targetThread.id };
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(ref));
@@ -153,15 +217,16 @@ function OverviewInlineApprovalCard(props: {
       testID={`overview-approval-card-${props.item.key}`}
       style={{
         borderRadius: 20,
-        backgroundColor: tokens.sheet,
-        borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-        borderColor: tokens.line,
+        backgroundColor: statusColors.surface,
+        borderWidth: 1,
+        borderColor: statusColors.border,
         padding: 14,
         gap: 10,
         ...tokens.cardShadow,
       }}
     >
       <View style={{ gap: 6 }}>
+        <OverviewStatusBadge status="waiting" colors={statusColors} />
         <View
           style={{
             flexDirection: "row",
@@ -320,6 +385,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
   const { startNewTask } = useAdaptiveWorkspaceLayout();
   const { themeAppearance, statusFoxEnabled } = useAppearancePreferences();
   const tokens = getGlimmerDepthTokens(themeAppearance);
+  const statusColors = overviewStatusColors(tokens);
   const screenActive = useTabScreenActive();
   const insets = useSafeAreaInsets();
   const workspace = useWorkspaceTabs();
@@ -445,7 +511,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
   const body = (
     <ScreenScrollView
       className="flex-1 bg-screen"
-      contentInsetAdjustmentBehavior="never"
+      contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{
         paddingHorizontal: 16,
         paddingTop: Platform.OS === "ios" ? 6 : Math.max(insets.top, 8) + 6,
@@ -765,11 +831,15 @@ export function OverviewScreen(props: OverviewScreenProps) {
                       minHeight: 44,
                       justifyContent: "center",
                       borderRadius: 16,
-                      backgroundColor: tokens.sheet,
+                      backgroundColor: statusColors.error.surface,
+                      borderColor: statusColors.error.border,
+                      borderWidth: 1,
                       paddingHorizontal: 14,
                       paddingVertical: 10,
+                      gap: 4,
                     }}
                   >
+                    <OverviewStatusBadge status="error" colors={statusColors.error} />
                     <Text numberOfLines={2} style={{ fontSize: 14, color: tokens.t1 }}>
                       {displayThreadTitle(target.title, m)}
                     </Text>
@@ -803,9 +873,11 @@ export function OverviewScreen(props: OverviewScreenProps) {
             <View
               style={{
                 borderRadius: 20,
-                backgroundColor: tokens.sheet,
+                backgroundColor:
+                  snapshot.running.length > 0 ? statusColors.running.surface : tokens.sheet,
                 borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-                borderColor: tokens.line,
+                borderColor:
+                  snapshot.running.length > 0 ? statusColors.running.border : tokens.line,
                 paddingHorizontal: 14,
                 ...tokens.cardShadow,
               }}
@@ -868,13 +940,19 @@ export function OverviewScreen(props: OverviewScreenProps) {
                         </Text>
                       </View>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                        {elapsedLabel ? (
-                          <Text
-                            style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t3 }]}
-                          >
-                            {elapsedLabel}
-                          </Text>
-                        ) : null}
+                        <View style={{ alignItems: "flex-end", gap: 4 }}>
+                          <OverviewStatusBadge status="running" colors={statusColors.running} />
+                          {elapsedLabel ? (
+                            <Text
+                              style={[
+                                GLIMMER_TABULAR_NUM_STYLE,
+                                { fontSize: 13, color: tokens.t3 },
+                              ]}
+                            >
+                              {elapsedLabel}
+                            </Text>
+                          ) : null}
+                        </View>
                         <SymbolView
                           name="chevron.right"
                           size={12}
@@ -1143,22 +1221,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
               {visibleBoardItems.map((item) => {
                 const { visual, productName } = providerInfoFor(item.thread);
                 const projectLabel = projectLabelFor(item.thread);
-                const statusKind =
-                  item.bucket === "waiting"
-                    ? "approval"
-                    : item.bucket === "running"
-                      ? "running"
-                      : item.bucket === "error"
-                        ? "idle"
-                        : "done";
-                const statusText =
-                  item.bucket === "waiting"
-                    ? gt("Waiting for approval")
-                    : item.bucket === "running"
-                      ? gt("In progress")
-                      : item.bucket === "error"
-                        ? gt("Failed")
-                        : gt("Completed");
+                const colors = statusColors[item.bucket];
 
                 return (
                   <View
@@ -1166,9 +1229,9 @@ export function OverviewScreen(props: OverviewScreenProps) {
                     testID={`board-card-${item.key}`}
                     style={{
                       borderRadius: 20,
-                      backgroundColor: tokens.sheet,
-                      borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-                      borderColor: tokens.line,
+                      backgroundColor: colors.surface,
+                      borderWidth: 1,
+                      borderColor: colors.border,
                       overflow: "hidden",
                       ...tokens.cardShadow,
                     }}
@@ -1193,7 +1256,6 @@ export function OverviewScreen(props: OverviewScreenProps) {
                         <View
                           style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}
                         >
-                          <NeutralStatusMark kind={statusKind} appearance={themeAppearance} />
                           <Text
                             numberOfLines={1}
                             style={{ fontSize: 12.5, color: tokens.t2, flexShrink: 1 }}
@@ -1203,18 +1265,11 @@ export function OverviewScreen(props: OverviewScreenProps) {
                               .join(" · ")}
                           </Text>
                         </View>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                          <Text
-                            style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}
-                          >
-                            {statusText}
-                          </Text>
-                          <ProviderIcon
-                            provider={visual.provider}
-                            iconUrl={visual.iconUrl}
-                            size={15}
-                          />
-                        </View>
+                        <ProviderIcon
+                          provider={visual.provider}
+                          iconUrl={visual.iconUrl}
+                          size={15}
+                        />
                       </View>
 
                       <Text
@@ -1229,9 +1284,21 @@ export function OverviewScreen(props: OverviewScreenProps) {
                         {displayThreadTitle(item.thread.title, m)}
                       </Text>
 
-                      <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}>
-                        {formatNaturalRelativeTime(item.updatedAtMs, nowMs, zh)}
-                      </Text>
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          gap: 6,
+                        }}
+                      >
+                        <OverviewStatusBadge status={item.bucket} colors={colors} />
+                        <Text
+                          style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}
+                        >
+                          {formatNaturalRelativeTime(item.updatedAtMs, nowMs, zh)}
+                        </Text>
+                      </View>
                     </Pressable>
 
                     {/* Attached subtasks nested directly beneath parent main session */}
@@ -1247,10 +1314,12 @@ export function OverviewScreen(props: OverviewScreenProps) {
                       >
                         {item.subtasks.map((subtask) => {
                           const subProvider = providerInfoFor(subtask);
+                          const running = classifyDrawerThreadStatus(subtask) === "running";
                           return (
                             <Pressable
                               key={String(subtask.id)}
                               accessibilityRole="button"
+                              accessibilityHint={running ? gt("In progress") : undefined}
                               onPress={() => openThread(subtask)}
                               style={({ pressed }) => ({
                                 minHeight: 44,
@@ -1284,6 +1353,16 @@ export function OverviewScreen(props: OverviewScreenProps) {
                                   {displayThreadTitle(subtask.title, m)}
                                 </Text>
                               </View>
+                              {running ? (
+                                <View
+                                  style={{
+                                    width: 8,
+                                    height: 8,
+                                    borderRadius: 4,
+                                    backgroundColor: statusColors.running.text,
+                                  }}
+                                />
+                              ) : null}
                               <SymbolView
                                 name="chevron.right"
                                 size={11}

@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { isSvgAttachment } from "@t3tools/shared/image";
+import { isSvgAttachment, resolveSniffedImageMimeType } from "@t3tools/shared/image";
 
 import {
   parseThreadSegmentFromAttachmentId,
@@ -116,7 +116,7 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
               message: `Attachment '${attachment.name}' cannot be sent: stored size does not match.`,
             });
           }
-          const normalized: ChatAttachment = {
+          const staged: ChatAttachment = {
             ...attachment,
             id: ChatAttachmentId.make(claim.finalId),
             name:
@@ -129,16 +129,43 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
           };
           const expectedPath = resolveAttachmentPath({
             attachmentsDir: serverConfig.attachmentsDir,
-            attachment: normalized,
+            attachment: staged,
           });
           if (expectedPath !== claim.finalPath) {
             return yield* new AttachmentClaimError({
               message: `Attachment '${attachment.name}' cannot be sent: attachment type does not match the upload.`,
             });
           }
+          const normalized =
+            staged.type === "image"
+              ? {
+                  ...staged,
+                  mimeType: resolveSniffedImageMimeType(
+                    yield* fileSystem.readFile(claim.currentPath).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new AttachmentClaimError({
+                            message: `Failed to read attachment '${attachment.name}'.`,
+                            cause,
+                          }),
+                      ),
+                    ),
+                    staged.mimeType,
+                  ),
+                }
+              : staged;
+          const finalPath = resolveAttachmentPath({
+            attachmentsDir: serverConfig.attachmentsDir,
+            attachment: normalized,
+          });
+          if (finalPath === null) {
+            return yield* new AttachmentClaimError({
+              message: `Failed to resolve attachment '${attachment.name}'.`,
+            });
+          }
           // Copies isolate edits from the retry source. Keep the uncancellable copy and rollback registration
           // uninterruptible so cleanup always sees completed writes.
-          yield* fileSystem.copyFile(claim.currentPath, claim.finalPath).pipe(
+          yield* fileSystem.copyFile(claim.currentPath, finalPath).pipe(
             Effect.mapError(
               (cause) =>
                 new AttachmentClaimError({
@@ -146,21 +173,21 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
                   cause,
                 }),
             ),
-            Effect.andThen(Effect.sync(() => claimedPaths.push(claim.finalPath))),
+            Effect.andThen(Effect.sync(() => claimedPaths.push(finalPath))),
             Effect.uninterruptible,
           );
           const sidecar = `${claim.currentPath}.txt`;
           if (yield* fileSystem.exists(sidecar).pipe(Effect.orElseSucceed(() => false))) {
-            yield* fileSystem.copyFile(sidecar, `${claim.finalPath}.txt`).pipe(
-              Effect.andThen(Effect.sync(() => claimedPaths.push(`${claim.finalPath}.txt`))),
+            yield* fileSystem.copyFile(sidecar, `${finalPath}.txt`).pipe(
+              Effect.andThen(Effect.sync(() => claimedPaths.push(`${finalPath}.txt`))),
               Effect.onError(() =>
-                fileSystem.remove(`${claim.finalPath}.txt`, { force: true }).pipe(Effect.ignore),
+                fileSystem.remove(`${finalPath}.txt`, { force: true }).pipe(Effect.ignore),
               ),
               Effect.uninterruptible,
               Effect.ignore,
             );
           } else {
-            const extracted = yield* documents.ensure(claim.finalPath);
+            const extracted = yield* documents.ensure(finalPath);
             if (extracted) claimedPaths.push(extracted);
           }
           return normalized;

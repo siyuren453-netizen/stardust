@@ -34,6 +34,9 @@ const mocks = vi.hoisted(() => ({
   writeSettings: vi.fn(),
   writeText: vi.fn(),
   serverConfig: vi.fn(),
+  serverConfigs: vi.fn(),
+  workspaceEnvironments: vi.fn(),
+  savedConnections: vi.fn(),
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
 }));
@@ -48,7 +51,7 @@ vi.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
   useThreadShells: () => [],
   useEnvironmentServerConfig: () => mocks.serverConfig() ?? null,
-  useServerConfigs: () => new Map(),
+  useServerConfigs: mocks.serverConfigs,
 }));
 vi.mock("../../state/vcs", () => ({
   vcsEnvironment: { status: mocks.status, listRefs: mocks.refs },
@@ -74,8 +77,7 @@ vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
 vi.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.prepareTriage }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
-  useSavedRemoteConnections: () => ({ savedConnectionsById: {} }),
-  useRemoteConnectionStatus: () => ({ connectedEnvironments: [] }),
+  useSavedRemoteConnections: () => ({ savedConnectionsById: mocks.savedConnections() }),
   setPendingConnectionError: vi.fn(),
 }));
 vi.mock("../../state/use-model-option-memory", () => ({
@@ -107,7 +109,7 @@ vi.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map()
 vi.mock("../../state/project-has-threads", () => ({ useProjectHasThreads: () => false }));
 vi.mock("../../state/workspace", () => ({
   useConnectionsReady: () => true,
-  useWorkspaceEnvironments: () => [],
+  useWorkspaceEnvironments: mocks.workspaceEnvironments,
 }));
 vi.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
@@ -129,14 +131,17 @@ function project(environment: string, id: string): EnvironmentProject {
   };
 }
 
-function setup() {
+function setup(projects = [project("one", "a"), project("one", "b"), project("two", "b")]) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   vi.clearAllMocks();
   const registry = AtomRegistry.make();
   mocks.registry.mockReturnValue(registry);
-  const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
   mocks.projects.mockReturnValue(projects);
+  mocks.serverConfig.mockReset();
+  mocks.serverConfigs.mockReturnValue(new Map());
+  mocks.savedConnections.mockReturnValue({});
+  mocks.workspaceEnvironments.mockReturnValue([machine("one"), machine("two")]);
   mocks.presentation.mockReturnValue({
     isReady: true,
     presentation: { connection: { phase: "connected", error: null } },
@@ -289,6 +294,59 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
   });
 });
 
+function machine(id: string, connectionState = "connected") {
+  return { environmentId: EnvironmentId.make(id), environmentLabel: id, connectionState };
+}
+
+it("lists a saved machine without the current project and switches to its first open project", async () => {
+  const original = project("one", "a");
+  const archived = { ...project("two", "archived"), archivedAt: "2026-10-27T00:00:00Z" };
+  const firstOpen = project("two", "b");
+  using screen = setup([archived, original, firstOpen, project("two", "c")]);
+  mocks.workspaceEnvironments.mockReturnValue([machine("one")]);
+  mocks.savedConnections.mockReturnValue({ two: machine("two"), one: machine("one") });
+  await screen.render(true, original);
+
+  expect
+    .soft(screen.current.environments.map((environment) => environment.environmentId))
+    .toEqual(["one", "two"]);
+  const draftKey = screen.current.draftKey;
+  act(() => screen.current.setPrompt("keep this draft"));
+  await act(async () => {
+    expect(await screen.current.switchEnvironment(firstOpen.environmentId)).toBe(true);
+  });
+  expect(screen.current.selectedProject).toEqual(firstOpen);
+  expect(screen.snapshot(draftKey).project).toEqual({ environmentId: "two", projectId: "b" });
+  expect(screen.current.prompt).toBe("keep this draft");
+});
+
+it("lists a paired scratch-only machine and switches the draft to its scratch workspace", async () => {
+  const original = project("one", "a");
+  const scratch = { ...project("two", "scratch"), isScratch: true } as const;
+  using screen = setup([original]);
+  mocks.savedConnections.mockReturnValue({ one: machine("one") });
+  mocks.workspaceEnvironments.mockReturnValue([machine("one"), machine("two")]);
+  mocks.serverConfigs.mockReturnValue(
+    new Map([[scratch.environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
+  );
+  mocks.openScratch.mockImplementation(async () => {
+    mocks.projects.mockReturnValue([original, scratch]);
+    return { _tag: "Success", value: scratch };
+  });
+  await screen.render(true);
+
+  expect
+    .soft(screen.current.environments.map((environment) => environment.environmentId))
+    .toEqual(["one", "two"]);
+  const draftKey = screen.current.draftKey;
+  await act(async () => {
+    expect(await screen.current.switchEnvironment(scratch.environmentId)).toBe(true);
+  });
+  expect(mocks.openScratch).toHaveBeenCalledWith({ environmentId: "two", input: {} });
+  expect(screen.current.selectedProject).toEqual(scratch);
+  expect(screen.snapshot(draftKey).project).toEqual({ environmentId: "two", projectId: "scratch" });
+});
+
 it("owns a status stream only while the draft is active, retaining draft choices on reopen", async () => {
   using screen = setup();
   await screen.render(false);
@@ -305,7 +363,9 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect(screen.current.prompt).toBe("keep this draft");
   expect(screen.current.draftKey).toBe(draftKey);
   expect(screen.events).toEqual(["start:/a", "start:/b"]);
-  await act(async () => screen.current.selectEnvironment(EnvironmentId.make("two")));
+  await act(async () => {
+    expect(await screen.current.switchEnvironment(EnvironmentId.make("two"))).toBe(true);
+  });
   expect(screen.current.selectedProject).toEqual(screen.projects[2]);
   expect(screen.snapshot(draftKey).project).toEqual({
     environmentId: "two",
@@ -397,21 +457,41 @@ async function renderTriageDraft(screen: ReturnType<typeof setup>) {
     providers: [],
     settings: DEFAULT_SERVER_SETTINGS,
   });
+  mocks.workspaceEnvironments.mockReturnValue([machine("one"), machine("two")]);
+  mocks.serverConfigs.mockReturnValue(
+    new Map([
+      [EnvironmentId.make("one"), { scratchWorkspaceRoot: "/a" }],
+      [EnvironmentId.make("two"), { scratchWorkspaceRoot: "/b" }],
+    ]),
+  );
   mocks.openScratch.mockResolvedValue({ _tag: "Success", value: screen.projects[2] });
   await screen.render(true);
   act(() => screen.current.setPrompt(`${playbookPrompt("one")}It is slow.`));
 }
 
-it("takes a triage draft's session along when its machine changes", async () => {
+it("lists a reconnecting scratch machine and takes the triage session along once connected", async () => {
   using screen = setup();
   await renderTriageDraft(screen);
+  mocks.workspaceEnvironments.mockReturnValue([machine("one"), machine("two", "reconnecting")]);
+  await screen.render(true);
+  expect(screen.current.environments).toContainEqual(
+    expect.objectContaining({ environmentId: "two", requiresReconnect: true }),
+  );
+  await act(async () => {
+    expect(await screen.current.switchEnvironment(EnvironmentId.make("two"))).toBe(false);
+  });
+  expect(mocks.prepareTriage).not.toHaveBeenCalled();
+  expect(mocks.openScratch).not.toHaveBeenCalled();
+
+  mocks.workspaceEnvironments.mockReturnValue([machine("one"), machine("two")]);
+  await screen.render(true);
   mocks.prepareTriage.mockResolvedValue({
     _tag: "Success",
     value: { prompt: playbookPrompt("two") },
   });
 
   await act(async () => {
-    await screen.current.switchEnvironment(EnvironmentId.make("two"));
+    expect(await screen.current.switchEnvironment(EnvironmentId.make("two"))).toBe(true);
   });
 
   expect(screen.current.prompt).toBe(`${playbookPrompt("two")}It is slow.`);

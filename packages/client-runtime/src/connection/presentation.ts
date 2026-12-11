@@ -1,4 +1,4 @@
-import type { ServerConfig } from "@t3tools/contracts";
+import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
@@ -43,6 +43,20 @@ export interface EnvironmentPresentation {
   readonly serverConfig: EnvironmentServerConfig | null;
   /** See `SupervisorConnectionState.refusedRouteIds`. */
   readonly refusedRouteIds: ReadonlyArray<string>;
+}
+
+export function resolveEnvironmentMachineName(environment: {
+  readonly environmentId: EnvironmentId;
+  readonly label?: string | undefined;
+  readonly serverConfig?: Pick<EnvironmentServerConfig, "environment"> | null | undefined;
+}): string {
+  for (const candidate of [environment.serverConfig?.environment.label, environment.label]) {
+    const label = candidate?.trim();
+    if (label && !/^(local( environment| machine)?|this device|本机)$/i.test(label)) {
+      return label;
+    }
+  }
+  return environment.environmentId;
 }
 
 function failureError(

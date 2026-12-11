@@ -4,8 +4,10 @@ import {
   isPickableProjectMember,
   isRepositoryRootProject,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { fileBasename } from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -109,11 +111,11 @@ export function resolveEnvironmentProjectMatch(
   projectsOnTarget: ReadonlyArray<EnvironmentProject>,
   selectedProject: EnvironmentProject | null,
 ): EnvironmentProject | null {
-  const repositoryKey = selectedProject?.repositoryIdentity
+  if (selectedProject === null) return null;
+  const repositoryKey = selectedProject.repositoryIdentity
     ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
     : null;
-  // Use || null: placeholder workspaceRoot can be empty, which supplies no useful basename.
-  const workspaceBasename = selectedProject?.workspaceRoot.split("/").at(-1) || null;
+  const selectedWorkspaceBasename = fileBasename(selectedProject.workspaceRoot);
   // Use weaker signals only when identity is unknown; different known repositories never match by basename or title.
   const isKnownMismatch = (project: EnvironmentProject) => {
     const projectKey = project.repositoryIdentity
@@ -130,21 +132,81 @@ export function resolveEnvironmentProjectMatch(
               : null) === repositoryKey,
         )
       : undefined) ??
-    (workspaceBasename !== null
+    (selectedWorkspaceBasename !== ""
       ? projectsOnTarget.find(
           (project) =>
             !isKnownMismatch(project) &&
-            project.workspaceRoot.split("/").at(-1) === workspaceBasename,
+            fileBasename(project.workspaceRoot) === selectedWorkspaceBasename,
         )
       : undefined) ??
-    (selectedProject !== null
-      ? projectsOnTarget.find(
-          (project) => !isKnownMismatch(project) && project.title === selectedProject.title,
-        )
-      : undefined) ??
-    projectsOnTarget[0] ??
+    projectsOnTarget.find(
+      (project) => !isKnownMismatch(project) && project.title === selectedProject.title,
+    ) ??
     null
   );
+}
+
+type EnvironmentLabel = {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+};
+
+export function resolveNewTaskEnvironments(input: {
+  readonly savedConnectionsById: Readonly<Record<EnvironmentId, EnvironmentLabel>>;
+  readonly workspaceEnvironments: ReadonlyArray<
+    EnvironmentLabel & { readonly connectionState: EnvironmentConnectionPhase }
+  >;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
+  readonly selectedProject: EnvironmentProject | null;
+  readonly isScratchDraft: boolean;
+}) {
+  const environmentLabels = new Map(
+    Object.values(input.savedConnectionsById).map((environment) => [
+      environment.environmentId,
+      environment.environmentLabel,
+    ]),
+  );
+  const connectedEnvironmentIds = new Set<EnvironmentId>();
+  for (const environment of input.workspaceEnvironments) {
+    environmentLabels.set(environment.environmentId, environment.environmentLabel);
+    if (environment.connectionState === "connected") {
+      connectedEnvironmentIds.add(environment.environmentId);
+    }
+  }
+  const ordinaryProjects = new Map<EnvironmentId, EnvironmentProject[]>();
+  const scratchEnvironmentIds = new Set<EnvironmentId>();
+  for (const [environmentId, config] of input.serverConfigs) {
+    if (config.scratchWorkspaceRoot != null) scratchEnvironmentIds.add(environmentId);
+  }
+  for (const project of input.projects) {
+    if (!isPickableProjectMember(project)) continue;
+    const environmentId = project.environmentId;
+    if (isScratchProject(project, input.serverConfigs.get(environmentId)?.scratchWorkspaceRoot)) {
+      scratchEnvironmentIds.add(environmentId);
+      continue;
+    }
+    const group = ordinaryProjects.get(environmentId);
+    if (group) group.push(project);
+    else ordinaryProjects.set(environmentId, [project]);
+  }
+  return [...environmentLabels]
+    .flatMap(([environmentId, environmentLabel]) => {
+      const candidates = input.isScratchDraft ? [] : (ordinaryProjects.get(environmentId) ?? []);
+      const match = resolveEnvironmentProjectMatch(candidates, input.selectedProject);
+      const project = match ?? candidates[0] ?? null;
+      if (project === null && !scratchEnvironmentIds.has(environmentId)) return [];
+      return [
+        {
+          environmentId,
+          environmentLabel,
+          project,
+          hasMatch: match !== null,
+          requiresReconnect: project === null && !connectedEnvironmentIds.has(environmentId),
+        },
+      ];
+    })
+    .sort((left, right) => Number(right.hasMatch) - Number(left.hasMatch));
 }
 
 /** Both projects have a known repository identity, and it is the same one. */

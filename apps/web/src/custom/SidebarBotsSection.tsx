@@ -1,3 +1,4 @@
+import { resolveEnvironmentMachineName } from "@t3tools/client-runtime/connection";
 import * as Schema from "effect/Schema";
 import { lazy, Suspense, useState, type MouseEvent } from "react";
 import {
@@ -22,7 +23,7 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import { readLocalApi } from "../localApi";
 import { useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
-import { useEnvironment } from "../state/environments";
+import { useEnvironment, useEnvironments } from "../state/environments";
 import { displayThreadTitle } from "../i18n";
 import { AssistantAvatar } from "./AssistantAvatar";
 import {
@@ -52,6 +53,7 @@ const BotImportDialog = lazy(() =>
 
 function SidebarBot({
   group,
+  machineName,
   summary,
   tasks,
   bot,
@@ -59,6 +61,7 @@ function SidebarBot({
   onExpand,
 }: {
   group: ReturnType<typeof summarizeAssistantHubStatus<EnvironmentThreadShell>>["groups"][number];
+  machineName: string | null;
   summary: AssistantGroupStatusSummary | undefined;
   tasks: readonly EnvironmentThreadShell[];
   bot: BotHomeSummary | undefined;
@@ -140,7 +143,7 @@ function SidebarBot({
           activeProps={{
             className: "bg-accent text-foreground font-medium",
           }}
-          className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-xs text-foreground transition-colors hover:bg-accent"
+          className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-xs text-foreground transition-colors hover:bg-accent"
         >
           <AssistantAvatar
             size="sm"
@@ -155,7 +158,15 @@ function SidebarBot({
                 ? { statusRing: "waiting" as const }
                 : {})}
           />
-          <span className="flex-1 truncate">{assistant.title}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{assistant.title}</span>
+            {machineName ? (
+              <span className="block wrap-anywhere text-2xs font-semibold text-foreground">
+                {" "}
+                {machineName}
+              </span>
+            ) : null}
+          </span>
           {needsYou > 0 && (
             <span
               aria-label={t("{count} need you", { count: String(needsYou) })}
@@ -338,11 +349,13 @@ function SidebarBotThread({
 
 function SidebarBotsHost({
   environmentId,
+  machineName,
   threads,
   expanded,
   onExpand,
 }: {
   environmentId: EnvironmentId;
+  machineName: string | null;
   threads: readonly EnvironmentThreadShell[];
   expanded: ReadonlySet<string>;
   onExpand: (key: string) => void;
@@ -355,6 +368,7 @@ function SidebarBotsHost({
       <SidebarBot
         key={key}
         group={group}
+        machineName={machineName}
         summary={status.byAssistantKey.get(key)}
         tasks={status.tasksByAssistantKey.get(key) ?? []}
         bot={bots?.find((bot) => bot.threadId === group.assistant.id)}
@@ -382,6 +396,13 @@ export function SidebarBotsSection({ environmentId }: { environmentId: Environme
   const { rooms } = useGroupChatRoomsState();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const machine = useEnvironment(environmentId);
+  const { environments } = useEnvironments();
+  const showMachineNames = environments.length > 1 || hosts.length > 1;
+  const machineNameById = showMachineNames
+    ? new Map(
+        environments.map((entry) => [entry.environmentId, resolveEnvironmentMachineName(entry)]),
+      )
+    : null;
   const canCreate =
     canOperate && machine?.serverConfig?.environment.capabilities.assistants === true;
   return (
@@ -435,6 +456,7 @@ export function SidebarBotsSection({ environmentId }: { environmentId: Environme
             <SidebarBotsHost
               key={id}
               environmentId={id}
+              machineName={machineNameById ? (machineNameById.get(id) ?? id) : null}
               threads={threads}
               expanded={botsOpen}
               onExpand={(key) => {

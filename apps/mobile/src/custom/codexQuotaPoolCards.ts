@@ -174,6 +174,8 @@ export interface UnifiedQuotaDetailTarget {
 export interface UnifiedQuotaAccountItem {
   readonly key: string;
   readonly name: string;
+  readonly environmentLabel?: string | null | undefined;
+  readonly identityLabel?: string | null | undefined;
   readonly plan: string | null;
   readonly usable: boolean;
   readonly active?: boolean | undefined;
@@ -327,6 +329,8 @@ export function buildCodexUnifiedQuotaCard(input: {
     return {
       key: account.instanceId,
       name: account.identity.name,
+      environmentLabel: input.environmentLabel,
+      identityLabel: limitAccount?.email,
       plan: account.identity.plan,
       usable: account.usable,
       active: account.active,
@@ -466,6 +470,8 @@ export function buildLimitPoolUnifiedQuotaCard(input: {
     return {
       key: account.key,
       name: identity.name,
+      environmentLabel: account.environments.map(({ label }) => label).join(" · "),
+      identityLabel: account.email ?? account.sourceLabel,
       plan: identity.plan,
       usable,
       dotTone: !usable ? "unavailable" : quotaRemainingTone(minRemaining),
@@ -553,6 +559,7 @@ export function buildHttpQuotaSourceUnifiedCard(input: {
     return {
       key: account.id,
       name: account.label,
+      identityLabel: account.providerInstanceId,
       plan: null,
       usable: !exhausted,
       dotTone: exhausted ? "unavailable" : quotaRemainingTone(minRemaining),

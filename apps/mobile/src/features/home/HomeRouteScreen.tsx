@@ -2,7 +2,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
-import { CommonActions, StackActions, useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
@@ -31,7 +31,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
-import { createNewTaskDraft, setComposerDraftText } from "../../state/use-composer-drafts";
+import { setComposerDraftText } from "../../state/use-composer-drafts";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
 import { useWorkspaceState } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -188,9 +188,12 @@ export function HomeRouteScreen() {
   const { openPendingTask, confirmDeletePendingTask } =
     usePendingTaskListActions(selectThreadRoute);
   const environments = homeListFilterEnvironments(workspaceEnvironments);
+  const pairedEnvironments = homeListFilterEnvironments(workspaceEnvironments, {
+    includeDisabled: true,
+  });
   const availableEnvironmentIds = useMemo(
-    () => new Set(environments.map((environment) => environment.environmentId)),
-    [environments],
+    () => new Set(pairedEnvironments.map((environment) => environment.environmentId)),
+    [pairedEnvironments],
   );
   const {
     options: listOptions,
@@ -227,40 +230,6 @@ export function HomeRouteScreen() {
   );
   const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, listOptions);
   const selectedProjectKey = selectedProjectScope?.key ?? null;
-  const handleQuickStartTask = (prompt: string) => {
-    const trimmed = prompt.trim();
-    if (trimmed.length === 0) {
-      startNewTask();
-      return;
-    }
-    const sortedScopes = pickableProjectGroups(
-      sortHomeProjectScopes({
-        scopes: projectScopes,
-        threads,
-        pendingTasks: [],
-        projectSortOrder: "updated_at",
-      }),
-    );
-    const targetProject = selectedProjectScope?.representative ?? sortedScopes[0]?.representative;
-    if (!targetProject) {
-      startNewTask();
-      return;
-    }
-    const draftId = createNewTaskDraft({
-      environmentId: targetProject.environmentId,
-      projectId: targetProject.id,
-    });
-    setComposerDraftText(draftId, trimmed);
-    selectThreadRoute({
-      draft: {
-        requestId: uuidv4(),
-        environmentId: String(targetProject.environmentId),
-        projectId: String(targetProject.id),
-        title: targetProject.title,
-        draftId,
-      },
-    });
-  };
   const handleOpenAssistants = () => {
     if (workspace !== null) {
       selectTab("assistants");
@@ -275,15 +244,6 @@ export function HomeRouteScreen() {
     navigation.navigate(
       "FileTransfer",
       selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
-    );
-  const handleOpenSystemMetrics = () =>
-    navigation.dispatch(
-      CommonActions.navigate({
-        name: "SystemMetrics",
-        params: selectedEnvironmentId
-          ? { environmentId: String(selectedEnvironmentId) }
-          : undefined,
-      }),
     );
   const handleOpenPhoneLocalControl = () => pushSettings(navigation, "SettingsPhoneLocalControl");
   const handleStartPhoneLocalChat = () => {
@@ -347,10 +307,10 @@ export function HomeRouteScreen() {
         <HomeScreen
           catalogState={catalogState}
           environments={environments}
+          pairedEnvironments={pairedEnvironments}
           onAddConnection={() => pushSettings(navigation, "SettingsEnvironmentNew")}
           onOpenEnvironments={() => pushSettings(navigation, "SettingsEnvironments")}
           onOpenAssistants={handleOpenAssistants}
-          onOpenSystemMetrics={handleOpenSystemMetrics}
           onOpenPhoneLocalControl={handleOpenPhoneLocalControl}
           onStartPhoneLocalChat={handleStartPhoneLocalChat}
           onOpenUsage={() => selectTab("usage")}
@@ -386,7 +346,6 @@ export function HomeRouteScreen() {
           }}
           onStartNewTask={startNewTask}
           onQuickReplyThread={handleQuickReplyThread}
-          onQuickStartTask={handleQuickStartTask}
           onOpenArchivedThread={handleOpenArchivedThread}
           onOpenArchive={handleOpenArchive}
           pendingTasks={pendingTasks}

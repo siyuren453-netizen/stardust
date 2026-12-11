@@ -1,3 +1,4 @@
+import { resolveEnvironmentMachineName } from "@t3tools/client-runtime/connection";
 import { AuthOrchestrationReadScope, EnvironmentId } from "@t3tools/contracts";
 import { Link, useLocation } from "@tanstack/react-router";
 import { AssistantAvatar } from "../../../custom/AssistantAvatar";
@@ -6,7 +7,7 @@ import { GroupRoomsSidebarList } from "../../../custom/GroupRoomsSidebarList";
 import { buildAssistantGroups } from "../../../custom/assistantHub.logic";
 import { useAssistantText } from "../../../custom/i18n/assistantText";
 import { useThreadShells } from "../../../state/entities";
-import { usePrimaryEnvironmentId } from "../../../state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "../../../state/environments";
 import { useEnvironmentScope } from "../../../state/session";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { cn } from "../../../lib/utils";
@@ -26,7 +27,12 @@ function BotSettingsNavigation({ assistantId }: { assistantId: string }) {
   const environmentId = typeof host === "string" ? EnvironmentId.make(host) : primary;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const threads = useThreadShells();
-  const groups = buildAssistantGroups(threads, canRead ? environmentId : null);
+  const groups =
+    canRead && environmentId !== null ? buildAssistantGroups(threads, environmentId) : [];
+  const { environments } = useEnvironments();
+  const environment = environments.find((entry) => entry.environmentId === environmentId);
+  const machineName =
+    environments.length > 1 && environment ? resolveEnvironmentMachineName(environment) : null;
   return (
     <nav aria-label={t("Configured assistants")} className="min-h-0 flex-1 overflow-auto px-2">
       <Link
@@ -64,6 +70,12 @@ function BotSettingsNavigation({ assistantId }: { assistantId: string }) {
           />
           <span className="min-w-0">
             <span className="block truncate text-stardust-body font-medium">{assistant.title}</span>
+            {machineName ? (
+              <span className="block wrap-anywhere text-xs font-semibold text-foreground">
+                {" "}
+                {machineName}
+              </span>
+            ) : null}
             <span className="block truncate text-xs text-muted-foreground">
               {formatModelSlugName(assistant.modelSelection.model)}
             </span>
