@@ -656,7 +656,7 @@ describe("thoughtTranslator config & secret isolation", () => {
     expect(sentTexts[0]).toBe(normalized);
   });
 
-  it("caps concurrent translation requests to 4 in FIFO order and skips aborted queued items", async () => {
+  it("caps concurrent translation requests to 3 in FIFO order and skips aborted queued items", async () => {
     updateThoughtTranslatorConfig({ mode: "machine" });
 
     let inFlight = 0;
@@ -699,9 +699,9 @@ describe("thoughtTranslator config & secret isolation", () => {
     );
 
     await vi.waitFor(() => {
-      expect(startedOrder).toHaveLength(4);
+      expect(startedOrder).toHaveLength(3);
     });
-    expect(peakInFlight).toBe(4);
+    expect(peakInFlight).toBe(3);
 
     // Abort item 7 while still waiting in the frontend queue — it must never hit fetch.
     cancelQueued.abort();
@@ -713,7 +713,7 @@ describe("thoughtTranslator config & secret isolation", () => {
     }
 
     const settled = await Promise.allSettled(promises);
-    expect(peakInFlight).toBe(4);
+    expect(peakInFlight).toBe(3);
     expect(fetchSpy).toHaveBeenCalledTimes(17);
     expect(startedOrder).not.toContain("Thought item 7");
     expect(startedOrder.slice(0, 6)).toEqual([

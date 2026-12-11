@@ -715,6 +715,15 @@
       "types": "./src/customApiBalance.ts",
       "import": "./src/customApiBalance.ts"
     },
+    "./custom/bot-home-protocol": "./src/custom/botHomeProtocol.ts",
+    "./custom/http-payload": "./src/custom/httpPayload.ts",
+    "./custom/peer-dispatch-protocol": "./src/custom/peerDispatchProtocol.ts",
+    "./custom/heavy-load-queue-protocol": "./src/custom/heavyLoadQueueProtocol.ts",
+    "./custom/system-metrics-protocol": "./src/custom/systemMetricsProtocol.ts",
+    "./custom/sse-client": "./src/custom/sseClient.ts",
+    "./custom/polling-sse-client": "./src/custom/pollingSseClient.ts",
+    "./custom/custom-event-messages": "./src/custom/customEventMessages.ts",
+    "./custom/thought-translate-queue": "./src/custom/thoughtTranslateQueue.ts",
     "./custom/personal-sync": {
       "types": "./src/custom/personalSync.ts",
       "default": "./src/custom/personalSync.ts"

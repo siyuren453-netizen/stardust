@@ -1,53 +1,27 @@
 import { subscribeCustomEvents } from "./customEventsClient";
 import type { EnvironmentId } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
+import {
+  PEER_DISPATCH_WAITS_PATH,
+  decodePeerWaitsResponse,
+  decodePeerUnwatchResponse,
+  peerWaitUnwatchPath,
+  readWaitElapsedSeconds,
+  type ActivePeerWaitStatus,
+  type ActivePeerWait,
+  type PeerWaitsResponse as MobilePeerWaitsResponse,
+  type PeerUnwatchResponse as UnwatchMobilePeerWaitResponse,
+} from "@t3tools/shared/custom/peer-dispatch-protocol";
+export type {
+  ActivePeerWaitStatus,
+  ActivePeerWait,
+  MobilePeerWaitsResponse,
+  UnwatchMobilePeerWaitResponse,
+};
 
 import { fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
-const PEER_DISPATCH_API_BASE = "/api/custom/peer-dispatch";
-
 export const PEER_DISPATCH_IDLE_POLL_MS = 10_000;
 export const PEER_DISPATCH_ACTIVE_POLL_MS = 3_000;
-
-const ActivePeerWaitStatusSchema = Schema.Literals(["dispatched", "waiting", "waking"]);
-
-const ActivePeerWaitSchema = Schema.Struct({
-  taskId: Schema.String,
-  roundId: Schema.String,
-  sourceThreadId: Schema.String,
-  sourceTitle: Schema.String,
-  targetThreadId: Schema.String,
-  targetTitle: Schema.String,
-  status: ActivePeerWaitStatusSchema,
-  depth: Schema.Number,
-  maxDepth: Schema.Number,
-  summary: Schema.String,
-  createdAtMs: Schema.Number,
-  updatedAtMs: Schema.Number,
-});
-
-const WaitsResponseSchema = Schema.Struct({
-  ok: Schema.Literal(true),
-  waits: Schema.Array(ActivePeerWaitSchema),
-  serverNowMs: Schema.Number,
-  updatedAt: Schema.String,
-});
-
-const UnwatchResponseSchema = Schema.Struct({
-  ok: Schema.Literal(true),
-  removed: Schema.Boolean,
-  waits: Schema.Array(ActivePeerWaitSchema),
-  serverNowMs: Schema.Number,
-  updatedAt: Schema.String,
-});
-
-const decodeWaitsResponse = Schema.decodeUnknownSync(WaitsResponseSchema);
-const decodeUnwatchResponse = Schema.decodeUnknownSync(UnwatchResponseSchema);
-
-export type ActivePeerWaitStatus = typeof ActivePeerWaitStatusSchema.Type;
-export type ActivePeerWait = typeof ActivePeerWaitSchema.Type;
-export type MobilePeerWaitsResponse = typeof WaitsResponseSchema.Type;
-export type UnwatchMobilePeerWaitResponse = typeof UnwatchResponseSchema.Type;
 
 export interface MobilePeerWaitsSnapshot {
   readonly waits: readonly ActivePeerWait[];
@@ -137,7 +111,7 @@ export function formatMobileWaitElapsed(createdAtMs: number, nowMs: number): str
   if (!Number.isFinite(createdAtMs) || createdAtMs <= 0 || !Number.isFinite(nowMs)) {
     return "0秒";
   }
-  const totalSeconds = Math.max(0, Math.floor((nowMs - createdAtMs) / 1_000));
+  const totalSeconds = readWaitElapsedSeconds(createdAtMs, nowMs);
   if (totalSeconds < 60) return `${totalSeconds}秒`;
   const totalMinutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
@@ -173,14 +147,14 @@ export async function fetchMobilePeerWaits(
 ): Promise<MobilePeerWaitsResponse> {
   const response = await fetchCustomApi({
     connection,
-    pathname: `${PEER_DISPATCH_API_BASE}/waits`,
+    pathname: PEER_DISPATCH_WAITS_PATH,
     method: "GET",
     signal,
   });
   if (!response.ok) {
     throw new Error(`Peer dispatch waits GET failed (${response.status})`);
   }
-  return decodeWaitsResponse(await response.json());
+  return decodePeerWaitsResponse(await response.json());
 }
 
 export async function unwatchMobilePeerWait(
@@ -190,14 +164,14 @@ export async function unwatchMobilePeerWait(
 ): Promise<UnwatchMobilePeerWaitResponse> {
   const response = await fetchCustomApi({
     connection,
-    pathname: `${PEER_DISPATCH_API_BASE}/tasks/${encodeURIComponent(taskId)}/unwatch`,
+    pathname: peerWaitUnwatchPath(taskId),
     method: "POST",
     signal,
   });
   if (!response.ok) {
     throw new Error(`Peer dispatch unwatch POST failed (${response.status})`);
   }
-  return decodeUnwatchResponse(await response.json());
+  return decodePeerUnwatchResponse(await response.json());
 }
 
 interface Subscription {
@@ -260,7 +234,7 @@ export function createMobilePeerWaitsStore(
       poll: (signal) => deps.fetchWaits(connection, signal),
       receive: (payload) => {
         if (payload && typeof payload === "object")
-          publish(entry, decodeWaitsResponse({ ...payload, ok: true }));
+          publish(entry, decodePeerWaitsResponse({ ...payload, ok: true }));
       },
     });
   }

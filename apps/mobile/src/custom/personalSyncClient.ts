@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile personal sync client intentionally uses concise Chinese error messages */
 import {
+  PERSONAL_SYNC_API_PATH as MOBILE_PERSONAL_SYNC_PATH,
   type PersonalSyncSnapshot,
   type PersonalSyncQuickPrompt,
   type PersonalSyncPatch,
@@ -9,6 +10,7 @@ import {
   rebasePersonalSyncPatch,
   mergeAssistantReadWatermarks,
 } from "@t3tools/shared/custom/personal-sync";
+import { readCustomServerError } from "@t3tools/shared/custom/http-payload";
 export {
   type PersonalSyncSnapshot,
   type PersonalSyncQuickPrompt,
@@ -38,7 +40,7 @@ import {
   setThoughtTranslatorServerHasApiKey,
 } from "./thoughtTranslator";
 
-export const MOBILE_PERSONAL_SYNC_PATH = "/api/custom/personal-sync";
+export { MOBILE_PERSONAL_SYNC_PATH };
 export const MOBILE_ASSISTANT_VISITS_STORAGE_FILE = "mobile-assistant-visits.json";
 
 const MAX_PERSISTED_ASSISTANT_VISITS = 2_000;
@@ -78,15 +80,7 @@ function normalizeIsoTimestampToMs(value: unknown): number | null {
 }
 
 function readSyncErrorMessage(payload: unknown, status: number, fallback: string): string {
-  if (isRecord(payload)) {
-    if (typeof payload.error === "string" && payload.error.trim().length > 0) {
-      return payload.error.trim();
-    }
-    if (typeof payload.message === "string" && payload.message.trim().length > 0) {
-      return payload.message.trim();
-    }
-  }
-  return `${fallback}（HTTP ${status}）。`;
+  return readCustomServerError(payload) ?? `${fallback}（HTTP ${status}）。`;
 }
 
 export async function fetchMobilePersonalSync(input: {

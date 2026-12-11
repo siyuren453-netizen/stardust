@@ -2,6 +2,7 @@ import * as DateTime from "effect/DateTime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { ThoughtTranslatorMode, ThoughtTranslatorView } from "./customStreams.ts";
 
+export const PERSONAL_SYNC_API_PATH = "/api/custom/personal-sync";
 export const PERSONAL_SYNC_MAX_QUICK_PROMPTS = 200;
 const MAX_QUICK_PROMPT_ID_LENGTH = 128;
 const MAX_QUICK_PROMPT_TITLE_LENGTH = 120;

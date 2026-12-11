@@ -13,6 +13,8 @@ export {
   type ThoughtTranslationKind,
   DEFAULT_THOUGHT_TRANSLATOR_CONFIG,
 } from "@t3tools/shared/custom/custom-streams";
+import { createThoughtTranslationRequests } from "@t3tools/shared/custom/thought-translate-queue";
+export { MAX_CONCURRENT_THOUGHT_TRANSLATIONS } from "@t3tools/shared/custom/thought-translate-queue";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
@@ -34,7 +36,6 @@ export const DEFAULT_THOUGHT_DIAGNOSE_ENDPOINT = "/api/custom/translate/diagnose
 
 const MAX_CACHE_ENTRIES = 300;
 const MAX_THOUGHT_TITLE_LENGTH = 240;
-export const MAX_CONCURRENT_THOUGHT_TRANSLATIONS = 3;
 
 const configListeners = new Set<() => void>();
 const apiKeyListeners = new Set<() => void>();
@@ -49,24 +50,8 @@ let hasLocalMutation = false;
 let hydratePromise: Promise<ThoughtTranslatorConfig> | null = null;
 let persistChain: Promise<void> = Promise.resolve();
 
-interface InFlightTranslationEntry {
-  readonly controller: AbortController;
-  readonly promise: Promise<ThoughtTranslationResult>;
-  waiters: number;
-  settled: boolean;
-}
-
-interface QueuedTranslationSlot {
-  readonly signal: AbortSignal;
-  readonly resolve: (acquired: boolean) => void;
-  readonly onAbort: () => void;
-}
-
 const translationCache = new Map<string, string>();
-const inFlightTranslations = new Map<string, InFlightTranslationEntry>();
-let activeTranslationRequests = 0;
-let translationQueueGeneration = 0;
-const queuedTranslationSlots: QueuedTranslationSlot[] = [];
+let translationRequests = createThoughtTranslationRequests<ThoughtTranslationResult>();
 
 function readAbortErrorMessage(signal: AbortSignal): string {
   const reason: unknown = signal.reason;
@@ -77,92 +62,6 @@ function readAbortErrorMessage(signal: AbortSignal): string {
     return reason;
   }
   return "请求已取消。";
-}
-
-function acquireTranslationSlot(signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) {
-    return Promise.resolve(false);
-  }
-  if (activeTranslationRequests < MAX_CONCURRENT_THOUGHT_TRANSLATIONS) {
-    activeTranslationRequests += 1;
-    return Promise.resolve(true);
-  }
-  return new Promise<boolean>((resolve) => {
-    const onAbort = () => {
-      const index = queuedTranslationSlots.indexOf(slot);
-      if (index !== -1) {
-        queuedTranslationSlots.splice(index, 1);
-      }
-      resolve(false);
-    };
-    const slot: QueuedTranslationSlot = { signal, resolve, onAbort };
-    queuedTranslationSlots.push(slot);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-function releaseTranslationSlot(generation: number): void {
-  if (generation !== translationQueueGeneration) {
-    return;
-  }
-  activeTranslationRequests = Math.max(0, activeTranslationRequests - 1);
-  while (
-    activeTranslationRequests < MAX_CONCURRENT_THOUGHT_TRANSLATIONS &&
-    queuedTranslationSlots.length > 0
-  ) {
-    const next = queuedTranslationSlots.shift()!;
-    next.signal.removeEventListener("abort", next.onAbort);
-    if (next.signal.aborted) {
-      next.resolve(false);
-      continue;
-    }
-    activeTranslationRequests += 1;
-    next.resolve(true);
-  }
-}
-
-function awaitSharedTranslation(
-  entry: InFlightTranslationEntry,
-  fallbackText: string,
-  signal: AbortSignal | undefined,
-): Promise<ThoughtTranslationResult> {
-  if (signal?.aborted) {
-    return Promise.resolve({
-      ok: false,
-      fallbackText,
-      error: readAbortErrorMessage(signal),
-    });
-  }
-  entry.waiters += 1;
-  if (!signal) {
-    return entry.promise.finally(() => {
-      entry.waiters = Math.max(0, entry.waiters - 1);
-    });
-  }
-  return new Promise<ThoughtTranslationResult>((resolve) => {
-    let completed = false;
-    const onAbort = () => {
-      if (completed) return;
-      completed = true;
-      entry.waiters = Math.max(0, entry.waiters - 1);
-      if (!entry.settled && entry.waiters === 0) {
-        entry.controller.abort(signal.reason);
-      }
-      resolve({
-        ok: false,
-        fallbackText,
-        error: readAbortErrorMessage(signal),
-      });
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    void entry.promise.then((result) => {
-      if (completed) return;
-      completed = true;
-      signal.removeEventListener("abort", onAbort);
-      entry.waiters = Math.max(0, entry.waiters - 1);
-      resolve(result);
-    });
-  });
 }
 
 function normalizeMode(value: unknown): ThoughtTranslatorMode {
@@ -558,7 +457,7 @@ function storeCachedThoughtTranslation(cacheKey: string, translatedText: string)
 export function clearThoughtTranslationCache(): void {
   const hadEntries = translationCache.size > 0;
   translationCache.clear();
-  inFlightTranslations.clear();
+  translationRequests.clear(false);
   if (hadEntries) {
     emitCacheChange();
   }
@@ -705,93 +604,80 @@ export async function requestThoughtTranslation(input: {
     if (cached !== null) {
       return { ok: true, translatedText: cached, fromCache: true };
     }
-    const pending = inFlightTranslations.get(cacheKey);
-    if (pending && !pending.controller.signal.aborted) {
-      return awaitSharedTranslation(pending, text, input.signal);
-    }
   }
 
   const apiKey = input.apiKey ?? getThoughtTranslatorApiKey();
-  const controller = new AbortController();
-  const generation = translationQueueGeneration;
+  try {
+    return await translationRequests.run({
+      key: cacheKey,
+      signal: input.signal,
+      replace: input.forceRetry,
+      onResult(result) {
+        if (result.ok && !input.isStreaming)
+          storeCachedThoughtTranslation(cacheKey, result.translatedText);
+      },
+      request: async (signal): Promise<ThoughtTranslationResult> => {
+        try {
+          const response = await fetchCustomApi({
+            connection,
+            pathname: endpointPath,
+            method: "POST",
+            includeJsonContentType: true,
+            fetchImpl: input.fetchImpl,
+            signal,
+            body: JSON.stringify({
+              mode: config.mode,
+              text,
+              targetLang: config.targetLang,
+              kind,
+              ...(input.forceRetry ? { forceRetry: true } : {}),
+              ...(input.isStreaming ? { isStreaming: true } : {}),
+              ...(config.mode === "llm"
+                ? {
+                    baseUrl: config.baseUrl,
+                    model: config.model,
+                    ...(apiKey.length > 0 ? { apiKey } : {}),
+                  }
+                : {}),
+            }),
+          });
 
-  const requestPromise: Promise<ThoughtTranslationResult> = (async () => {
-    const acquired = await acquireTranslationSlot(controller.signal);
-    if (!acquired || controller.signal.aborted) {
-      if (acquired) {
-        releaseTranslationSlot(generation);
-      }
-      return {
-        ok: false,
-        fallbackText: text,
-        error: readAbortErrorMessage(controller.signal),
-      };
-    }
-    try {
-      const response = await fetchCustomApi({
-        connection,
-        pathname: endpointPath,
-        method: "POST",
-        includeJsonContentType: true,
-        fetchImpl: input.fetchImpl,
-        signal: controller.signal,
-        body: JSON.stringify({
-          mode: config.mode,
-          text,
-          targetLang: config.targetLang,
-          kind,
-          ...(input.forceRetry ? { forceRetry: true } : {}),
-          ...(input.isStreaming ? { isStreaming: true } : {}),
-          ...(config.mode === "llm"
-            ? {
-                baseUrl: config.baseUrl,
-                model: config.model,
-                ...(apiKey.length > 0 ? { apiKey } : {}),
-              }
-            : {}),
-        }),
-      });
+          const payload = (await response.json().catch(() => null)) as Record<
+            string,
+            unknown
+          > | null;
+          if (!response.ok || !payload || payload.ok !== true) {
+            const message =
+              payload && typeof payload.message === "string" && payload.message.trim().length > 0
+                ? payload.message
+                : `HTTP ${response.status}`;
+            return { ok: false, fallbackText: text, error: message };
+          }
 
-      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-      if (!response.ok || !payload || payload.ok !== true) {
-        const message =
-          payload && typeof payload.message === "string" && payload.message.trim().length > 0
-            ? payload.message
-            : `HTTP ${response.status}`;
-        return { ok: false, fallbackText: text, error: message };
-      }
+          const translatedText =
+            typeof payload.translatedText === "string" ? payload.translatedText.trim() : "";
+          if (translatedText.length === 0) {
+            return { ok: false, fallbackText: text, error: "服务端返回了空译文。" };
+          }
 
-      const translatedText =
-        typeof payload.translatedText === "string" ? payload.translatedText.trim() : "";
-      if (translatedText.length === 0) {
-        return { ok: false, fallbackText: text, error: "服务端返回了空译文。" };
-      }
-
-      return { ok: true, translatedText, fromCache: false };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "网络请求失败。";
-      return { ok: false, fallbackText: text, error: message };
-    } finally {
-      releaseTranslationSlot(generation);
-    }
-  })();
-
-  const entry: InFlightTranslationEntry = {
-    controller,
-    promise: requestPromise,
-    waiters: 0,
-    settled: false,
-  };
-  inFlightTranslations.set(cacheKey, entry);
-  void requestPromise.then((result) => {
-    entry.settled = true;
-    if (inFlightTranslations.get(cacheKey) !== entry) return;
-    inFlightTranslations.delete(cacheKey);
-    if (result.ok && !input.isStreaming && !controller.signal.aborted) {
-      storeCachedThoughtTranslation(cacheKey, result.translatedText);
-    }
-  });
-  return awaitSharedTranslation(entry, text, input.signal);
+          return { ok: true, translatedText, fromCache: false };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "网络请求失败。";
+          return { ok: false, fallbackText: text, error: message };
+        }
+      },
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      fallbackText: text,
+      error: input.signal?.aborted
+        ? readAbortErrorMessage(input.signal)
+        : error instanceof Error
+          ? error.message
+          : "网络请求失败。",
+    };
+  }
 }
 
 export type SourcePathSpan =
@@ -927,15 +813,8 @@ export function __resetThoughtTranslatorStateForTests(): void {
   currentConfig = DEFAULT_THOUGHT_TRANSLATOR_CONFIG;
   currentApiKey = "";
   serverHasApiKey = false;
-  translationQueueGeneration += 1;
-  activeTranslationRequests = 0;
-  for (const slot of queuedTranslationSlots.splice(0)) {
-    slot.signal.removeEventListener("abort", slot.onAbort);
-    slot.resolve(false);
-  }
-  for (const entry of inFlightTranslations.values()) {
-    entry.controller.abort();
-  }
+  translationRequests.clear(true);
+  translationRequests = createThoughtTranslationRequests<ThoughtTranslationResult>();
   clearThoughtTranslationCache();
   emitApiKeyChange();
   emitServerHasApiKeyChange();

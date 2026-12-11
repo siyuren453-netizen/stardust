@@ -1,4 +1,7 @@
 import {
+  GROUP_ROOMS_API_PATH as MOBILE_GROUP_ROOMS_PATH,
+  buildGroupRoomsPutPayload,
+  resolveDiscussionRoomUpdatedAtMs,
   mapRemoteRecordToDiscussionRoom,
   serializeDiscussionRoomToRemoteRecord,
   parseGroupRoomsSnapshotPayload,
@@ -6,6 +9,8 @@ import {
   mergeGroupRoomsByUpdatedAt as mergeDiscussionRoomsByUpdatedAt,
   type GroupRoomsRemoteSnapshot,
 } from "@t3tools/shared/custom/group-rooms";
+import { readCustomServerError } from "@t3tools/shared/custom/http-payload";
+export { MOBILE_GROUP_ROOMS_PATH, resolveDiscussionRoomUpdatedAtMs };
 export {
   mapRemoteRecordToDiscussionRoom,
   serializeDiscussionRoomToRemoteRecord,
@@ -18,8 +23,6 @@ import type { EnvironmentId } from "@t3tools/contracts";
 
 import type { DiscussionRoom } from "@t3tools/shared/custom/group-rooms";
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
-
-export const MOBILE_GROUP_ROOMS_PATH = "/api/custom/group-rooms";
 
 export type GroupRoomsFetchResult =
   | { readonly ok: true; readonly snapshot: GroupRoomsRemoteSnapshot }
@@ -70,16 +73,6 @@ export interface GroupRoomsPushResult {
   readonly error?: string | undefined;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function nonEmptyString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
 function parseIsoMs(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
     return Math.trunc(value);
@@ -90,11 +83,7 @@ function parseIsoMs(value: unknown): number {
 }
 
 function readErrorMessage(payload: unknown, status: number): string {
-  if (isRecord(payload)) {
-    const serverError = nonEmptyString(payload.error) ?? nonEmptyString(payload.message);
-    if (serverError) return serverError;
-  }
-  return `HTTP ${status}`;
+  return readCustomServerError(payload) ?? `HTTP ${status}`;
 }
 
 export async function fetchMobileGroupRooms(input: {
@@ -158,10 +147,7 @@ export async function putMobileGroupRooms(input: {
       pathname: MOBILE_GROUP_ROOMS_PATH,
       method: "PUT",
       includeJsonContentType: true,
-      body: JSON.stringify({
-        ...(input.expectedVersion !== undefined ? { expectedVersion: input.expectedVersion } : {}),
-        rooms: input.rooms,
-      }),
+      body: JSON.stringify(buildGroupRoomsPutPayload(input.rooms, input.expectedVersion)),
       fetchImpl: input.fetchImpl,
       signal: input.signal,
     });
@@ -195,18 +181,6 @@ export async function putMobileGroupRooms(input: {
       error: error instanceof Error ? error.message : String(error),
     };
   }
-}
-
-export function resolveDiscussionRoomUpdatedAtMs(room: DiscussionRoom): number {
-  const explicit = parseIsoMs(room.updatedAt);
-  if (explicit > 0) return explicit;
-  let latestRound = 0;
-  for (const round of room.rounds) {
-    const ms = parseIsoMs(round.createdAt);
-    if (ms > latestRound) latestRound = ms;
-  }
-  if (latestRound > 0) return latestRound;
-  return parseIsoMs(room.createdAt);
 }
 
 interface EnvironmentGroupRoomsSyncState {
