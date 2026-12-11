@@ -12,7 +12,6 @@ import {
 import { derivePhysicalProjectKey, deriveLogicalProjectKeyFromSettings } from "./logicalProject";
 import { groupSidebarByProvider } from "./sidebarProviderGrouping";
 import { mergeSnapshotsByProject } from "./sidebarProjectFirst";
-import { recentProjectRecords } from "./recentProjectRecords";
 import type { Project, SidebarThreadSummary } from "./types";
 const env = EnvironmentId.make("local");
 const settings = {
@@ -180,7 +179,6 @@ describe("workspace collections and recent projects", () => {
     const all = groups.flatMap((g) => [...g.providerThreadKeys!]);
     expect(all).toHaveLength(3);
     expect(new Set(all).size).toBe(3);
-    expect(recentProjectRecords(groups, threads).map((r) => r.thread.id)).toEqual(["research"]);
   });
   it("keeps independently added projects, empty projects and automation in their real folders", () => {
     const remote = EnvironmentId.make("remote");
@@ -219,34 +217,5 @@ describe("workspace collections and recent projects", () => {
       buildSidebarProjectPickerEntries({ groups: folders, preferredProjectRef: null })[1]
         ?.targetProject.id,
     ).toBe(empty.id);
-  });
-  it("uses actual conversations for recent projects, not rename/import timestamps, with one entry per collection", () => {
-    using _locale = testUiLocale("zh-CN");
-    const projects = [
-      project("content", "/Users/a/Documents/自媒体"),
-      project("notes", "/Users/a/Documents/自媒体/notes"),
-      project("work", "/Users/a/Documents/Codex"),
-    ];
-    const threads = [
-      thread("old", "content", "2026-01-01T00:00:00Z"),
-      thread("recent", "notes", "2026-10-03T00:00:00Z"),
-      thread("now", "work", "2026-10-04T00:00:00Z"),
-    ];
-    const groups = groupSidebarByProvider(
-      buildSidebarProjectSnapshots({
-        workspaceCollections: true,
-        projects,
-        settings,
-        primaryEnvironmentId: env,
-        resolveEnvironmentLabel: () => null,
-      }),
-      threads,
-      new Map(),
-    );
-    expect(recentProjectRecords(groups, threads).map((r) => r.thread.id)).toEqual([
-      "now",
-      "recent",
-    ]);
-    expect(recentProjectRecords(groups, threads)[1]?.project.memberProjectRefs).toHaveLength(2);
   });
 });

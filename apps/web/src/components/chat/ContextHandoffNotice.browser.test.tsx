@@ -55,7 +55,6 @@ vi.mock("../../composerDraftStore", async () => ({
     }),
   },
 }));
-vi.mock("./TurnThroughputStatus", () => ({ LiveTurnThroughput: () => null }));
 vi.mock("../../state/threads", () => ({
   threadEnvironment: { create: "create", startTurn: "start", settle: "settle" },
 }));
