@@ -3,6 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -21,6 +22,8 @@ import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import { afterEach, describe, vi } from "vite-plus/test";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -29,17 +32,35 @@ import { makeBarkPushRoutes } from "./barkPushRoute.ts";
 import {
   BarkPushService,
   BarkPushValidationError,
-  DEFAULT_BARK_ICON_URL,
   buildGlimmerBarkIconUrlFromOrigin,
   formatBarkNetworkError,
   layerMilestoneDispatcher,
-  layerWithOptions,
-  makeBarkPushServiceForDir,
+  layerWithOptions as serviceLayerWithOptions,
+  makeBarkPushServiceForDir as makeServiceForDir,
   mapMilestoneToBarkNotification,
   maskBarkServerUrl,
   normalizeBarkIconUrl,
   validateBarkServerUrl,
 } from "./barkPushService.ts";
+
+const secretLayer = (stateDir: string) =>
+  ServerSecretStore.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(ServerConfig.ServerConfig, {
+          secretsDir: NodePath.join(stateDir, "secrets"),
+        } as ServerConfig.ServerConfig["Service"]),
+        NodeServices.layer,
+        EffectNodeCrypto.layer,
+      ),
+    ),
+  );
+const layerWithOptions = (options: Parameters<typeof serviceLayerWithOptions>[0]) =>
+  serviceLayerWithOptions(options).pipe(Layer.provide(secretLayer(options.stateDir)));
+const makeBarkPushServiceForDir = (
+  stateDir: string,
+  options: Parameters<typeof makeServiceForDir>[1],
+) => makeServiceForDir(stateDir, options).pipe(Effect.provide(secretLayer(stateDir)));
 
 const tempDirs: string[] = [];
 
@@ -117,6 +138,36 @@ describe("validateBarkServerUrl & maskBarkServerUrl", () => {
 });
 
 describe("BarkPushService persistence, delivery, retry & safety", () => {
+  it.effect("migrates an existing device URL and rolls back a failed config write", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* Effect.promise(() => makeTempStateDir());
+      const configFile = NodePath.join(stateDir, "bark-push.json");
+      const secretFile = NodePath.join(stateDir, "secrets", "bark-push-url.bin");
+      const url = "https://api.day.app/LegacyDeviceKey";
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(configFile, JSON.stringify({ enabled: true, serverUrl: url })),
+      );
+      const service = yield* makeBarkPushServiceForDir(stateDir, {});
+      expect((yield* service.getConfig).serverUrl).toBe(url);
+      expect(yield* Effect.promise(() => NodeFSP.readFile(secretFile, "utf8"))).toBe(url);
+      expect(yield* Effect.promise(() => NodeFSP.readFile(configFile, "utf8"))).not.toContain(url);
+
+      yield* Effect.promise(async () => {
+        await NodeFSP.rename(configFile, configFile + ".backup");
+        await NodeFSP.mkdir(configFile);
+      });
+      const failure = yield* service
+        .saveConfig({
+          enabled: true,
+          serverUrl: "https://api.day.app/ReplacementKey",
+        })
+        .pipe(Effect.flip);
+      expect(failure._tag).toBe("BarkPushPersistenceError");
+      expect((yield* service.getConfig).serverUrl).toBe(url);
+      expect(yield* Effect.promise(() => NodeFSP.readFile(secretFile, "utf8"))).toBe(url);
+    }),
+  );
+
   it.effect(
     "persists config in bark-push.json across restarts and handles invalid disk files",
     () =>
@@ -158,7 +209,6 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
         const parsedFile = JSON.parse(rawFile) as Record<string, unknown>;
         expect(parsedFile).toEqual({
           enabled: true,
-          serverUrl: "https://api.day.app/MyKey987654",
           updatedAt: savedUpdatedAt,
         });
 
@@ -266,7 +316,6 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
           group: "微光",
           url: "glimmer://",
           isArchive: 1,
-          icon: DEFAULT_BARK_ICON_URL,
         });
       }),
   );
@@ -756,7 +805,6 @@ describe("MilestoneHub Bark Push dispatcher", () => {
             group: "微光",
             url: "glimmer://thread/env-live/thread-live",
             isArchive: 1,
-            icon: DEFAULT_BARK_ICON_URL,
           });
           expect(sentPayloads.length).toBe(1);
         }).pipe(Effect.provide(testLayer));

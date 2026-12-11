@@ -525,33 +525,68 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const byId = new Map<string, HomeRecord>();
+  const byThreadId = new Map<string, HomeRecord>();
+  let loading: Promise<string> | undefined;
+
+  const removeFromIndex = (record: HomeRecord) => {
+    byId.delete(record.meta.id);
+    if (record.meta.threadId !== null) byThreadId.delete(record.meta.threadId);
+  };
+
+  const index = (record: HomeRecord) => {
+    const previousThread = byId.get(record.meta.id)?.meta.threadId;
+    if (typeof previousThread === "string") byThreadId.delete(previousThread);
+    byId.set(record.meta.id, record);
+    if (record.meta.threadId !== null) byThreadId.set(record.meta.threadId, record);
+  };
+
+  const initialize = async () => {
+    refuseOrcaPath(orcaBots, NodePath.resolve(stateDir, "bots"));
+    const state = await canonicalBotPath(stateDir);
+    refuseOrcaPath(await canonicalBotPath(orcaBots), NodePath.join(state, "bots"));
+    const root = await ownPath(state, "bots");
+    await NodeFSP.mkdir(root, { recursive: true, mode: 0o700 });
+    for (const record of await records(root)) index(record);
+    return root;
+  };
+
+  const ready = () =>
+    (loading ??= initialize().catch((cause: unknown) => {
+      loading = undefined;
+      throw cause;
+    }));
+
+  const read = <A>(task: (root: string) => Promise<A> | A) =>
+    Effect.tryPromise({
+      try: async () => task(await ready()),
+      catch: (cause) =>
+        isBotHomeError(cause)
+          ? cause
+          : new BotHomeError({ code: "storage", message: "无法访问助手目录。", cause }),
+    });
+
   const run = <A>(task: (root: string, now: string) => Promise<A>) =>
     gate.withPermit(
       Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
-        return yield* Effect.tryPromise({
-          try: async () => {
-            refuseOrcaPath(orcaBots, NodePath.resolve(stateDir, "bots"));
-            const state = await canonicalBotPath(stateDir);
-            refuseOrcaPath(await canonicalBotPath(orcaBots), NodePath.join(state, "bots"));
-            await NodeFSP.mkdir(state, { recursive: true });
-            const root = await ownPath(state, "bots");
-            await NodeFSP.mkdir(root, { recursive: true, mode: 0o700 });
-            return task(root, now);
-          },
-          catch: (cause) =>
-            isBotHomeError(cause)
-              ? cause
-              : new BotHomeError({ code: "storage", message: "无法访问助手目录。", cause }),
-        }).pipe(Effect.uninterruptible);
-      }),
+        return yield* read(async (root) =>
+          task(await ownPath(NodePath.dirname(root), "bots"), now),
+        );
+      }).pipe(Effect.uninterruptible),
     );
 
-  const find = (known: readonly HomeRecord[], id: string) => {
-    requireId(id);
-    const record = known.find(({ meta }) => meta.id === id);
-    if (!record) throw missing("找不到这个助手。");
+  const checked = async (record: HomeRecord) => {
+    const root = await ready();
+    await ownPath(NodePath.dirname(root), "bots", record.meta.slug);
     return record;
+  };
+
+  const find = (id: string) => {
+    requireId(id);
+    const record = byId.get(id);
+    if (!record) throw missing("找不到这个助手。");
+    return checked(record);
   };
 
   const publish = (botId: string, kind: BotHomeChange["kind"]) =>
@@ -565,8 +600,8 @@ const make = Effect.gen(function* () {
     seed: BotHomeSeed = {},
   ) {
     requireId(id);
-    const known = await records(root);
-    const old = known.find(({ meta }) => meta.id === id);
+    const previous = byId.get(id);
+    const old = previous && (await checked(previous));
     const name = cleanName(
       input.name ?? old?.meta.name ?? botTemplate(input.templateId)?.nameZh ?? "",
     );
@@ -576,10 +611,7 @@ const make = Effect.gen(function* () {
     const template = botTemplate(templateId);
     if (templateId !== null && !template) throw invalid("找不到这个助手模板。");
     const threadId = input.threadId === undefined ? (old?.meta.threadId ?? null) : input.threadId;
-    if (
-      threadId !== null &&
-      known.some(({ meta }) => meta.id !== id && meta.threadId === threadId)
-    ) {
+    if (threadId !== null && byThreadId.has(threadId) && byThreadId.get(threadId)?.meta.id !== id) {
       throw conflict("这个会话已关联到其他助手。");
     }
     const avatar =
@@ -627,6 +659,7 @@ const make = Effect.gen(function* () {
     for (const skill of seed.skills ?? []) add(skillEdits(skill.name, skill.content));
     if (seed.avatarImage) add(avatarEdits(seed.avatarImage));
     add([file("bot.json", json(meta))]);
+    const home = await ownPath(root, slug);
     if (old) {
       await applyEdits(old.home, [...overrides.values()]);
     } else {
@@ -638,27 +671,36 @@ const make = Effect.gen(function* () {
           ),
         );
         await applyEdits(stage, [...overrides.values()]);
-        await NodeFSP.rename(stage, await ownPath(root, slug));
+        await NodeFSP.rename(stage, home);
       } finally {
         await NodeFSP.rm(stage, { recursive: true, force: true });
       }
     }
+    const record = { home, meta };
+    index(record);
     publish(id, "home");
-    return { home: await ownPath(root, slug), meta };
+    return record;
   }
 
-  async function forThread(root: string, now: string, threadId: string, assistant?: AssistantSeed) {
-    const found = (await records(root)).find(({ meta }) => meta.threadId === threadId);
-    if (found) return found;
-    if (!assistant || (await fileInfo(await ownPath(root, marker(threadId))))) return null;
-    return save(
-      root,
-      now,
-      NodeCrypto.randomUUID(),
-      { name: assistant.name, threadId },
-      { soul: assistantSoul(assistant) },
+  const forThread = (threadId: string, assistant?: AssistantSeed) =>
+    read(() => byThreadId.get(threadId)).pipe(
+      Effect.flatMap((found) => {
+        if (found) return read(() => checked(found));
+        if (!assistant) return Effect.succeed(null);
+        return run(async (root, now) => {
+          const existing = byThreadId.get(threadId);
+          if (existing) return checked(existing);
+          if (await fileInfo(await ownPath(root, marker(threadId)))) return null;
+          return save(
+            root,
+            now,
+            NodeCrypto.randomUUID(),
+            { name: assistant.name, threadId },
+            { soul: assistantSoul(assistant) },
+          );
+        });
+      }),
     );
-  }
 
   const edit = (
     id: string,
@@ -669,9 +711,9 @@ const make = Effect.gen(function* () {
       now: string,
     ) => Promise<readonly FileEdit[]> | readonly FileEdit[],
   ) =>
-    run(async (root, now) => {
-      const known = await records(root);
-      const record = find(known, id);
+    run(async (_root, now) => {
+      const known = [...byId.values()];
+      const record = await find(id);
       const edits = await plan(record, known, now);
       if (edits.length === 0) return snapshot(record);
       const meta = {
@@ -680,8 +722,10 @@ const make = Effect.gen(function* () {
         ...(kind === "avatar" ? { avatar: "custom" as const } : {}),
       };
       await applyEdits(record.home, [...edits, file("bot.json", json(meta))]);
+      const updated = { home: record.home, meta };
+      index(updated);
       publish(id, kind);
-      return snapshot({ home: record.home, meta });
+      return snapshot(updated);
     });
 
   const editItems = (
@@ -702,30 +746,28 @@ const make = Effect.gen(function* () {
     });
 
   return BotHomeService.of({
-    list: Effect.fn("BotHomeService.list")(function* () {
-      return yield* run(async (root) =>
+    list: Effect.fn("BotHomeService.list")(() =>
+      read(() =>
         Promise.all(
-          (await records(root)).map(async (record) => {
-            const { soul: _soul, items: _items, ...info } = await summary(record);
-            return info;
-          }),
+          [...byId.values()]
+            .sort((a, b) => (a.meta.slug === b.meta.slug ? 0 : a.meta.slug < b.meta.slug ? -1 : 1))
+            .map(async (record) => {
+              const { soul: _soul, items: _items, ...info } = await summary(await checked(record));
+              return info;
+            }),
         ),
-      );
-    }),
-    get: Effect.fn("BotHomeService.get")((id) =>
-      run(async (root) => snapshot(find(await records(root), id))),
+      ),
     ),
+    get: Effect.fn("BotHomeService.get")((id) => read(async () => snapshot(await find(id)))),
     byThread: Effect.fn("BotHomeService.byThread")((threadId, assistant) =>
-      run(async (root, now) => {
-        const found = await forThread(root, now, threadId, assistant);
-        return found ? snapshot(found) : null;
-      }),
+      forThread(threadId, assistant).pipe(
+        Effect.flatMap((found) => (found ? read(() => snapshot(found)) : Effect.succeed(null))),
+      ),
     ),
     contextByThread: Effect.fn("BotHomeService.contextByThread")((threadId, assistant) =>
-      run(async (root, now) => {
-        const found = await forThread(root, now, threadId, assistant);
-        return found ? botContext(found) : null;
-      }),
+      forThread(threadId, assistant).pipe(
+        Effect.flatMap((found) => (found ? read(() => botContext(found)) : Effect.succeed(null))),
+      ),
     ),
     create: Effect.fn("BotHomeService.create")((input, seed) =>
       run(async (root, now) =>
@@ -737,11 +779,13 @@ const make = Effect.gen(function* () {
     ),
     remove: Effect.fn("BotHomeService.remove")((id) =>
       run(async (root) => {
-        const { meta, home } = find(await records(root), id);
+        const record = await find(id);
+        const { meta, home } = record;
         if (meta.threadId !== null)
           await writeBotFile(await ownPath(root, marker(meta.threadId)), "");
         const removed = NodePath.join(root, ".removing-" + NodeCrypto.randomUUID());
         await NodeFSP.rename(home, removed);
+        removeFromIndex(record);
         publish(id, "deleted");
         await NodeFSP.rm(removed, { recursive: true, force: true });
       }),
@@ -800,8 +844,8 @@ const make = Effect.gen(function* () {
       edit(id, "avatar", () => avatarEdits(upload)),
     ),
     getAvatar: Effect.fn("BotHomeService.getAvatar")((id) =>
-      run(async (root) => {
-        const record = find(await records(root), id);
+      read(async () => {
+        const record = await find(id);
         const image = record.meta.avatar === "custom" ? await findAvatar(record.home) : null;
         if (!image) throw missing("这个助手没有自定义头像。");
         return image;
@@ -826,15 +870,15 @@ const make = Effect.gen(function* () {
     ),
     subscribe: Effect.map(PubSub.subscribe(changes), Stream.fromSubscription),
     listRuns: Effect.fn("BotHomeService.listRuns")((id, offset = 0, limit = BOT_RUN_LIMIT) =>
-      run(async (root) => {
-        const { home, meta } = find(await records(root), id);
+      read(async () => {
+        const { home, meta } = await find(id);
         return botRunPage(await readBotRuns(home), meta.threadId, offset, limit);
       }),
     ),
     recordRunStart: Effect.fn("BotHomeService.recordRunStart")((id, input) =>
-      run(async (root, now) => {
+      run(async (_root, now) => {
         if (!input.title.trim()) throw invalid("请填写运行标题。");
-        const { home } = find(await records(root), id);
+        const { home } = await find(id);
         const existing = await readBotRuns(home);
         const previous = existing.find((entry) => entry.id === input.id);
         if (previous) return previous;
@@ -848,8 +892,8 @@ const make = Effect.gen(function* () {
       }),
     ),
     recordRunFinish: Effect.fn("BotHomeService.recordRunFinish")((id, runId, input) =>
-      run(async (root, now) => {
-        const { home } = find(await records(root), id);
+      run(async (_root, now) => {
+        const { home } = await find(id);
         const existing = await readBotRuns(home);
         const previous = existing.find((entry) => entry.id === runId);
         if (!previous || previous.status !== "running") return previous ?? null;
@@ -863,8 +907,8 @@ const make = Effect.gen(function* () {
       }),
     ),
     clearOldRuns: Effect.fn("BotHomeService.clearOldRuns")((id, before) =>
-      run(async (root) => {
-        const { home } = find(await records(root), id);
+      run(async (_root) => {
+        const { home } = await find(id);
         const existing = await readBotRuns(home);
         const kept = existing.filter(
           (entry) =>

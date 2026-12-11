@@ -728,6 +728,31 @@ describe("POST /api/custom/custom-api-balance", () => {
     expect(spyFetch).not.toHaveBeenCalled();
   });
 
+  it("cancels an oversized probe response and tries the next strategy", async () => {
+    const cancel = vi.fn();
+    const fetchImpl: typeof fetch = async (url) => {
+      if (String(url).endsWith("/v1/usage")) {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(256 * 1024));
+            controller.enqueue(new Uint8Array(1));
+          },
+          cancel,
+        });
+        return new Response(body, { headers: { "content-type": "application/json" } });
+      }
+      return Response.json({ data: { total_available: 9.5 } });
+    };
+    const response = await postBalance({
+      auth: "read",
+      body: { baseUrl: "https://www.bb-api.com/v1", apiKey: "sk-test" },
+      fetchImpl,
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(response.status).toBe(200);
+    expect(response.json.remaining).toBe(9.5);
+  });
+
   it("remembers the winning probe endpoint per origin, isolates cache by API key, and expires short TTL cache", async () => {
     expect(DEFAULT_BALANCE_CACHE_TTL_MS).toBeGreaterThanOrEqual(30_000);
     expect(DEFAULT_BALANCE_CACHE_TTL_MS).toBeLessThanOrEqual(60_000);

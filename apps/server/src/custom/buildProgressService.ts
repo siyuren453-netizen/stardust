@@ -69,7 +69,13 @@ const decodeHistory = Schema.decodeUnknownOption(
   }),
 );
 
-const BASELINE_MS = { windows: 420_000, ios: 150_000, android: 660_000 };
+const BASELINE_MS = {
+  windows: 420_000,
+  macos: 300_000,
+  linux: 300_000,
+  ios: 150_000,
+  android: 660_000,
+};
 
 export function estimateBuildProgress(
   job: Pick<Job, "platform" | "percent" | "status" | "startedAtMs" | "finishedAtMs">,
@@ -122,6 +128,11 @@ async function readJson(file: string): Promise<unknown> {
   } catch {
     return null;
   }
+}
+
+function reportEntries(raw: unknown): readonly unknown[] {
+  const entries = raw && typeof raw === "object" && "jobs" in raw ? raw.jobs : raw;
+  return Array.isArray(entries) ? entries : [entries];
 }
 
 async function writeHistory(file: string, history: unknown) {
@@ -366,16 +377,8 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   });
 
   const refresh = Effect.fn("BuildProgressService.refresh")(function* () {
-    const rawReports =
-      fallbackFile && legacyFallbackFile
-        ? yield* Effect.promise(() =>
-            Promise.all([readJson(legacyFallbackFile), readJson(fallbackFile)]),
-          )
-        : [];
-    const reports = rawReports.flatMap((raw) => {
-      const entries = raw && typeof raw === "object" && "jobs" in raw ? raw.jobs : raw;
-      return Array.isArray(entries) ? entries : [entries];
-    });
+    const raw = fallbackFile ? yield* Effect.promise(() => readJson(fallbackFile)) : null;
+    const reports = reportEntries(raw);
     const nowMs = yield* wallClock;
     advanceClock(nowMs);
     let changed = false;
@@ -457,53 +460,49 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   }, gate.withPermit);
 
   if (fallbackDir && fallbackFile && legacyFallbackFile) {
-    // The reporter atomically replaces the file, so watch each existing parent directory without polling watchFile.
+    yield* Effect.tryPromise({
+      try: async () => {
+        await NodeFSP.mkdir(fallbackDir, { recursive: true });
+        const legacy = await readJson(legacyFallbackFile);
+        if (legacy === null) return;
+        const current = await readJson(fallbackFile);
+        if (current === null) {
+          await NodeFSP.rename(legacyFallbackFile, fallbackFile);
+          return;
+        }
+        const reports = new Map<string, Report>();
+        for (const raw of [...reportEntries(legacy), ...reportEntries(current)]) {
+          const report = Option.getOrUndefined(decodeReport(raw));
+          if (!report) continue;
+          const previous = reports.get(report.jobId);
+          if ((report.updatedAtMs ?? 0) >= (previous?.updatedAtMs ?? 0)) {
+            reports.set(report.jobId, report);
+          }
+        }
+        if (!(await writeHistory(fallbackFile, { jobs: [...reports.values()] }))) {
+          throw new Error("Could not migrate build progress reports.");
+        }
+        await NodeFSP.unlink(legacyFallbackFile);
+      },
+      catch: (cause) => new BuildProgressWatchError({ cause }),
+    }).pipe(
+      Effect.catch((cause) => Effect.logWarning("Build progress file migration failed", { cause })),
+    );
+
     yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: async () => {
           await NodeFSP.mkdir(fallbackDir, { recursive: true });
           const fallbackName = NodePath.basename(fallbackFile);
-          const legacyDir = NodePath.dirname(legacyFallbackFile);
-          const legacyName = NodePath.basename(legacyFallbackFile);
-          const sameDir = NodePath.relative(fallbackDir, legacyDir) === "";
-          const watchers: NodeFS.FSWatcher[] = [];
-          const primaryWatcher = NodeFS.watch(fallbackDir, { persistent: false }, (_, name) => {
-            if (name === null || name === fallbackName || (sameDir && name === legacyName)) {
-              Queue.offerUnsafe(wake, undefined);
-            }
+          const watcher = NodeFS.watch(fallbackDir, { persistent: false }, (_, name) => {
+            if (name === null || name === fallbackName) Queue.offerUnsafe(wake, undefined);
           });
-          primaryWatcher.on("error", () => primaryWatcher.close());
-          watchers.push(primaryWatcher);
-
-          if (!sameDir) {
-            const legacyDirExists = await NodeFSP.stat(legacyDir).then(
-              (stat) => stat.isDirectory(),
-              () => false,
-            );
-            if (legacyDirExists) {
-              try {
-                const legacyWatcher = NodeFS.watch(legacyDir, { persistent: false }, (_, name) => {
-                  if (name === null || name === legacyName) {
-                    Queue.offerUnsafe(wake, undefined);
-                  }
-                });
-                legacyWatcher.on("error", () => legacyWatcher.close());
-                watchers.push(legacyWatcher);
-              } catch {
-                // Keep primary directory watch active if legacy parent watch cannot be attached.
-              }
-            }
-          }
-
-          return () => {
-            for (const watcher of watchers) {
-              watcher.close();
-            }
-          };
+          watcher.on("error", () => watcher.close());
+          return watcher;
         },
         catch: (cause) => new BuildProgressWatchError({ cause }),
       }),
-      (stopWatching) => Effect.sync(stopWatching),
+      (watcher) => Effect.sync(() => watcher.close()),
     ).pipe(
       Effect.catch((cause) => Effect.logWarning("Build progress file watch failed", { cause })),
     );

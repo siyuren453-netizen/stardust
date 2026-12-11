@@ -112,7 +112,9 @@ export function buildNativePreloadJs(basePath: string, leaseIntervalMs = 5 * 60_
   return `(function () {
   var BASE = ${JSON.stringify(basePath)};
   var params = new URLSearchParams(window.location.search);
-  var token = params.get("token");
+  var token = document.currentScript
+    ? new URL(document.currentScript.src).searchParams.get("token")
+    : params.get("token");
   var conversationId = params.get("conversationId");
   var ROUTED = /^\\/(?:api\\/swarm(?:[/?]|$)|api\\/frame(?:\\?|$)|narrator_bootstrap\\.js(?:\\?|$))/;
   var root = document.documentElement;
@@ -340,6 +342,7 @@ function requestLoopback(
   port: number,
   pathWithQuery: string,
   uiToken: string,
+  timeoutMs: number,
 ): Promise<{ readonly status: number; readonly contentType: string; readonly bytes: Uint8Array }> {
   return new Promise((resolve, reject) => {
     const request = NodeHttp.get(
@@ -348,7 +351,7 @@ function requestLoopback(
         port,
         path: pathWithQuery,
         headers: { "x-sidecar-token": uiToken },
-        timeout: SIDECAR_REQUEST_TIMEOUT_MS,
+        timeout: timeoutMs,
       },
       (response) => {
         let buffer = Buffer.alloc(0);
@@ -433,9 +436,11 @@ function stopSidecar(sidecar: RunningSidecar): Promise<void> {
 function makeSwarmNativeSidecarManager(options?: {
   readonly execPath?: string | undefined;
   readonly idleMs?: number | undefined;
+  readonly requestTimeoutMs?: number | undefined;
 }): SwarmNativeSidecarManager {
   const execPath = options?.execPath ?? process.execPath;
   const idleMs = options?.idleMs ?? DEFAULT_IDLE_MS;
+  const requestTimeoutMs = options?.requestTimeoutMs ?? SIDECAR_REQUEST_TIMEOUT_MS;
   const running = new Map<string, RunningSidecar>();
   let bufferedResponses = 0;
   let loaderUrl: string | null = null;
@@ -489,7 +494,7 @@ function makeSwarmNativeSidecarManager(options?: {
       let stderr = "";
       const timer = setTimeout(() => {
         reject(new Error(`swarm_board sidecar did not start: ${stderr.slice(-400)}`));
-        discard(root.rootKey);
+        if (running.get(root.rootKey)?.child === child) discard(root.rootKey);
       }, SIDECAR_START_TIMEOUT_MS);
       timer.unref();
       child.stdout?.on("data", (chunk: Buffer) => {
@@ -538,10 +543,25 @@ function makeSwarmNativeSidecarManager(options?: {
       bufferedResponses++;
       try {
         const sidecar = await ensure(root, nowMs);
-        return await requestLoopback(sidecar.port, pathWithQuery, sidecar.uiToken);
-      } catch (cause) {
-        discard(root.rootKey);
-        throw cause;
+        try {
+          return await requestLoopback(
+            sidecar.port,
+            pathWithQuery,
+            sidecar.uiToken,
+            requestTimeoutMs,
+          );
+        } catch (cause) {
+          const current = running.get(root.rootKey);
+          if (
+            current?.uiToken === sidecar.uiToken &&
+            (current.child.exitCode !== null ||
+              current.child.signalCode !== null ||
+              (cause instanceof Error && "code" in cause && cause.code === "ECONNREFUSED"))
+          ) {
+            discard(root.rootKey);
+          }
+          throw cause;
+        }
       } finally {
         bufferedResponses--;
       }
@@ -641,6 +661,7 @@ export function createSwarmNativeRouteLayer(
     readonly execPath?: string | undefined;
     readonly idleMs?: number | undefined;
     readonly ticketTtlMs?: number | undefined;
+    readonly requestTimeoutMs?: number | undefined;
   },
 ) {
   return Layer.unwrap(
@@ -767,7 +788,11 @@ export function createSwarmNativeRouteLayer(
           catch: (cause) => new SwarmNativeError(cause),
         });
         const body = isIndex
-          ? rewriteNativeIndexHtml(source, basePath, queryTicket)
+          ? rewriteNativeIndexHtml(
+              source,
+              basePath,
+              validTicket ? ticket : tickets.issue(nowMs).ticket,
+            )
           : fileName === "app.js"
             ? rewriteNativeAppJs(source, basePath)
             : fileName === "hive.js"

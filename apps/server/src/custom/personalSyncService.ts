@@ -18,6 +18,7 @@ import { SECRET_REDACTED } from "../settingsSecrets.ts";
 const PERSONAL_SYNC_FILE_NAME = "personal-sync.json";
 const PERSONAL_SYNC_ENCRYPTION_KEY_NAME = "personal-sync-encryption-key";
 const PERSONAL_SYNC_THOUGHT_API_KEY_NAME = "personal-sync-thought-translator-api-key";
+const STORED_SECRET_PREFIX = Buffer.from("KEY1\0");
 const SEALED_SECRET_MAGIC = Buffer.from("GENC1", "ascii");
 const SEALED_SECRET_IV_BYTES = 12;
 const SEALED_SECRET_TAG_BYTES = 16;
@@ -168,31 +169,16 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isWindowsRenamePermissionError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
-    return false;
-  }
-  const code = (error as { readonly code?: unknown }).code;
-  return code === "EPERM" || code === "EACCES";
-}
-
 async function writeJsonAtomically(filePath: string, payload: unknown): Promise<void> {
   const directory = NodePath.dirname(filePath);
   await NodeFSP.mkdir(directory, { recursive: true });
   const tempPath = `${filePath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
   const serialized = `${JSON.stringify(payload, null, 2)}\n`;
-  await NodeFSP.writeFile(tempPath, serialized, { encoding: "utf8", mode: 0o600 });
-  await NodeFSP.chmod(tempPath, 0o600).catch(() => undefined);
   try {
+    await NodeFSP.writeFile(tempPath, serialized, { encoding: "utf8", mode: 0o600 });
     await NodeFSP.rename(tempPath, filePath);
-  } catch (error) {
+  } finally {
     await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
-    // Windows rejects rename-over-target when another handle briefly holds the file.
-    if (isWindowsRenamePermissionError(error)) {
-      await NodeFSP.writeFile(filePath, serialized, { encoding: "utf8", mode: 0o600 });
-      return;
-    }
-    throw error;
   }
 }
 
@@ -524,28 +510,29 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
     loadStoredPersonalSync(syncFilePath),
   );
 
+  const encodeApiKey = (apiKey: string) =>
+    Buffer.concat([STORED_SECRET_PREFIX, Buffer.from(apiKey, "utf8")]);
+
   const loadPersistedApiKey = Effect.gen(function* () {
-    const sealedOpt = yield* secretStore
-      .get(PERSONAL_SYNC_THOUGHT_API_KEY_NAME)
-      .pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
-    if (Option.isNone(sealedOpt)) {
-      return "";
+    const stored = yield* secretStore.get(PERSONAL_SYNC_THOUGHT_API_KEY_NAME);
+    if (Option.isNone(stored)) return "";
+    const bytes = Buffer.from(stored.value);
+    if (bytes.subarray(0, STORED_SECRET_PREFIX.length).equals(STORED_SECRET_PREFIX)) {
+      yield* secretStore.remove(PERSONAL_SYNC_ENCRYPTION_KEY_NAME);
+      return bytes.subarray(STORED_SECRET_PREFIX.length).toString("utf8");
     }
-    const keyOpt = yield* secretStore
-      .get(PERSONAL_SYNC_ENCRYPTION_KEY_NAME)
-      .pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
-    if (Option.isNone(keyOpt)) {
-      yield* Effect.logWarning(
-        "Personal sync thoughtTranslator encrypted key exists without master encryption key.",
-      );
-      return "";
-    }
-    const decrypted = decryptPersonalSyncSecret(keyOpt.value, sealedOpt.value);
+    const legacyKey = yield* secretStore.get(PERSONAL_SYNC_ENCRYPTION_KEY_NAME);
+    const decrypted = Option.isSome(legacyKey)
+      ? decryptPersonalSyncSecret(legacyKey.value, stored.value)
+      : null;
     if (decrypted === null) {
       yield* Effect.logWarning("Failed to decrypt stored thoughtTranslator API key.");
       return "";
     }
-    return decrypted.trim();
+    const apiKey = decrypted.trim();
+    yield* secretStore.set(PERSONAL_SYNC_THOUGHT_API_KEY_NAME, encodeApiKey(apiKey));
+    yield* secretStore.remove(PERSONAL_SYNC_ENCRYPTION_KEY_NAME);
+    return apiKey;
   });
 
   let cachedApiKey = yield* loadPersistedApiKey;
@@ -592,7 +579,6 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
 
         let nextThoughtTranslator = currentRecord.thoughtTranslator;
         let nextApiKey = cachedApiKey;
-        let secretAction: "none" | "set" | "clear" = "none";
 
         if (patch.thoughtTranslator !== undefined) {
           const incoming = patch.thoughtTranslator;
@@ -619,7 +605,6 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
           if (incoming.clearApiKey === true) {
             if (cachedApiKey.length > 0) {
               nextApiKey = "";
-              secretAction = "clear";
               stateChanged = true;
             }
           } else if (
@@ -629,7 +614,6 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
           ) {
             if (incoming.apiKey !== cachedApiKey) {
               nextApiKey = incoming.apiKey;
-              secretAction = "set";
               stateChanged = true;
             }
           }
@@ -651,37 +635,6 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
           return toPublicState(currentRecord, cachedApiKey.length > 0);
         }
 
-        if (secretAction === "clear") {
-          yield* secretStore.remove(PERSONAL_SYNC_THOUGHT_API_KEY_NAME).pipe(
-            Effect.mapError(
-              () =>
-                new PersonalSyncPersistenceError({
-                  message: "清除服务端托管的翻译密钥失败。",
-                }),
-            ),
-          );
-        } else if (secretAction === "set") {
-          const masterKey = yield* secretStore
-            .getOrCreateRandom(PERSONAL_SYNC_ENCRYPTION_KEY_NAME, 32)
-            .pipe(
-              Effect.mapError(
-                () =>
-                  new PersonalSyncPersistenceError({
-                    message: "获取服务端加密主密钥失败。",
-                  }),
-              ),
-            );
-          const sealed = encryptPersonalSyncSecret(masterKey, nextApiKey);
-          yield* secretStore.set(PERSONAL_SYNC_THOUGHT_API_KEY_NAME, sealed).pipe(
-            Effect.mapError(
-              () =>
-                new PersonalSyncPersistenceError({
-                  message: "保存服务端加密翻译密钥失败。",
-                }),
-            ),
-          );
-        }
-
         const nextRecord: PersistedPersonalSyncRecord = {
           version: currentRecord.version + 1,
           updatedAt: DateTime.formatIso(yield* DateTime.now),
@@ -692,18 +645,43 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
           assistantReadWatermarks: nextWatermarks,
         };
 
-        yield* Effect.tryPromise({
+        const persistRecord = Effect.tryPromise({
           try: () => writeJsonAtomically(syncFilePath, nextRecord),
-          catch: () =>
-            new PersonalSyncPersistenceError({
-              message: "保存个人同步配置失败。",
-            }),
+          catch: () => new PersonalSyncPersistenceError({ message: "保存个人同步配置失败。" }),
         });
+        if (nextApiKey === cachedApiKey) {
+          yield* persistRecord;
+        } else {
+          const writeSecret = (secret: Option.Option<Uint8Array>) =>
+            (Option.isSome(secret)
+              ? secretStore.set(PERSONAL_SYNC_THOUGHT_API_KEY_NAME, secret.value)
+              : secretStore.remove(PERSONAL_SYNC_THOUGHT_API_KEY_NAME)
+            ).pipe(
+              Effect.mapError(
+                () =>
+                  new PersonalSyncPersistenceError({ message: "更新服务端托管的翻译密钥失败。" }),
+              ),
+            );
+          const previous = yield* secretStore
+            .get(PERSONAL_SYNC_THOUGHT_API_KEY_NAME)
+            .pipe(
+              Effect.mapError(
+                () =>
+                  new PersonalSyncPersistenceError({ message: "读取服务端托管的翻译密钥失败。" }),
+              ),
+            );
+          yield* writeSecret(
+            nextApiKey ? Option.some(encodeApiKey(nextApiKey)) : Option.none(),
+          ).pipe(
+            Effect.andThen(persistRecord),
+            Effect.tapError(() => writeSecret(previous)),
+          );
+        }
 
         currentRecord = nextRecord;
         cachedApiKey = nextApiKey;
         return toPublicState(currentRecord, cachedApiKey.length > 0);
-      }),
+      }).pipe(Effect.uninterruptible),
     );
   });
 

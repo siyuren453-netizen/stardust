@@ -9,9 +9,12 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { checkEndpointDns, classifyEndpointHost, type EgressDnsLookup } from "../egress.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -26,12 +29,18 @@ const DEFAULT_RECORD_SIZE = 4096;
 const MAX_WEB_PUSH_PLAINTEXT_BYTES = 3800;
 const DEFAULT_PUSH_TIMEOUT_MS = 10_000;
 const WEB_PUSH_DISPATCH_CONCURRENCY = 4;
+const VAPID_SECRET_NAME = "web-push-vapid";
 const VAPID_FILE_NAME = "web-push-vapid.json";
 const SUBSCRIPTIONS_FILE_NAME = "web-push-subscriptions.json";
 
 const TAG_HASH_OFFSET_BASIS = 0xcbf29ce484222325n;
 const TAG_HASH_PRIME = 0x100000001b3n;
 const TAG_HASH_MASK = 0xffffffffffffffffn;
+
+class WebPushPersistenceError extends Schema.TaggedError<WebPushPersistenceError>()(
+  "WebPushPersistenceError",
+  { cause: Schema.Defect() },
+) {}
 
 export class WebPushValidationError extends Schema.TaggedError<WebPushValidationError>()(
   "WebPushValidationError",
@@ -589,14 +598,6 @@ export function mapMilestoneToWebPushNotification(
   };
 }
 
-function isWindowsRenamePermissionError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
-    return false;
-  }
-  const code = (error as { readonly code?: unknown }).code;
-  return code === "EPERM" || code === "EACCES";
-}
-
 async function writeJsonAtomically(
   filePath: string,
   payload: unknown,
@@ -606,80 +607,26 @@ async function writeJsonAtomically(
   await NodeFSP.mkdir(directory, { recursive: true });
   const tempPath = `${filePath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
   const serialized = `${JSON.stringify(payload, null, 2)}\n`;
-  await NodeFSP.writeFile(tempPath, serialized, {
-    encoding: "utf8",
-    ...(mode === undefined ? {} : { mode }),
-  });
-  if (mode !== undefined) {
-    await NodeFSP.chmod(tempPath, mode).catch(() => undefined);
-  }
   try {
-    await NodeFSP.rename(tempPath, filePath);
-  } catch (error) {
-    await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
-    // Windows rejects rename-over-target when another handle briefly holds the file.
-    if (isWindowsRenamePermissionError(error)) {
-      await NodeFSP.writeFile(filePath, serialized, {
-        encoding: "utf8",
-        ...(mode === undefined ? {} : { mode }),
-      });
-      return;
-    }
-    throw error;
-  }
-}
-
-async function readExistingVapidKeyPair(vapidPath: string): Promise<VapidKeyPair | null> {
-  try {
-    const raw = await NodeFSP.readFile(vapidPath, "utf8");
-    return restoreVapidKeyPair(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-}
-
-async function loadOrCreateVapidKeyPair(vapidPath: string): Promise<VapidKeyPair> {
-  const existing = await readExistingVapidKeyPair(vapidPath);
-  if (existing) {
-    return existing;
-  }
-
-  const generated = generateVapidKeyPair();
-  const serialized = `${JSON.stringify(
-    {
-      publicKey: generated.publicKey,
-      privateJwk: generated.privateJwk,
-      createdAt: generated.createdAt,
-    },
-    null,
-    2,
-  )}\n`;
-
-  await NodeFSP.mkdir(NodePath.dirname(vapidPath), { recursive: true });
-  try {
-    await NodeFSP.writeFile(vapidPath, serialized, {
+    await NodeFSP.writeFile(tempPath, serialized, {
       encoding: "utf8",
-      flag: "wx",
-      mode: 0o600,
+      ...(mode === undefined ? {} : { mode }),
     });
-    return generated;
-  } catch {
-    // Another process or corrupted file may already exist at vapidPath.
-    const winner = await readExistingVapidKeyPair(vapidPath);
-    if (winner) {
-      return winner;
-    }
-    await writeJsonAtomically(
-      vapidPath,
-      {
-        publicKey: generated.publicKey,
-        privateJwk: generated.privateJwk,
-        createdAt: generated.createdAt,
-      },
-      0o600,
-    );
-    return generated;
+    await NodeFSP.rename(tempPath, filePath);
+  } finally {
+    await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
   }
+}
+
+function encodeVapid(keyPair: VapidKeyPair): Uint8Array {
+  const { publicKey, privateJwk, createdAt } = keyPair;
+  return Buffer.from(JSON.stringify({ publicKey, privateJwk, createdAt }), "utf8");
+}
+
+function decodeVapid(raw: string): VapidKeyPair {
+  const keyPair = restoreVapidKeyPair(JSON.parse(raw));
+  if (!keyPair) throw new Error("Invalid persisted Web Push key pair.");
+  return keyPair;
 }
 
 const MAX_SUBSCRIPTIONS = 64;
@@ -774,24 +721,27 @@ function prepareEncryptedPushRequest(input: {
 export class WebPushService extends Context.Service<
   WebPushService,
   {
-    readonly getConfig: Effect.Effect<WebPushPublicConfig>;
+    readonly getConfig: Effect.Effect<WebPushPublicConfig, WebPushPersistenceError>;
     readonly subscribe: (
       input: unknown,
     ) => Effect.Effect<
       { readonly endpoint: string; readonly subscriptionCount: number },
-      WebPushValidationError
+      WebPushValidationError | WebPushPersistenceError
     >;
     readonly unsubscribe: (
       endpoint: string,
-    ) => Effect.Effect<{ readonly removed: boolean; readonly subscriptionCount: number }>;
+    ) => Effect.Effect<
+      { readonly removed: boolean; readonly subscriptionCount: number },
+      WebPushPersistenceError
+    >;
     readonly listSubscriptions: Effect.Effect<ReadonlyArray<StoredWebPushSubscription>>;
     readonly sendNotification: (
       payload: WebPushNotificationPayload,
       options?: { readonly endpoint?: string | undefined },
-    ) => Effect.Effect<WebPushBroadcastResult>;
+    ) => Effect.Effect<WebPushBroadcastResult, WebPushPersistenceError>;
     readonly sendTest: (options?: {
       readonly endpoint?: string | undefined;
-    }) => Effect.Effect<WebPushBroadcastResult>;
+    }) => Effect.Effect<WebPushBroadcastResult, WebPushPersistenceError>;
   }
 >()("t3/custom/webPushService") {}
 
@@ -808,32 +758,102 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
   const vapidPath = NodePath.join(stateDir, VAPID_FILE_NAME);
   const subscriptionsPath = NodePath.join(stateDir, SUBSCRIPTIONS_FILE_NAME);
 
-  const vapid = yield* Effect.promise(() => loadOrCreateVapidKeyPair(vapidPath));
+  const secretStore = yield* ServerSecretStore.ServerSecretStore;
+  const vapidLock = yield* Semaphore.make(1);
+  const subscriptionLock = yield* Semaphore.make(1);
+  const readVapid = secretStore.get(VAPID_SECRET_NAME).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.succeed(null),
+        onSome: (bytes) => Effect.try(() => decodeVapid(Buffer.from(bytes).toString("utf8"))),
+      }),
+    ),
+  );
+  const createVapid = (keyPair: VapidKeyPair) =>
+    secretStore.create(VAPID_SECRET_NAME, encodeVapid(keyPair)).pipe(
+      Effect.as(keyPair),
+      Effect.catch((cause) =>
+        ServerSecretStore.isSecretAlreadyExistsError(cause)
+          ? readVapid.pipe(
+              Effect.flatMap((winner) => (winner ? Effect.succeed(winner) : Effect.fail(cause))),
+            )
+          : Effect.fail(cause),
+      ),
+    );
+  const legacyVapid = yield* Effect.tryPromise({
+    try: async () => {
+      try {
+        return await NodeFSP.readFile(vapidPath, "utf8");
+      } catch (cause) {
+        if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return null;
+        throw cause;
+      }
+    },
+    catch: (cause) => new WebPushPersistenceError({ cause }),
+  });
+  let vapid: VapidKeyPair | null = null;
+  if (legacyVapid !== null) {
+    vapid = yield* Effect.gen(function* () {
+      const existing = yield* readVapid;
+      const legacyKeyPair = existing
+        ? null
+        : yield* Effect.try(() => decodeVapid(legacyVapid)).pipe(
+            Effect.catch(() =>
+              Effect.logWarning("Invalid legacy Web Push key pair.").pipe(Effect.as(null)),
+            ),
+          );
+      const keyPair = legacyKeyPair ? yield* createVapid(legacyKeyPair) : existing;
+      yield* Effect.tryPromise(() => NodeFSP.rm(vapidPath, { force: true }));
+      return keyPair;
+    }).pipe(
+      Effect.mapError((cause) => new WebPushPersistenceError({ cause })),
+      Effect.uninterruptible,
+    );
+  }
+  const getVapid = Effect.fn("WebPushService.getVapid")(
+    function* () {
+      vapid ??= (yield* readVapid) ?? (yield* createVapid(generateVapidKeyPair()));
+      return vapid;
+    },
+    Effect.mapError((cause) => new WebPushPersistenceError({ cause })),
+    Effect.uninterruptible,
+    vapidLock.withPermit,
+  );
+
   const initialSubscriptions = yield* Effect.promise(() =>
     loadStoredSubscriptions(subscriptionsPath),
   );
-  const subscriptions = new Map<string, StoredWebPushSubscription>(
+  let subscriptions = new Map<string, StoredWebPushSubscription>(
     initialSubscriptions.map((entry) => [entry.endpoint, entry]),
   );
 
   evictOldestSubscriptions(subscriptions);
 
-  let writeQueue: Promise<void> = Promise.resolve();
-  const persistSubscriptions = (): Promise<void> => {
-    const snapshot = [...subscriptions.values()];
-    writeQueue = writeQueue
-      .catch(() => undefined)
-      .then(() =>
-        writeJsonAtomically(subscriptionsPath, { version: 1, subscriptions: snapshot }, 0o600),
-      );
-    return writeQueue;
-  };
+  const persistSubscriptions = (next: Map<string, StoredWebPushSubscription>) =>
+    Effect.tryPromise({
+      try: () =>
+        writeJsonAtomically(
+          subscriptionsPath,
+          { version: 1, subscriptions: [...next.values()] },
+          0o600,
+        ),
+      catch: (cause) => new WebPushPersistenceError({ cause }),
+    }).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          subscriptions = next;
+        }),
+      ),
+    );
 
-  const getConfig: WebPushService["Service"]["getConfig"] = Effect.sync(() => ({
-    supported: true as const,
-    vapidPublicKey: vapid.publicKey,
-    subscriptionCount: subscriptions.size,
-  }));
+  const getConfig: WebPushService["Service"]["getConfig"] = Effect.gen(function* () {
+    const keyPair = yield* getVapid();
+    return {
+      supported: true as const,
+      vapidPublicKey: keyPair.publicKey,
+      subscriptionCount: subscriptions.size,
+    };
+  });
 
   const listSubscriptions: WebPushService["Service"]["listSubscriptions"] = Effect.sync(() => [
     ...subscriptions.values(),
@@ -858,54 +878,52 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
         });
         return yield* new WebPushValidationError({ message: dnsCheck.error });
       }
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const existing = subscriptions.get(validated.subscription.endpoint);
-      const next: StoredWebPushSubscription = {
-        endpoint: validated.subscription.endpoint,
-        keys: validated.subscription.keys,
-        expirationTime: validated.subscription.expirationTime ?? null,
-        ...(validated.subscription.userAgent === undefined
-          ? {}
-          : { userAgent: validated.subscription.userAgent }),
-        createdAt: existing?.createdAt ?? now,
-        updatedAt: now,
-      };
-      subscriptions.delete(next.endpoint);
-      subscriptions.set(next.endpoint, next);
-      evictOldestSubscriptions(subscriptions);
-      yield* Effect.promise(() => persistSubscriptions()).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to persist Web Push subscriptions.", { cause }),
-        ),
+      return yield* subscriptionLock.withPermit(
+        Effect.gen(function* () {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const existing = subscriptions.get(validated.subscription.endpoint);
+          const next: StoredWebPushSubscription = {
+            endpoint: validated.subscription.endpoint,
+            keys: validated.subscription.keys,
+            expirationTime: validated.subscription.expirationTime ?? null,
+            ...(validated.subscription.userAgent === undefined
+              ? {}
+              : { userAgent: validated.subscription.userAgent }),
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+          };
+          const updated = new Map(subscriptions);
+          updated.delete(next.endpoint);
+          updated.set(next.endpoint, next);
+          evictOldestSubscriptions(updated);
+          yield* persistSubscriptions(updated);
+          return {
+            endpoint: next.endpoint,
+            subscriptionCount: subscriptions.size,
+          };
+        }).pipe(Effect.uninterruptible),
       );
-      return {
-        endpoint: next.endpoint,
-        subscriptionCount: subscriptions.size,
-      };
     },
   );
 
   const unsubscribe: WebPushService["Service"]["unsubscribe"] = Effect.fn(
     "WebPushService.unsubscribe",
-  )(function* (endpointRaw) {
-    const endpoint = endpointRaw.trim();
-    const removed = endpoint.length > 0 && subscriptions.delete(endpoint);
-    if (removed) {
-      yield* Effect.promise(() => persistSubscriptions()).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to persist Web Push subscription removal.", { cause }),
-        ),
-      );
-    }
-    return {
-      removed,
-      subscriptionCount: subscriptions.size,
-    };
-  });
+  )(
+    function* (endpointRaw) {
+      const endpoint = endpointRaw.trim();
+      const updated = new Map(subscriptions);
+      const removed = endpoint.length > 0 && updated.delete(endpoint);
+      if (removed) yield* persistSubscriptions(updated);
+      return { removed, subscriptionCount: subscriptions.size };
+    },
+    Effect.uninterruptible,
+    subscriptionLock.withPermit,
+  );
 
   const deliverSingle = Effect.fn("WebPushService.deliverSingle")(function* (
     subscription: StoredWebPushSubscription,
     serializedPayload: string,
+    keyPair: VapidKeyPair,
   ): Effect.fn.Return<WebPushDeliveryResult> {
     const validatedEndpoint = validateWebPushEndpointUrl(subscription.endpoint);
     if (!validatedEndpoint.ok) {
@@ -949,7 +967,7 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
     const prepared = prepareEncryptedPushRequest({
       subscription: { ...subscription, endpoint: validatedEndpoint.url },
       serializedPayload,
-      vapid,
+      vapid: keyPair,
       subject,
       nowSeconds: currentNowSeconds,
     });
@@ -1056,13 +1074,7 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
       return first.result;
     });
 
-    if (outcome.removed) {
-      subscriptions.delete(subscription.endpoint);
-      yield* Effect.logWarning("Removed expired Web Push subscription.", {
-        origin: safeEndpointOrigin(subscription.endpoint),
-        statusCode: outcome.statusCode,
-      });
-    } else if (!outcome.ok) {
+    if (!outcome.ok && !outcome.removed) {
       yield* Effect.logWarning("Web Push notification delivery failed.", {
         origin: safeEndpointOrigin(subscription.endpoint),
         statusCode: outcome.statusCode,
@@ -1100,20 +1112,29 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
       ...(payload.tag === undefined ? {} : { tag: payload.tag }),
     });
 
-    const results = yield* Effect.forEach(
+    const keyPair = yield* getVapid();
+    const delivered = yield* Effect.forEach(
       targets,
-      (subscription) => deliverSingle(subscription, serialized),
+      (subscription) => deliverSingle(subscription, serialized, keyPair),
       { concurrency: 6 },
     );
 
+    const results = delivered.some((entry) => entry.removed)
+      ? yield* subscriptionLock.withPermit(
+          Effect.gen(function* () {
+            const updated = new Map(subscriptions);
+            const results = delivered.map((entry, index) => {
+              if (!entry.removed) return entry;
+              const removed =
+                updated.get(entry.endpoint) === targets[index] && updated.delete(entry.endpoint);
+              return { ...entry, removed };
+            });
+            if (updated.size !== subscriptions.size) yield* persistSubscriptions(updated);
+            return results;
+          }).pipe(Effect.uninterruptible),
+        )
+      : delivered;
     const removedCount = results.filter((entry) => entry.removed).length;
-    if (removedCount > 0) {
-      yield* Effect.promise(() => persistSubscriptions()).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to persist pruned Web Push subscriptions.", { cause }),
-        ),
-      );
-    }
 
     const deliveredCount = results.filter((entry) => entry.ok).length;
     return {

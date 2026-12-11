@@ -137,8 +137,42 @@ describe("PersonalSync pure helpers & encryption", () => {
 });
 
 describe("PersonalSyncService encrypted persistence & HTTP routes", () => {
+  it.effect("migrates the encrypted key and restores it when sync metadata cannot be saved", () => {
+    const envLayer = ServerSecretStore.layer.pipe(
+      Layer.provideMerge(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-personal-sync-legacy-" }),
+      ),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, EffectNodeCrypto.layer)),
+    );
+    return Effect.gen(function* () {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const secretName = "personal-sync-thought-translator-api-key";
+      const legacyKeyName = "personal-sync-encryption-key";
+      const legacyMaster = NodeCrypto.randomBytes(32);
+      const apiKey = "legacy-api-key";
+      yield* secrets.set(legacyKeyName, legacyMaster);
+      yield* secrets.set(secretName, encryptPersonalSyncSecret(legacyMaster, apiKey));
+
+      const service = yield* makePersonalSyncServiceForDir(stateDir);
+      const current = yield* service.getState;
+      expect((yield* service.getThoughtTranslatorCredentials).apiKey).toBe(apiKey);
+      expect((yield* secrets.get(legacyKeyName))._tag).toBe("None");
+      const migratedSecret = yield* secrets.get(secretName);
+
+      yield* Effect.promise(() => NodeFSP.mkdir(NodePath.join(stateDir, "personal-sync.json")));
+      for (const thoughtTranslator of [{ apiKey: "new-api-key" }, { clearApiKey: true }]) {
+        const failure = yield* service.patchState({ thoughtTranslator }).pipe(Effect.flip);
+        expect(failure._tag).toBe("PersonalSyncPersistenceError");
+        expect(yield* service.getState).toEqual(current);
+        expect((yield* service.getThoughtTranslatorCredentials).apiKey).toBe(apiKey);
+        expect(yield* secrets.get(secretName)).toEqual(migratedSecret);
+      }
+    }).pipe(Effect.provide(envLayer));
+  });
+
   it.effect(
-    "persists state to stateDir, encrypts apiKey via ServerSecretStore, never leaks plaintext, and merges watermarks across restarts",
+    "persists state to stateDir, stores apiKey via ServerSecretStore, keeps it out of sync JSON, and merges watermarks across restarts",
     () => {
       const envLayer = ServerSecretStore.layer.pipe(
         Layer.provideMerge(
@@ -189,7 +223,7 @@ describe("PersonalSyncService encrypted persistence & HTTP routes", () => {
         expect("apiKey" in (afterFirstPut.thoughtTranslator ?? {})).toBe(false);
         expect(JSON.stringify(afterFirstPut)).not.toContain(secretKey);
 
-        // Verify disk files never contain plaintext apiKey.
+        // The sync file contains no key.
         const persistedJsonRaw = yield* Effect.promise(() =>
           NodeFSP.readFile(NodePath.join(config.stateDir, "personal-sync.json"), "utf8"),
         );
@@ -201,9 +235,9 @@ describe("PersonalSyncService encrypted persistence & HTTP routes", () => {
             NodePath.join(config.secretsDir, "personal-sync-thought-translator-api-key.bin"),
           ),
         );
-        expect(secretBytes.toString("utf8")).not.toContain(secretKey);
+        expect(secretBytes.toString("utf8").endsWith(secretKey)).toBe(true);
 
-        // Partial patch with redacted placeholder preserves stored encrypted key & merges watermarks monotonically.
+        // Partial patch with redacted placeholder preserves stored key & merges watermarks monotonically.
         const afterPartialPut = yield* service.patchState({
           thoughtTranslator: {
             model: "gpt-4.1-mini",

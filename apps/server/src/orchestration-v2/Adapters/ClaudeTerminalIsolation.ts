@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
@@ -60,22 +60,31 @@ function within(root: string, path: string) {
   );
 }
 
-function real(path: string) {
+async function absentIfMissing<A>(pending: Promise<A>): Promise<A | undefined> {
   try {
-    return NodeFS.realpathSync(path);
+    return await pending;
+  } catch (cause) {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined;
+    throw cause;
+  }
+}
+
+async function real(path: string) {
+  try {
+    return await NodeFSP.realpath(path);
   } catch {
     return fail("the sandbox paths must exist before starting");
   }
 }
 
-function rejectLinks(directory: string, packageCache?: string) {
+async function rejectLinks(directory: string, packageCache?: string) {
   const active = new Set<string>();
   const checked = new Set<string>();
-  function visit(directory: string) {
+  async function visit(directory: string) {
     if (active.has(directory)) fail("package cache symlinks cannot form directory cycles");
     if (checked.has(directory)) return;
     active.add(directory);
-    for (const entry of NodeFS.readdirSync(directory, { withFileTypes: true })) {
+    for (const entry of await NodeFSP.readdir(directory, { withFileTypes: true })) {
       const path = NodePath.join(directory, entry.name);
       if (entry.isSymbolicLink()) {
         // pnpm links cached packages to each other. Keep that exception inside its cache;
@@ -84,28 +93,28 @@ function rejectLinks(directory: string, packageCache?: string) {
           return fail("sandbox symlinks are not supported outside the package cache");
         let target: string;
         try {
-          target = NodeFS.realpathSync(path);
+          target = await NodeFSP.realpath(path);
         } catch {
           return fail("package cache symlinks must resolve to an existing target");
         }
         if (!within(packageCache, target)) fail("package cache symlinks cannot escape the cache");
-        if (NodeFS.statSync(target).isDirectory()) visit(target);
-      } else if (entry.isDirectory()) visit(path);
+        if ((await NodeFSP.stat(target)).isDirectory()) await visit(target);
+      } else if (entry.isDirectory()) await visit(path);
     }
     active.delete(directory);
     checked.add(directory);
   }
-  visit(directory);
+  await visit(directory);
 }
 
-export function isolateClaudeTerminalOptions(
+export async function isolateClaudeTerminalOptions(
   sandbox: string | undefined,
   options: Options,
-): Options {
+): Promise<Options> {
   if (sandbox === undefined) return isolateSelectedAccount(options);
   if (!NodePath.isAbsolute(sandbox)) fail("an absolute dedicated sandbox is required");
-  const root = real(sandbox);
-  const userHome = real(NodeOS.homedir());
+  const root = await real(sandbox);
+  const userHome = await real(NodeOS.homedir());
   const protectedPaths = [
     NodePath.join(userHome, ".claude"),
     NodePath.join(userHome, "Library/Application Support/Claude"),
@@ -118,20 +127,21 @@ export function isolateClaudeTerminalOptions(
   ) {
     fail("the sandbox overlaps the default Claude or T3 account");
   }
-  rejectLinks(root);
+  await rejectLinks(root);
   const marker = NodePath.join(root, ".t3-claude-tui-sandbox");
-  if (!NodeFS.existsSync(marker) || NodeFS.readFileSync(marker, "utf8").trim() !== "1") {
+  const markerValue = await NodeFSP.readFile(marker, "utf8").catch(() => "");
+  if (markerValue.trim() !== "1") {
     fail("the sandbox marker is missing");
   }
-  const home = real(NodePath.join(root, "home"));
-  const config = real(NodePath.join(home, ".claude"));
-  const workspace = real(NodePath.join(root, "workspace"));
-  const temp = real(NodePath.join(root, "tmp"));
-  const cwd = real(options.cwd ?? process.cwd());
+  const home = await real(NodePath.join(root, "home"));
+  const config = await real(NodePath.join(home, ".claude"));
+  const workspace = await real(NodePath.join(root, "workspace"));
+  const temp = await real(NodePath.join(root, "tmp"));
+  const cwd = await real(options.cwd ?? process.cwd());
   if (!within(workspace, cwd)) fail("the working directory must stay in the sandbox workspace");
   const parent = options.env ?? process.env;
   validateTestUpstream(parent);
-  if (!parent.CLAUDE_CONFIG_DIR || real(parent.CLAUDE_CONFIG_DIR) !== config) {
+  if (!parent.CLAUDE_CONFIG_DIR || (await real(parent.CLAUDE_CONFIG_DIR)) !== config) {
     fail("select the dedicated sandbox account, never a default or existing account");
   }
   if (options.resumeSessionAt || options.forkSession)
@@ -150,7 +160,8 @@ export function isolateClaudeTerminalOptions(
     if (key !== "ENABLE_TOOL_SEARCH") fail("settings cannot override identity or authentication");
   }
   for (const directory of options.additionalDirectories ?? []) {
-    if (!within(root, real(directory))) fail("additional directories must stay in the sandbox");
+    if (!within(root, await real(directory)))
+      fail("additional directories must stay in the sandbox");
   }
   for (const server of Object.values(options.mcpServers ?? {})) {
     if (server.type !== "http" && server.type !== "sse")
@@ -206,7 +217,7 @@ function validateTestUpstream(parent: NodeJS.ProcessEnv) {
   }
 }
 
-function isolateSelectedAccount(options: Options): Options {
+async function isolateSelectedAccount(options: Options): Promise<Options> {
   const parent = options.env ?? process.env;
   validateTestUpstream(parent);
   const configured = parent.CLAUDE_CONFIG_DIR?.trim();
@@ -214,13 +225,16 @@ function isolateSelectedAccount(options: Options): Options {
     return fail(
       "TUI requires an explicit separate Claude account directory in Settings > Providers",
     );
-  const config = real(configured);
-  const userHome = real(NodeOS.homedir());
-  const protectedPaths = [
-    NodePath.join(userHome, ".claude"),
-    NodePath.join(userHome, "Library/Application Support/Claude"),
-    NodePath.join(userHome, ".t3/userdata"),
-  ].map((path) => (NodeFS.existsSync(path) ? real(path) : path));
+  const config = await real(configured);
+  const userHome = await real(NodeOS.homedir());
+  const protectedPaths = await Promise.all(
+    [
+      NodePath.join(userHome, ".claude"),
+      NodePath.join(userHome, "Library/Application Support/Claude"),
+      NodePath.join(userHome, ".t3/userdata"),
+    ].map((path) => absentIfMissing(NodeFSP.realpath(path)).then((resolved) => resolved ?? path)),
+  );
+
   if (
     config !== NodePath.resolve(configured) ||
     config === userHome ||
@@ -235,19 +249,19 @@ function isolateSelectedAccount(options: Options): Options {
     "settings.local.json",
     "remote-settings.json",
   ]) {
-    if (NodeFS.lstatSync(NodePath.join(config, name), { throwIfNoEntry: false })?.isSymbolicLink())
+    if ((await absentIfMissing(NodeFSP.lstat(NodePath.join(config, name))))?.isSymbolicLink())
       fail("account settings and credentials cannot be symlinks");
   }
   const root = NodePath.join(config, ".t3-terminal");
   for (const directory of [root, NodePath.join(root, "home"), NodePath.join(root, "tmp")]) {
-    if (NodeFS.lstatSync(directory, { throwIfNoEntry: false })?.isSymbolicLink())
+    if ((await absentIfMissing(NodeFSP.lstat(directory)))?.isSymbolicLink())
       fail("the terminal home cannot be a symlink");
-    NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    await NodeFSP.mkdir(directory, { recursive: true, mode: 0o700 });
   }
-  const home = real(NodePath.join(root, "home"));
-  rejectLinks(home, NodePath.join(home, ".local/share/pnpm"));
-  const temp = real(NodePath.join(root, "tmp"));
-  const cwd = real(options.cwd ?? process.cwd());
+  const home = await real(NodePath.join(root, "home"));
+  await rejectLinks(home, NodePath.join(home, ".local/share/pnpm"));
+  const temp = await real(NodePath.join(root, "tmp"));
+  const cwd = await real(options.cwd ?? process.cwd());
   if (options.resumeSessionAt || options.forkSession || options.hooks || options.plugins?.length)
     fail("fork, rollback, SDK hooks and plugins are not supported in experimental TUI mode");
   if (typeof options.settings === "string") fail("settings file overrides are not supported");

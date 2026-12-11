@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isBotMascotAvatar, type BotMascotAvatar } from "@t3tools/shared/custom/orca-bot-mascots";
 import { parseBotMemoryFacts } from "@t3tools/shared/custom/orca-bot-soul";
 import {
@@ -248,19 +249,6 @@ function scheduleDrafts(value: unknown): BotScheduleDraft[] {
   return [...unique.values()];
 }
 
-async function sourcePath(input: string) {
-  if (!NodePath.isAbsolute(input) || !(await directory(input))) {
-    throw new Home.BotHomeError({ code: "invalid", message: "请选择存在的本地文件夹。" });
-  }
-  const resolved = NodePath.resolve(input);
-  // A parent junction would bypass checks on every relative input path.
-  const canonical = await NodeFSP.realpath(resolved);
-  if (NodePath.relative(resolved, canonical) !== "") {
-    throw new Home.BotHomeError({ code: "invalid", message: "请选择实际目录。" });
-  }
-  return canonical;
-}
-
 async function prepare(root: string) {
   let redactedLines = 0;
   let remaining = MAX_IMPORTED_WIRE_BYTES;
@@ -402,25 +390,59 @@ const contains = (parent: string, child: string) => {
 const make = Effect.gen(function* () {
   const homes = yield* Home.BotHomeService;
   const { stateDir } = yield* ServerConfig;
-  return BotImportService.of({
-    listSources: Effect.fn("BotImportService.listSources")(() =>
-      attempt(() => discover(NodeOS.homedir(), process.env)),
-    ),
-    previewImport: Effect.fn("BotImportService.previewImport")((path) =>
-      attempt(async () => (await prepare(await sourcePath(path))).preview),
-    ),
-    executeImport: Effect.fn("BotImportService.executeImport")(function* (input) {
-      const data = yield* attempt(async () => {
-        const source = await sourcePath(input.sourcePath);
+  const platform = yield* HostProcess.Platform;
+  const listSources = () => discover(NodeOS.homedir(), process.env);
+  const sourcePath = async (input: string) => {
+    const invalidSource = new Home.BotHomeError({
+      code: "invalid",
+      message: "请选择从来源列表中发现的助手目录。",
+    });
+    if (!NodePath.isAbsolute(input)) throw invalidSource;
+    const requested = NodePath.resolve(input);
+    const comparable = (path: string) => {
+      if (platform === "darwin") {
+        return path.toLowerCase().replace(/^\/private(?=\/(?:var|tmp)(?:\/|$))/u, "");
+      }
+      return platform === "win32" ? path.toLowerCase() : path;
+    };
+
+    for (const source of await listSources()) {
+      for (const bot of source.bots) {
+        if (
+          NodePath.basename(requested).toLowerCase() !== NodePath.basename(bot.path).toLowerCase()
+        )
+          continue;
+        if (!(await directory(bot.path))) continue;
+        const allowed = await NodeFSP.realpath(bot.path).catch(() => null);
+        if (
+          allowed === null ||
+          (comparable(requested) !== comparable(bot.path) &&
+            comparable(requested) !== comparable(allowed))
+        )
+          continue;
+        // A case-insensitive spelling still has to resolve to the discovered directory.
+        const canonical = await NodeFSP.realpath(requested).catch(() => null);
+        if (canonical === null || NodePath.relative(allowed, canonical) !== "") continue;
         const destination = await canonicalBotPath(NodePath.join(stateDir, "bots"));
-        if (contains(source, destination) || contains(destination, source)) {
+        if (contains(allowed, destination) || contains(destination, allowed)) {
           throw new Home.BotHomeError({
             code: "invalid",
             message: "请选择微光助手目录之外的来源。",
           });
         }
-        return prepare(source);
-      });
+        return allowed;
+      }
+    }
+    throw invalidSource;
+  };
+
+  return BotImportService.of({
+    listSources: Effect.fn("BotImportService.listSources")(() => attempt(listSources)),
+    previewImport: Effect.fn("BotImportService.previewImport")((path) =>
+      attempt(async () => (await prepare(await sourcePath(path))).preview),
+    ),
+    executeImport: Effect.fn("BotImportService.executeImport")(function* (input) {
+      const data = yield* attempt(async () => prepare(await sourcePath(input.sourcePath)));
       const avatar = input.avatar ?? (data.avatarImage ? "custom" : (data.mascot ?? undefined));
       return yield* homes.create(
         {

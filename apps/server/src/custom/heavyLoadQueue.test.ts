@@ -642,6 +642,32 @@ describe("HeavyLoadQueueService", () => {
       ),
   );
 
+  it.effect("does not change the queue config or release slots when persistence fails", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "hlq-failed-write-"))),
+      (dir) => Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
+    ).pipe(
+      Effect.flatMap((stateDir) =>
+        Effect.gen(function* () {
+          const queue = yield* makeHeavyLoadQueueService({
+            stateDir,
+            enabled: true,
+            maxConcurrent: 1,
+          });
+          const before = yield* queue.getStatus;
+          yield* Effect.promise(() =>
+            NodeFSP.mkdir(NodePath.join(stateDir, "heavy-load-queue.json")),
+          );
+          const failure = yield* queue
+            .updateConfig({ enabled: false, maxConcurrent: 2 })
+            .pipe(Effect.flip);
+          expect(failure._tag).toBe("HeavyLoadQueuePersistenceError");
+          expect(yield* queue.getStatus).toEqual(before);
+        }),
+      ),
+    ),
+  );
+
   it.live(
     "persists config to stateDir, reloads after restart, and degrades gracefully on corrupt JSON",
     () =>

@@ -180,8 +180,11 @@ it.effect("migrates existing assistants once, publishes changes and keeps deleti
         expect(yield* Stream.runHead(updates)).toMatchObject({
           value: { botId: first.id, kind: "home" },
         });
+        yield* homes.upsert(first.id, { threadId: "rebound" });
+        expect(yield* homes.byThread("legacy")).toBeNull();
+        expect(yield* homes.byThread("rebound")).toMatchObject({ id: first.id });
         yield* homes.remove(first.id);
-        expect(yield* homes.byThread("legacy", assistant)).toBeNull();
+        expect(yield* homes.byThread("rebound", assistant)).toBeNull();
         expect(yield* homes.list()).toEqual([]);
       }),
     ),

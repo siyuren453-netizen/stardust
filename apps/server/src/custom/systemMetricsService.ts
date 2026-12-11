@@ -850,7 +850,7 @@ export const makeSystemMetricsService = Effect.fn("SystemMetricsService.make")(f
 
   const summaries = yield* Stream.tick("15 seconds").pipe(
     Stream.mapEffect(() => getMetrics({ summary: true })),
-    Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
+    Stream.share({ capacity: 1, strategy: "sliding", replay: 1, idleTimeToLive: "30 seconds" }),
   );
   return SystemMetricsService.of({
     summaries,

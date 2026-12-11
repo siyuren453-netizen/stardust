@@ -24,6 +24,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { describe, vi } from "vite-plus/test";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { parseDarwinNetstat } from "./systemMetricsHostProbe.ts";
 import { makeSystemMetricsRoutes } from "./systemMetricsRoute.ts";
 import {
   SYSTEM_METRICS_GPU_IDLE_SHUTDOWN_MS,
@@ -59,6 +60,17 @@ import {
   type SystemMetricsPayload,
   type WindowsProbeChildProcessLike,
 } from "./systemMetricsService.ts";
+
+it("counts macOS network bytes once per non-loopback link", () => {
+  const raw = [
+    "Name Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll",
+    "lo0 16384 <Link#1> 20 0 1000 20 0 2000 0",
+    "en0 1500 <Link#2> 00:11:22:33:44:55 20 0 100 30 0 200 0",
+    "en0 1500 192.0.2 192.0.2.8 20 - 100 30 - 200 -",
+    "utun0 1500 <Link#3> 10 0 300 20 0 400 0",
+  ].join("\n");
+  expect(parseDarwinNetstat(raw)).toEqual({ totalRxBytes: 400, totalTxBytes: 600 });
+});
 
 const FIXED_START_MS = 1_760_000_000_000;
 
