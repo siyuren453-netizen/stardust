@@ -32,6 +32,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
+import * as DesktopBackendActiveWork from "../backend/DesktopBackendActiveWork.ts";
+import {
+  sharedWindowsPowerSaveBlocker,
+  createPowerSaveBlockerController,
+} from "../window/WindowsDesktopPolish.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
@@ -324,7 +329,10 @@ export function updateFeedPointsUpstream(feed: Readonly<Record<string, string>>)
   const url = feed.url?.trim().toLowerCase() ?? "";
   return (
     owner === "pingdotgg" ||
-    /github\.com\/pingdotgg\//.test(url) ||
+    owner === "zds-xiaoxin" ||
+    /https?:\/\/(?:github\.com\/|api\.github\.com\/repos\/|raw\.githubusercontent\.com\/)(?:pingdotgg|zds-xiaoxin)\//.test(
+      url,
+    ) ||
     /^https?:\/\/([^/]*\.)?t3\.codes(\/|$)/.test(url)
   );
 }
@@ -338,6 +346,7 @@ function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYm
     }
   }
 
+  if (updateFeedPointsUpstream(entries)) return Effect.succeed(Option.none());
   return decodeAppUpdateYmlConfig(entries).pipe(
     Effect.map((config) => (config.provider ? Option.some(config) : Option.none())),
     Effect.orElseSucceed(() => Option.none<AppUpdateYmlConfig>()),
@@ -447,6 +456,29 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const activeWorkService = yield* Effect.serviceOption(
+    DesktopBackendActiveWork.DesktopBackendActiveWork,
+  );
+  if (
+    Option.isSome(activeWorkService) &&
+    (environment.platform === "darwin" || environment.platform === "win32")
+  ) {
+    const blocker =
+      environment.platform === "win32"
+        ? sharedWindowsPowerSaveBlocker
+        : createPowerSaveBlockerController();
+    const { probe } = activeWorkService.value;
+    yield* Effect.addFinalizer(() => Effect.sync(() => blocker.setBackgroundWorkCount(0)));
+    yield* Effect.gen(function* () {
+      const window = yield* electronWindow.currentMainOrFirst;
+      const work =
+        Option.isNone(window) || window.value.isDestroyed() || !window.value.isVisible()
+          ? yield* probe
+          : null;
+      blocker.setBackgroundWorkCount(work ? work.activeTaskCount + work.activeBuildCount : null);
+      yield* Effect.sleep("15 seconds");
+    }).pipe(Effect.forever, Effect.forkScoped);
+  }
   const localEnvironmentAuth = yield* Effect.serviceOption(
     DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth,
   );
@@ -1016,17 +1048,29 @@ export const make = Effect.gen(function* () {
   );
 
   const detectActiveWork: Effect.Effect<ActiveWorkSummary> = Effect.gen(function* () {
-    const updaterSummary: ActiveWorkSummary = electronUpdater.checkActiveWork
-      ? yield* electronUpdater.checkActiveWork.pipe(
+    const probeWork =
+      electronUpdater.checkActiveWork ?? Option.getOrUndefined(activeWorkService)?.probe;
+    const updaterSummary: ActiveWorkSummary = probeWork
+      ? yield* probeWork.pipe(
           Effect.catchCause(() => Effect.succeed({ activeTaskCount: 0, activeBuildCount: 0 })),
         )
       : { activeTaskCount: 0, activeBuildCount: 0 };
-    const localBuilds = yield* probeLocalActiveBuilds;
+    const localBuilds = Option.isNone(activeWorkService)
+      ? yield* probeLocalActiveBuilds
+      : { activeBuildCount: 0, activeBuildLabels: [] };
     const labels = [
       ...new Set([...(updaterSummary.activeBuildLabels ?? []), ...localBuilds.activeBuildLabels]),
     ];
+    const window = Option.isSome(activeWorkService)
+      ? yield* electronWindow.currentMainOrFirst
+      : Option.none();
+    const rendererCount =
+      Option.isNone(activeWorkService) ||
+      (Option.isSome(window) && !window.value.isDestroyed() && window.value.isVisible())
+        ? getDesktopActiveTaskCount()
+        : 0;
     return {
-      activeTaskCount: Math.max(updaterSummary.activeTaskCount, getDesktopActiveTaskCount()),
+      activeTaskCount: Math.max(updaterSummary.activeTaskCount, rendererCount),
       activeBuildCount: Math.max(updaterSummary.activeBuildCount, localBuilds.activeBuildCount),
       ...(labels.length > 0 ? { activeBuildLabels: labels } : {}),
     };

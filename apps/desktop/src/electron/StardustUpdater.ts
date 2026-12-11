@@ -105,7 +105,7 @@ async function createDownloadDirectory(
   runningVersion: string,
 ): Promise<string> {
   const { cacheRoot, target } = installer;
-  const prefix = target === "macOS-arm64" ? "mac" : "win";
+  const prefix = target === "Windows-x64" ? "win" : "mac";
   for (const entry of await NodeFS.promises.readdir(cacheRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const cachedVersion =
@@ -544,29 +544,26 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
         !(entry.name === release.version || entry.name.startsWith(attemptPrefix))
       )
         continue;
-      const previous = NodePath.join(installer.cacheRoot, entry.name, release.asset.name);
+      const previousDir = NodePath.join(installer.cacheRoot, entry.name);
+      const previous = NodePath.join(previousDir, release.asset.name);
       if (previous === assetPath) continue;
-      if (await hasVerifiedAsset(previous, release)) {
-        try {
-          await NodeFS.promises.copyFile(previous, assetPath);
-          break;
-        } catch {
-          continue;
-        }
-      }
-      const meta = await readPartialMeta(`${previous}.part.meta.json`);
-      if (
-        matchesPartialMeta(meta, release) &&
-        (await readExistingFileSize(`${previous}.part`)) > 0
-      ) {
-        try {
-          await NodeFS.promises.copyFile(`${previous}.part`, `${assetPath}.part`);
+      try {
+        if (await hasVerifiedAsset(previous, release)) {
+          await NodeFS.promises.rename(previous, assetPath);
+        } else if (
+          matchesPartialMeta(await readPartialMeta(`${previous}.part.meta.json`), release) &&
+          (await readExistingFileSize(`${previous}.part`)) > 0
+        ) {
           await writePartialMeta(`${assetPath}.part.meta.json`, release);
-          break;
-        } catch {
+          await NodeFS.promises.rename(`${previous}.part`, `${assetPath}.part`);
+        } else {
           continue;
         }
+      } catch {
+        continue;
       }
+      await NodeFS.promises.rm(previousDir, { recursive: true, force: true }).catch(() => {});
+      break;
     }
     const hasCachedAsset = await hasVerifiedAsset(assetPath, release);
     try {
@@ -679,7 +676,9 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
       ? {
           prepareInstallOnQuit: Effect.tryPromise({
             try: async () => {
-              if (autoInstallOnAppQuit && prepared) await startInstaller(false);
+              if (!autoInstallOnAppQuit || !prepared) return;
+              if (deps.checkActiveWork && hasActiveWork(await deps.checkActiveWork())) return;
+              await startInstaller(false);
             },
             catch: (cause) =>
               new ElectronUpdaterQuitAndInstallError({

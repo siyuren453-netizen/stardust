@@ -6,34 +6,34 @@ import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 
-const SHARED_HOME_DATA_DIR = "D:/ai/stardust-home/userdata";
-const TOKEN_FILE = NodePath.join(SHARED_HOME_DATA_DIR, "secrets", "agent-shared-session.json");
 const MAX_IDLE_MS = 25 * 60_000;
 
-function resolveFallbackStateDirs() {
+function resolveStateDir() {
   const explicit = process.env.T3CODE_BUILD_PROGRESS_STATE_DIR?.trim();
-  if (explicit) return [explicit];
-  const dirs = new Set();
-  const customHome = process.env.STARDUST_CUSTOM_HOME?.trim();
-  if (customHome) {
-    dirs.add(NodePath.join(customHome, "userdata"));
-  } else {
-    dirs.add(NodePath.join(NodeOS.homedir(), ".stardust-custom", "userdata"));
-  }
-  dirs.add(SHARED_HOME_DATA_DIR);
-  return [...dirs];
+  if (explicit) return explicit;
+  const home =
+    process.env.T3CODE_HOME?.trim() ||
+    process.env.STARDUST_CUSTOM_HOME?.trim() ||
+    NodePath.join(NodeOS.homedir(), ".stardust-custom");
+  const expanded =
+    home === "~" ? NodeOS.homedir() : home.replace(/^~[/\\]/u, NodeOS.homedir() + NodePath.sep);
+  return NodePath.join(expanded, "userdata");
 }
 
-async function post(report) {
-  const { token } = JSON.parse(
-    (await NodeFSP.readFile(TOKEN_FILE, "utf8")).replace(/^\uFEFF/u, ""),
-  );
+async function post(stateDir, report) {
+  const readJson = async (file) =>
+    JSON.parse(
+      (await NodeFSP.readFile(NodePath.join(stateDir, file), "utf8")).replace(/^\uFEFF/u, ""),
+    );
+  const { port } = await readJson("server-runtime.json");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  const { token } = await readJson("secrets/agent-shared-session.json");
   if (typeof token !== "string" || !token.trim()) return false;
   const body = JSON.stringify(report);
   // A dedicated agent keeps this request off the proxy even when Node enables proxy support.
   return new Promise((resolve, reject) => {
     const req = NodeHttp.request(
-      "http://127.0.0.1:3773/api/custom/build-progress/report",
+      `http://127.0.0.1:${port}/api/custom/build-progress/report`,
       {
         method: "POST",
         agent: new NodeHttp.Agent(),
@@ -55,8 +55,8 @@ async function post(report) {
 }
 
 async function writeFallback(stateDir, report) {
-  await NodeFSP.mkdir(stateDir, { recursive: true });
-  const file = NodePath.join(stateDir, "build-progress.json");
+  const file = NodePath.join(stateDir, "build-progress", "build-progress.json");
+  await NodeFSP.mkdir(NodePath.dirname(file), { recursive: true });
   const lock = `${file}.lock`;
   const temp = `${file}.${NodeCrypto.randomUUID()}.tmp`;
   // Desktop and mobile builds can report concurrently and must preserve each other's entries.
@@ -103,11 +103,10 @@ async function writeFallback(stateDir, report) {
 /** @param {import("@t3tools/contracts").BuildProgressReport} input */
 export async function reportBuildProgress(input) {
   const report = { ...input, updatedAtMs: input.updatedAtMs ?? Date.now() };
-  const stateDirs = resolveFallbackStateDirs();
-  await Promise.allSettled([
-    post(report),
-    ...stateDirs.map((stateDir) => writeFallback(stateDir, report)),
-  ]);
+  const stateDir = resolveStateDir();
+  if (!(await post(stateDir, report).catch(() => false))) {
+    await writeFallback(stateDir, report).catch(() => undefined);
+  }
 }
 
 async function runCli() {

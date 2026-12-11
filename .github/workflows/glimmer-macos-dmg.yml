@@ -110,27 +110,31 @@ jobs:
           unset T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_RELAY_URL
           node scripts/build-desktop-artifact.ts --platform mac --arch arm64 --target dmg --no-signed --output-dir "$T3CODE_DESKTOP_OUTPUT_DIR"
 
-      - name: Package versioned Glimmer macOS DMG
+      - name: Package versioned Glimmer macOS artifacts
         shell: bash
         run: |
           set -euo pipefail
-          built_dmg="$(find "$T3CODE_DESKTOP_OUTPUT_DIR" -maxdepth 2 -name '*.dmg' -type f -print | head -n 1)"
-          if [[ -z "$built_dmg" || ! -s "$built_dmg" ]]; then
-            echo "::error::No macOS DMG artifact was produced in $T3CODE_DESKTOP_OUTPUT_DIR"
-            ls -la "$T3CODE_DESKTOP_OUTPUT_DIR" || true
-            exit 1
-          fi
           versioned_dmg_name="Glimmer-macOS-v${RESOLVED_APP_VERSION}-arm64.dmg"
+          versioned_zip_name="Glimmer-macOS-v${RESOLVED_APP_VERSION}-arm64.zip"
           versioned_dmg_path="$GITHUB_WORKSPACE/${versioned_dmg_name}"
-          cp -f "$built_dmg" "$versioned_dmg_path"
-          shasum -a 256 "$versioned_dmg_path"
-          ls -lh "$versioned_dmg_path"
+          versioned_zip_path="$GITHUB_WORKSPACE/${versioned_zip_name}"
+          for artifact in "$versioned_dmg_name" "$versioned_zip_name"; do
+            if [[ ! -s "$T3CODE_DESKTOP_OUTPUT_DIR/$artifact" ]]; then
+              echo "::error::Missing macOS artifact: $artifact"
+              exit 1
+            fi
+            cp -f "$T3CODE_DESKTOP_OUTPUT_DIR/$artifact" "$GITHUB_WORKSPACE/$artifact"
+          done
+          shasum -a 256 "$versioned_dmg_path" "$versioned_zip_path"
+          ls -lh "$versioned_dmg_path" "$versioned_zip_path"
           {
             echo "RELEASE_ASSET_PATH=${versioned_dmg_path}"
+            echo "UPDATE_ASSET_PATH=${versioned_zip_path}"
           } >> "$GITHUB_ENV"
           cat <<EOF >> "$GITHUB_STEP_SUMMARY"
           ### 已生成微光 macOS (Apple Silicon) 安装镜像
-          - 产物文件：\`${versioned_dmg_name}\`
+          - 安装镜像：\`${versioned_dmg_name}\`
+          - 自动更新包：\`${versioned_zip_name}\`
           - 版本号：\`${RESOLVED_APP_VERSION}\`
           - 下载后双击打开并将 **Glimmer.app** 拖入 **Applications**；首次打开若提示未公证，请在「系统设置 → 隐私与安全性」点击「仍要打开」。
           EOF
@@ -139,6 +143,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Glimmer-macOS-dmg
-          path: ${{ env.RELEASE_ASSET_PATH }}
+          path: |
+            ${{ env.RELEASE_ASSET_PATH }}
+            ${{ env.UPDATE_ASSET_PATH }}
           if-no-files-found: error
           retention-days: 14

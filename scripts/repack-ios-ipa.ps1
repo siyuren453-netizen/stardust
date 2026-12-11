@@ -10,7 +10,7 @@
 
     常用参数：
       -BaseIpa      可选，基座 .ipa 路径（未传时自动从 build\base、.build\base 与 Downloads 查找最新基座并缓存到 build\base）
-      -OutIpa       可选，输出 .ipa 路径（默认 D:\ai\releases\Glimmer\Glimmer-iOS-v<版本号>.ipa）
+      -OutIpa       可选，输出 .ipa 路径（默认 release\Glimmer\Glimmer-iOS-v<版本号>.ipa）
       -Version      可选，更新 Info.plist 中的版本号和构建号，并用于默认文件名。不传时读取 stardust.version.json。
       -ResetCache   可选，透传 --reset-cache 给 expo export:embed
       -SkipBundle   可选，跳过 expo export:embed（调试替换打包时配合 -BundlePath 与可选 -AssetsDir）
@@ -353,7 +353,7 @@ try {
 
     $ResolvedBaseIpa = Resolve-BaseIpaPath -ExplicitPath $BaseIpa -RootDir $RepoRoot
     if ([string]::IsNullOrWhiteSpace($OutIpa)) {
-        $ResolvedOutIpa = Join-Path "D:\ai\releases\Glimmer" ("Glimmer-iOS-v{0}.ipa" -f $ResolvedVersion)
+        $ResolvedOutIpa = Join-Path (Join-Path $RepoRoot "release\Glimmer") ("Glimmer-iOS-v{0}.ipa" -f $ResolvedVersion)
     } else {
         $ResolvedOutIpa = Resolve-InputPath -PathValue $OutIpa -BaseDir $RepoRoot
     }

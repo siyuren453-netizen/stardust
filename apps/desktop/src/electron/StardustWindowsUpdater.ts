@@ -128,6 +128,14 @@ try {
   Write-UpdateLog 'Installation completed.'
   Remove-Item -LiteralPath $errorPath -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $backup, $previousBackup -Recurse -Force -ErrorAction SilentlyContinue
+  $backupName = Split-Path -Leaf $previousBackup
+  Get-ChildItem -LiteralPath (Split-Path -Parent $dir) -Directory -ErrorAction SilentlyContinue |
+    Where-Object {
+      $_.Name -match ('^' + [regex]::Escape($backupName) + '-[0-9a-f-]{36}$') -and
+      -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    } | ForEach-Object {
+      Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
   Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
 } catch {
   $failureReason = $_.Exception.Message
@@ -205,6 +213,7 @@ export function makeStardustWindowsUpdater(deps: StardustWindowsUpdaterDeps) {
   const installerTimeoutMs = deps.installerTimeoutMs ?? WINDOWS_INSTALLER_TIMEOUT_MS;
   return makeStardustUpdater(deps, {
     target: "Windows-x64",
+    installBeforeQuit: true,
     cacheRoot,
     beforeDownload: async () => (payloadPath) => Promise.resolve(payloadPath),
     readLastInstallError: (expectedVersion) =>

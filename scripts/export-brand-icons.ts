@@ -2,6 +2,7 @@
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -666,42 +667,78 @@ const writeAtomically = Effect.fn("iconExport.writeAtomically")(function* (
   );
 });
 
-const isCurrent = Effect.fn("iconExport.isCurrent")(function* (
-  repositoryRoot: string,
-  relativePath: string,
-  expected: Buffer,
-) {
+const ICON_HASH_SNAPSHOT = "scripts/icon-export-sha256.json";
+const decodeHashes = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
+);
+
+const hashIconFiles = Effect.fn("iconExport.hashIconFiles")(function* (repositoryRoot: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const targetPath = path.join(repositoryRoot, relativePath);
-  const exists = yield* fs.exists(targetPath).pipe(
-    Effect.mapError(
-      (cause) =>
-        new IconExportFileSystemError({
-          operation: "check-path",
-          path: targetPath,
-          cause,
-        }),
-    ),
+  const sourceFiles = Effect.fnUntraced(function* (
+    directory: string,
+  ): Effect.fn.Return<string[], import("effect/PlatformError").PlatformError> {
+    const files: string[] = [];
+    for (const name of yield* fs.readDirectory(path.join(repositoryRoot, directory))) {
+      const relative = `${directory}/${name}`;
+      const stat = yield* fs.stat(path.join(repositoryRoot, relative));
+      if (stat.type === "Directory") files.push(...(yield* sourceFiles(relative)));
+      else files.push(relative);
+    }
+    return files;
+  });
+  const sourcePaths = yield* Effect.forEach(ICON_VARIANTS, (variant) =>
+    sourceFiles(variant.source),
   );
-  if (!exists) return false;
+  const files = [
+    ...sourcePaths.flat(),
+    ...ICON_VARIANTS.flatMap((variant) => Object.values(variant.outputs)),
+    ...DEVELOPMENT_PUBLIC_ICON_OVERRIDES.map((override) => override.targetRelativePath),
+  ].sort();
+  const entries = yield* Effect.forEach(
+    files,
+    (file) =>
+      fs
+        .readFile(path.join(repositoryRoot, file))
+        .pipe(
+          Effect.map(
+            (bytes) => [file, NodeCrypto.createHash("sha256").update(bytes).digest("hex")] as const,
+          ),
+        ),
+    { concurrency: 8 },
+  );
+  return Object.fromEntries(entries);
+});
 
-  const actual = yield* fs.readFile(targetPath).pipe(
-    Effect.mapError(
-      (cause) =>
-        new IconExportFileSystemError({
-          operation: "read-file",
-          path: targetPath,
-          cause,
-        }),
-    ),
+const checkIconHashes = Effect.fn("iconExport.checkIconHashes")(function* (repositoryRoot: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const expected = yield* fs
+    .readFileString(path.join(repositoryRoot, ICON_HASH_SNAPSHOT))
+    .pipe(Effect.flatMap(decodeHashes));
+  const actual = yield* hashIconFiles(repositoryRoot);
+  const paths = [...new Set([...Object.keys(expected), ...Object.keys(actual)])].filter(
+    (file) => actual[file] !== expected[file],
   );
-  return Buffer.from(actual).equals(expected);
+  if (paths.length > 0) return yield* new IconExportAssetsStaleError({ paths });
+  yield* Console.log(
+    `All ${Object.keys(actual).length} icon source and output hashes are current.`,
+  );
 });
 
 export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOnly: boolean) {
   const fs = yield* FileSystem.FileSystem;
   const repositoryRoot = yield* RepositoryRoot;
+  if (checkOnly) {
+    yield* checkIconHashes(repositoryRoot).pipe(
+      Effect.tapError(() =>
+        Console.error(
+          "Run icons:export with a compatible Icon Composer ictool to regenerate the assets and hashes.",
+        ),
+      ),
+    );
+    return;
+  }
   const tool = yield* resolveIconComposerTool();
   const temporaryDirectory = yield* fs
     .makeTempDirectoryScoped({
@@ -745,26 +782,15 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
     generated.set(override.targetRelativePath, sourceContents);
   }
 
-  if (checkOnly) {
-    const stale = yield* Effect.filter(
-      [...generated.entries()],
-      ([relativePath, contents]) =>
-        isCurrent(repositoryRoot, relativePath, contents).pipe(Effect.map((current) => !current)),
-      { concurrency: "unbounded" },
-    );
-    if (stale.length > 0) {
-      return yield* new IconExportAssetsStaleError({
-        paths: stale.map(([relativePath]) => relativePath),
-      });
-    }
-    yield* Console.log(`All ${generated.size} generated icon assets are current.`);
-    return;
-  }
-
   yield* Effect.forEach(
     generated,
     ([relativePath, contents]) => writeAtomically(repositoryRoot, relativePath, contents),
     { concurrency: 1, discard: true },
+  );
+  yield* writeAtomically(
+    repositoryRoot,
+    ICON_HASH_SNAPSHOT,
+    Buffer.from(JSON.stringify(yield* hashIconFiles(repositoryRoot), null, 2) + "\n"),
   );
   yield* Console.log(`Updated ${generated.size} generated icon assets.`);
 });

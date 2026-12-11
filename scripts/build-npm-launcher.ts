@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // GitHub archives avoid npm scanning delays; output <output-dir>/t3/ and publishable t3.tgz.
+import { STARDUST_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -42,7 +43,7 @@ export function npmLauncherPackageManifest(version: string, databaseMigration: n
     bin: { t3: "./bin/t3.mjs" },
     files: ["bin", "dist"],
     engines: { node: ">=20.11" },
-    t3code: { databaseMigration },
+    t3code: { databaseMigration, releaseRepository: STARDUST_RELEASE_REPOSITORY },
   };
 }
 

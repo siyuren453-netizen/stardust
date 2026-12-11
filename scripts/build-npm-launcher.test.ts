@@ -382,7 +382,9 @@ fs.readFileSync = (file, ...rest) => {
 import { syncBuiltinESMExports } from "node:module";
 const { spawnSync } = childProcess;
 childProcess.spawnSync = (command, args, options) => spawnSync(command, args,
-  options?.timeout === undefined ? options : { ...options, timeout: 500 });
+  options?.timeout === undefined || !process.env.T3CODE_TEST_SHORT_PROBE
+    ? options
+    : { ...options, timeout: 3_000 });
 syncBuiltinESMExports();
 `,
           );
@@ -390,6 +392,7 @@ syncBuiltinESMExports();
             PATH: (yield* HostProcess.Environment).PATH,
             T3CODE_HOME: home,
             T3CODE_RELEASE_BASE_URL: release.baseUrl,
+            T3CODE_TEST_SHORT_PROBE: executable.includes("trap") ? "1" : undefined,
             T3CODE_TEST_READY: path.join(root, "probe-ready"),
             T3CODE_TEST_TERM: path.join(root, "probe-term"),
           };

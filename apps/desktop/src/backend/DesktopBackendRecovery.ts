@@ -15,11 +15,13 @@ import {
   type MacProcessAuditToken,
 } from "./MacProcessAuditToken.ts";
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
+import { loadWindowsProcessIdentity } from "./WindowsProcessIdentity.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
 const directoryName = "t3code-backend-recovery";
 const maxRecordBytes = 512;
 const isDarwin = NodeProcess.platform === "darwin";
+const isWindows = NodeProcess.platform === "win32";
 // Darwin sys/fcntl.h. Node accepts these open flags but does not export them. Linux has no
 // open-time locks, so there a record is written under a temporary name and renamed into place.
 const O_SHLOCK = isDarwin ? 0x10 : 0;
@@ -76,14 +78,15 @@ const isErrorCode = (error: unknown, code: string) =>
   (error as NodeJS.ErrnoException)?.code === code;
 
 function ownsPrivateFile(info: { uid: number; mode: number }): boolean {
-  return info.uid === NodeProcess.getuid?.() && (info.mode & 0o077) === 0;
+  return isWindows || (info.uid === NodeProcess.getuid?.() && (info.mode & 0o077) === 0);
 }
 
 async function readRecord(path: string): Promise<RecordReadResult> {
+  if (isWindows && !(await NodeFSP.lstat(path)).isFile()) return undefined;
   const file = await NodeFSP.open(
     path,
     NodeFS.constants.O_RDONLY |
-      NodeFS.constants.O_NOFOLLOW |
+      (isWindows ? 0 : NodeFS.constants.O_NOFOLLOW) |
       NodeFS.constants.O_NONBLOCK |
       O_SHLOCK,
   );
@@ -138,7 +141,12 @@ async function waitForExit(
 async function recoverRecord(
   native: MacProcessAuditToken,
   record: RecoveryRecord,
-  options: { launcherPid: number; signal: AbortSignal; onRecovery: (pid: number) => void },
+  options: {
+    launcherPid: number;
+    executable: string;
+    signal: AbortSignal;
+    onRecovery: (pid: number) => void;
+  },
 ): Promise<boolean> {
   const backendPid = auditTokenPid(record.backend);
   if (backendPid === options.launcherPid) return false;
@@ -148,14 +156,18 @@ async function recoverRecord(
     status(native, record.launcher) === "gone" &&
     status(native, record.backend) === "same" &&
     // macOS reparents orphans to launchd; Linux may pick a subreaper such as systemd --user.
-    native.parent(backendPid) !== auditTokenPid(record.launcher);
+    (isWindows
+      ? native.parent(backendPid) === auditTokenPid(record.launcher) &&
+        native.executable(backendPid)?.toLowerCase() === options.executable.toLowerCase()
+      : native.parent(backendPid) !== auditTokenPid(record.launcher));
 
   if (status(native, record.backend) === "gone") return true;
   if (!ownsOrphan()) return false;
 
   options.signal.throwIfAborted();
   options.onRecovery(backendPid);
-  native.signal(record.backend, "SIGTERM");
+  // The Windows backend shuts down on pipe EOF. Give it time to release its lock before killing it.
+  if (!isWindows) native.signal(record.backend, "SIGTERM");
   if (await waitForExit(native, record.backend, terminateGraceMs, options.signal)) return true;
   if (!ownsOrphan()) return false;
   options.signal.throwIfAborted();
@@ -164,6 +176,10 @@ async function recoverRecord(
 }
 
 async function readBootId(): Promise<string> {
+  if (isWindows) {
+    // Process creation timestamps in Windows tokens already span boots.
+    return "00000000-0000-0000-0000-000000000000";
+  }
   const bootId = isDarwin
     ? (
         await exec("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], { timeout: 1_000 })
@@ -174,7 +190,11 @@ async function readBootId(): Promise<string> {
 }
 
 const loadProcessIdentity = (): Promise<MacProcessAuditToken> =>
-  isDarwin ? loadMacProcessAuditToken() : Promise.resolve(linuxProcessIdentity);
+  isDarwin
+    ? loadMacProcessAuditToken()
+    : isWindows
+      ? loadWindowsProcessIdentity()
+      : Promise.resolve(linuxProcessIdentity);
 
 // A first launch can precede creation of the state directory. Resolve existing
 // ancestors so a symlinked home keeps the same key after that directory appears.
@@ -233,7 +253,9 @@ export function make(input: {
           launcher === undefined ||
           backend === undefined ||
           native.parent(backendPid) !== input.launcherPid ||
-          native.executable(backendPid) !== executable ||
+          (isWindows
+            ? native.executable(backendPid)?.toLowerCase() !== executable.toLowerCase()
+            : native.executable(backendPid) !== executable) ||
           native.read(backendPid) !== backend
         ) {
           throw new Error("Could not verify desktop ownership of the backend");
@@ -268,7 +290,7 @@ export function make(input: {
     async recover(signal: AbortSignal = new AbortController().signal): Promise<void> {
       try {
         await privateDirectory();
-        const { prefix } = await scope();
+        const { prefix, executable } = await scope();
         const records = (await NodeFSP.readdir(directory)).filter(
           (name) => name.startsWith(`${prefix}.`) && observedFileName.test(name),
         );
@@ -287,6 +309,7 @@ export function make(input: {
                   (record.bootId !== bootId ||
                     (await recoverRecord(native, record, {
                       launcherPid: input.launcherPid,
+                      executable,
                       signal,
                       onRecovery: input.onRecovery,
                     }))))

@@ -12,7 +12,7 @@ import {
   STARDUST_LATEST_RELEASE_API,
   appBundleOfResourcesPath,
 } from "../updates/stardustUpdate.ts";
-import { getDesktopActiveTaskCount } from "../updates/desktopUpdateActiveTasks.ts";
+import * as DesktopBackendActiveWork from "../backend/DesktopBackendActiveWork.ts";
 import * as ElectronUpdater from "./ElectronUpdater.ts";
 import * as StardustMacUpdater from "./StardustMacUpdater.ts";
 import * as StardustWindowsUpdater from "./StardustWindowsUpdater.ts";
@@ -109,6 +109,7 @@ export const layer = Layer.unwrap(
     });
     if (!buildInfo) return ElectronUpdater.layer;
     const fixturePort = fixtureUpdatePort();
+    const { probe } = yield* DesktopBackendActiveWork.DesktopBackendActiveWork;
     const shared: StardustUpdaterDeps = {
       buildInfo,
       // The network stack follows system proxy settings. Fixture requests stay on loopback.
@@ -125,10 +126,7 @@ export const layer = Layer.unwrap(
         });
       },
       quitApp: () => Electron.app.quit(),
-      checkActiveWork: async () => ({
-        activeTaskCount: getDesktopActiveTaskCount(),
-        activeBuildCount: 0,
-      }),
+      checkActiveWork: () => Effect.runPromise(probe),
       onWillQuit: (listener) => {
         Electron.app.on("will-quit", listener);
         return () => {
@@ -149,11 +147,14 @@ export const layer = Layer.unwrap(
       });
     }
     const currentAppPath =
-      platform === "darwin" && arch === "arm64" ? appBundleOfResourcesPath(resourcesPath) : null;
+      platform === "darwin" && (arch === "arm64" || arch === "x64")
+        ? appBundleOfResourcesPath(resourcesPath)
+        : null;
     if (!currentAppPath) return ElectronUpdater.layer;
     return StardustMacUpdater.layer({
       ...shared,
       currentAppPath,
+      architecture: arch === "x64" ? "x64" : "arm64",
       homeDirectory: NodeOS.homedir(),
       pid: process.pid,
       execFile,

@@ -14,11 +14,23 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
 
 import {
+  hasDesktopLauncherExited,
   makeApplyDesktopShellEnvironmentSnapshot,
   requireDesktopTelemetryWriteProgress,
 } from "./DesktopTelemetryReceiver.ts";
 
 describe("DesktopTelemetryReceiver", () => {
+  it("requires a confirmed Windows launcher exit after EOF", () => {
+    const probe = (code: string) => () => {
+      throw Object.assign(new Error(), { code });
+    };
+    expect(hasDesktopLauncherExited(42, 42, "win32", () => {})).toBe(false);
+    expect(hasDesktopLauncherExited(42, 42, "win32", probe("EPERM"))).toBe(false);
+    expect(hasDesktopLauncherExited(42, 42, "win32", probe("ESRCH"))).toBe(true);
+    expect(hasDesktopLauncherExited(1, 1, "win32", probe("ESRCH"))).toBe(false);
+    expect(hasDesktopLauncherExited(42, 1, "darwin", () => {})).toBe(true);
+  });
+
   it.live(
     "preserves system and bundled roots when the first snapshot withdraws overlapping extras",
     () =>

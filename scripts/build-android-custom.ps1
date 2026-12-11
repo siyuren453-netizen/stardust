@@ -3,7 +3,7 @@
 .SYNOPSIS
     在 Windows 本机直接编译并签名「微光」(Glimmer) Android Release APK。
 .DESCRIPTION
-    自动接入本机 D:\ai\tools\（jdk21 / android-sdk / gradle-home），复用与云端一致的
+    读取本机 JDK、Android SDK 和 Gradle 配置，复用与云端一致的
     expo prebuild + Gradle :app:assembleRelease + zipalign(16KB) + apksigner(v1/v2/v3) 流水线，
     并自动递增本地构建版本号（T3CODE_MOBILE_VERSION / T3CODE_ANDROID_VERSION_CODE）。
 
@@ -12,7 +12,7 @@
       -Version         显式指定 versionName（默认读取 stardust.version.json）
       -VersionCode     显式指定 versionCode（默认按版本号换算，如 v2.5.0 -> 20600、v2.5.1 -> 20601；无法换算时回退为 20600 + BuildNumber）
       -Abi             arm64-v8a（默认，包体小且快）或 universal（arm64-v8a + armeabi-v7a）
-      -OutApk          输出 APK 路径（默认 D:\ai\releases\Glimmer\Glimmer-Android-v<版本号>.apk）
+      -OutApk          输出 APK 路径（默认 release\Glimmer\Glimmer-Android-v<版本号>.apk）
       -KeystorePath    固定签名 keystore 路径（可选；默认自动复用 $env:USERPROFILE\.stardust-custom\glimmer-android-release.keystore，首次自动生成并持久化以便以后无缝覆盖升级）
       -KeyAlias        keystore 别名，默认 glimmer
       -Clean           忽略指纹并完整重新生成原生工程
@@ -60,7 +60,7 @@ $RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 $ResolvedVersion = Get-GlimmerVersion $RepoRoot ($Version.Trim() -replace '^v', '')
 $MobileDir = Join-Path $RepoRoot "apps\mobile"
 $AndroidDir = Join-Path $MobileDir "android"
-$CustomHomeDir = Join-Path $env:USERPROFILE ".stardust-custom"
+$CustomHomeDir = Get-GlimmerHome
 $BuildProgressJobId = [guid]::NewGuid().ToString()
 $BuildProgressStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $BuildProgressVersion = $ResolvedVersion
@@ -457,7 +457,7 @@ $AndroidAbis = if ($Abi -eq "universal") { "armeabi-v7a,arm64-v8a" } else { "arm
 $ResolvedOutApk = if (-not [string]::IsNullOrWhiteSpace($OutApk)) {
     if ([System.IO.Path]::IsPathRooted($OutApk)) { $OutApk } else { [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $OutApk)) }
 } else {
-    Join-Path "D:\ai\releases\Glimmer" ("Glimmer-Android-v{0}.apk" -f $ResolvedVersion)
+    Join-Path (Join-Path $RepoRoot "release\Glimmer") ("Glimmer-Android-v{0}.apk" -f $ResolvedVersion)
 }
 
 $WorkDir = Join-Path (Split-Path -Path $RepoRoot -Parent) ("tmp-android-apk-" + $PID)
@@ -482,8 +482,8 @@ try {
     if ($PackageId -notmatch '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$') {
         throw "无效的 Android 包名：$PackageId"
     }
-    $ResolvedJavaHome = Resolve-ToolDir -Explicit $JavaHome -EnvNames @("JAVA_HOME") -Defaults @("D:\ai\tools\jdk21", "D:\ai\tools\jdk17") -Label "JDK"
-    $ResolvedAndroidSdk = Resolve-ToolDir -Explicit $AndroidSdk -EnvNames @("ANDROID_HOME", "ANDROID_SDK_ROOT") -Defaults @("D:\ai\tools\android-sdk", "$env:LOCALAPPDATA\Android\Sdk") -Label "Android SDK"
+    $ResolvedJavaHome = Resolve-ToolDir -Explicit $JavaHome -EnvNames @("JAVA_HOME") -Defaults @() -Label "JDK"
+    $ResolvedAndroidSdk = Resolve-ToolDir -Explicit $AndroidSdk -EnvNames @("ANDROID_HOME", "ANDROID_SDK_ROOT") -Defaults @("$env:LOCALAPPDATA\Android\Sdk") -Label "Android SDK"
     Assert-ToolFiles $ResolvedJavaHome "JDK" @("bin\java.exe", "bin\javac.exe", "bin\keytool.exe")
     $SdkManager = Join-Path $ResolvedAndroidSdk "cmdline-tools\latest\bin\sdkmanager.bat"
     if (-not ((Test-Path -LiteralPath $SdkManager -PathType Leaf) -or (
@@ -492,9 +492,7 @@ try {
     ))) {
         throw "Android SDK 目录缺少 platforms 和 build-tools，且无法通过 sdkmanager 补齐：$ResolvedAndroidSdk"
     }
-    $DefaultGradleHome = if (Test-Path -LiteralPath "D:\ai\tools\gradle-home" -PathType Container) {
-        "D:\ai\tools\gradle-home"
-    } else { Join-Path $env:USERPROFILE ".gradle" }
+    $DefaultGradleHome = Join-Path $HOME ".gradle"
     $ResolvedGradleHome = Resolve-GradleUserHome $GradleHome $OriginalEnv["GRADLE_USER_HOME"] $DefaultGradleHome
     $UserPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
     $MachinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")

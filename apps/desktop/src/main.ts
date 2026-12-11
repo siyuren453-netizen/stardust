@@ -45,6 +45,7 @@ import * as DesktopAssets from "./app/DesktopAssets.ts";
 import * as DesktopPrimaryPaste from "./app/DesktopPrimaryPaste.ts";
 import * as DesktopBackendConfiguration from "./backend/DesktopBackendConfiguration.ts";
 import * as DesktopSystemProxy from "./backend/DesktopSystemProxy.ts";
+import * as DesktopBackendActiveWork from "./backend/DesktopBackendActiveWork.ts";
 import * as DesktopBackendPool from "./backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "./backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopNetworkInterfaces from "./backend/DesktopNetworkInterfaces.ts";
@@ -140,7 +141,6 @@ const layerElectron = Layer.mergeAll(
   ElectronSafeStorage.layer,
   ElectronShell.layer,
   ElectronTheme.layer,
-  ElectronUpdaterSelection.layer,
   ElectronWindow.layer,
   DesktopIpc.layer(Electron.ipcMain).pipe(Layer.provide(ElectronWindow.layer)),
 );
@@ -229,6 +229,8 @@ const layerDesktopApplication = Layer.mergeAll(
     ),
   ),
   // Updates closes the same tunnels the SSH IPC opens before quitAndInstall.
+  Layer.provideMerge(ElectronUpdaterSelection.layer),
+  Layer.provideMerge(DesktopBackendActiveWork.layer),
   Layer.provideMerge(layerDesktopSsh),
   Layer.provideMerge(layerDesktopWslBackend),
   Layer.provideMerge(layerDesktopLocalEnvironmentAuth),

@@ -2985,7 +2985,7 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
   if (!owner || !repo || rest.length > 0) return undefined;
   // This fork must never bake the upstream project's feed into an app: that app would offer
   // upstream builds as updates. No feed is the safe default; the installed app then has no updater.
-  if (owner.toLowerCase() === "pingdotgg") return undefined;
+  if (["pingdotgg", "zds-xiaoxin"].includes(owner.toLowerCase())) return undefined;
 
   return {
     provider: "github",
@@ -3118,7 +3118,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
-      ...(platform === "win" && /^[1-9]\d*\.\d+\.\d+$/.test(version)
+      ...((platform === "win" || platform === "mac") && /^[1-9]\d*\.\d+\.\d+$/.test(version)
         ? [{ from: "apps/desktop/prod-resources/stardust-build.json", to: "stardust-build.json" }]
         : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
@@ -3144,8 +3144,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac") {
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
+    if (!signed) buildConfig.afterSign = path.join(repoRoot, "scripts/sign-macos-ad-hoc.cjs");
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
+      artifactName: "Glimmer-macOS-v${version}-${arch}.${ext}",
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
       // Without a zh_CN.lproj, macOS shows the menus and dialogs it adds itself
@@ -3198,7 +3200,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           role: "Viewer",
         },
       ],
-      ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
+      ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : { identity: null }),
       ...(macPasskeySigning
         ? {
             entitlements: macPasskeySigning.entitlementsPath,
@@ -4470,7 +4472,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.platform === "win"
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
-  if (options.platform === "win" && /^[1-9]\d*\.\d+\.\d+$/.test(appVersion)) {
+  if (
+    (options.platform === "win" || options.platform === "mac") &&
+    /^[1-9]\d*\.\d+\.\d+$/.test(appVersion)
+  ) {
     yield* fs.writeFileString(
       path.join(stageProdResourcesDir, "stardust-build.json"),
       yield* encodeJsonString({ communityVersion: appVersion, sourceCommit: commitHash }),
