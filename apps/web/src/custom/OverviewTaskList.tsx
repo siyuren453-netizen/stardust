@@ -10,8 +10,14 @@ import {
   deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type OrchestrationV2ThreadProjection,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { BotIcon, LayoutGridIcon, PlusIcon } from "lucide-react";
 import { use, useState } from "react";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
@@ -31,29 +37,63 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { displayThreadTitle } from "../i18n";
 import { useUiText } from "../i18n/useUiText";
 import { cn, newMessageId } from "../lib/utils";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { derivePendingApprovals } from "../session-logic";
 import { useProjects, useThreadProjection } from "../state/entities";
+import { useConnectedEnvironmentIds } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
-import { threadEnvironment } from "../state/threads";
+import { environmentThreadStateAtom, threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
+import { waitForAtomValue } from "../state/waitForAtomValue";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
   buildWebFailureRetryTurnInput,
   findWebRetrySourceUserMessage,
 } from "./FailureDiagnosticCard";
 import type { PanoramicProviderDisplay } from "./PanoramicFlowCanvas";
+import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { buildOverviewTaskGroups, type OverviewGroup } from "./overviewTaskList.logic";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 import { useOverviewText } from "./i18n/overviewText";
 
+const ALL_VIEW_DONE_LIMIT = 8;
+const DONE_PAGE_SIZE = 20;
+const RETRY_PROJECTION_LOAD_TIMEOUT_MS = 5_000;
+
+async function loadThreadProjectionOnDemand(
+  ref: ScopedThreadRef,
+): Promise<OrchestrationV2ThreadProjection | null> {
+  const stateAtom = environmentThreadStateAtom(ref.environmentId, ref.threadId);
+  const unmount = appAtomRegistry.mount(stateAtom);
+  try {
+    const settled = await waitForAtomValue({
+      registry: appAtomRegistry,
+      atom: stateAtom,
+      predicate: (result) => {
+        if (!AsyncResult.isSuccess(result)) return false;
+        const { status, data, error } = result.value;
+        return Option.isSome(data) || status === "deleted" || Option.isSome(error);
+      },
+      timeoutMs: RETRY_PROJECTION_LOAD_TIMEOUT_MS,
+    });
+    if (!settled) return null;
+    const latest = appAtomRegistry.get(stateAtom);
+    return AsyncResult.isSuccess(latest) ? Option.getOrNull(latest.value.data) : null;
+  } finally {
+    unmount();
+  }
+}
+
 function OverviewTaskRow({
   thread,
   project,
+  hostLabel,
   provider,
   status,
 }: {
   readonly thread: EnvironmentThreadShell;
   readonly project: string | undefined;
+  readonly hostLabel: string | undefined;
   readonly provider: PanoramicProviderDisplay;
   readonly status: NonNullable<ReturnType<typeof classifyPanoramicThreadStatus>>;
 }) {
@@ -62,7 +102,7 @@ function OverviewTaskRow({
   const navigate = useNavigate();
   const keepAliveHidden = use(KeepAliveHiddenContext);
   const ref = scopeThreadRef(thread.environmentId, thread.id);
-  const needsDetail = !keepAliveHidden && (thread.hasPendingApprovals || status.column === "error");
+  const needsDetail = !keepAliveHidden && thread.hasPendingApprovals;
   const projection = useThreadProjection(needsDetail ? ref : null)?.projection;
   const approval =
     projection && thread.hasPendingApprovals
@@ -78,29 +118,41 @@ function OverviewTaskRow({
     approval?.reason ?? approval?.detail ?? thread.runtime?.lastError ?? provider.modelDisplayName;
 
   async function retry() {
-    if (!projection || !canOperate || busy) return;
+    if (!canOperate || busy) return;
     setBusy(true);
-    const runtime = deriveThreadStructureRuntime(projection);
-    const resumableRunId = deriveResumableRunId(projection, runtime);
-    const held = projection.runs.some((run) => run.status === "queued" && run.queueHeld === true);
-    const messages = projection.turnItems.flatMap((item) =>
-      item.type === "user_message" ? [{ ...item, role: "user" as const }] : [],
-    );
-    await start({
-      environmentId: thread.environmentId,
-      input: buildWebFailureRetryTurnInput({
-        threadId: thread.id,
-        messageId: newMessageId(),
-        modelSelection: thread.modelSelection,
-        runtimeMode: thread.runtimeMode,
-        interactionMode: thread.interactionMode,
-        resumableRunId,
-        canResume: canResumeThread(projection, resumableRunId, held),
-        sourceUserMessage: findWebRetrySourceUserMessage(messages, projection.runs),
-        fallbackText: text("Retry the previous step."),
-      }),
-    });
-    setBusy(false);
+    try {
+      const loadedProjection = projection ?? (await loadThreadProjectionOnDemand(ref));
+      const runtime = loadedProjection ? deriveThreadStructureRuntime(loadedProjection) : null;
+      const resumableRunId =
+        loadedProjection && runtime ? deriveResumableRunId(loadedProjection, runtime) : null;
+      const held =
+        loadedProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ??
+        false;
+      const messages =
+        loadedProjection?.turnItems.flatMap((item) =>
+          item.type === "user_message" ? [{ ...item, role: "user" as const }] : [],
+        ) ?? [];
+      await start({
+        environmentId: thread.environmentId,
+        input: buildWebFailureRetryTurnInput({
+          threadId: thread.id,
+          messageId: newMessageId(),
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          resumableRunId,
+          canResume: loadedProjection
+            ? canResumeThread(loadedProjection, resumableRunId, held)
+            : false,
+          sourceUserMessage: loadedProjection
+            ? findWebRetrySourceUserMessage(messages, loadedProjection.runs)
+            : null,
+          fallbackText: text("Retry the previous step."),
+        }),
+      });
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -125,6 +177,7 @@ function OverviewTaskRow({
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           <span className="line-clamp-1">{displayThreadTitle(thread.title)}</span>
           {project ? <WorkspaceTag>{project}</WorkspaceTag> : null}
+          {hostLabel ? <WorkspaceTag>{hostLabel}</WorkspaceTag> : null}
         </div>
       }
       detail={
@@ -173,7 +226,7 @@ function OverviewTaskRow({
             <Button
               size="compact"
               variant="outline"
-              disabled={!projection || !canOperate || busy}
+              disabled={!canOperate || busy}
               onClick={() => void retry()}
             >
               {text("Retry task")}
@@ -198,17 +251,44 @@ export function OverviewTaskList({
   const { t: overviewText } = useOverviewText();
   const navigate = useNavigate();
   const projects = useProjects();
+  const { targets, isMultiHost, primaryEnvironmentId, labelById } = useMultiHostEnvironments();
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const { defaultProjectRef, handleNewThread } = useHandleNewThread();
   const [view, setView] = useState<"all" | OverviewGroup>("all");
+  const [doneVisibleCount, setDoneVisibleCount] = useState(DONE_PAGE_SIZE);
   const groups = buildOverviewTaskGroups(threads);
+  const connectedTargets =
+    connectedEnvironmentIds.length > 0
+      ? targets.filter((target) => connectedEnvironmentIds.includes(target.environmentId))
+      : [];
+  const effectiveOnline = online && connectedTargets.length > 0;
+  const onlineHostLabel = !effectiveOnline
+    ? text("Connecting")
+    : connectedTargets.length > 1
+      ? `${overviewText("{count} hosts", { count: connectedTargets.length })} · ${text("Online")}`
+      : connectedTargets[0]?.label
+        ? `${connectedTargets[0].label} · ${text("Online")}`
+        : text("Online");
+  const showHostTag =
+    isMultiHost || new Set(threads.map((thread) => thread.environmentId)).size > 1;
+  const selectView = (next: "all" | OverviewGroup) => {
+    setView(next);
+    if (next === "done") {
+      setDoneVisibleCount(DONE_PAGE_SIZE);
+    }
+  };
   const projectNames = new Map(
     projects.map((project) => [JSON.stringify([project.environmentId, project.id]), project.title]),
   );
   const projectKey = (thread: EnvironmentThreadShell) =>
     JSON.stringify([thread.environmentId, thread.projectId]);
-  const butler = threads.find(
+  const activeButlers = threads.filter(
     (thread) => thread.assistantProfile?.kind === "butler" && thread.archivedAt === null,
   );
+  const butler =
+    (primaryEnvironmentId !== null
+      ? activeButlers.find((thread) => thread.environmentId === primaryEnvironmentId)
+      : undefined) ?? activeButlers[0];
   const metrics = [
     {
       id: "needs_you",
@@ -310,7 +390,10 @@ export function OverviewTaskList({
     {
       id: "done" as const,
       title: text("Recently completed"),
-      rows: view === "done" ? groups.done : groups.done.slice(0, 8),
+      rows:
+        view === "done"
+          ? groups.done.slice(0, doneVisibleCount)
+          : groups.done.slice(0, ALL_VIEW_DONE_LIMIT),
       totalCount: groups.done.length,
     },
   ];
@@ -318,11 +401,7 @@ export function OverviewTaskList({
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <PageTopBar
         title={text("Overview workspace")}
-        tags={
-          <WorkspaceTag online={online}>
-            {online ? text("Local machine online") : text("Connecting")}
-          </WorkspaceTag>
-        }
+        tags={<WorkspaceTag online={effectiveOnline}>{onlineHostLabel}</WorkspaceTag>}
         actions={
           <>
             <Button
@@ -369,7 +448,7 @@ export function OverviewTaskList({
               role="tab"
               aria-selected={view === id}
               count={count}
-              onClick={() => setView(id)}
+              onClick={() => selectView(id)}
             >
               {label}
             </WorkspaceTab>
@@ -386,7 +465,7 @@ export function OverviewTaskList({
               type="button"
               key={metric.id}
               aria-pressed={view === metric.id}
-              onClick={() => setView(view === metric.id ? "all" : metric.id)}
+              onClick={() => selectView(view === metric.id ? "all" : metric.id)}
               className="flex items-baseline justify-between gap-2 border-border px-3.5 py-2.5 text-start not-first:border-l hover:bg-accent focus-visible:outline-ring"
             >
               <span className="text-xs text-muted-foreground">{metric.label}</span>
@@ -416,15 +495,28 @@ export function OverviewTaskList({
                       key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
                       thread={thread}
                       project={projectNames.get(projectKey(thread))}
+                      hostLabel={
+                        showHostTag
+                          ? (labelById.get(thread.environmentId) ?? thread.environmentId)
+                          : undefined
+                      }
                       provider={providerFor(thread)}
                       status={status}
                     />
                   ))}
-                  {view === "all" &&
-                  section.id === "done" &&
-                  section.totalCount > section.rows.length ? (
+                  {section.id === "done" && section.totalCount > section.rows.length ? (
                     <div className="flex justify-end px-3.5 py-2">
-                      <Button size="compact" variant="ghost-muted" onClick={() => setView("done")}>
+                      <Button
+                        size="compact"
+                        variant="ghost-muted"
+                        onClick={() => {
+                          if (view === "all") {
+                            selectView("done");
+                          } else {
+                            setDoneVisibleCount((count) => count + DONE_PAGE_SIZE);
+                          }
+                        }}
+                      >
                         {overviewText("Show {count} more", {
                           count: section.totalCount - section.rows.length,
                         })}

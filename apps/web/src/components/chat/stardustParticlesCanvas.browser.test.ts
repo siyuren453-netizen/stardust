@@ -47,3 +47,25 @@ it("suspends the particle timer when the chat column has no drawable area", asyn
     canvas.remove();
   }
 });
+
+it("pauses automatically after idle timeout and wakes on user activity", async () => {
+  const canvas = document.createElement("canvas");
+  canvas.style.width = "240px";
+  canvas.style.height = "120px";
+  document.body.append(canvas);
+  const engine = mountStardustParticles(canvas, { idlePauseMs: 80 });
+  expect(engine).not.toBeNull();
+  try {
+    window.dispatchEvent(new Event("focus"));
+    engine!.setPaused(false);
+    await vi.waitFor(() => expect(canvas.dataset.motion).toBe("running"));
+    await vi.waitFor(() => expect(canvas.dataset.motion).toBe("paused"));
+
+    window.dispatchEvent(new Event("pointermove"));
+    await vi.waitFor(() => expect(canvas.dataset.motion).toBe("running"));
+    await vi.waitFor(() => expect(canvas.dataset.motion).toBe("paused"));
+  } finally {
+    engine?.destroy();
+    canvas.remove();
+  }
+});

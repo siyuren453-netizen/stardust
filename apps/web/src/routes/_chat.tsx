@@ -65,6 +65,20 @@ const KEEP_ALIVE_UTILITY_PAGES: readonly KeepAliveUtilityPage[] = [
   "transfer",
   "metrics",
 ];
+const MAX_KEEP_ALIVE_UTILITY_PAGES = 2;
+
+function touchKeepAliveUtilityPages(
+  pages: readonly KeepAliveUtilityPage[],
+  activePage: KeepAliveUtilityPage | null,
+): readonly KeepAliveUtilityPage[] {
+  if (activePage === null) return pages;
+  if (pages[pages.length - 1] === activePage && pages.length <= MAX_KEEP_ALIVE_UTILITY_PAGES) {
+    return pages;
+  }
+  const next = pages.filter((page) => page !== activePage);
+  next.push(activePage);
+  return next.slice(-MAX_KEEP_ALIVE_UTILITY_PAGES);
+}
 
 function resolveKeepAliveUtilityPage(pathname: string): KeepAliveUtilityPage | null {
   switch (pathname) {
@@ -254,24 +268,15 @@ function ChatRouteLayout() {
     ? null
     : routeKeepAliveUtilityPage;
 
-  const [mountedUtilityPages, setMountedUtilityPages] = useState<{
-    readonly overview: boolean;
-    readonly board: boolean;
-    readonly bots: boolean;
-    readonly transfer: boolean;
-    readonly metrics: boolean;
-  }>(() => ({
-    overview: activeUtilityPage === "overview",
-    board: activeUtilityPage === "board",
-    bots: activeUtilityPage === "bots",
-    transfer: activeUtilityPage === "transfer",
-    metrics: activeUtilityPage === "metrics",
-  }));
-  if (activeUtilityPage !== null && !mountedUtilityPages[activeUtilityPage]) {
-    setMountedUtilityPages({
-      ...mountedUtilityPages,
-      [activeUtilityPage]: true,
-    });
+  const [mountedUtilityPages, setMountedUtilityPages] = useState<readonly KeepAliveUtilityPage[]>(
+    () => (activeUtilityPage !== null ? [activeUtilityPage] : []),
+  );
+  const nextMountedUtilityPages = touchKeepAliveUtilityPages(
+    mountedUtilityPages,
+    activeUtilityPage,
+  );
+  if (nextMountedUtilityPages !== mountedUtilityPages) {
+    setMountedUtilityPages(nextMountedUtilityPages);
   }
 
   return (
@@ -301,7 +306,7 @@ function ChatRouteLayout() {
           </div>
         ) : null}
         {KEEP_ALIVE_UTILITY_PAGES.map((pageKey) =>
-          mountedUtilityPages[pageKey] ? (
+          mountedUtilityPages.includes(pageKey) ? (
             <KeepAliveUtilitySlot
               key={pageKey}
               pageKey={pageKey}

@@ -10,21 +10,36 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import { makeThreadProjectionFixture } from "../test-fixtures";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createRunningThreadKeepAliveAtom } from "./threads";
+import { createRunningThreadKeepAliveAtom, MAX_BACKGROUND_RUNNING_KEEP_ALIVE } from "./threads";
 
 const LOCAL = EnvironmentId.make("local");
 const REMOTE = EnvironmentId.make("remote");
 
 type Status = "running" | "starting" | "preparing" | "queued" | "waiting" | "idle";
-function shell(id: string, status: Status | null) {
-  return { id: ThreadId.make(id), status: status ?? "idle" } satisfies Pick<
-    OrchestrationV2ThreadShell,
-    "id" | "status"
+type ShellFixture = Pick<OrchestrationV2ThreadShell, "id" | "status"> &
+  Partial<
+    Pick<
+      OrchestrationV2ThreadShell,
+      | "lineage"
+      | "delegatedFrom"
+      | "activityRunStartedAt"
+      | "latestRunStartedAt"
+      | "latestRunRequestedAt"
+      | "createdAt"
+    >
   >;
+
+function shell(
+  id: string,
+  status: Status | null,
+  overrides: Omit<ShellFixture, "id" | "status"> = {},
+): ShellFixture {
+  return { id: ThreadId.make(id), status: status ?? "idle", ...overrides };
 }
 function detail(id: string, status: Status, overrides: Partial<EnvironmentThreadState> = {}) {
   const projection = makeThreadProjectionFixture();
@@ -165,5 +180,103 @@ describe("createRunningThreadKeepAliveAtom", () => {
     expect(h.openStreams()).toEqual(["remote:d"]);
     h.registry.set(h.environmentIds, [LOCAL]);
     expect(h.openStreams()).toEqual([]);
+  });
+
+  it("skips delegated and subagent child threads while keeping user forks", () => {
+    const h = makeHarness();
+    const rootId = ThreadId.make("root");
+    h.registry.set(h.threads(LOCAL), [
+      shell("root", "running", {
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: rootId },
+      }),
+      shell("forked", "running", {
+        lineage: { parentThreadId: rootId, relationshipToParent: "fork", rootThreadId: rootId },
+      }),
+      shell("subagent", "running", {
+        lineage: { parentThreadId: rootId, relationshipToParent: "subagent", rootThreadId: rootId },
+      }),
+      shell("side-chat", "running", {
+        lineage: {
+          parentThreadId: rootId,
+          relationshipToParent: null,
+          rootThreadId: rootId,
+          sideChat: true,
+        },
+      }),
+      shell("workflow-step", "running", {
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("workflow-step"),
+          workflowStep: true,
+        },
+      }),
+      shell("delegated-remote", "running", {
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("delegated-remote"),
+        },
+        delegatedFrom: {
+          environmentId: REMOTE,
+          threadId: ThreadId.make("parent-on-remote"),
+          title: "Parent",
+        },
+      }),
+    ]);
+
+    expect(h.openStreams()).toEqual(["local:forked", "local:root"]);
+  });
+
+  it("caps mounted top-level running threads to MAX_BACKGROUND_RUNNING_KEEP_ALIVE most recent across hosts", () => {
+    const h = makeHarness();
+    expect(MAX_BACKGROUND_RUNNING_KEEP_ALIVE).toBe(6);
+
+    h.registry.set(h.threads(LOCAL), [
+      shell("l1", "running", { activityRunStartedAt: DateTime.makeUnsafe(1_000) }),
+      shell("l2", "running", { activityRunStartedAt: DateTime.makeUnsafe(3_000) }),
+      shell("l3", "running", { activityRunStartedAt: DateTime.makeUnsafe(5_000) }),
+      shell("l4", "running", { activityRunStartedAt: DateTime.makeUnsafe(7_000) }),
+      shell("l-child", "running", {
+        activityRunStartedAt: DateTime.makeUnsafe(99_000),
+        lineage: {
+          parentThreadId: ThreadId.make("l4"),
+          relationshipToParent: "subagent",
+          rootThreadId: ThreadId.make("l4"),
+        },
+      }),
+    ]);
+    h.registry.set(h.threads(REMOTE), [
+      shell("r1", "running", { activityRunStartedAt: DateTime.makeUnsafe(2_000) }),
+      shell("r2", "running", { activityRunStartedAt: DateTime.makeUnsafe(4_000) }),
+      shell("r3", "running", { activityRunStartedAt: DateTime.makeUnsafe(6_000) }),
+      shell("r4", "running", { activityRunStartedAt: DateTime.makeUnsafe(8_000) }),
+    ]);
+
+    expect(h.openStreams()).toEqual([
+      "local:l2",
+      "local:l3",
+      "local:l4",
+      "remote:r2",
+      "remote:r3",
+      "remote:r4",
+    ]);
+
+    // When a new running thread arrives, draining stopped threads cannot push total mounts over the cap.
+    h.registry.set(h.stateAtom(LOCAL, "l2"), detail("l2", "running"));
+    h.registry.set(h.threads(LOCAL), [
+      shell("l2", "idle", { activityRunStartedAt: DateTime.makeUnsafe(3_000) }),
+      shell("l3", "running", { activityRunStartedAt: DateTime.makeUnsafe(5_000) }),
+      shell("l4", "running", { activityRunStartedAt: DateTime.makeUnsafe(7_000) }),
+      shell("l5", "running", { activityRunStartedAt: DateTime.makeUnsafe(9_000) }),
+    ]);
+    expect(h.openStreams()).toEqual([
+      "local:l3",
+      "local:l4",
+      "local:l5",
+      "remote:r2",
+      "remote:r3",
+      "remote:r4",
+    ]);
   });
 });
