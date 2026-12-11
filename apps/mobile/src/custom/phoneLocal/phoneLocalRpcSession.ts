@@ -39,7 +39,7 @@ import * as Socket from "effect/socket/Socket";
 import {
   createLocalAttachmentUploadSlot,
   deleteLocalAttachment,
-  getLocalAttachment,
+  ensureLocalAttachmentLoaded,
   storeLocalAttachment,
 } from "./phoneLocalAttachments";
 import {
@@ -586,7 +586,7 @@ export class PhoneLocalWebSocket {
             : null;
         const attachmentId =
           resource && typeof resource.attachmentId === "string" ? resource.attachmentId : null;
-        const stored = attachmentId ? getLocalAttachment(attachmentId) : null;
+        const stored = attachmentId ? await ensureLocalAttachmentLoaded(attachmentId) : null;
         if (!stored) {
           this.sendDefect(req.id, new Error("Attachment not found on phone-local runtime."));
           return;

@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { deleteLocalAttachments } from "./phoneLocalAttachments";
 import { deleteLocalThread } from "./phoneLocalDb";
 import {
   buildThreadProjection,
@@ -110,6 +111,7 @@ export async function launchPhoneLocalThread(
       queuedDispatches: [],
       nextItemOrdinal: 0,
       nextRunOrdinal: 1,
+      nextMessageSequence: 1,
       activeRunId: null,
       latestRunId: null,
       abortController: null,
@@ -205,6 +207,7 @@ export async function dispatchPhoneLocalCommand(
         queuedDispatches: [],
         nextItemOrdinal: 0,
         nextRunOrdinal: 1,
+        nextMessageSequence: 1,
         activeRunId: null,
         latestRunId: null,
         abortController: null,
@@ -327,6 +330,27 @@ export async function dispatchPhoneLocalCommand(
     case "thread.delete": {
       const state = threadStates.get(command.threadId);
       if (!state) return { sequence: fallbackSequence };
+      const attachmentIds = new Set<string>();
+      for (const msg of state.messages) {
+        for (const att of msg.attachments) {
+          if (att.id) attachmentIds.add(att.id);
+        }
+      }
+      for (const item of state.turnItems) {
+        if (
+          (item.type === "user_message" || item.type === "assistant_message") &&
+          item.attachments
+        ) {
+          for (const att of item.attachments) {
+            if (att.id) attachmentIds.add(att.id);
+          }
+        }
+      }
+      for (const queued of state.queuedDispatches) {
+        for (const att of queued.attachments) {
+          if (att.id) attachmentIds.add(att.id);
+        }
+      }
       state.queuedDispatches.length = 0;
       state.userStopped = true;
       state.activeRunId = null;
@@ -335,6 +359,18 @@ export async function dispatchPhoneLocalCommand(
       threadStates.delete(command.threadId);
       state.abortController?.abort();
       state.abortController = null;
+      if (attachmentIds.size > 0) {
+        for (const other of threadStates.values()) {
+          for (const msg of other.messages) {
+            for (const att of msg.attachments) {
+              attachmentIds.delete(att.id);
+            }
+          }
+        }
+        if (attachmentIds.size > 0) {
+          deleteLocalAttachments(attachmentIds);
+        }
+      }
       emitThreadEvent(state, {
         id: EventId.make(nextId("evt")),
         threadId: state.thread.id,

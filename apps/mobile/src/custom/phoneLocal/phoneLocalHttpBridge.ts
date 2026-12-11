@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
-import { commitLocalAttachmentUpload, getLocalAttachment } from "./phoneLocalAttachments";
+import { commitLocalAttachmentUpload, ensureLocalAttachmentLoaded } from "./phoneLocalAttachments";
 import {
   buildPhoneLocalAuthSession,
   buildPhoneLocalEnvironmentDescriptor,
@@ -98,7 +98,7 @@ export async function handlePhoneLocalHttpRequest(
 
   const assetMatch = /^\/api\/assets\/([^/]+)\/[^/]+$/u.exec(pathname);
   if (assetMatch?.[1]) {
-    const stored = getLocalAttachment(decodeURIComponent(assetMatch[1]));
+    const stored = await ensureLocalAttachmentLoaded(decodeURIComponent(assetMatch[1]));
     if (!stored) {
       return jsonResponse({ ok: false, error: m(msg("Attachment not found.")) }, 404);
     }

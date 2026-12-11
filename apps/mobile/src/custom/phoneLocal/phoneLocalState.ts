@@ -20,6 +20,7 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { hydratePersistedLocalAttachments } from "./phoneLocalAttachments";
 import {
   listLocalMessages,
   listLocalProviders,
@@ -72,10 +73,19 @@ export async function ensurePhoneLocalInitialized(): Promise<void> {
   initPromise = (async () => {
     await listLocalProviders();
     const threads = await listLocalThreads();
+    const attachmentIdsToHydrate = new Set<string>();
     for (const record of threads) {
       const dbMessages = await listLocalMessages(record.id);
+      for (const msg of dbMessages) {
+        for (const att of msg.attachments ?? []) {
+          if (att.id) attachmentIdsToHydrate.add(att.id);
+        }
+      }
       const state = hydrateThreadFromDb(record, dbMessages, globalSequence);
       threadStates.set(state.thread.id, state);
+    }
+    if (attachmentIdsToHydrate.size > 0) {
+      await hydratePersistedLocalAttachments(attachmentIdsToHydrate);
     }
     initialized = true;
   })();
