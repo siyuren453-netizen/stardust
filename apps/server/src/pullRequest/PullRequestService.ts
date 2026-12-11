@@ -208,6 +208,10 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestSummary, PullRequestError>;
     /** Whether the reference's host batches summary reads; false when it cannot be resolved. */
     readonly batchesReads: (input: PullRequestRef) => Effect.Effect<boolean>;
+    readonly canDiscoverBranches: (
+      kind: SourceControlProviderKind,
+      host: string,
+    ) => Effect.Effect<boolean>;
     readonly stack: (
       input: PullRequestRef,
       options?: {
@@ -565,6 +569,12 @@ function withRateLimitBackoff(
       : { unavailableRequirement: api.unavailableRequirement }),
     ...(api.repositoryKey === undefined ? {} : { repositoryKey: api.repositoryKey }),
     ...(api.servesHost === undefined ? {} : { servesHost: api.servesHost }),
+    ...(api.canDiscoverBranches === undefined
+      ? {}
+      : { canDiscoverBranches: api.canDiscoverBranches }),
+    ...(api.forgetCredentialMisses === undefined
+      ? {}
+      : { forgetCredentialMisses: api.forgetCredentialMisses }),
     ...(api.readsPublicHostWithoutCheckout === undefined
       ? {}
       : { readsPublicHostWithoutCheckout: api.readsPublicHostWithoutCheckout }),
@@ -3858,14 +3868,16 @@ export const make = Effect.gen(function* () {
             Effect.ignore,
           );
     }
+    let credentialHost = reference?.host;
     if (reference !== undefined) {
       yield* canonicalRef(reference).pipe(
-        Effect.flatMap((ref) =>
-          forgetProviderReads({ repository: ref.repository, number: ref.number }).pipe(
+        Effect.flatMap((ref) => {
+          credentialHost = ref.host;
+          return forgetProviderReads({ repository: ref.repository, number: ref.number }).pipe(
             Effect.andThen(readCache.invalidate(refScope(ref))),
             Effect.andThen(Effect.sync(() => bumpRefEpoch(ref))),
-          ),
-        ),
+          );
+        }),
         Effect.ignore,
       );
     } else {
@@ -3876,6 +3888,11 @@ export const make = Effect.gen(function* () {
       yield* Cache.invalidateAll(viewerFlights);
     }
     if (options?.notifyReaders) {
+      yield* Effect.forEach(
+        registry.kinds,
+        (kind) => registry.get(kind)?.forgetCredentialMisses?.(credentialHost) ?? Effect.void,
+        { discard: true },
+      );
       yield* SubscriptionRef.set(pullRequestRefreshes, ++epochCounter);
     }
   });
@@ -4214,6 +4231,9 @@ export const make = Effect.gen(function* () {
     }),
     summary: credentialCached(summary),
     batchesReads,
+    canDiscoverBranches: Effect.fn("PullRequestService.canDiscoverBranches")(
+      (kind, host) => registry.get(kind)?.canDiscoverBranches?.(host) ?? Effect.succeed(true),
+    ),
     stack: credentialCached(stack),
     subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
       Effect.map((subscription) => Stream.fromSubscription(subscription)),

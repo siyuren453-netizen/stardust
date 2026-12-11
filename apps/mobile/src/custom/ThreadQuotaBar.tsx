@@ -54,10 +54,8 @@ export function SubscriptionQuotaTrackList(props: {
   const variant = props.variant ?? "stacked";
 
   const renderTrack = (item: QuotaPaceItem) => {
-    const used = item.usedPercent ?? 0;
-    const pace = item.pacePercent;
-    const cappedFill = item.overPace && pace !== null ? pace : used;
-    const overWidth = item.overPace && pace !== null ? Math.max(0, used - pace) : 0;
+    const remaining = item.remainingPercent ?? 0;
+    const expectedRemaining = item.pacePercent === null ? null : 100 - item.pacePercent;
 
     return (
       <View
@@ -69,42 +67,25 @@ export function SubscriptionQuotaTrackList(props: {
           flex: variant === "inline" ? 1 : undefined,
         }}
       >
-        {cappedFill > 0 ? (
+        {remaining > 0 ? (
           <View
+            testID={`quota-remaining-fill-${item.key}`}
             style={{
               position: "absolute",
               left: 0,
               top: 0,
               bottom: 0,
-              width: `${cappedFill}%`,
-              backgroundColor: tokens.quotaFill,
-              borderTopLeftRadius: 9999,
-              borderBottomLeftRadius: 9999,
-              borderTopRightRadius: overWidth > 0 ? 0 : 9999,
-              borderBottomRightRadius: overWidth > 0 ? 0 : 9999,
+              width: `${remaining}%`,
+              backgroundColor: item.overPace ? tokens.paceOver : tokens.quotaFill,
+              borderRadius: 9999,
             }}
           />
         ) : null}
-        {overWidth > 0 && pace !== null ? (
-          <View
-            testID={`quota-over-segment-${item.key}`}
-            style={{
-              position: "absolute",
-              left: `${pace}%`,
-              top: 0,
-              bottom: 0,
-              width: `${overWidth}%`,
-              backgroundColor: tokens.paceOver,
-              borderTopRightRadius: 9999,
-              borderBottomRightRadius: 9999,
-            }}
-          />
-        ) : null}
-        {pace !== null ? (
+        {expectedRemaining !== null ? (
           <View
             style={{
               position: "absolute",
-              left: `${pace}%`,
+              left: `${expectedRemaining}%`,
               top: -2,
               width: 2,
               height: 10,
@@ -149,7 +130,7 @@ export function SubscriptionQuotaTrackList(props: {
                   },
                 ]}
               >
-                {item.usedPercent !== null ? `${item.usedPercent}%` : "–"}
+                {item.remainingPercent !== null ? `${item.remainingPercent}%` : "–"}
               </Text>
               {item.overPace ? (
                 <Text
@@ -198,7 +179,7 @@ export function SubscriptionQuotaTrackList(props: {
                   },
                 ]}
               >
-                {item.usedPercent !== null ? `${item.usedPercent}%` : "–"}
+                {item.remainingPercent !== null ? `${item.remainingPercent}%` : "–"}
               </Text>
               {item.overPace ? (
                 <Text
@@ -307,10 +288,10 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
                       },
                     ]}
                   >
-                    {item.usedPercent !== null
+                    {item.remainingPercent !== null
                       ? item.overPace
-                        ? `${item.usedPercent}% ${gt("Ahead")}`
-                        : `${item.usedPercent}%`
+                        ? `${item.remainingPercent}% ${gt("Ahead")}`
+                        : `${item.remainingPercent}%`
                       : "–"}
                   </Text>
                 </View>

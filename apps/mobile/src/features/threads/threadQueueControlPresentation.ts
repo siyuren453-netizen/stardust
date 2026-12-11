@@ -7,6 +7,12 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 
+export function threadQueuedRuns<Run>(
+  workflow: { readonly queuedRuns: ReadonlyArray<Run> } | null | undefined,
+): ReadonlyArray<Run> {
+  return workflow?.queuedRuns ?? [];
+}
+
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = msg("Remove queued message");
 
 export interface ThreadQueueRowControls {

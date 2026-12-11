@@ -26,7 +26,7 @@ import { StackActions, useIsFocused, useNavigation } from "@react-navigation/nat
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BackHandler, Keyboard, Platform, ScrollView, View } from "react-native";
 import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useAnimatedStyle } from "react-native-reanimated";
@@ -103,16 +103,13 @@ import {
 } from "./use-assistant-conversation";
 
 export {
-  ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
   countCrossProjectBoardStatuses,
   formatAssistantUserMessageMarkdown,
   getButlerHeroTonePalette,
-  isAssistantScrollNearBottom,
   resolveAssistantComposerClosedBottomPad,
   resolveAssistantComposerDispatchMode,
   resolveAssistantComposerPaddingBottom,
   resolveAssistantRuntimeStatus,
-  resolveAssistantStickToBottom,
   resolveButlerHeroPresentation,
   resolveButlerRunningStartedAtMs,
   selectAssistantChatBubbles,
@@ -123,7 +120,6 @@ export {
   type AssistantPendingSubagentTask,
   type AssistantRuntimeStatusInput,
   type AssistantRuntimeStatusPresentation,
-  type AssistantScrollMetrics,
   type ButlerHeroPresentation,
   type ButlerHeroPresentationInput,
   type ButlerHeroStatusTone,
@@ -178,19 +174,15 @@ export function MobileAssistantConversationView(props: MobileAssistantConversati
       : props,
     isFocused,
   );
-  const { pendingScrollFrameRef, stickToBottomRef, scheduleScrollToBottom } = conversation.scroll;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels any pending auto-scroll animation frame when losing focus or unmounting
+  const { pendingScrollFrameRef } = conversation.scroll;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels queued list scrolling when this conversation loses focus or unmounts
   useEffect(() => {
-    const frameRef = pendingScrollFrameRef;
-    if (!isFocused && frameRef.current !== null) {
-      cancelAnimationFrame(frameRef.current);
-      frameRef.current = null;
-    }
+    if (!isFocused) return;
     return () => {
-      if (frameRef.current !== null) {
-        cancelAnimationFrame(frameRef.current);
-        frameRef.current = null;
+      if (pendingScrollFrameRef.current !== null) {
+        cancelAnimationFrame(pendingScrollFrameRef.current);
+        pendingScrollFrameRef.current = null;
       }
     };
   }, [isFocused, pendingScrollFrameRef]);
@@ -225,21 +217,6 @@ export function MobileAssistantConversationView(props: MobileAssistantConversati
       paddingBottom: Math.round(composerBottomPad * (1 - progress) + openKeyboardPad * progress),
     };
   });
-  const handleKeyboardShow = useEffectEvent(() => {
-    if (stickToBottomRef.current) {
-      scheduleScrollToBottom(true);
-    }
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps latest assistant messages above the keyboard when it opens
-  useEffect(() => {
-    const eventName = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
-    const sub = Keyboard.addListener(eventName, () => {
-      handleKeyboardShow();
-    });
-    return () => sub.remove();
-  }, []);
-
   return (
     <AssistantConversationView
       view={props}

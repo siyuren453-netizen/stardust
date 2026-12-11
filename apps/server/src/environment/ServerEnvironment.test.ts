@@ -6,11 +6,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as TestClock from "effect/testing/TestClock";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -338,34 +335,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-server-environment-publish-test-",
       });
-      const layerTest = Layer.mergeAll(
-        ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer)),
-        ServerSecretStore.layer,
-      ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)));
+      const layerTest = ServerSecretStore.layer.pipe(
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
+      );
+      const readFirstDescriptor = ServerEnvironment.ServerEnvironment.pipe(
+        Effect.flatMap((environment) => environment.getDescriptor),
+        Effect.provide(ServerEnvironment.layer),
+      );
 
       yield* Effect.gen(function* () {
         const secrets = yield* ServerSecretStore.ServerSecretStore;
-        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         const encode = (value: string) => new TextEncoder().encode(value);
 
-        const unlinked = yield* serverEnvironment.getDescriptor;
+        const unlinked = yield* readFirstDescriptor;
         expect(unlinked.capabilities.agentActivityPublishing).toBe(false);
 
         yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("true"));
-        const withoutLink = yield* serverEnvironment.getDescriptor;
+        const withoutLink = yield* readFirstDescriptor;
         expect(withoutLink.capabilities.agentActivityPublishing).toBe(false);
 
         yield* secrets.set(RELAY_URL_SECRET, encode(""));
         yield* secrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("credential"));
-        const emptyUrl = yield* serverEnvironment.getDescriptor;
+        const emptyUrl = yield* readFirstDescriptor;
         expect(emptyUrl.capabilities.agentActivityPublishing).toBe(false);
 
         yield* secrets.set(RELAY_URL_SECRET, encode("https://relay.example"));
-        const linked = yield* serverEnvironment.getDescriptor;
+        const linked = yield* readFirstDescriptor;
         expect(linked.capabilities.agentActivityPublishing).toBe(true);
 
         yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, encode("false"));
-        const disabled = yield* serverEnvironment.getDescriptor;
+        const disabled = yield* readFirstDescriptor;
         expect(disabled.capabilities.agentActivityPublishing).toBe(false);
       }).pipe(Effect.provide(layerTest));
     }),
@@ -380,6 +379,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       });
       let stalled = false;
       let stalledReads = 0;
+      const readStarted = yield* Deferred.make<void>();
       const layerStallableSecretStore = Layer.effect(
         ServerSecretStore.ServerSecretStore,
         Effect.map(ServerSecretStore.ServerSecretStore, (secrets) =>
@@ -389,7 +389,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
               stalled
                 ? Effect.sync(() => {
                     stalledReads++;
-                  }).pipe(Effect.andThen(Effect.never))
+                  }).pipe(
+                    Effect.andThen(Deferred.succeed(readStarted, undefined)),
+                    Effect.andThen(Effect.never),
+                  )
                 : secrets.get(name),
           }),
         ),
@@ -399,16 +402,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         yield* serverEnvironment.getDescriptor;
         stalled = true;
-        const probe = Effect.gen(function* () {
-          const pending = yield* serverEnvironment.getDescriptor.pipe(
-            Effect.timeoutOption("10 seconds"),
-            Effect.forkChild,
-          );
-          yield* TestClock.adjust("10 seconds");
-          return yield* Fiber.join(pending);
-        });
-        yield* probe;
-        return yield* probe;
+        const first = yield* serverEnvironment.getDescriptor;
+        yield* Deferred.await(readStarted);
+        const second = yield* serverEnvironment.getDescriptor;
+        return [first, second];
       }).pipe(
         Effect.provide(
           ServerEnvironment.layer.pipe(
@@ -418,8 +415,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         ),
       );
 
-      expect(Option.isSome(descriptor)).toBe(true);
-      // Both probes wait on the one stalled read instead of each starting another.
+      expect(descriptor.map((value) => value.capabilities.agentActivityPublishing)).toEqual([
+        false,
+        false,
+      ]);
       expect(stalledReads).toBe(1);
     }),
   );

@@ -95,6 +95,9 @@ vi.mock("../../components/ui/AppText", () => ({
 vi.mock("../../components/ComposerAttachmentStrip", () => ({
   ComposerAttachmentStrip: () => null,
 }));
+vi.mock("../../components/ComposerModelControl", () => ({ ComposerModelControl: () => null }));
+vi.mock("../../custom/ThreadQuotaBar", () => ({ ThreadQuotaSheet: () => null }));
+vi.mock("../usage/usageLimitsRefresh", () => ({ refreshEnvironmentLimits: vi.fn() }));
 vi.mock("../../components/ComposerEditor", () => ({ ComposerEditor: () => null }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
 vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
@@ -269,17 +272,14 @@ import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import { buildAssistantCardMenu, buildAssistantHubLookupMaps } from "./assistantHubWorkspaceLogic";
 import { ThreadBotActions, useThreadBotActions } from "./ThreadBotActions";
 import {
-  ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
   buildAssistantConversationItems,
   countCrossProjectBoardStatuses,
   formatAssistantUserMessageMarkdown,
   getButlerHeroTonePalette,
-  isAssistantScrollNearBottom,
   resolveAssistantComposerClosedBottomPad,
   resolveAssistantComposerDispatchMode,
   resolveAssistantComposerPaddingBottom,
   resolveAssistantRuntimeStatus,
-  resolveAssistantStickToBottom,
   resolveButlerHeroPresentation,
   resolveButlerRunningStartedAtMs,
   resolveFallbackConversationId,
@@ -287,6 +287,11 @@ import {
   selectAssistantPendingSubagentTasks,
   shouldRunAssistantElapsedClock,
 } from "./AssistantHubWorkspaceView";
+import {
+  ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX,
+  isAssistantScrollNearBottom,
+  resolveAssistantStickToBottom,
+} from "./use-assistant-conversation-scroll";
 
 function makeShell(overrides: Partial<EnvironmentThreadShell> = {}): EnvironmentThreadShell {
   return {

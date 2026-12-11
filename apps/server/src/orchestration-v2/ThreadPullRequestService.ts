@@ -8,6 +8,7 @@ import {
   type ThreadLinkedPullRequest,
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import { projectChangeRequestHost } from "@t3tools/source-control-core/shared/definition";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -224,6 +225,7 @@ export const make = Effect.gen(function* () {
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
+    const discoveryByHost = new Map<string, Effect.Effect<boolean>>();
     const [threadSnapshot, projectShells] = yield* Effect.all([
       readThreadSnapshot(request),
       projectStore.listShells(),
@@ -329,6 +331,20 @@ export const make = Effect.gen(function* () {
               refresh: request.refresh,
             });
           if (first.branch !== null && repository === null) return finishBackfill(group);
+          const identity = resolvedProject.repositoryIdentity;
+          const host = projectChangeRequestHost(identity, undefined);
+          if (first.branch !== null && identity?.provider !== undefined && host !== undefined) {
+            const key = `${identity.provider}\0${host}`;
+            let canDiscover = discoveryByHost.get(key);
+            if (canDiscover === undefined) {
+              canDiscover = yield* Effect.cached(
+                pullRequests.canDiscoverBranches(identity.provider, host),
+              );
+              discoveryByHost.set(key, canDiscover);
+            }
+            // Keep existing links and backfill attempts while the host has no credential.
+            if (!(yield* canDiscover)) return;
+          }
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.
           const detected =

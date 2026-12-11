@@ -709,12 +709,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         isCodexQuotaPoolEligibleProvider(provider),
       ).length ?? 0)
     : 0;
-  const showWideCompactModelLabel =
-    !compactEditor.isExpanded && compactRowWidth >= 420 && stripAttachments.length === 0;
-  const modelControlExpanded = compactEditor.isExpanded || showWideCompactModelLabel;
+  const modelControlIconOnly = !compactEditor.isExpanded && stripAttachments.length > 0;
   const modelControl = (
-    // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
-    <View className={modelControlExpanded ? "min-w-0 shrink" : "shrink-0"}>
+    <View className={modelControlIconOnly ? "shrink-0" : "min-w-0 shrink"}>
       <ComposerModelControl
         size={usesLargeControls ? "large" : "regular"}
         modelOption={currentModelOption}
@@ -728,7 +725,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             ? { accountCount: pooledCodexAccountCount }
             : null
         }
-        iconOnly={!modelControlExpanded}
+        compact={!compactEditor.isExpanded && !modelControlIconOnly}
+        iconOnly={modelControlIconOnly}
         onPress={openSettings}
       />
     </View>

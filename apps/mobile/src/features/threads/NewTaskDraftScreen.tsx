@@ -1270,7 +1270,8 @@ export function NewTaskDraftScreen(props: {
         onRemoveQueuedEditAttachment={() => {}}
         projectWorkspaceRoot={selectedProject.workspaceRoot}
         threadCwd={flow.workspaceCwd}
-        selectedThreadQueueCount={0}
+        selectedThreadOutboxCount={0}
+        serverQueueCount={0}
         queuedMessages={[]}
         dispatchingMessageId={null}
         serverConfig={selectedEnvironmentServerConfig}

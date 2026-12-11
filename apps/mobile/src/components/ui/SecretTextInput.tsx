@@ -26,6 +26,9 @@ export function SecretTextInput({ onMount, secret = true, ...props }: SecretText
         textContentType="none"
         importantForAutofill="no"
         spellCheck={false}
+        contextMenuHidden={props.contextMenuHidden}
+        multiline={false}
+        scrollEnabled={false}
         returnKeyType={returnKeyType}
         submitBehavior={returnKeyType === "next" ? "submit" : "blurAndSubmit"}
         onSubmitEditing={(event) => props.onSubmitEditing(event.nativeEvent.text)}

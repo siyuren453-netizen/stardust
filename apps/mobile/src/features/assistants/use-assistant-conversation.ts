@@ -1,15 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { LegendListRef } from "@legendapp/list/react-native";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react-native";
-import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { removeComposerDraftAttachment } from "../../state/use-composer-drafts";
-import {
-  isAssistantScrollNearBottom,
-  resolveAssistantStickToBottom,
-} from "./assistantHubWorkspaceLogic";
+import { useAssistantConversationScroll } from "./use-assistant-conversation-scroll";
 
+import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import {
   buildPendingUserInputAnswers,
@@ -26,12 +23,13 @@ import {
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
   ThreadId,
+  isCodexQuotaPoolEligibleProvider,
   type ChatFileAttachment,
   type ProviderApprovalDecision,
   type RuntimeRequestId,
 } from "@t3tools/contracts";
 
-import { useNavigation } from "@react-navigation/native";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { Effect } from "effect";
 import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
@@ -61,7 +59,12 @@ import { buildThreadFeed, createThreadFeedCache } from "../../lib/threadActivity
 import { uuidv4 } from "../../lib/uuid";
 
 import { uploadComposerAttachmentShared } from "../../state/composer-attachment-uploads";
-import { useServerConfigs, useThreadShell, useThreadShells } from "../../state/entities";
+import {
+  useProject,
+  useServerConfigs,
+  useThreadShell,
+  useThreadShells,
+} from "../../state/entities";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import {
   childThreadApprovalsAtom,
@@ -79,6 +82,12 @@ import {
 } from "../../state/use-composer-drafts";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
+import {
+  buildModelOptions,
+  isCodexQuotaPoolActiveForConfig,
+  serverConfigForCwd,
+} from "../../lib/modelOptions";
+import type { ExistingThreadSettingsRouteParams } from "../threads/ThreadSettingsSheet";
 import {
   normalizeMobileSlashCommandText,
   useComposerCommandMenu,
@@ -190,25 +199,9 @@ export function useAssistantConversation(
   const navigation = useNavigation();
   const [followUpMode, setFollowUpMode] = useState<AssistantFollowUpMode>("steer");
   const [feedCache] = useState(() => createThreadFeedCache());
-  const scrollRef = useRef<LegendListRef | null>(null);
-  const stickToBottomRef = useRef(true);
-  const userDraggingRef = useRef(false);
-  const lastScrollOffsetYRef = useRef(0);
-  const hasInitialScrolledRef = useRef(false);
-  const pendingScrollFrameRef = useRef<number | null>(null);
-
-  const scheduleScrollToBottom = (animated: boolean) => {
-    if (!isFocused) return;
-    if (pendingScrollFrameRef.current !== null) {
-      cancelAnimationFrame(pendingScrollFrameRef.current);
-    }
-    pendingScrollFrameRef.current = requestAnimationFrame(() => {
-      pendingScrollFrameRef.current = null;
-      scrollRef.current?.scrollToEnd({ animated });
-    });
-  };
-
   const projection = Option.getOrNull(threadState.data);
+  const scroll = useAssistantConversationScroll(isFocused && projection !== null);
+
   const feed = projection
     ? buildThreadFeed(projection.visibleTurnItems, {
         cache: feedCache,
@@ -335,16 +328,49 @@ export function useAssistantConversation(
       : "text-foreground-muted";
   const chatBubbles = selectAssistantChatBubbles(feed);
 
-  const selectedModelInstanceId =
-    projection?.thread.modelSelection.instanceId ??
-    threadShell?.modelSelection.instanceId ??
-    assistantShell?.modelSelection.instanceId ??
+  const projectId = threadShell?.projectId ?? projection?.thread.projectId ?? null;
+  const project = useProject(projectId === null ? null : scopeProjectRef(environmentId, projectId));
+  const projectCwd =
+    projection?.thread.worktreePath ?? threadShell?.worktreePath ?? project?.workspaceRoot ?? null;
+  const currentModelSelection =
+    draft.modelSelection ??
+    threadShell?.modelSelection ??
+    projection?.thread.modelSelection ??
+    assistantShell?.modelSelection ??
     null;
   const selectedProviderStatus =
-    (selectedModelInstanceId !== null
-      ? serverConfig?.providers.find((provider) => provider.instanceId === selectedModelInstanceId)
-      : undefined) ?? null;
-  const projectCwd = projection?.thread.worktreePath ?? threadShell?.worktreePath ?? null;
+    serverConfig?.providers.find(
+      (provider) => provider.instanceId === currentModelSelection?.instanceId,
+    ) ?? null;
+  const pooledCodexAccountCount =
+    selectedProviderStatus &&
+    isCodexQuotaPoolEligibleProvider(selectedProviderStatus) &&
+    isCodexQuotaPoolActiveForConfig(serverConfig, projectId)
+      ? (serverConfig?.providers.filter(isCodexQuotaPoolEligibleProvider).length ?? 0)
+      : 0;
+  const modelOptions = buildModelOptions(
+    serverConfigForCwd(serverConfig, projectCwd),
+    currentModelSelection,
+    undefined,
+    projectId,
+  );
+  const currentModelOption = currentModelSelection
+    ? (modelOptions.find(
+        (option) =>
+          option.selection.instanceId === currentModelSelection.instanceId &&
+          option.selection.model === currentModelSelection.model,
+      ) ?? null)
+    : null;
+  const onOpenModelSettings = () => {
+    Keyboard.dismiss();
+    navigation.dispatch(
+      StackActions.push("ThreadSettingsSheet", {
+        environmentId,
+        threadId,
+        draftKey,
+      } satisfies ExistingThreadSettingsRouteParams),
+    );
+  };
   const composerMenu = useComposerCommandMenu({
     draftMessage: draft.text,
     ownerKey: draftKey,
@@ -357,73 +383,11 @@ export function useAssistantConversation(
     hasCompactableConversation: chatBubbles.length > 0,
     enabled: isFocused && !sending && !operateDenied,
     onChangeDraftMessage: (text) => setComposerDraftText(draftKey, text),
-    onOpenModelPicker: () => props.onOpenFullThread(),
+    onOpenModelPicker: onOpenModelSettings,
   });
   const showSlashCommandPopover =
     composerMenu.trigger !== null &&
     (composerMenu.items.length > 0 || composerMenu.isLoading || composerMenu.error !== null);
-
-  const handleScrollBeginDrag = () => {
-    userDraggingRef.current = true;
-  };
-
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
-    const nearBottom = isAssistantScrollNearBottom({
-      contentOffsetY: contentOffset.y,
-      layoutHeight: layoutMeasurement.height,
-      contentHeight: contentSize.height,
-    });
-    stickToBottomRef.current = resolveAssistantStickToBottom({
-      currentStick: stickToBottomRef.current,
-      nearBottom,
-      userDragging: userDraggingRef.current,
-      contentOffsetY: contentOffset.y,
-      previousOffsetY: lastScrollOffsetYRef.current,
-    });
-    lastScrollOffsetYRef.current = contentOffset.y;
-  };
-
-  const handleScrollEndDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
-    const nearBottom = isAssistantScrollNearBottom({
-      contentOffsetY: contentOffset.y,
-      layoutHeight: layoutMeasurement.height,
-      contentHeight: contentSize.height,
-    });
-    stickToBottomRef.current = resolveAssistantStickToBottom({
-      currentStick: stickToBottomRef.current,
-      nearBottom,
-      userDragging: true,
-      contentOffsetY: contentOffset.y,
-      previousOffsetY: lastScrollOffsetYRef.current,
-    });
-    lastScrollOffsetYRef.current = contentOffset.y;
-    userDraggingRef.current = false;
-  };
-
-  const handleMomentumScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
-    stickToBottomRef.current = isAssistantScrollNearBottom({
-      contentOffsetY: contentOffset.y,
-      layoutHeight: layoutMeasurement.height,
-      contentHeight: contentSize.height,
-    });
-    lastScrollOffsetYRef.current = contentOffset.y;
-    userDraggingRef.current = false;
-  };
-
-  const handleContentSizeChange = (_width: number, height: number) => {
-    if (height <= 0 || projection === null) return;
-    if (!hasInitialScrolledRef.current) {
-      hasInitialScrolledRef.current = true;
-      stickToBottomRef.current = true;
-      scheduleScrollToBottom(false);
-      return;
-    }
-    if (!stickToBottomRef.current) return;
-    scheduleScrollToBottom(true);
-  };
 
   const handleSend = async (overrideMode?: AssistantFollowUpMode) => {
     if (sendingRef.current || operateDenied) return;
@@ -450,7 +414,13 @@ export function useAssistantConversation(
       const attempt = await resolveAssistantTurnAttempt(pendingTurnRef.current, {
         threadId,
         draft: snapshot,
-        settings: threadSettings,
+        settings: {
+          ...threadSettings,
+          modelSelection:
+            snapshot.modelSelection ?? threadShell?.modelSelection ?? threadSettings.modelSelection,
+          runtimeMode:
+            snapshot.runtimeMode ?? threadShell?.runtimeMode ?? threadSettings.runtimeMode,
+        },
         dispatchMode,
         prepareMessage: () => {
           const text = normalizeMobileSlashCommandText(
@@ -478,9 +448,7 @@ export function useAssistantConversation(
       if (sameAssistantDraftContent(getComposerDraftSnapshot(draftKey), snapshot)) {
         clearComposerDraftContent(draftKey);
       }
-      stickToBottomRef.current = true;
-      userDraggingRef.current = false;
-      scheduleScrollToBottom(true);
+      scroll.followLatestMessage();
     };
     await send()
       .catch((error: unknown) => {
@@ -886,17 +854,7 @@ export function useAssistantConversation(
   };
 
   return {
-    scroll: {
-      scrollRef,
-      pendingScrollFrameRef,
-      stickToBottomRef,
-      scheduleScrollToBottom,
-      handleScroll,
-      handleScrollBeginDrag,
-      handleScrollEndDrag,
-      handleMomentumScrollEnd,
-      handleContentSizeChange,
-    },
+    scroll,
     threadId,
     handleRemoveAttachment,
     themeVariables,
@@ -962,6 +920,13 @@ export function useAssistantConversation(
     assistantManageMenu,
     openMessageFileAttachment,
     draftKey,
+    currentModelSelection,
+    currentModelOption,
+    reportedModelSelection: projection === null ? null : deriveReportedModelSelection(projection),
+    selectedProviderStatus,
+    codexQuotaPool: pooledCodexAccountCount >= 2 ? { accountCount: pooledCodexAccountCount } : null,
+    serverConfig: serverConfig ?? null,
+    onOpenModelSettings,
     draft,
     capabilities,
   };

@@ -22,6 +22,7 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
@@ -166,6 +167,42 @@ function logThreadOutboxUploadFailure(queuedMessage: QueuedThreadMessage, error:
   } else {
     console.warn("[thread-outbox] failed to upload attachments", { ...context, error });
   }
+}
+
+const stoppedOutboxMessageIdsAtom = Atom.make<ReadonlySet<MessageId>>(new Set<MessageId>()).pipe(
+  Atom.keepAlive,
+);
+
+export function stopPendingThreadMessage(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  messageId: MessageId,
+): boolean {
+  const queued = appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[
+    scopedThreadKey(environmentId, threadId)
+  ];
+  if (
+    !queued?.some((message) => message.messageId === messageId && message.creation === undefined) &&
+    !appAtomRegistry.get(dispatchingQueuedMessageIdsAtom)[messageId]
+  ) {
+    return false;
+  }
+  const current = appAtomRegistry.get(stoppedOutboxMessageIdsAtom);
+  if (!current.has(messageId)) {
+    appAtomRegistry.set(stoppedOutboxMessageIdsAtom, new Set([...current, messageId]));
+  }
+  return true;
+}
+
+const outboxStopRequested = (messageId: MessageId) =>
+  appAtomRegistry.get(stoppedOutboxMessageIdsAtom).has(messageId);
+
+function clearOutboxStopRequest(messageId: MessageId): void {
+  const current = appAtomRegistry.get(stoppedOutboxMessageIdsAtom);
+  if (!current.has(messageId)) return;
+  const next = new Set(current);
+  next.delete(messageId);
+  appAtomRegistry.set(stoppedOutboxMessageIdsAtom, next);
 }
 
 function setQueuedMessageRetrying(queuedMessageId: MessageId, retrying: boolean): void {
@@ -462,7 +499,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
  * cannot take it yet (attachment cap); "deferred" means an editor or newer write owns it.
  */
 export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejectedMessage")(
-  function* (queuedMessage: QueuedThreadMessage, message: string) {
+  function* (queuedMessage: QueuedThreadMessage, message: string | null) {
     const draftKey = recoveryDraftKey(queuedMessage);
     const threadKey = scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
     const editing = () => isEditingQueuedMessage(queuedMessage.messageId);
@@ -478,7 +515,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
         return "deferred" as const;
       }
       const revision = threadOutboxRevision(queuedMessage.messageId);
-      if (queuedMessage.restoreToDraft === false) {
+      if (message !== null && queuedMessage.restoreToDraft === false) {
         const removed = yield* storage("remove-unsendable", queuedMessage.messageId, () =>
           removeThreadOutboxMessage(queuedMessage, revision, () => !editing()),
         );
@@ -514,7 +551,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
           Effect.andThen(undo(originalDraft, merged)),
           Effect.as("deferred" as const),
         );
-      if (!queuedMessage.creation) {
+      if (message !== null && !queuedMessage.creation) {
         setThreadComposerError(threadKey, message, queuedMessage.messageId);
       }
       stampRecoveryDraftProject(queuedMessage, draftKey);
@@ -569,7 +606,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       if (!removed) return yield* withdraw(restoredDraft);
       // After queue removal, the draft owns content and must never roll back.
       rollback = null;
-      if (queuedMessage.creation) {
+      if (message !== null && queuedMessage.creation) {
         clearThreadComposerError(threadKey, queuedMessage.messageId);
         recordPendingThreadCreationOutcome({
           kind: "failed",
@@ -679,6 +716,7 @@ const deliveryInputsAtom = Atom.make((get) => {
   }
   return {
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
+    stoppedOutboxMessageIds: get(stoppedOutboxMessageIdsAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     shellStatuses: get(threadOutboxShellStatusesAtom),
     threads: get(environmentThreadShells.threadShellsAtom),
@@ -718,12 +756,13 @@ function deliveredSequence(
 const deliveryCommand = <W, A, E>(
   command: AtomCommand<W, A, E>,
   input: W,
+  reportFailure = false,
 ): Effect.Effect<AtomCommandResult<A, E>> =>
   command.run(appAtomRegistry, input).pipe(
     Effect.exit,
     Effect.map((exit) => {
       const result = AsyncResult.fromExit(exit);
-      reportAtomCommandResult(result, { label: command.label, reportFailure: false });
+      reportAtomCommandResult(result, { label: command.label, reportFailure });
       return result;
     }),
   );
@@ -792,6 +831,7 @@ export function createThreadOutboxDelivery(): {
   let disposed = false;
   const retries = new Map<MessageId, ThreadOutboxRetry>();
   let readyEnvironmentIds = new Set<EnvironmentId>();
+  let knownStopRequests: ReadonlySet<MessageId> = new Set();
   // Existing-thread turns the server accepted but whose outbox removal has
   // not landed; the next pass retries only the removal, never the send.
   const acknowledgedExistingThreadMessageIds = new Set<MessageId>();
@@ -830,9 +870,12 @@ export function createThreadOutboxDelivery(): {
   // parking on the draft avoids hammering the restore with backoff retries.
   const restoreQueuedMessage = Effect.fn("ThreadOutbox.restoreQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
-    message: string,
+    message: string | null,
   ) {
     const result = yield* restoreRejectedQueuedMessage(queuedMessage, message);
+    if (message === null && result === "restored") {
+      clearOutboxStopRequest(queuedMessage.messageId);
+    }
     if (result === "retry") return yield* retryDelivery;
     if (result !== "blocked" || disposed || blockedRecoveries.has(queuedMessage.messageId)) {
       return;
@@ -863,13 +906,24 @@ export function createThreadOutboxDelivery(): {
     blockedRecoveries.set(queuedMessage.messageId, { message: queuedMessage, unsubscribe });
   });
 
+  const interruptStoppedMessage = Effect.fn("ThreadOutbox.interruptStoppedMessage")(function* (
+    message: QueuedThreadMessage,
+  ) {
+    yield* deliveryCommand(
+      threadEnvironment.interruptTurn,
+      { environmentId: message.environmentId, input: { threadId: message.threadId } },
+      true,
+    );
+  });
+
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     thread: EnvironmentThreadShell,
   ) {
     const hasAccess = () =>
       readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope);
-    if (!hasAccess()) return;
+    const stopping = () => outboxStopRequested(queuedMessage.messageId);
+    if (!hasAccess() || stopping()) return;
     const serverConfig = appAtomRegistry.get(
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
@@ -904,6 +958,7 @@ export function createThreadOutboxDelivery(): {
           createdAt: queuedMessage.createdAt,
         },
       });
+      if (stopping()) return;
       if (AsyncResult.isFailure(runtimeResult)) {
         reportCommandFailure(queuedMessage, runtimeResult, "settings-sync");
         return yield* retryDelivery;
@@ -921,6 +976,7 @@ export function createThreadOutboxDelivery(): {
           createdAt: queuedMessage.createdAt,
         },
       });
+      if (stopping()) return;
       if (AsyncResult.isFailure(interactionResult)) {
         reportCommandFailure(queuedMessage, interactionResult, "settings-sync");
         return yield* retryDelivery;
@@ -929,9 +985,22 @@ export function createThreadOutboxDelivery(): {
 
     if (!hasAccess()) return;
     // Waiting on the shared upload is the one part of a send that may be cut short.
+    const awaitStop = Effect.callback<typeof abandoned>((resume) => {
+      const unsubscribe = appAtomRegistry.subscribe(
+        stoppedOutboxMessageIdsAtom,
+        (ids) => {
+          if (ids.has(queuedMessage.messageId)) resume(Effect.succeed(abandoned));
+        },
+        { immediate: true },
+      );
+      return Effect.sync(unsubscribe);
+    });
     const preparedExit = yield* Effect.exit(
-      Effect.interruptible(prepareQueuedMessageAttachments(queuedMessage)),
+      Effect.interruptible(
+        Effect.raceFirst(prepareQueuedMessageAttachments(queuedMessage), awaitStop),
+      ),
     );
+    if (stopping()) return;
     if (Exit.isFailure(preparedExit)) {
       if (Cause.hasInterruptsOnly(preparedExit.cause)) return yield* Effect.interrupt;
       const error = Cause.squash(preparedExit.cause);
@@ -971,6 +1040,7 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    if (stopping()) return;
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -995,6 +1065,10 @@ export function createThreadOutboxDelivery(): {
           resendAfterSocketLoss: false,
         },
       });
+      if (stopping()) {
+        if (AsyncResult.isSuccess(compactionResult)) yield* interruptStoppedMessage(queuedMessage);
+        return;
+      }
       if (AsyncResult.isFailure(compactionResult) && !hasAccess()) return;
       const compactionFailure = reportCommandFailure(queuedMessage, compactionResult, "start-turn");
       if (compactionFailure?.action === "retry") return yield* retryDelivery;
@@ -1036,7 +1110,7 @@ export function createThreadOutboxDelivery(): {
         resendAfterSocketLoss: false,
       },
     });
-    if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;
+    if (AsyncResult.isFailure(deliveryResult) && (stopping() || !hasAccess())) return;
     const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn");
     if (failure?.action === "retry") {
       return yield* retryDelivery;
@@ -1050,6 +1124,11 @@ export function createThreadOutboxDelivery(): {
       deliveryRevision,
       deliveredSequence(deliveryResult),
     );
+    // A stop can arrive while a submitted message is committing or while its outbox copy is being removed.
+    if (stopping()) {
+      clearOutboxStopRequest(persistedMessage.messageId);
+      yield* interruptStoppedMessage(persistedMessage);
+    }
     if (outcome !== "removed") return yield* retryDelivery;
     acknowledgedExistingThreadMessageIds.delete(persistedMessage.messageId);
   });
@@ -1242,6 +1321,7 @@ export function createThreadOutboxDelivery(): {
   ): ThreadDeliveryStep {
     const {
       editingQueuedMessageIds,
+      stoppedOutboxMessageIds,
       shellStatuses,
       threads,
       projects,
@@ -1264,10 +1344,16 @@ export function createThreadOutboxDelivery(): {
       return {
         _tag: "Dispatch",
         messageId,
-        run: removeAcknowledgedExistingThreadMessage(
-          nextQueuedMessage,
-          acknowledgedExistingThreadMessageIds,
-        ),
+        run: Effect.gen(function* () {
+          if (outboxStopRequested(messageId)) {
+            clearOutboxStopRequest(messageId);
+            yield* interruptStoppedMessage(nextQueuedMessage);
+          }
+          yield* removeAcknowledgedExistingThreadMessage(
+            nextQueuedMessage,
+            acknowledgedExistingThreadMessageIds,
+          );
+        }),
       };
     }
     if (editingQueuedMessageIds[messageId]) {
@@ -1283,6 +1369,13 @@ export function createThreadOutboxDelivery(): {
     }
     if (retryNotBefore(messageId) > Date.now()) {
       return { _tag: "Wait", until: retryNotBefore(messageId) };
+    }
+    if (stoppedOutboxMessageIds.has(messageId)) {
+      return {
+        _tag: "Dispatch",
+        messageId,
+        run: restoreQueuedMessage(nextQueuedMessage, null),
+      };
     }
     let thread = findThread(threads, nextQueuedMessage);
     if (thread && scopedThreadKey(thread.environmentId, thread.id) !== threadKey) {
@@ -1420,7 +1513,7 @@ export function createThreadOutboxDelivery(): {
     const run = Effect.gen(function* () {
       if (!(yield* confirmQueued(nextQueuedMessage))) return;
       // An editor that took the message after confirmation owns it; that is not a failure.
-      if (isEditingQueuedMessage(messageId)) return;
+      if (isEditingQueuedMessage(messageId) || outboxStopRequested(messageId)) return;
       if (deliveryAction === "send") {
         const liveThread = findThread(
           appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
@@ -1494,7 +1587,17 @@ export function createThreadOutboxDelivery(): {
               error,
             }).pipe(Effect.as(false)),
           ),
-          Effect.ensuring(Effect.sync(() => finishDispatchingQueuedMessage(step.messageId))),
+          Effect.ensuring(
+            Effect.sync(() => {
+              finishDispatchingQueuedMessage(step.messageId);
+              const queued = appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[
+                threadKey
+              ];
+              if (!queued?.some((message) => message.messageId === step.messageId)) {
+                clearOutboxStopRequest(step.messageId);
+              }
+            }),
+          ),
           Effect.uninterruptible,
         );
         if (sent) clearRetry(step.messageId);
@@ -1509,8 +1612,17 @@ export function createThreadOutboxDelivery(): {
   /** Starts a fiber for each thread with queued messages, stops the rest, and wakes them all. */
   function onInputs(): void {
     if (disposed) return;
-    const { queuedMessagesByThreadKey, serverConfigs, connectedEnvironments } =
-      appAtomRegistry.get(deliveryInputsAtom);
+    const {
+      queuedMessagesByThreadKey,
+      serverConfigs,
+      connectedEnvironments,
+      stoppedOutboxMessageIds,
+    } = appAtomRegistry.get(deliveryInputsAtom);
+    const previousStopRequests = knownStopRequests;
+    knownStopRequests = stoppedOutboxMessageIds;
+    for (const messageId of stoppedOutboxMessageIds) {
+      if (!previousStopRequests.has(messageId)) clearRetry(messageId);
+    }
     const queued = Object.values(queuedMessagesByThreadKey).flat();
     // Failures while an environment was unreachable say nothing about it now; a backoff
     // started then would hold a message for up to its full delay after reconnecting.

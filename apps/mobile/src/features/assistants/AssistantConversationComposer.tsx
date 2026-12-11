@@ -18,6 +18,7 @@ import { cn } from "../../lib/cn";
 import { setComposerDraftText } from "../../state/use-composer-drafts";
 import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
 import { ComposerCommandPopover } from "../threads/ComposerCommandPopover";
+import { ComposerModelControl } from "../../components/ComposerModelControl";
 
 import type { ComponentProps } from "react";
 import type {
@@ -66,6 +67,12 @@ export function AssistantConversationComposer({
     draftKey,
     draft,
     capabilities,
+    currentModelSelection,
+    currentModelOption,
+    reportedModelSelection,
+    selectedProviderStatus,
+    codexQuotaPool,
+    onOpenModelSettings,
   } = conversation;
   return (
     <Animated.View className="px-3.5 pt-2" style={composerContainerStyle}>
@@ -188,24 +195,11 @@ export function AssistantConversationComposer({
       ) : null}
       <View
         className={cn(
-          "flex-row items-end gap-2 rounded-3xl border px-3 py-1.5",
+          "rounded-3xl border px-3 py-1.5",
           !props.inputStyle && "border-input-border bg-input",
         )}
         style={props.inputStyle}
       >
-        <ComposerAttachmentButton
-          disabled={sending || operateDenied}
-          supportsFiles={capabilities?.fileAttachments !== undefined}
-          remainingSlots={Math.max(
-            0,
-            PROVIDER_SEND_TURN_MAX_ATTACHMENTS - draft.attachments.length,
-          )}
-          onPickMedia={attachmentActions.onPickDraftMedia}
-          onPickVideos={attachmentActions.onPickDraftVideos}
-          onAttachRecentPhotos={attachmentActions.onAttachRecentPhotos}
-          onTakePhoto={attachmentActions.onTakeDraftPhoto}
-          onPickFiles={attachmentActions.onPickDraftFiles}
-        />
         <ComposerEditor
           ref={editorRef}
           draftKey={draftKey}
@@ -237,9 +231,39 @@ export function AssistantConversationComposer({
             ...bodyText,
             color: themeVariables["--color-foreground"],
           }}
-          style={{ flex: 1, height: autoGrowEditor.height }}
+          style={{ height: autoGrowEditor.height }}
         />
         <View className="h-[44px] flex-row items-center gap-1.5">
+          <ComposerAttachmentButton
+            disabled={sending || operateDenied}
+            supportsFiles={capabilities?.fileAttachments !== undefined}
+            remainingSlots={Math.max(
+              0,
+              PROVIDER_SEND_TURN_MAX_ATTACHMENTS - draft.attachments.length,
+            )}
+            onPickMedia={attachmentActions.onPickDraftMedia}
+            onPickVideos={attachmentActions.onPickDraftVideos}
+            onAttachRecentPhotos={attachmentActions.onAttachRecentPhotos}
+            onTakePhoto={attachmentActions.onTakeDraftPhoto}
+            onPickFiles={attachmentActions.onPickDraftFiles}
+          />
+          <View className="min-w-0 flex-1 flex-row items-center justify-end">
+            <View className="min-w-0 shrink">
+              <ComposerModelControl
+                modelOption={currentModelOption}
+                selection={currentModelSelection}
+                provider={selectedProviderStatus?.driver}
+                reportedSelection={reportedModelSelection}
+                prompt={draft.text}
+                surfaceColor={themeVariables["--color-composer-panel"]}
+                codexQuotaPool={codexQuotaPool}
+                disabled={operateDenied || sending}
+                iconOnly={false}
+                compact
+                onPress={onOpenModelSettings}
+              />
+            </View>
+          </View>
           {runtimeActive && activeRunId ? (
             <Pressable
               accessibilityRole="button"

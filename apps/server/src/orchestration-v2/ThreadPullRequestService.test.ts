@@ -130,6 +130,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             }),
         }),
         Layer.mock(PullRequestService.PullRequestService)({
+          canDiscoverBranches: () => Effect.succeed(true),
           notifyLinkedThreadsChanged: Effect.void,
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
@@ -218,6 +219,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         Layer.mock(ProjectStore.ProjectStoreV2)({ listShells: () => Effect.succeed([]) }),
         Layer.mock(GitManager.GitManager)({}),
         Layer.mock(PullRequestService.PullRequestService)({
+          canDiscoverBranches: () => Effect.succeed(true),
           notifyLinkedThreadsChanged: Queue.offer(notified, undefined).pipe(Effect.asVoid),
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
@@ -341,6 +343,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             }),
         }),
         Layer.mock(PullRequestService.PullRequestService)({
+          canDiscoverBranches: () => Effect.succeed(true),
           notifyLinkedThreadsChanged: Effect.void,
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
@@ -463,6 +466,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               }),
           }),
           Layer.mock(PullRequestService.PullRequestService)({
+            canDiscoverBranches: () => Effect.succeed(true),
             notifyLinkedThreadsChanged: Effect.void,
           }),
           Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
@@ -736,6 +740,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             }),
         }),
         Layer.mock(PullRequestService.PullRequestService)({
+          canDiscoverBranches: () => Effect.succeed(true),
           notifyLinkedThreadsChanged: Effect.void,
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
@@ -800,7 +805,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     }),
   );
 
-  it.effect("startup backfill looks up a branch once for threads whose worktrees are gone", () =>
+  it.effect("backfill waits for credentials and shares lookups for deleted worktrees", () =>
     Effect.gen(function* () {
       // Removed worktree folders all fall back to the project root, so they share one lookup.
       const shared = ["a", "b", "c", "d"].map((suffix) => ({
@@ -830,6 +835,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const activation = yield* Deferred.make<void>();
       const sweeps = yield* Queue.unbounded<void>();
       const lookups: Array<{ readonly cwd: string; readonly branch: string }> = [];
+      let credentialAvailable = false;
+      let credentialChecks = 0;
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.never,
@@ -855,6 +862,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             }),
         }),
         Layer.mock(PullRequestService.PullRequestService)({
+          canDiscoverBranches: (kind, host) =>
+            Effect.sync(() => {
+              expect([kind, host]).toEqual(["github", "github.com"]);
+              credentialChecks++;
+              return credentialAvailable;
+            }),
           notifyLinkedThreadsChanged: Effect.void,
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
@@ -891,6 +904,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* Queue.take(sweeps);
         yield* service.drain;
 
+        expect(credentialChecks).toBe(1);
+        expect(lookups).toEqual([]);
+        credentialAvailable = true;
+        yield* TestClock.adjust("1 minute");
+        yield* Queue.take(sweeps);
+        yield* service.drain;
+        expect(credentialChecks).toBe(2);
         expect(lookups.map((lookup) => lookup.branch).toSorted()).toEqual(
           ["feature/shared", ...older.slice(0, 60).map((thread) => thread.branch)].toSorted(),
         );
@@ -968,6 +988,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             checkedOutPullRequest: () => Effect.succeed(checkedOut),
           }),
           Layer.mock(PullRequestService.PullRequestService)({
+            canDiscoverBranches: () => Effect.succeed(true),
             summary: () =>
               Effect.succeed({
                 ...detected,
@@ -1107,6 +1128,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             branchPullRequest: () => Effect.succeed(null),
           }),
           Layer.mock(PullRequestService.PullRequestService)({
+            canDiscoverBranches: () => Effect.succeed(true),
             summary: () =>
               Effect.succeed({
                 ...savedReference,
@@ -1240,6 +1262,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             }),
         }),
         Layer.mock(PullRequestService.PullRequestService)({
+          canDiscoverBranches: () => Effect.succeed(true),
           notifyLinkedThreadsChanged: Effect.void,
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
@@ -1364,6 +1387,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             Effect.succeed(options?.freshGitState === true ? fresh : mergedPullRequest43),
         }),
         Layer.mock(PullRequestService.PullRequestService)({
+          canDiscoverBranches: () => Effect.succeed(true),
           notifyLinkedThreadsChanged: Effect.void,
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({

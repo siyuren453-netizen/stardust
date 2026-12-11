@@ -290,6 +290,34 @@ describe("CLIProxyAPI built-in management API", () => {
     }),
   );
 
+  it.effect("caches only model-list 404s per hub and account until expiry or refresh", () =>
+    Effect.gen(function* () {
+      const modelNames: string[] = [];
+      const test = fixture({
+        models: (name) => {
+          modelNames.push(name);
+          return Response.json({}, { status: name === "first.json" ? 404 : 503 });
+        },
+      });
+      const api = yield* test.api;
+      yield* api.readAccounts(config);
+      const readings = yield* api.readAccounts(config);
+      expect(modelNames.toSorted()).toEqual(["first.json", "second.json", "second.json"]);
+      expect(readings.map(({ usageLimits }) => usageLimits.windows.length)).toEqual([1, 1]);
+
+      yield* api.readAccounts({ ...config, url: "http://other-hub.test:8317" });
+      expect(modelNames.slice(-2).toSorted()).toEqual(["first.json", "second.json"]);
+      yield* TestClock.adjust("30 minutes");
+      yield* api.readAccounts(config);
+      expect(modelNames.slice(-2).toSorted()).toEqual(["first.json", "second.json"]);
+
+      yield* api.recheckModelRoutes;
+      yield* api.readAccounts(config);
+      expect(modelNames.slice(-2).toSorted()).toEqual(["first.json", "second.json"]);
+      expect(modelNames.filter((name) => name === "first.json")).toHaveLength(4);
+    }),
+  );
+
   it.effect("resolves a missing usage plan from current, then legacy, token plans", () =>
     Effect.gen(function* () {
       const test = fixture({

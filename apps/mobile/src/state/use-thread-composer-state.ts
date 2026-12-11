@@ -25,7 +25,6 @@ import {
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadRuntime,
-  threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useEffect, useRef, useState } from "react";
 
@@ -143,6 +142,8 @@ import {
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
+import { threadQueuedRuns } from "../features/threads/threadQueueControlPresentation";
+import { resolveThreadComposerStop } from "./thread-composer-stop";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
 
@@ -305,6 +306,12 @@ export function useThreadComposerState(input: {
   // cannot be an either/or with the loaded messages.
   const pendingCreationMessage = selectedThreadCreation?.message ?? null;
   const [feedCache] = useState(createThreadFeedCache);
+  const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
+    threadKey: selectedThreadKey,
+    queuedMessages: selectedThreadQueuedMessages,
+    sequence: selectedThreadSequence,
+    projectedMessages: selectedThreadMessages,
+  });
   const selectedThreadFeed = (() => {
     const pendingCreation =
       pendingCreationMessage !== null &&
@@ -318,12 +325,6 @@ export function useThreadComposerState(input: {
       cache: feedCache,
       resolve,
       locale,
-    });
-    const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
-      threadKey: selectedThreadKey,
-      queuedMessages: selectedThreadQueuedMessages,
-      sequence: selectedThreadSequence,
-      projectedMessages: selectedThreadMessages,
     });
     return appendAcceptedThreadMessages(
       feed,
@@ -350,7 +351,7 @@ export function useThreadComposerState(input: {
         : queuedEditDraftKey(selectedThreadKey, queuedRunEdit.runId);
   const selectedDraft = useComposerDraftSettings(composerDraftKey);
   const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
-  const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
+  const selectedThreadOutboxCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
@@ -491,9 +492,13 @@ export function useThreadComposerState(input: {
   const fullHistoryThreadKeys = useAtomValue(fullHistoryThreadKeysAtom);
   const keepFullHistory =
     selectedThreadKey !== null && fullHistoryThreadKeys[selectedThreadKey] === true;
-  const interruptibleRunId = threadRuntimeHasInterruptibleRun(selectedThreadRuntime)
-    ? (selectedThreadRuntime?.activeRunId ?? null)
-    : null;
+  const stopTarget = resolveThreadComposerStop({
+    detailRuntime: selectedThreadRuntime,
+    shellRuntime: selectedThreadShell?.runtime,
+    pendingMessageId: selectedThreadQueuedMessages[0]?.messageId ?? null,
+    dispatchingMessageId: dispatchingQueuedMessageId,
+    awaitingProjection: pendingAcknowledgments.some((message) => message.dispatchMode !== "queue"),
+  });
 
   const cancelQueuedRunEdit = () => {
     if (selectedThreadKey === null || savingQueuedEditRef.current) return;
@@ -1071,7 +1076,8 @@ export function useThreadComposerState(input: {
     selectedThreadActivityRun,
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
-    selectedThreadQueueCount,
+    selectedThreadOutboxCount,
+    serverQueueCount: threadQueuedRuns(queueWorkflow).length,
     selectedThreadQueuedMessages,
     dispatchingQueuedMessageId,
     activeWorkStartedAt,
@@ -1105,7 +1111,7 @@ export function useThreadComposerState(input: {
     runtimeMode,
     interactionMode,
     activeThreadBusy,
-    interruptibleRunId,
+    stopTarget,
     onChangeDraftMessage,
     onPickDraftMedia,
     onPickDraftVideos,

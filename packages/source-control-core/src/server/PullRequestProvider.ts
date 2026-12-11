@@ -393,6 +393,9 @@ export interface PullRequestProviderApi {
    * cannot be browsed here, and nothing is sent for it.
    */
   readonly servesHost?: (host: string) => boolean;
+  /** Whether branch discovery can run without a known missing credential. */
+  readonly canDiscoverBranches?: (host: string) => Effect.Effect<boolean>;
+  readonly forgetCredentialMisses?: (host?: string) => Effect.Effect<void>;
 
   readonly getViewer: (input: {
     readonly cwd: string;

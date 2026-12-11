@@ -202,6 +202,7 @@ import {
   type LayoutVariant,
 } from "../../lib/layout";
 import { editPendingThreadMessage } from "../../state/edit-pending-thread-message";
+import { threadQueuedRuns } from "./threadQueueControlPresentation";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
@@ -390,7 +391,8 @@ export interface ThreadDetailScreenProps {
   readonly environmentId: EnvironmentId;
   readonly projectWorkspaceRoot: string | null;
   readonly threadCwd: string | null;
-  readonly selectedThreadQueueCount: number;
+  readonly selectedThreadOutboxCount: number;
+  readonly serverQueueCount: number;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
   readonly serverConfig: T3ServerConfig | null;
@@ -1055,7 +1057,7 @@ function ThreadDetailBody(
     return null;
   })();
   const showWorkingControl = floatingStatus !== null;
-  const showQueueControl = !props.draftMode && props.selectedThreadQueueCount > 0;
+  const showQueueControl = !props.draftMode && props.serverQueueCount > 0;
   const showFallbackAgents =
     !props.draftMode &&
     allSubagents.totalCount > 0 &&
@@ -1517,7 +1519,7 @@ function ThreadDetailBody(
       submittedMessageId: messageId,
       hasStartedTurn: props.selectedThread.latestRun !== null,
       hasUserMessage,
-      queuedMessageCount: props.selectedThreadQueueCount,
+      queuedMessageCount: props.selectedThreadOutboxCount,
       deliveryDeferred: props.connectionStateLabel !== "connected",
     });
     setAnchorMessageId(nextAnchorMessageId);
@@ -2676,13 +2678,18 @@ function ThreadDetailBody(
                         : null
                     }
                     onOpenAgents={openAgents}
-                    queuedCount={showQueueControl ? props.selectedThreadQueueCount : 0}
+                    queuedCount={showQueueControl ? props.serverQueueCount : 0}
                     onOpenQueue={() => {
-                      Keyboard.dismiss();
-                      navigation.navigate("ThreadQueue", {
+                      const target = {
                         environmentId: props.environmentId,
                         threadId: props.selectedThread.id,
-                      });
+                      };
+                      const workflow = appAtomRegistry.get(
+                        environmentThreadDetails.queueWorkflowAtom(target),
+                      );
+                      if (threadQueuedRuns(workflow).length === 0) return;
+                      Keyboard.dismiss();
+                      navigation.navigate("ThreadQueue", target);
                     }}
                   />
                   <ComposerPanels
@@ -3030,7 +3037,7 @@ function ThreadDetailBody(
                         props.activePendingUserInput === null
                       }
                       serverConfig={props.serverConfig}
-                      queueCount={props.selectedThreadQueueCount}
+                      queueCount={props.selectedThreadOutboxCount}
                       activeThreadBusy={props.activeThreadBusy}
                       redirectsApproval={
                         props.activePendingApprovals.length > 0 &&

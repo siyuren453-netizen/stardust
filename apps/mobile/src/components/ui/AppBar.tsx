@@ -4,7 +4,15 @@ import { Toolbar } from "./Toolbar";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import type { HeaderBarButtonMailSearchToolbarItem, SearchBarCommands } from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
-import { use, useId, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import {
+  Children,
+  use,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { View, useWindowDimensions } from "react-native";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { ScreenHeaderButton } from "./ScreenHeaderButton";
@@ -25,6 +33,7 @@ import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
+import { iosAlignedHeaderTitleWidth } from "./appBarTitleWidth";
 
 function iosIcon(icon: AppSymbolName) {
   return typeof icon === "string" ? icon : icon.ios;
@@ -53,11 +62,18 @@ function mailMenuItems(items: ReadonlyArray<AppBarMenuItem>): MailMenu["items"] 
 
 function IosAlignedHeaderTitle(props: {
   readonly columnWidth: number;
+  readonly leadingCount: number;
+  readonly trailingCount: number;
   readonly children: ReactNode;
 }) {
-  const maxWidth = Math.max(0, props.columnWidth - (use(HeaderItemsWidthContext) ?? 160));
+  const maxWidth = iosAlignedHeaderTitleWidth(
+    props.columnWidth,
+    use(HeaderItemsWidthContext),
+    props.leadingCount,
+    props.trailingCount,
+  );
   return (
-    <View style={{ width: maxWidth, minHeight: 38, justifyContent: "center" }}>
+    <View style={{ width: maxWidth, minHeight: 38, justifyContent: "center", overflow: "hidden" }}>
       {props.children}
     </View>
   );
@@ -175,8 +191,33 @@ export function AppBar(props: AppBarProps) {
     !compactSearch &&
     NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED &&
     isDuoDevice(deviceType);
+  const headerBackVisible =
+    props.onClose === undefined &&
+    splitBack === null &&
+    !listBeside &&
+    !(props.guardBack && props.onBack);
+  const leadingCount = props.onClose
+    ? 1
+    : Number(headerBackVisible && navigation?.canGoBack() === true) +
+      [rootBack, splitBack, sidebarToggle, compose].filter(Boolean).length;
+  const showsSearchButton =
+    search?.mode === "inline" &&
+    !compactSearch &&
+    !duoBottomSearch &&
+    NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED;
+  const trailingCount =
+    actions.length +
+    visibleMenus.length +
+    Children.toArray(props.trailing).length +
+    [props.confirm, closeInspector, showsSearchButton].filter(Boolean).length;
   const renderIosHeaderTitle = () => (
-    <IosAlignedHeaderTitle columnWidth={headerWidth}>{props.iosTitleContent}</IosAlignedHeaderTitle>
+    <IosAlignedHeaderTitle
+      columnWidth={headerWidth}
+      leadingCount={leadingCount}
+      trailingCount={trailingCount}
+    >
+      {props.iosTitleContent}
+    </IosAlignedHeaderTitle>
   );
   if (props.embedded || props.sheet) return null;
   return (
@@ -187,16 +228,14 @@ export function AppBar(props: AppBarProps) {
           compactSearch ? menu : undefined,
           locale,
           props.iosTitleContent ? headerWidth : undefined,
+          props.iosTitleContent ? leadingCount : undefined,
+          props.iosTitleContent ? trailingCount : undefined,
           props.iosTitleContent ? themeAppearance : undefined,
           props.iosTitleContent !== undefined ? props.title : undefined,
         ]}
         options={{
           headerShown: true,
-          headerBackVisible:
-            props.onClose === undefined &&
-            splitBack === null &&
-            !listBeside &&
-            !(props.guardBack && props.onBack),
+          headerBackVisible,
           ...(props.guardBack ? { gestureEnabled: false } : undefined),
           title: props.title,
           ...(props.iosTitleContent ? { headerTitle: renderIosHeaderTitle } : undefined),

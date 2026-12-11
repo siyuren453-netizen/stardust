@@ -1,4 +1,5 @@
 import type { AppBarAction, AppBarMenu } from "../../../components/ui/AppBar.types";
+import type { ReactNode } from "react";
 import { AppBar } from "../../../components/ui/AppBar";
 
 export interface WorkspacePageBarProps {
@@ -7,16 +8,20 @@ export interface WorkspacePageBarProps {
   readonly actions?: readonly AppBarAction[];
   readonly menus?: readonly AppBarMenu[];
   readonly onBack?: (() => void) | undefined;
+  readonly iosTitleContent?: ReactNode;
+  readonly optionsVersion?: unknown;
 }
 
 export function WorkspacePageBar(props: WorkspacePageBarProps) {
   return (
     <AppBar
       title={props.title}
-      subtitle={props.subtitle}
+      subtitle={props.iosTitleContent ? undefined : props.subtitle}
       actions={props.actions}
       menus={props.menus}
       onBack={props.onBack}
+      iosTitleContent={props.iosTitleContent}
+      optionsVersion={props.optionsVersion}
     />
   );
 }

@@ -1,0 +1,91 @@
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { buildThreadHeaderMetrics } from "./threadHeaderMetrics";
+
+const instanceId = ProviderInstanceId.make("antigravity");
+const now = Date.parse("2026-11-29T18:00:00.000Z");
+const provider: ServerProvider = {
+  instanceId,
+  driver: ProviderDriverKind.make("antigravity"),
+  version: null,
+  status: "ready",
+  checkedAt: new Date(now).toISOString(),
+  displayName: "Antigravity",
+  enabled: true,
+  installed: true,
+  availability: "available",
+  auth: { status: "authenticated" },
+  models: [],
+  slashCommands: [],
+  skills: [],
+  usageLimits: {
+    checkedAt: new Date(now).toISOString(),
+    windows: [
+      {
+        id: "3p-weekly",
+        kind: "weekly",
+        label: "Claude & GPT (shared) · Weekly",
+        usedPercent: 100,
+      },
+      { id: "gemini-weekly", kind: "weekly", label: "Gemini · Weekly", usedPercent: 42 },
+    ],
+  },
+};
+const base = {
+  serverConfig: { providers: [provider] },
+  now,
+  connected: true,
+  quotaText: undefined,
+  hostLabel: "Mac Studio",
+  text: {
+    contextPercent: (percent: number) => `Context ${percent}%`,
+    contextLabel: (label: string) => `Context ${label}`,
+    quotaPlaceholder: "Quota –",
+  },
+};
+
+function contextProjection(maxTokens: number | null): ThreadStructure {
+  return {
+    thread: { activeProviderThreadId: "pt-1", forkedFrom: null },
+    contextTransfers: [],
+    providerThreads: [{ id: "pt-1", contextUsage: null }],
+    providerTurns: [{ providerThreadId: "pt-1", tokenUsage: { usedTokens: 84_000, maxTokens } }],
+    visibleTurnItems: [],
+  } as unknown as ThreadStructure;
+}
+
+describe("thread header metrics", () => {
+  it.each([
+    ["claude-opus-5-5", "Claude 0%"],
+    ["gpt-6.2-sol", "GPT 0%"],
+    ["gemini-4-neon", "Gemini 58%"],
+  ])("uses the active model’s quota for %s", (model, quota) => {
+    const metrics = buildThreadHeaderMetrics({
+      ...base,
+      activeSelection: { instanceId, model },
+      projection: contextProjection(100_000),
+    });
+    expect(metrics.subtitle).toBe(`${quota} · Context 84% · Mac Studio`);
+    expect(metrics.iosSubtitle).toBe(metrics.subtitle);
+  });
+
+  it("reports token counts when size is unknown and keeps the machine name without usage", () => {
+    const metrics = buildThreadHeaderMetrics({
+      ...base,
+      serverConfig: null,
+      activeSelection: null,
+      projection: contextProjection(null),
+    });
+    expect(metrics.subtitle).toBe("Context 84.0K · Mac Studio");
+    expect(metrics.iosSubtitle).toBe("Quota – · Context 84.0K · Mac Studio");
+    expect(
+      buildThreadHeaderMetrics({
+        ...base,
+        activeSelection: null,
+        projection: null,
+      }).subtitle,
+    ).toBe("Mac Studio");
+  });
+});

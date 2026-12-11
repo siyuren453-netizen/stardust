@@ -269,36 +269,6 @@ export function formatMessageTime(iso: string, locale: string): string {
   });
 }
 
-export const ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX = 72;
-
-export interface AssistantScrollMetrics {
-  readonly contentOffsetY: number;
-  readonly layoutHeight: number;
-  readonly contentHeight: number;
-  readonly thresholdPx?: number | undefined;
-}
-
-export function isAssistantScrollNearBottom(metrics: AssistantScrollMetrics): boolean {
-  const threshold = metrics.thresholdPx ?? ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX;
-  const distanceFromBottom =
-    metrics.contentHeight - (metrics.contentOffsetY + metrics.layoutHeight);
-  return distanceFromBottom <= threshold;
-}
-
-export function resolveAssistantStickToBottom(input: {
-  readonly currentStick: boolean;
-  readonly nearBottom: boolean;
-  readonly userDragging: boolean;
-  readonly contentOffsetY: number;
-  readonly previousOffsetY: number;
-}): boolean {
-  if (input.nearBottom) return true;
-  if (input.userDragging || input.contentOffsetY < input.previousOffsetY - 2) {
-    return false;
-  }
-  return input.currentStick;
-}
-
 export interface AssistantRuntimeStatusInput {
   readonly threadShell: EnvironmentThreadShell | null | undefined;
   readonly activeRunStatus?: OrchestrationV2RunStatus | null | undefined;

@@ -5,6 +5,7 @@ import {
   type ChatAttachment,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isSvgAttachment, resolveSniffedImageMimeType } from "@t3tools/shared/image";
 
@@ -141,7 +142,10 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
               ? {
                   ...staged,
                   mimeType: resolveSniffedImageMimeType(
-                    yield* fileSystem.readFile(claim.currentPath).pipe(
+                    yield* fileSystem.open(claim.currentPath).pipe(
+                      Effect.flatMap((file) => file.readAlloc(32)),
+                      Effect.scoped,
+                      Effect.map(Option.getOrElse(() => new Uint8Array())),
                       Effect.mapError(
                         (cause) =>
                           new AttachmentClaimError({

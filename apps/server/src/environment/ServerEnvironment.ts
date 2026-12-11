@@ -321,7 +321,7 @@ export const make = Effect.gen(function* () {
   // capability is read per request. The descriptor is the clients' liveness probe: when file I/O
   // stalls, answer with the last value read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;
-  let lastAgentActivityPublishing = false;
+  let lastAgentActivityPublishing: boolean | undefined;
   let pendingRead: Deferred.Deferred<boolean> | undefined;
   const startRead = Effect.suspend(() => {
     if (pendingRead !== undefined) return Effect.succeed(pendingRead);
@@ -343,10 +343,13 @@ export const make = Effect.gen(function* () {
       Effect.as(read),
     );
   }).pipe(Effect.uninterruptible);
-  const agentActivityPublishing = startRead.pipe(
-    Effect.flatMap((read) => Deferred.await(read).pipe(Effect.timeoutOption("1 second"))),
-    Effect.map(Option.getOrElse(() => lastAgentActivityPublishing)),
-  );
+  const agentActivityPublishing = Effect.gen(function* () {
+    const cached = lastAgentActivityPublishing;
+    const read = yield* startRead;
+    if (cached !== undefined) return cached;
+    const first = yield* Deferred.await(read).pipe(Effect.timeoutOption("1 second"));
+    return Option.getOrElse(first, () => lastAgentActivityPublishing ?? false);
+  });
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),

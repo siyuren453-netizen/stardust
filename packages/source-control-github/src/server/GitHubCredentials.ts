@@ -1,6 +1,7 @@
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -32,8 +33,7 @@ import { makeGhProcess } from "./gitHubCliProcess.ts";
 export const GH_PROCESS_CONCURRENCY = { key: "gh", limit: 4 } as const;
 
 const TOKEN_TTL = Duration.minutes(5);
-const NOT_SIGNED_IN_TTL = Duration.minutes(3);
-const CLI_MISSING_TTL = Duration.seconds(10);
+const MISSING_CREDENTIAL_TTL = Duration.minutes(5);
 
 export const GitHubCredentialSource = Schema.Literals(["settings", "app", "env", "gh"]);
 export type GitHubCredentialSource = typeof GitHubCredentialSource.Type;
@@ -64,8 +64,6 @@ export class GitHubNotSignedInError extends Schema.TaggedError<GitHubNotSignedIn
       : `No GitHub credential for ${this.account} on ${this.host}: run \`gh auth login --hostname ${this.host}\` for that account or pick another in Settings → Source control & issues.`;
   }
 }
-
-const isGitHubNotSignedInError = Schema.is(GitHubNotSignedInError);
 
 export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabledError>()(
   "GitHubHostDisabledError",
@@ -102,6 +100,10 @@ export type GitHubCredentialUnavailableError =
   | GitHubCliTimeoutError
   | SettingsSecretUnresolvedError;
 
+export const isMissingGitHubCredential = Schema.is(
+  Schema.Union([GitHubCliMissingError, GitHubNotSignedInError]),
+);
+
 export class GitHubCredentials extends Context.Service<
   GitHubCredentials,
   {
@@ -117,14 +119,21 @@ export class GitHubCredentials extends Context.Service<
     >;
     readonly fingerprint: (host: string, token: string) => Effect.Effect<string>;
     readonly invalidate: (
-      host: string,
-      options?: { readonly onlyIfNotSignedIn: boolean },
+      host: string | undefined,
+      options?: { readonly onlyIfMissing: boolean },
     ) => Effect.Effect<void>;
   }
 >()("@t3tools/source-control-github/server/GitHubCredentials") {}
 
 const HOSTNAME =
   /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/;
+
+class GhCredentialKey extends Data.Class<{
+  readonly host: string;
+  readonly account: string | undefined;
+  readonly path: string | undefined;
+  readonly configEnvironment: string;
+}> {}
 
 /** API URLs are built from the host text, so anything but a bare hostname could redirect a token. */
 export function isGitHubHost(host: string): boolean {
@@ -237,45 +246,48 @@ export const make = Effect.gen(function* () {
     );
 
   const cacheKey = (host: string, account: string | undefined) =>
-    account === undefined ? host : `${host}\u0000${account}`;
+    new GhCredentialKey({
+      host,
+      account,
+      path: environment.PATH,
+      configEnvironment: JSON.stringify([
+        environment.GH_CONFIG_DIR,
+        environment.XDG_CONFIG_HOME,
+        environment.HOME,
+      ]),
+    });
 
-  const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
-    const [host = key, choice] = key.split("\u0000");
-    const fromEnv = environmentToken(host, environment);
-    const token =
-      fromEnv ??
-      (yield* fromGh(host, choice).pipe(
-        Effect.catchTags({
-          GitHubNotSignedInError: (error) =>
-            choice === undefined ? Effect.fail(error) : fromGh(host, undefined),
-        }),
-      ));
+  const lookup = Effect.fn("GitHubCredentials.lookup")(function* ({
+    host,
+    account,
+  }: GhCredentialKey) {
+    const token = yield* fromGh(host, account).pipe(
+      Effect.catchTags({
+        GitHubNotSignedInError: (error) =>
+          account === undefined ? Effect.fail(error) : fromGh(host, undefined),
+      }),
+    );
     return {
       host,
       token: Redacted.make(token),
-      source: fromEnv !== null ? "env" : "gh",
+      source: "gh",
       fingerprint: yield* fingerprintOf(host, token),
     } satisfies GitHubCredential;
   });
 
   const cache = yield* Cache.makeWith(
-    (key: string) =>
+    (key: GhCredentialKey) =>
       lookup(key).pipe(
-        Effect.catchTags({ GitHubNotSignedInError: (error) => Effect.succeed(error) }),
+        Effect.catchTags({
+          GitHubNotSignedInError: (error) => Effect.succeed(error),
+          GitHubCliMissingError: (error) => Effect.succeed(error),
+        }),
       ),
     {
       capacity: 32,
       timeToLive: (exit) => {
-        if (Exit.isSuccess(exit)) {
-          return isGitHubNotSignedInError(exit.value) ? NOT_SIGNED_IN_TTL : TOKEN_TTL;
-        }
-        const retryable = Exit.findErrorOption(exit).pipe(
-          Option.exists(
-            (error) =>
-              error._tag === "GitHubCliFailedError" || error._tag === "GitHubCliTimeoutError",
-          ),
-        );
-        return retryable ? Duration.zero : CLI_MISSING_TTL;
+        if (Exit.isFailure(exit)) return Duration.zero;
+        return isMissingGitHubCredential(exit.value) ? MISSING_CREDENTIAL_TTL : TOKEN_TTL;
       },
     },
   );
@@ -301,19 +313,36 @@ export const make = Effect.gen(function* () {
       const host = normalizeHost(rawHost);
       const fromSettings = yield* saved(host);
       if (Option.isSome(fromSettings)) return fromSettings.value;
+      const fromEnv = environmentToken(host, environment);
+      if (fromEnv !== null) {
+        return {
+          host,
+          token: Redacted.make(fromEnv),
+          source: "env",
+          fingerprint: yield* fingerprintOf(host, fromEnv),
+        };
+      }
       const cached = yield* Cache.get(cache, cacheKey(host, (yield* hostChoice(host))?.account));
-      if (isGitHubNotSignedInError(cached)) return yield* cached;
+      if (isMissingGitHubCredential(cached)) return yield* cached;
       return cached;
     }),
     saved,
     fingerprint: fingerprintOf,
     invalidate: Effect.fn("GitHubCredentials.invalidate")(function* (rawHost, options) {
-      const host = normalizeHost(rawHost);
-      const key = cacheKey(host, (yield* hostChoice(host))?.account);
-      if (options?.onlyIfNotSignedIn) {
-        yield* Cache.invalidateWhen(cache, key, isGitHubNotSignedInError);
+      const host = rawHost === undefined ? undefined : normalizeHost(rawHost);
+      if (options?.onlyIfMissing) {
+        const keys = Array.from(yield* Cache.keys(cache)).filter(
+          (key) => host === undefined || key.host === host,
+        );
+        yield* Effect.forEach(
+          keys,
+          (key) => Cache.invalidateWhen(cache, key, isMissingGitHubCredential),
+          { discard: true },
+        );
+      } else if (host === undefined) {
+        yield* Cache.invalidateAll(cache);
       } else {
-        yield* Cache.invalidate(cache, key);
+        yield* Cache.invalidate(cache, cacheKey(host, (yield* hostChoice(host))?.account));
       }
     }),
   });

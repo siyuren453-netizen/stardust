@@ -13,6 +13,7 @@ import * as Haptics from "expo-haptics";
 
 import { useNavigation } from "@react-navigation/native";
 import { Keyboard, Platform, Pressable, View } from "react-native";
+import { useState } from "react";
 import Animated from "react-native-reanimated";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -24,6 +25,16 @@ import type { AppBarMenu } from "../../components/ui/AppBar.types";
 import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { VideoPreviewModal } from "../../components/ui/VideoPreviewModal";
 import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
+import { ThreadQuotaSheet } from "../../custom/ThreadQuotaBar";
+import { refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
+import { useCodexQuotaPoolText } from "../../custom/codexQuotaPool";
+import {
+  buildThreadHeaderMetrics,
+  useThreadHeaderMetricsText,
+} from "../../custom/threadHeaderMetrics";
+import { useEnvironments } from "../../state/environments";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useNowMinuteMs } from "../../lib/clock";
 
 import { AssistantAvatarSvg } from "../../custom/AssistantHubPanel";
 
@@ -105,20 +116,24 @@ export function AssistantConversationView({
     handleDeleteConversation,
     confirmDeleteAssistant,
     openMessageFileAttachment,
+    currentModelSelection,
+    serverConfig,
   } = conversation;
   const {
     scrollRef,
     handleScroll,
     handleScrollBeginDrag,
     handleScrollEndDrag,
-    handleMomentumScrollEnd,
     handleContentSizeChange,
+    handleLayout,
   } = conversation.scroll;
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
   const navigation = useNavigation();
   const markdownStyles = useMarkdownPreviewStyles();
+  const [quotaOpen, setQuotaOpen] = useState(false);
+  const { environments } = useEnvironments();
 
   const { assistantThreadId, conversationThreadId, name } = props.chat;
   const isMainConversation = assistantThreadId === conversationThreadId;
@@ -131,6 +146,52 @@ export function AssistantConversationView({
     : activeThreadTitle?.trim()
       ? displayThreadTitle(activeThreadTitle, m)
       : gt("Conversation");
+  const hostLabel =
+    serverConfig?.environment.label?.trim() ||
+    environments.find((environment) => environment.environmentId === environmentId)?.label ||
+    null;
+  const headerMetrics = buildThreadHeaderMetrics({
+    serverConfig,
+    activeSelection: currentModelSelection,
+    projection,
+    hostLabel,
+    text: useThreadHeaderMetricsText(),
+    now: useNowMinuteMs(),
+    connected: props.connectionPhase === "connected",
+    quotaText: useCodexQuotaPoolText(),
+  });
+  const openQuota = () => {
+    Keyboard.dismiss();
+    void Haptics.selectionAsync().catch(() => undefined);
+    setQuotaOpen(true);
+    void refreshEnvironmentLimits(appAtomRegistry, environmentId, { automatic: true });
+  };
+  const headerTitle = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[conversationTitle, headerMetrics.iosSubtitle].join(" · ")}
+      accessibilityHint={gt("Subscription quota, tap to view details")}
+      onPress={openQuota}
+      className="min-h-[44px] justify-center"
+    >
+      <AppText
+        className="font-t3-semibold text-foreground"
+        style={{ fontSize: 15, lineHeight: 16 }}
+        numberOfLines={1}
+      >
+        {conversationTitle}
+      </AppText>
+      <AppText
+        className="text-foreground-muted"
+        style={{ fontSize: 11, lineHeight: 12 }}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
+      >
+        {headerMetrics.iosSubtitle}
+      </AppText>
+    </Pressable>
+  );
 
   const moreActions: AppBarMenu = {
     title: gt("More actions"),
@@ -147,6 +208,12 @@ export function AssistantConversationView({
         title: gt("Open in full workspace"),
         icon: "doc.text",
         onPress: props.onOpenFullThread,
+      },
+      {
+        id: "subscription-quota",
+        title: gt("Subscription quota"),
+        icon: "gauge",
+        onPress: openQuota,
       },
       {
         id: "settings",
@@ -185,11 +252,18 @@ export function AssistantConversationView({
       {props.isRainyWindow ? <RainyWindowBackground appearance={props.themeAppearance} /> : null}
 
       <View className="flex-1">
-        <WorkspacePageBar title={conversationTitle} onBack={props.onBack} menus={[moreActions]} />
+        <WorkspacePageBar
+          title={conversationTitle}
+          subtitle={headerMetrics.subtitle}
+          iosTitleContent={headerTitle}
+          optionsVersion={headerMetrics.iosSubtitle}
+          onBack={props.onBack}
+          menus={[moreActions]}
+        />
         <LegendList
           ref={scrollRef}
           renderScrollComponent={NativeScrollView}
-          contentInsetAdjustmentBehavior="automatic"
+          contentInsetAdjustmentBehavior="never"
           className="flex-1"
           data={projection === null ? EMPTY_MOBILE_CHAT_BUBBLES : chatBubbles}
           extraData={{
@@ -209,9 +283,7 @@ export function AssistantConversationView({
           }
           estimatedItemSize={120}
           drawDistance={500}
-          initialScrollAtEnd
-          maintainScrollAtEnd
-          maintainScrollAtEndThreshold={0.15}
+          alignItemsAtEnd={false}
           ItemSeparatorComponent={AssistantChatBubbleSeparator}
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           keyboardShouldPersistTaps="handled"
@@ -220,12 +292,12 @@ export function AssistantConversationView({
           onScroll={handleScroll}
           onScrollBeginDrag={handleScrollBeginDrag}
           onScrollEndDrag={handleScrollEndDrag}
-          onMomentumScrollEnd={handleMomentumScrollEnd}
           onContentSizeChange={handleContentSizeChange}
+          onLayout={handleLayout}
+          // The measured content includes the bar overlap; the native scroll offset starts at zero.
           contentContainerStyle={{
-            flexGrow: 1,
             paddingHorizontal: 16,
-            paddingTop: 12,
+            paddingTop: props.topOverlap + 12,
             paddingBottom: 16,
           }}
           ListEmptyComponent={
@@ -234,7 +306,6 @@ export function AssistantConversationView({
               onPress={() => {
                 Keyboard.dismiss();
               }}
-              style={{ flexGrow: 1 }}
             >
               {projection === null ? (
                 <View className="items-center justify-center py-12">
@@ -637,6 +708,17 @@ export function AssistantConversationView({
         <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
         <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
       </View>
+      {quotaOpen ? (
+        <ThreadQuotaSheet
+          environmentId={environmentId}
+          serverConfig={serverConfig}
+          activeSelection={currentModelSelection}
+          connected={props.connectionPhase === "connected"}
+          appearance={props.themeAppearance}
+          onOpenModelPicker={operateDenied ? undefined : conversation.onOpenModelSettings}
+          onClose={() => setQuotaOpen(false)}
+        />
+      ) : null}
     </View>
   );
 }

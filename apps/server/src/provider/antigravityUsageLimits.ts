@@ -2,12 +2,15 @@ import * as NodeModule from "node:module";
 
 import type { AntigravitySettings, ServerProviderUsageWindow } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -169,7 +172,7 @@ export function decodeGoKeyringSecret(secret: ArrayLike<number>): string {
   return text;
 }
 
-class AntigravityKeyringError extends Schema.TaggedError<AntigravityKeyringError>()(
+export class AntigravityKeyringError extends Schema.TaggedError<AntigravityKeyringError>()(
   "AntigravityKeyringError",
   { cause: Schema.Defect() },
 ) {
@@ -258,6 +261,38 @@ const readCliKeyringSecret = (platform: NodeJS.Platform, architecture: NodeJS.Ar
     },
     catch: (cause) => new AntigravityKeyringError({ cause }),
   });
+
+const makeMacKeyringCache = (
+  readSecret: Effect.Effect<string | undefined, AntigravityKeyringError>,
+) =>
+  Cache.makeWith(
+    (_key: "antigravity") =>
+      Effect.gen(function* () {
+        const stored = yield* readSecret;
+        if (stored === undefined) return undefined;
+        const { token } = yield* decodeCliToken(stored);
+        const now = yield* Clock.currentTimeMillis;
+        const expiresAt = token.expiry === undefined ? now + 15 * 60_000 : Date.parse(token.expiry);
+        const refreshAt = token.expiry === undefined ? expiresAt : expiresAt - 2 * 60_000;
+        return { token, expiresAt, ttl: Duration.millis(Math.max(0, refreshAt - now) || 0) };
+      }),
+    {
+      capacity: 1,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit)
+          ? (exit.value?.ttl ?? Duration.zero)
+          : Exit.findErrorOption(exit).pipe(
+                Option.exists((error) => error._tag === "AntigravityKeyringError"),
+              )
+            ? Duration.minutes(10)
+            : Duration.zero,
+    },
+  );
+
+// Every profile that uses the macOS keychain reads the same system entry.
+const macKeyringCache = Effect.runSync(
+  makeMacKeyringCache(readCliKeyringSecret("darwin", HostProcess.Architecture.defaultValue())),
+);
 
 /** Keys an account by its Google ID, which matches across machines and hubs; refresh tokens do not. */
 const antigravityAccountFingerprint = (userInfo: unknown) =>
@@ -369,6 +404,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "acp-auth-state.json",
   );
   const readKeyringSecret = input.readKeyringSecret ?? readCliKeyringSecret(platform, architecture);
+  const macKeyring =
+    platform !== "darwin"
+      ? undefined
+      : input.readKeyringSecret === undefined
+        ? macKeyringCache
+        : yield* makeMacKeyringCache(input.readKeyringSecret);
+  // A probe timing out cannot cancel the native prompt. Leave the shared read running.
+  const readMacKeyring =
+    macKeyring &&
+    Cache.get(macKeyring, "antigravity").pipe(Effect.forkDetach, Effect.flatMap(Fiber.join));
   // On macOS, the 1.5 CLI still writes Google account sign-ins to the login keychain even when
   // SSH_CONNECTION is set. Require this profile's acp-auth-state.json to match oauth-personal so
   // signed-out Google profiles never inherit another app's keychain entry.
@@ -407,6 +452,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     expiresAt: number,
     validThrough: number,
     startedGeneration: number,
+    onUnauthorized: (error: unknown) => Effect.Effect<void>,
   ) {
     const fingerprint = yield* sha256(accessToken);
     const account = yield* Effect.uninterruptible(
@@ -421,6 +467,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         };
         if (generation === startedGeneration) cachedCli = entry;
         yield* requestAccount(accessToken).pipe(
+          Effect.tapError(onUnauthorized),
           Effect.option,
           Effect.interruptible,
           Effect.onExit((exit) =>
@@ -447,15 +494,41 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     let accessToken: string;
     let account: string;
     let projectId: string | undefined;
+    let onUnauthorized: (error: unknown) => Effect.Effect<void> = () => Effect.void;
     if (!(yield* fs.exists(tokenPath))) {
       cached = undefined;
       // Google account instances bypass the keyring, whose one entry every profile shares.
-      const stored = (yield* fs.exists(cliTokenPath))
-        ? yield* fs.readFileString(cliTokenPath)
-        : (yield* canFallbackToKeyring)
-          ? yield* readKeyringSecret
-          : undefined;
-      if (stored === undefined) {
+      let signIn: { token: typeof CliToken.Type.token; expiresAt: number } | undefined;
+      if (yield* fs.exists(cliTokenPath)) {
+        const { token } = yield* fs
+          .readFileString(cliTokenPath)
+          .pipe(Effect.flatMap(decodeCliToken));
+        signIn = { token, expiresAt: Date.parse(token.expiry ?? "") };
+      } else if (yield* canFallbackToKeyring) {
+        if (macKeyring && readMacKeyring) {
+          const entry = yield* readMacKeyring;
+          signIn = entry;
+          if (entry !== undefined) {
+            onUnauthorized = (error) =>
+              HttpClientError.isHttpClientError(error) &&
+              error.reason._tag === "StatusCodeError" &&
+              error.reason.response.status === 401
+                ? Cache.invalidateWhen(
+                    macKeyring,
+                    "antigravity",
+                    (current) => current === entry,
+                  ).pipe(Effect.asVoid)
+                : Effect.void;
+          }
+        } else {
+          const stored = yield* readKeyringSecret;
+          if (stored !== undefined) {
+            const { token } = yield* decodeCliToken(stored);
+            signIn = { token, expiresAt: Date.parse(token.expiry ?? "") };
+          }
+        }
+      }
+      if (signIn === undefined) {
         cachedCli = undefined;
         return makeUnavailableUsageLimits({
           checkedAt,
@@ -463,9 +536,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           message: "Sign in with Google to see Antigravity limits.",
         });
       }
-      const { token } = yield* decodeCliToken(stored);
-      const expiresAt = Date.parse(token.expiry ?? "");
-      if (!(expiresAt > now + 60_000)) {
+      const { token, expiresAt } = signIn;
+      const validThrough = token.expiry === undefined ? now : now + 60_000;
+      if (!(expiresAt > validThrough)) {
         cachedCli = undefined;
         return makeUnavailableUsageLimits({
           checkedAt,
@@ -478,8 +551,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       const result = yield* lookupCliAccount(
         accessToken,
         expiresAt,
-        now + 60_000,
+        validThrough,
         startedGeneration,
+        onUnauthorized,
       );
       account = Option.isSome(result)
         ? result.value
@@ -538,6 +612,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ),
       ).pipe(
         Effect.retry({ times: 1, while: isTransportError }),
+        Effect.tapError(onUnauthorized),
         Effect.flatMap((response) => parse(response, requestedAt)),
       );
     });
@@ -623,7 +698,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     probe,
     hasSavedSignIn: Effect.gen(function* () {
       if ((yield* fs.exists(tokenPath)) || (yield* fs.exists(cliTokenPath))) return true;
-      return (yield* canFallbackToKeyring) && (yield* readKeyringSecret) !== undefined;
+      if (!(yield* canFallbackToKeyring)) return false;
+      return (yield* readMacKeyring ?? readKeyringSecret) !== undefined;
     }).pipe(Effect.orElseSucceed(() => false)),
     clear: Effect.sync(() => {
       cached = undefined;

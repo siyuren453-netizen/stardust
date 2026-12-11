@@ -13,6 +13,7 @@ import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
+  AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   type ManagedPolicySummary,
@@ -3023,6 +3024,7 @@ it.effect("model refresh checks later accounts after an earlier sign-in failure"
     const secondary = ProviderInstanceId.make("secondary");
     const model = { slug: "gemini", name: "Gemini", capabilities: null, isCustom: false };
     const calls: ProviderInstanceId[] = [];
+    const hubRefreshes: string[] = [];
     let secondarySignedIn = true;
     let providers = [main, secondary].map((instanceId): ServerProvider => ({
       instanceId,
@@ -3054,20 +3056,28 @@ it.effect("model refresh checks later accounts after an earlier sign-in failure"
         );
       }),
     }));
-    const scopes = [AuthOrchestrationReadScope, AuthProvidersManageScope];
+    const scopes = [AuthOrchestrationReadScope, AuthProvidersManageScope, AuthDiagnosticsReadScope];
     const services = Layer.mergeAll(
       layerUnusedConfigRpcServices,
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
       Layer.mock(ProviderRegistry.ProviderRegistry)({
         refresh: () => Effect.succeed(providers),
         refreshInstance: () => Effect.succeed(providers),
+        reloadSecretsAndRefresh: () => Effect.succeed(providers),
+        refreshUsageLimits: Effect.sync(() => providers),
         invalidateModelCaches: () => Effect.void,
       }),
+      Layer.mock(SecretResolver.SecretResolver)({ invalidate: () => Effect.void }),
       Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
         listInstances: Effect.succeed(instances as unknown as ProviderInstance[]),
       }),
       Layer.mock(UsageLimitSources.UsageLimitSources)({
-        refresh: Effect.void,
+        refresh: Effect.sync(() => {
+          hubRefreshes.push("reuse");
+        }),
+        refreshModelRoutes: Effect.sync(() => {
+          hubRefreshes.push("recheck");
+        }),
         current: Effect.succeed([]),
       }),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
@@ -3077,7 +3087,21 @@ it.effect("model refresh checks later accounts after an earlier sign-in failure"
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
-    const client = yield* RpcTest.makeClient(RpcGroup.make(WsServerRefreshProvidersRpc)).pipe(
+    const tested = [
+      WS_METHODS.serverRefreshProviders,
+      WS_METHODS.serverRefreshUsageLimits,
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<
+          keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+          (typeof tested)[number]
+        > => !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const client = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
         layerWsRpc(
           {
@@ -3093,7 +3117,11 @@ it.effect("model refresh checks later accounts after an earlier sign-in failure"
       ),
     );
     const refresh = client[WS_METHODS.serverRefreshProviders];
+    yield* client[WS_METHODS.serverRefreshUsageLimits]({});
+    yield* refresh({ reloadSecrets: true });
+    assert.deepEqual(hubRefreshes.splice(0), ["reuse", "recheck"]);
     const mixed = yield* refresh({ refreshModels: true });
+    assert.deepEqual(hubRefreshes, ["reuse"]);
     assert.deepEqual(calls.splice(0), [main, secondary]);
     assert.deepEqual(mixed.providers[1]?.models, [model]);
     assert.equal(mixed.providers[0]?.auth.status, "unauthenticated");

@@ -12,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
 import {
+  AntigravityKeyringError,
   decodeGoKeyringSecret,
   makeAntigravityUsageProbe,
   readWindowsCliCredential,
@@ -75,6 +76,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     missingToken?: boolean;
     authMethod?: "oauth-personal" | "oauth-business" | "gemini-api-key";
     keyringSecret?: string;
+    readKeyringSecret?: Parameters<typeof makeAntigravityUsageProbe>[0]["readKeyringSecret"];
     /** Reads the OS keyring instead of `keyringSecret`. */
     nativeKeyring?: boolean;
   } = {},
@@ -168,7 +170,9 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: options.authMethod ?? "oauth-personal",
-    ...(options.nativeKeyring ? {} : { readKeyringSecret: Effect.succeed(options.keyringSecret) }),
+    ...(options.nativeKeyring
+      ? {}
+      : { readKeyringSecret: options.readKeyringSecret ?? Effect.succeed(options.keyringSecret) }),
   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
   return { ...usage, requests, writeToken, tokenPath };
 });
@@ -1005,6 +1009,88 @@ describe("Antigravity subscription limits", () => {
           "Sign in with Google to see Antigravity limits.",
         );
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect.each([
+    { expiry: "1970-01-01T01:00:00Z", refreshAfterMs: 58 * 60_000 },
+    { expiry: undefined, refreshAfterMs: 15 * 60_000 },
+  ])("shares the macOS keyring entry for $refreshAfterMs ms", ({ expiry, refreshAfterMs }) =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const usage = yield* fixture({
+        authMethod: "oauth-business",
+        missingToken: true,
+        readKeyringSecret: Effect.sync(() => {
+          reads++;
+          return JSON.stringify({ token: { access_token: "access-token", expiry } });
+        }),
+      });
+      yield* Effect.all([usage.hasSavedSignIn, usage.probe], { concurrency: 2 });
+      yield* TestClock.adjust(refreshAfterMs - 1);
+      expect((yield* usage.probe).unavailable).toBeUndefined();
+      expect(reads).toBe(1);
+      yield* TestClock.adjust(1);
+      expect(yield* usage.hasSavedSignIn).toBe(true);
+      expect(reads).toBe(2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcess.Platform, "darwin"),
+    ),
+  );
+
+  it.effect("rereads the macOS keyring after the upstream refuses a cached token", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      let status = 200;
+      const usage = yield* fixture({
+        authMethod: "oauth-business",
+        missingToken: true,
+        get summaryStatus() {
+          return status;
+        },
+        readKeyringSecret: Effect.sync(() => {
+          reads++;
+          return JSON.stringify({ token: { access_token: "access-token" } });
+        }),
+      });
+      expect((yield* usage.probe).unavailable).toBeUndefined();
+      status = 401;
+      expect((yield* usage.probe).unavailable?.reason).toBe("probeFailed");
+      expect(reads).toBe(1);
+      status = 200;
+      expect((yield* usage.probe).unavailable).toBeUndefined();
+      expect(reads).toBe(2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcess.Platform, "darwin"),
+    ),
+  );
+
+  it.effect("does not prompt again during the macOS keyring refusal cooldown", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const usage = yield* fixture({
+        authMethod: "oauth-business",
+        missingToken: true,
+        readKeyringSecret: Effect.suspend(() => {
+          reads++;
+          return Effect.fail(new AntigravityKeyringError({ cause: new Error("denied") }));
+        }),
+      });
+      expect(yield* usage.hasSavedSignIn).toBe(false);
+      yield* TestClock.adjust("9 minutes");
+      expect((yield* usage.probe).unavailable?.reason).toBe("probeFailed");
+      expect(reads).toBe(1);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* usage.hasSavedSignIn).toBe(false);
+      expect(reads).toBe(2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcess.Platform, "darwin"),
+    ),
   );
 
   it.effect.runIf(HostProcess.Platform.defaultValue() === "win32")(

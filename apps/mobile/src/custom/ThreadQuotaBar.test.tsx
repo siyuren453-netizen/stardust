@@ -173,7 +173,7 @@ describe("ThreadQuotaBar", () => {
     }
   });
 
-  it("highlights over-pace providers in red", () => {
+  it("shows remaining quota in the bar and sheet, highlighting over-pace providers", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -240,12 +240,22 @@ describe("ThreadQuotaBar", () => {
       });
 
       const bar = container.querySelector('[data-testid="thread-quota-bar"]')!;
-      expect(bar.textContent).toContain("78%");
-      expect(bar.textContent).toContain("42%");
+      expect(bar.textContent).toContain("22%");
+      expect(bar.textContent).toContain("58%");
       // Check over-pace red text (#B91C1C -> rgb(185, 28, 28) in jsdom)
       const spans = Array.from(bar.querySelectorAll("span"));
-      const claudePctSpan = spans.find((s) => s.textContent?.includes("78%"));
+      const claudePctSpan = spans.find((s) => s.textContent?.includes("22%"));
       expect(claudePctSpan?.style.color).toBe("rgb(185, 28, 28)");
+
+      act(() => (bar as HTMLButtonElement).click());
+      const sheet = container.querySelector('[data-testid="quota-detail-sheet"]');
+      expect(sheet?.textContent).toContain("22%Ahead");
+      expect(sheet?.textContent).toContain("58%");
+      expect(sheet?.textContent).toContain("Resets in ~2h");
+      expect(
+        sheet?.querySelector<HTMLElement>('[data-testid="quota-remaining-fill-claudeAgent"]')?.style
+          .width,
+      ).toBe("22%");
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();

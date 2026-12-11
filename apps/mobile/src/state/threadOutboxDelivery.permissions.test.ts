@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
     readonly dispose: () => void;
   } | null,
   start: vi.fn(),
+  interrupt: vi.fn(),
   metadata: vi.fn(),
   runtime: vi.fn(),
   interaction: vi.fn(),
@@ -103,6 +104,7 @@ vi.mock("./threads", async () => {
   return {
     threadEnvironment: {
       startTurn: state.command(Effect, state.start),
+      interruptTurn: state.command(Effect, state.interrupt),
       updateMetadata: state.command(Effect, state.metadata),
       setRuntimeMode: state.command(Effect, state.runtime),
       setInteractionMode: state.command(Effect, state.interaction),
@@ -175,7 +177,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: async () => {},
   };
 });
 
@@ -184,7 +186,7 @@ import { environmentSession } from "./session";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
-import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
+import { createThreadOutboxDelivery, stopPendingThreadMessage } from "./threadOutboxDelivery";
 import { workspaceConnections } from "./workspace";
 
 const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMessage => ({
@@ -242,6 +244,7 @@ beforeEach(() => {
   appAtomRegistry.set(editingQueuedMessageIdsAtom, {});
   for (const command of [
     state.start,
+    state.interrupt,
     state.metadata,
     state.runtime,
     state.interaction,
@@ -258,6 +261,84 @@ beforeEach(() => {
       pendingAttachmentIds: [],
     }),
   );
+});
+
+describe("stopping an outbox message", () => {
+  function waitForRemoval() {
+    const removed = Promise.withResolvers<void>();
+    const release = appAtomRegistry.subscribe(
+      state.manager.queuedMessagesByThreadKeyAtom,
+      (queue) => {
+        if (Object.values(queue).every((messages) => messages.length === 0)) removed.resolve();
+      },
+    );
+    return removed.promise.finally(release);
+  }
+
+  it("restores a waiting message to the existing draft without sending it", async () => {
+    const queued = message();
+    await state.manager.enqueue(queued);
+    startDelivery();
+    const removed = waitForRemoval();
+    expect(stopPendingThreadMessage(queued.environmentId, queued.threadId, queued.messageId)).toBe(
+      true,
+    );
+    await removed;
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.interrupt).not.toHaveBeenCalled();
+    expect(state.draftText).toBe("Keep this draft separate\nKeep this queued");
+  });
+
+  it("stops waiting for an attachment upload and restores the unsent message", async () => {
+    setOperateGrant("secondary", true);
+    const queued = message();
+    const uploading = Promise.withResolvers<void>();
+    state.prepare.mockReturnValueOnce(
+      Effect.sync(() => uploading.resolve()).pipe(Effect.andThen(Effect.never)),
+    );
+    await state.manager.enqueue(queued);
+    startDelivery();
+    await uploading.promise;
+    expect(sendingMessageIds()).toEqual([queued.messageId]);
+    const removed = waitForRemoval();
+    expect(stopPendingThreadMessage(queued.environmentId, queued.threadId, queued.messageId)).toBe(
+      true,
+    );
+    await removed;
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.draftText).toBe("Keep this draft separate\nKeep this queued");
+  });
+
+  it("interrupts the accepted turn when stopped during submission", async () => {
+    setOperateGrant("secondary", true);
+    const queued = message();
+    const submitted = Promise.withResolvers<void>();
+    const receipt = Promise.withResolvers<unknown>();
+    const stopped = Promise.withResolvers<void>();
+    state.start.mockImplementationOnce(() => {
+      submitted.resolve();
+      return receipt.promise;
+    });
+    state.interrupt.mockImplementationOnce(async () => {
+      stopped.resolve();
+      return AsyncResult.success(undefined);
+    });
+    await state.manager.enqueue(queued);
+    startDelivery();
+    await submitted.promise;
+    expect(stopPendingThreadMessage(queued.environmentId, queued.threadId, queued.messageId)).toBe(
+      true,
+    );
+    expect(state.interrupt).not.toHaveBeenCalled();
+    receipt.resolve(AsyncResult.success({ sequence: 1 }));
+    await stopped.promise;
+    expect(state.interrupt).toHaveBeenCalledWith({
+      environmentId: queued.environmentId,
+      input: { threadId: queued.threadId },
+    });
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toBe("Keep this draft separate");
+  });
 });
 
 describe("queued PR checkout", () => {

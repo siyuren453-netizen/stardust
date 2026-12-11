@@ -1,0 +1,32 @@
+import * as NodeFS from "node:fs";
+import { expect, it } from "vite-plus/test";
+
+it("clears the overlaid bar and uses one size-driven scroll controller", () => {
+  const view = NodeFS.readFileSync(
+    new URL("./AssistantConversationView.tsx", import.meta.url),
+    "utf8",
+  );
+  expect(view).toContain('contentInsetAdjustmentBehavior="never"');
+  expect(view).toContain("paddingTop: props.topOverlap + 12");
+  expect(view).not.toMatch(/flexGrow: 1|maintainScrollAtEnd|initialScrollAtEnd/);
+  expect(view).toContain("onContentSizeChange={handleContentSizeChange}");
+  expect(view).toContain("onLayout={handleLayout}");
+});
+
+it("exposes quota details from the bar and model settings from the composer", () => {
+  const view = NodeFS.readFileSync(
+    new URL("./AssistantConversationView.tsx", import.meta.url),
+    "utf8",
+  );
+  const composer = NodeFS.readFileSync(
+    new URL("./AssistantConversationComposer.tsx", import.meta.url),
+    "utf8",
+  );
+  expect(view).toContain("headerMetrics.iosSubtitle");
+  expect(view).toContain("subtitle={headerMetrics.subtitle}");
+  expect(view).toMatch(/id: "subscription-quota",[\s\S]*?onPress: openQuota/);
+  expect(view).toContain("<ThreadQuotaSheet");
+  expect(composer).toMatch(
+    /<ComposerModelControl[\s\S]*?iconOnly=\{false\}[\s\S]*?onPress=\{onOpenModelSettings\}/,
+  );
+});

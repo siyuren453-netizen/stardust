@@ -3,9 +3,19 @@ import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations"
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadQueueRowControls } from "./threadQueueControlPresentation";
+import { resolveThreadQueueRowControls, threadQueuedRuns } from "./threadQueueControlPresentation";
 
 describe("threadQueueControlPresentation", () => {
+  it("counts the same server entries that the queue sheet renders", () => {
+    const state = {
+      localOutbox: [{ messageId: "waiting-to-send" }],
+      queuedRuns: [] as ReadonlyArray<{ readonly messageId: string }>,
+    };
+    const serverEntries = [{ messageId: "queued-on-server" }];
+    expect(threadQueuedRuns(state)).toHaveLength(0);
+    expect(threadQueuedRuns({ ...state, queuedRuns: serverEntries })).toBe(serverEntries);
+  });
+
   it.each([
     { busy: false, isEditing: false, expected: true },
     { busy: true, isEditing: false, expected: false },

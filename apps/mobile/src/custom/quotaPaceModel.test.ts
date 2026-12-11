@@ -106,17 +106,20 @@ describe("quotaPaceModel", () => {
     expect(summary.referencePacePercent).toBe(58);
     expect(summary.items[0]).toMatchObject({
       productName: "Claude",
+      remainingPercent: 32,
       usedPercent: 68,
       pacePercent: 58,
       overPace: true,
     });
     expect(summary.items[1]).toMatchObject({
       productName: "Codex",
+      remainingPercent: 62,
       usedPercent: 38,
       overPace: false,
     });
     expect(summary.items[2]).toMatchObject({
       productName: "Gemini",
+      remainingPercent: 78,
       usedPercent: 22,
       overPace: false,
     });

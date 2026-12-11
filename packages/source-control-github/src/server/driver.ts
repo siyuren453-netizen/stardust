@@ -12,6 +12,7 @@ import { definition } from "../shared/definition.ts";
 
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubMediaFetch from "./gitHubMediaFetch.ts";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubPullRequestProvider from "./GitHubPullRequestProvider.ts";
@@ -98,13 +99,31 @@ export const makeStarRepository = Effect.gen(function* () {
   );
 });
 
+const makePullRequests = Effect.gen(function* () {
+  const provider = yield* GitHubPullRequestProvider.make;
+  const api = yield* GitHubRest.GitHubRest;
+  const credentials = yield* GitHubCredentials.GitHubCredentials;
+  return {
+    ...provider,
+    canDiscoverBranches: (host: string) =>
+      api.credential(host).pipe(
+        Effect.as(true),
+        Effect.catch((error) =>
+          Effect.succeed(!GitHubCredentials.isMissingGitHubCredential(error)),
+        ),
+      ),
+    forgetCredentialMisses: (host?: string) =>
+      credentials.invalidate(host, { onlyIfMissing: true }),
+  };
+});
+
 const makeInstance = Effect.gen(function* () {
   const mediaHttpClient = yield* HttpClient.HttpClient;
   return yield* withOwnServices(
     Effect.all({
       sourceControl: GitHubSourceControlProvider.make,
       discovery: GitHubSourceControlProvider.makeDiscovery,
-      pullRequests: GitHubPullRequestProvider.make,
+      pullRequests: makePullRequests,
       issues: GitHubIssueTracker.make,
       fetchMedia: GitHubMediaFetch.make.pipe(
         Effect.provideService(HttpClient.HttpClient, mediaHttpClient),

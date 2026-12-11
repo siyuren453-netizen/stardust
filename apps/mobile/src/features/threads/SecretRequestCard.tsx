@@ -23,7 +23,8 @@ import {
   type SecretProviderId,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useGT, useMessages } from "gt-react-native";
+import * as Clipboard from "expo-clipboard";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View, type ColorValue } from "react-native";
 
@@ -37,6 +38,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { CopyTextButton } from "./CopyTextButton";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -147,32 +149,59 @@ function PendingSecretRequestForm(props: {
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
       : reference.trim().length > 0;
   const link = secretRequestLink(item);
+  const paste = async (onPaste: (text: string) => void) => {
+    if (inFlight.current) return;
+    const text = await Clipboard.getStringAsync().catch(() => null);
+    if (inFlight.current) return;
+    if (text === null) {
+      setError(m(msg("Could not read the clipboard")));
+    } else if (text.length === 0) {
+      setError(gt("Clipboard is empty."));
+    } else {
+      onPaste(text);
+      setError(null);
+    }
+  };
+  const pasteButton = (onPaste: (text: string) => void) => (
+    <Button
+      label={gt("Paste", { $context: "verb" })}
+      tone="secondary"
+      size="compact"
+      disabled={submitting}
+      onPress={() => void paste(onPaste)}
+    />
+  );
 
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">{item.label}</Text>
         {item.reason.trim() ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
-            {item.reason}
-          </Text>
+          <Text className="font-sans text-sm leading-5 text-foreground-muted">{item.reason}</Text>
         ) : null}
       </View>
       {link !== null ? (
-        <View className="gap-1.5">
-          <Button
-            label={gt("Open {host}", { host: link.host })}
-            tone="secondary"
-            fullWidth
-            onPress={() => void tryOpenExternalUrl(link.href, "secret-request")}
+        <View className="flex-row items-center gap-2">
+          <View className="min-w-0 flex-1">
+            <Button
+              label={gt("Open {host}", { host: link.host })}
+              tone="secondary"
+              fullWidth
+              onPress={() => void tryOpenExternalUrl(link.href, "secret-request")}
+            />
+          </View>
+          <CopyTextButton
+            accessibilityLabel={gt("Copy link")}
+            text={item.url ?? link.href}
+            buttonSize={44}
+            iconSize={17}
           />
-          {/* A link found in the reason is already shown there. */}
-          {item.url !== undefined ? (
-            <Text selectable className="font-mono text-xs text-foreground-muted">
-              {item.url}
-            </Text>
-          ) : null}
         </View>
+      ) : null}
+      {link !== null && item.url !== undefined ? (
+        <Text className="font-mono text-xs text-foreground-muted" numberOfLines={2}>
+          {item.url}
+        </Text>
       ) : null}
       {sources.length > 0 ? (
         <View className="flex-row flex-wrap gap-2">
@@ -204,59 +233,70 @@ function PendingSecretRequestForm(props: {
       {source === null ? (
         inputs.map((input, index) => {
           const last = index === inputs.length - 1;
-          const field = (
-            <SecretTextInput
-              key={input.key}
-              // A single input is labelled by the card title.
-              accessibilityLabel={multiple ? input.label : item.label}
-              secret={input.secret}
-              onMount={(handle) => {
-                inputRefs.current[index] = handle;
-              }}
-              placeholder={input.placeholder}
-              value={secretRequestValue(values, input.key)}
-              onChangeText={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
-              editable={!submitting}
-              returnKeyType={last ? "done" : "next"}
-              onSubmitEditing={(value) =>
-                last
-                  ? save({ ...values, [input.key]: value })
-                  : inputRefs.current[index + 1]?.focus()
-              }
-            />
-          );
-          return multiple ? (
+          const setValue = (value: string) =>
+            setValues((current) => ({ ...current, [input.key]: value }));
+          return (
             <View key={input.key} className="gap-1.5">
-              <Text className="font-t3-medium text-sm text-foreground-muted">{input.label}</Text>
-              {field}
+              {multiple ? (
+                <Text className="font-t3-medium text-sm text-foreground-muted">{input.label}</Text>
+              ) : null}
+              <View className="flex-row items-center gap-2">
+                <View className="min-w-0 flex-1">
+                  <SecretTextInput
+                    accessibilityLabel={multiple ? input.label : item.label}
+                    secret={input.secret}
+                    onMount={(handle) => {
+                      inputRefs.current[index] = handle;
+                    }}
+                    placeholder={input.placeholder}
+                    value={secretRequestValue(values, input.key)}
+                    onChangeText={setValue}
+                    editable={!submitting}
+                    contextMenuHidden
+                    returnKeyType={last ? "done" : "next"}
+                    onSubmitEditing={(value) =>
+                      last
+                        ? save({ ...values, [input.key]: value })
+                        : inputRefs.current[index + 1]?.focus()
+                    }
+                  />
+                </View>
+                {pasteButton(setValue)}
+              </View>
             </View>
-          ) : (
-            field
           );
         })
       ) : (
-        <TextInput
-          key={source.id}
-          accessibilityLabel={gt("{label} reference in {source}", {
-            label: item.label,
-            source: source.label,
-          })}
-          placeholder={source.referencePlaceholder}
-          value={reference}
-          onChangeText={(next) => {
-            setReference(next);
-            setError(null);
-          }}
-          editable={!submitting}
-          autoCorrect={false}
-          autoCapitalize="none"
-          autoComplete="off"
-          textContentType="none"
-          importantForAutofill="no"
-          spellCheck={false}
-          returnKeyType="done"
-          onSubmitEditing={() => save(values)}
-        />
+        <View className="flex-row items-center gap-2">
+          <View className="min-w-0 flex-1">
+            <TextInput
+              key={source.id}
+              accessibilityLabel={gt("{label} reference in {source}", {
+                label: item.label,
+                source: source.label,
+              })}
+              placeholder={source.referencePlaceholder}
+              value={reference}
+              onChangeText={(next) => {
+                setReference(next);
+                setError(null);
+              }}
+              editable={!submitting}
+              autoCorrect={false}
+              autoCapitalize="none"
+              autoComplete="off"
+              textContentType="none"
+              importantForAutofill="no"
+              spellCheck={false}
+              multiline={false}
+              scrollEnabled={false}
+              contextMenuHidden
+              returnKeyType="done"
+              onSubmitEditing={() => save(values)}
+            />
+          </View>
+          {pasteButton(setReference)}
+        </View>
       )}
       {error !== null ? (
         <Text

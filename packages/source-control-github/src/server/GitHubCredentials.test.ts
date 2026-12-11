@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest"
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient } from "effect/http";
@@ -13,6 +14,7 @@ import {
   SecretProviderId,
   SecretProviderKind,
   VcsProcessExitError,
+  VcsProcessSpawnError,
 } from "@t3tools/contracts";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -43,6 +45,7 @@ function harness(
   hosts: Record<string, { readonly account?: string; readonly enabled?: boolean }> = {},
   signedOut: ReadonlyArray<string | undefined> = [],
   tokens: Record<string, string> = {},
+  cliMissing?: () => boolean,
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
   const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
@@ -57,6 +60,19 @@ function harness(
         return TestSourceControlHost.processOutput(JSON.stringify({ hosts: { [host]: accounts } }));
       }
       calls.push(input.args);
+      if (cliMissing?.()) {
+        return yield* new VcsProcessSpawnError({
+          operation: input.operation,
+          command: input.command,
+          cwd: input.cwd,
+          cause: PlatformError.systemError({
+            _tag: "NotFound",
+            module: "ChildProcess",
+            method: "spawn",
+            pathOrDescriptor: input.command,
+          }),
+        });
+      }
       const user = input.args.includes("--user")
         ? input.args[input.args.indexOf("--user") + 1]
         : undefined;
@@ -191,7 +207,7 @@ describe("GitHubCredentials", () => {
       expect((yield* Effect.flip(get))._tag).toBe("GitHubNotSignedInError");
       expect(calls).toEqual([["auth", "token", "--hostname", "github.com"]]);
 
-      yield* TestClock.adjust("132 seconds");
+      yield* TestClock.adjust("252 seconds");
       expect((yield* Effect.flip(get))._tag).toBe("GitHubNotSignedInError");
       expect(calls).toHaveLength(2);
 
@@ -274,6 +290,42 @@ describe("GitHubCredentials", () => {
         expect(Redacted.value(other.token)).toBe("active-token");
         const own = yield* credentials.get("ghe.corp.example");
         expect(Redacted.value(own.token)).toBe("enterprise-secret");
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect(
+    "caches missing gh per host and recovers on environment change or manual refresh",
+    () => {
+      let missing = true;
+      const { layer, calls } = harness({}, [], {}, () => missing);
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const get = credentials.get("github.com");
+        expect((yield* Effect.flip(get))._tag).toBe("GitHubCliMissingError");
+        yield* TestClock.adjust("4 minutes");
+        expect((yield* Effect.flip(get))._tag).toBe("GitHubCliMissingError");
+        expect(calls).toHaveLength(1);
+        expect((yield* Effect.flip(credentials.get("enterprise.test")))._tag).toBe(
+          "GitHubCliMissingError",
+        );
+        expect(calls).toHaveLength(2);
+
+        vi.stubEnv("GH_TOKEN", "runtime-token");
+        expect(Redacted.value((yield* get).token)).toBe("runtime-token");
+        expect(calls).toHaveLength(2);
+        vi.stubEnv("GH_TOKEN", "");
+
+        missing = false;
+        yield* credentials.invalidate("github.com", { onlyIfMissing: true });
+        expect((yield* get).source).toBe("gh");
+        expect((yield* Effect.flip(credentials.get("enterprise.test")))._tag).toBe(
+          "GitHubCliMissingError",
+        );
+        expect(calls).toHaveLength(3);
+        yield* TestClock.adjust("5 minutes");
+        expect((yield* credentials.get("enterprise.test")).source).toBe("gh");
+        expect(calls).toHaveLength(4);
       }).pipe(Effect.provide(layer));
     },
   );

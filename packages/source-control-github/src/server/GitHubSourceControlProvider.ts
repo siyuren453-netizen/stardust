@@ -255,7 +255,7 @@ export const makeDiscovery = Effect.gen(function* () {
       }
       yield* Effect.forEach(
         signedInHosts,
-        (host) => credentials.invalidate(host, { onlyIfNotSignedIn: true }),
+        (host) => credentials.invalidate(host, { onlyIfMissing: true }),
         { discard: true },
       );
       const saved = yield* Effect.result(

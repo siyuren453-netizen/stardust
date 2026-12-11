@@ -5,13 +5,18 @@ import {
   type UsageLimitSourceAccount,
   type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
@@ -40,6 +45,13 @@ export interface CliproxyHub {
   readonly url: UsageLimitSourceConfig["url"];
   readonly managementKey: string;
 }
+
+class ModelRouteKey extends Data.Class<{
+  readonly url: string;
+  readonly managementKey: Redacted.Redacted<string>;
+  readonly accountId: string;
+  readonly authIndex: string;
+}> {}
 
 const AuthFile = Schema.Struct({
   id: Schema.String,
@@ -327,6 +339,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     hub: CliproxyHub,
     path: string,
     body?: unknown,
+    ignoreNotFound = false,
   ) {
     const url = yield* Effect.try({
       try: () => new URL(path, hubManagementBaseUrl(hub.url)).toString(),
@@ -341,6 +354,14 @@ export const makeCliproxyApi = Effect.gen(function* () {
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap((response) => response.json),
         Effect.timeout("15 seconds"),
+        Effect.catchIf(
+          (error) =>
+            ignoreNotFound &&
+            HttpClientError.isHttpClientError(error) &&
+            error.reason._tag === "StatusCodeError" &&
+            error.reason.response.status === 404,
+          () => Effect.undefined,
+        ),
         Effect.mapError(
           (error) => new UsageLimitSourceError({ detail: describeManagementFailure(error) }),
         ),
@@ -354,17 +375,24 @@ export const makeCliproxyApi = Effect.gen(function* () {
   });
 
   // Older hubs lack this endpoint; the account then counts for every model of its driver.
-  const routedModels = Effect.fn("CliproxyApi.routedModels")(function* (
-    hub: CliproxyHub,
-    account: AuthFile,
-  ) {
+  const routedModels = Effect.fn("CliproxyApi.routedModels")(function* (key: ModelRouteKey) {
     const response = yield* management(
-      hub,
-      `auth-files/models?name=${encodeURIComponent(account.id)}`,
+      { url: key.url, managementKey: Redacted.value(key.managementKey) },
+      `auth-files/models?name=${encodeURIComponent(key.accountId)}`,
+      undefined,
+      true,
     );
-    return (yield* decodeAuthFileModels(response)).models.flatMap(({ id }) =>
-      id.trim() ? [id.trim()] : [],
+    if (response === undefined) return Option.none();
+    return Option.some(
+      (yield* decodeAuthFileModels(response)).models.flatMap(({ id }) =>
+        id.trim() ? [id.trim()] : [],
+      ),
     );
+  });
+  const modelRoutes = yield* Cache.makeWith(routedModels, {
+    capacity: 512,
+    timeToLive: (exit) =>
+      Exit.isSuccess(exit) && Option.isNone(exit.value) ? Duration.minutes(30) : Duration.zero,
   });
 
   const apiCall = Effect.fn("CliproxyApi.apiCall")(function* (
@@ -458,8 +486,17 @@ export const makeCliproxyApi = Effect.gen(function* () {
         Effect.forEach(
           readable,
           ({ account }) =>
-            routedModels(hub, account).pipe(
+            Cache.get(
+              modelRoutes,
+              new ModelRouteKey({
+                url: hub.url,
+                managementKey: Redacted.make(hub.managementKey),
+                accountId: account.id,
+                authIndex: account.auth_index,
+              }),
+            ).pipe(
               Effect.timeoutOption("2 seconds"),
+              Effect.map(Option.flatten),
               Effect.orElseSucceed(() => Option.none()),
             ),
           { concurrency: "unbounded" },
@@ -531,5 +568,5 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ),
     );
   });
-  return { readAccounts, consume };
+  return { readAccounts, consume, recheckModelRoutes: Cache.invalidateAll(modelRoutes) };
 });
