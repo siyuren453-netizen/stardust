@@ -68,10 +68,14 @@ describe("thread-feed-item-size", () => {
   });
 
   it("guards ThreadFeed and ThreadDetailScreen against fixed-size fold overflow and floating steps overlap", () => {
-    const feedSource = NodeFS.readFileSync(
-      NodePath.resolve(import.meta.dirname, "./ThreadFeed.tsx"),
-      "utf8",
-    );
+    const feedDir = NodePath.resolve(import.meta.dirname, "./feed");
+    const feedSource = [
+      NodeFS.readFileSync(NodePath.resolve(import.meta.dirname, "./ThreadFeed.tsx"), "utf8"),
+      ...NodeFS.readdirSync(feedDir)
+        .filter((file) => /\.tsx?$/.test(file))
+        .sort()
+        .map((file) => NodeFS.readFileSync(NodePath.join(feedDir, file), "utf8")),
+    ].join("\n");
     expect(feedSource).toContain("hasVariableContent: hasVariableRunFoldContent(entry)");
     expect(feedSource).toContain('return "run-fold:variable"');
     expect(feedSource).toContain("hasQuestionAnswer(activity.workEntry.questionAnswer!)");
@@ -112,7 +116,14 @@ describe("thread-feed-item-size", () => {
     );
     expect(detail).toContain("summary.runId === completedRun.id");
     expect(detail).toContain("item.runId !== completedRun.id");
-    const feed = read("ThreadFeed.tsx");
+    const feedDir = NodePath.resolve(import.meta.dirname, "./feed");
+    const feed = [
+      read("ThreadFeed.tsx"),
+      ...NodeFS.readdirSync(feedDir)
+        .filter((file) => /\.tsx?$/.test(file))
+        .sort()
+        .map((file) => NodeFS.readFileSync(NodePath.join(feedDir, file), "utf8")),
+    ].join("\n");
     expect(feed).not.toMatch(/hasChangesSummaryCard|hideDuplicateFooterForChangesCard/);
     const replyFooter = feed.slice(feed.indexOf("{showAssistantMeta ? ("));
     expect(replyFooter).toMatch(
