@@ -1,7 +1,6 @@
-// Renders another environment's localhost pages in a local webview: the partition's loopback
-// traffic goes to a SOCKS5 listener here, and each connection rides one WebSocket to the
-// environment's /api/preview/tunnel. The page keeps its localhost origin. Forwarded ports take
-// the same route from a plain listener, for any client on this machine.
+// Keeps remote localhost origins in the webview. The Chromium proxy authenticates to a local
+// SOCKS5 listener, which opens a WebSocket per connection to the environment's preview tunnel.
+// Plain forwarded ports use their own listener and share the WebSocket transport.
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as NodeWS from "@effect/platform-node/NodeWS";
@@ -13,6 +12,7 @@ import type {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import type { NonEmptyReadonlyArray } from "effect/Array";
+import { app } from "electron";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -31,6 +31,12 @@ import * as Socket from "effect/socket/Socket";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
+
+import {
+  equalBytes,
+  startAuthenticatedPreviewProxy,
+  type ProxyCredentials,
+} from "./AuthenticatedPreviewProxy.ts";
 
 const ACCESS_TIMEOUT = "15 seconds";
 const PROBE_TIMEOUT = "3 seconds";
@@ -104,25 +110,41 @@ const parseConnect = (data: Buffer): SocksRequest | undefined => {
 const readSocksRequest = Effect.fn("LoopbackTunnel.readSocksRequest")(function* (
   pull: Effect.Effect<NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>,
   writer: Socket.Writer,
+  credentials: ProxyCredentials,
 ) {
   let received = Buffer.alloc(0);
-  let greeted = false;
+  let stage: "greeting" | "credentials" | "connect" = "greeting";
   let totalBytes = 0;
   while (true) {
     const chunks = yield* pull;
     totalBytes += chunks.reduce((size, chunk) => size + chunk.byteLength, 0);
     if (totalBytes > MAX_SOCKS_HANDSHAKE_BYTES) return undefined;
     received = Buffer.concat([received, ...chunks]);
-    if (!greeted) {
+    if (stage === "greeting") {
       const methods = received[1];
       if (methods === undefined || received.length < 2 + methods) continue;
-      if (received[0] !== 5 || !received.subarray(2, 2 + methods).includes(0)) {
+      if (received[0] !== 5 || !received.subarray(2, 2 + methods).includes(2)) {
         yield* writer.write(Uint8Array.of(5, 0xff));
         return undefined;
       }
-      yield* writer.write(Uint8Array.of(5, 0));
+      yield* writer.write(Uint8Array.of(5, 2));
       received = received.subarray(2 + methods);
-      greeted = true;
+      stage = "credentials";
+    }
+    if (stage === "credentials") {
+      const usernameLength = received[1];
+      if (usernameLength === undefined || received.length < 3 + usernameLength) continue;
+      const passwordLength = received[2 + usernameLength]!;
+      const end = 3 + usernameLength + passwordLength;
+      if (received.length < end) continue;
+      const valid =
+        received[0] === 1 &&
+        equalBytes(received.subarray(2, 2 + usernameLength), Buffer.from(credentials.username)) &&
+        equalBytes(received.subarray(3 + usernameLength, end), Buffer.from(credentials.password));
+      yield* writer.write(Uint8Array.of(1, valid ? 0 : 1));
+      if (!valid) return undefined;
+      received = received.subarray(end);
+      stage = "connect";
     }
     const request = parseConnect(received);
     if (request !== undefined) return request;
@@ -358,7 +380,36 @@ const make = Effect.gen(function* () {
   >();
   const pending = new Map<string, Deferred.Deferred<string | null>>();
   const listenerPorts = new Map<string, number>();
-  const routed = new WeakSet<Electron.Session>();
+  const routed = new WeakMap<Electron.Session, number>();
+  const credentials = {
+    username: Buffer.from(yield* random.randomBytes(24)).toString("hex"),
+    password: Buffer.from(yield* random.randomBytes(24)).toString("hex"),
+  };
+  const login = (
+    event: Electron.Event,
+    contents: Electron.WebContents | null,
+    _details: Electron.AuthenticationResponseDetails,
+    auth: Electron.AuthInfo,
+    callback: (username?: string, password?: string) => void,
+  ) => {
+    if (
+      contents &&
+      auth.isProxy &&
+      auth.host === "127.0.0.1" &&
+      auth.port === routed.get(contents.session) &&
+      auth.realm === "Desktop preview"
+    ) {
+      event.preventDefault();
+      callback(credentials.username, credentials.password);
+    }
+  };
+  yield* Effect.acquireRelease(
+    Effect.sync(() => app.on("login", login)),
+    () =>
+      Effect.sync(() => {
+        app.off("login", login);
+      }),
+  );
   let requestCount = 0;
 
   // The renderer owns environment credentials and the selected route, so it is asked per
@@ -443,9 +494,8 @@ const make = Effect.gen(function* () {
     return owners.get(key) === userId;
   });
 
-  // Neither Chromium's SOCKS client nor a plain forwarded port can authenticate, so on Linux and
-  // macOS a listener serves only clients of this OS user, and a connection whose owner cannot be
-  // read is refused. Windows and other platforms have no owner check.
+  // Plain forwarded ports accept clients without proxy credentials. On Linux and macOS,
+  // refuse clients whose socket cannot be attributed to this OS user.
   const isOwnConnection = Effect.fn("LoopbackTunnel.isOwnConnection")(function* () {
     if (platform !== "linux" && platform !== "darwin") return true;
     const connection = yield* Effect.serviceOption(NodeSocket.NetSocket);
@@ -467,13 +517,9 @@ const make = Effect.gen(function* () {
       function* (socket: Socket.Socket) {
         const pull = yield* Socket.readerBytes(socket);
         const writer = yield* socket.writer;
-        const request = yield* Effect.gen(function* () {
-          if (!(yield* isOwnConnection())) {
-            yield* writer.write(Uint8Array.of(5, 0xff));
-            return undefined;
-          }
-          return yield* readSocksRequest(pull, writer);
-        }).pipe(Effect.timeout(SOCKS_HANDSHAKE_TIMEOUT));
+        const request = yield* readSocksRequest(pull, writer, credentials).pipe(
+          Effect.timeout(SOCKS_HANDSHAKE_TIMEOUT),
+        );
         if (request === undefined) return;
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
         const tunnelUrl = yield* requestAccess(environmentId);
@@ -664,7 +710,14 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => new LoopbackTunnelRouteError({ environmentId, cause })),
     );
     yield* server.run(serve(environmentId)).pipe(Effect.forkIn(listenerScope));
-    const port = (server.address as NetAddress.InetAddress).port;
+    const socksPort = (server.address as NetAddress.InetAddress).port;
+    // Chromium has no SOCKS5 password support, but can answer HTTP proxy challenges.
+    const proxy = startAuthenticatedPreviewProxy(socksPort, credentials);
+    yield* Scope.addFinalizer(listenerScope, Effect.sync(proxy.close));
+    const port = yield* Effect.tryPromise({
+      try: proxy.listen,
+      catch: (cause) => new LoopbackTunnelRouteError({ environmentId, cause }),
+    });
     listenerPorts.set(environmentId, port);
     return port;
   });
@@ -674,8 +727,14 @@ const make = Effect.gen(function* () {
     session,
     tunnelled,
   }) {
-    if (routed.has(session) === tunnelled) return;
+    const previousPort = routed.get(session);
+    if (
+      tunnelled === (previousPort !== undefined) &&
+      (!tunnelled || listenerPorts.get(environmentId) === previousPort)
+    )
+      return;
     const port = tunnelled ? yield* listen(environmentId) : null;
+    if (port !== null) routed.set(session, port);
     yield* Effect.tryPromise({
       try: async () => {
         await session.setProxy(
@@ -683,7 +742,7 @@ const make = Effect.gen(function* () {
             ? { mode: "system" }
             : {
                 mode: "fixed_servers",
-                proxyRules: `socks5://127.0.0.1:${port}`,
+                proxyRules: `http://127.0.0.1:${port}`,
                 // Chromium never asks a PAC script about loopback hosts, so the split is done
                 // here: `*` sends everything direct, and the later `<-loopback>` takes loopback
                 // back out of that bypass, along with link-local, which the CIDRs return. The
@@ -702,9 +761,15 @@ const make = Effect.gen(function* () {
         await session.closeAllConnections();
       },
       catch: (cause) => new LoopbackTunnelRouteError({ environmentId, cause }),
-    });
-    if (tunnelled) routed.add(session);
-    else routed.delete(session);
+    }).pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          if (previousPort === undefined) routed.delete(session);
+          else routed.set(session, previousPort);
+        }),
+      ),
+    );
+    if (port === null) routed.delete(session);
   }, routing.withPermits(1));
 
   const resolveAccess: LoopbackTunnel["Service"]["resolveAccess"] = ({ requestId, url }) => {
