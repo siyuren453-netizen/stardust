@@ -618,7 +618,7 @@ function remarkNormalizeLinksAndTagInlineCode() {
   };
 }
 
-export function remarkAssistantInsights(this: Processor) {
+function assistantInsightsPlugin(this: Processor) {
   return (tree: Root, file: { value: unknown }) => {
     const source = String(file.value);
     if (!source.includes("★ Insight")) return;
@@ -673,7 +673,6 @@ export function remarkAssistantInsights(this: Processor) {
       return output;
     });
     if (starts.size === 0) return;
-    // oxlint-disable-next-line oxc/no-this-in-exported-function -- Unified calls the plugin with its processor as this.
     const parsed = this.parse(lines.join("")) as Root;
     const restorePosition = (node: RootContent | PhrasingContent) => {
       if (node.position) {
@@ -696,6 +695,8 @@ export function remarkAssistantInsights(this: Processor) {
     tree.children = parsed.children;
   };
 }
+
+export const remarkAssistantInsights = assistantInsightsPlugin;
 
 const imageSourceProcessor = unified()
   .use(remarkParse)

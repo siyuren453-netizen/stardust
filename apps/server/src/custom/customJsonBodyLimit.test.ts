@@ -148,7 +148,7 @@ it("uploads two 4 MiB host chunks and sweeps a recorded orphan on startup", asyn
     );
     expect(init.status).toBe(201);
     await expect(NodeFSP.stat(partPath)).rejects.toMatchObject({ code: "ENOENT" });
-    const { uploadId } = await init.json();
+    const { uploadId } = (await init.json()) as { uploadId: string };
     const upload = base + "/" + uploadId;
     const chunk = (offset: number, length = body.byteLength) =>
       handler(

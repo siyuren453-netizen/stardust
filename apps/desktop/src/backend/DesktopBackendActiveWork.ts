@@ -52,10 +52,9 @@ export const layer = Layer.effect(
           ),
         )
         .pipe(
-          Effect.map((response) =>
+          Effect.flatMap((response) =>
             response.status === 200 ? response.json : Effect.succeed(null),
           ),
-          Effect.flatten,
         );
 
     const probeBackend = Effect.fn("DesktopBackendActiveWork.probeBackend")(

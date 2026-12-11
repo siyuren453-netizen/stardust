@@ -44,8 +44,7 @@ export function resolveReleaseStageLabel(input: {
 }): string {
   return isStableReleaseChannel(input.releaseChannel) &&
     input.stageLabel.trim().toLowerCase() === "nightly"
-    ? // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
-      "Latest"
+    ? (resolveHostedAppChannelLabel("latest") ?? input.stageLabel)
     : input.stageLabel;
 }
 
@@ -57,8 +56,7 @@ export function resolveServerBackedAppStageLabel(input: {
   return input.primaryServerVersion &&
     NIGHTLY_SERVER_VERSION_PATTERN.test(input.primaryServerVersion) &&
     !isStableReleaseChannel(input.releaseChannel)
-    ? // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
-      "Nightly"
+    ? (resolveHostedAppChannelLabel("nightly") ?? input.fallbackStageLabel)
     : input.fallbackStageLabel;
 }
 

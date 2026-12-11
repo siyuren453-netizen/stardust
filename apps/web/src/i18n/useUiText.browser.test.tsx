@@ -70,7 +70,6 @@ it("renders Chinese status copy and local hour labels with the real bucket minut
 import { ThreadErrorBanner } from "../components/chat/ThreadErrorBanner";
 import { WorkLogRow } from "../components/chat/WorkLog";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../composerPlaceholder";
-import { TaskCommandActivities } from "../components/chat/TaskCommandActivities";
 import { conversationLabel } from "./conversationLabel";
 function ConversationCopy() {
   const text = useUiText();
@@ -84,19 +83,6 @@ function ConversationCopy() {
       <ThreadErrorBanner error="Cancelled because the server restarted before the provider work completed." />
       <span>{text("Waiting")}</span>
       <input aria-label="输入" placeholder={text(DEFAULT_COMPOSER_PLACEHOLDER)} />
-      <TaskCommandActivities
-        activities={[
-          {
-            id: "1",
-            kind: "command",
-            label: "读取",
-            path: "/tmp/说明.md",
-            command: "cat /tmp/说明.md",
-            status: "completed",
-          },
-        ]}
-        onOpenFile={undefined}
-      />
     </>
   );
 }

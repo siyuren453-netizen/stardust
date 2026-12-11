@@ -8,7 +8,7 @@ import type {
 } from "./orcaBotTypes.ts";
 
 const base = "/api/custom/bots";
-export const botHomePath = (id: string) => `${base}/${encodeURIComponent(id)}`;
+const botHomePath = (id: string) => `${base}/${encodeURIComponent(id)}`;
 export const botAvatarPath = (id: string) => `${botHomePath(id)}/avatar`;
 
 export type BotRequestMethod = "GET" | "PUT" | "POST" | "PATCH" | "DELETE";

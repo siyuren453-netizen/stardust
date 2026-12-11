@@ -19,20 +19,9 @@ export function formatCompactModelShortName(
   slug?: string | null | undefined,
 ): string {
   const raw = `${slug ?? ""} ${displayName}`.toLowerCase();
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
-  if (raw.includes("opus")) return "Opus";
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
-  if (raw.includes("sonnet")) return "Sonnet";
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
-  if (raw.includes("haiku")) return "Haiku";
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
-  if (raw.includes("neon")) return "Neon";
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
-  if (raw.includes("carbon")) return "Carbon";
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
-  if (raw.includes("astra")) return "Astra";
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- model name stays English
-  if (raw.includes("sol")) return "Sol";
+  for (const family of ["opus", "sonnet", "haiku", "neon", "carbon", "astra", "sol"]) {
+    if (raw.includes(family)) return `${family.slice(0, 1).toUpperCase()}${family.slice(1)}`;
+  }
   const gptMatch =
     displayName.match(/gpt[-\s]?\d+(?:\.\d+)?/i) ?? slug?.match(/gpt[-\s]?\d+(?:\.\d+)?/i);
   if (gptMatch) return gptMatch[0].toUpperCase().replace(/\s+/g, "-");

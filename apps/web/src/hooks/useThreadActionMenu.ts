@@ -28,6 +28,7 @@ import {
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { botHomeClient } from "../custom/botHomeClient";
 import { m } from "../i18n/messages";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
@@ -378,13 +379,10 @@ export function useThreadActionMenu(input: {
           ) {
             failureToast(m(msg("Failed to delete thread")), squashAtomCommandFailure(deleted));
           } else if (deleted._tag === "Success" && isAssistantRoot) {
-            void import("../custom/botHomeClient")
-              .then(({ botHomeClient }) =>
-                botHomeClient(threadRef.environmentId)
-                  .byThread(threadRef.threadId)
-                  .then((botHome) =>
-                    botHome ? botHomeClient(threadRef.environmentId).remove(botHome.id) : undefined,
-                  ),
+            void botHomeClient(threadRef.environmentId)
+              .byThread(threadRef.threadId)
+              .then((botHome) =>
+                botHome ? botHomeClient(threadRef.environmentId).remove(botHome.id) : undefined,
               )
               .catch(() => undefined);
           }

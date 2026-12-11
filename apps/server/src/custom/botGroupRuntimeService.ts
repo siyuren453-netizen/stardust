@@ -16,15 +16,11 @@ import {
   type GroupChatRoom,
   type GroupDelivery,
   createGroupDeliveries,
-  interruptGroupRuntime,
   buildGroupDeliveryPrompt,
   type GroupRoomParticipant,
   type GroupRoomMessage,
-  groupMentionMatches,
-  normalizeWebGroupRoom,
   mapRemoteRecordToDiscussionRoom,
   serializeDiscussionRoomToRemoteRecord,
-  GROUP_ROOM_ALL_MENTION_TOKENS,
 } from "@t3tools/shared/custom/group-rooms";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
@@ -48,6 +44,12 @@ import { buildBotHomeContext } from "../orchestration-v2/assistantContext.ts";
 import * as Links from "../peer/PeerLinks.ts";
 import * as Peers from "../peer/PeerMcpClient.ts";
 import * as Settings from "../serverSettings.ts";
+import {
+  mergeClientRooms,
+  readRuntimeRoom,
+  resolveRoundParticipants,
+  stopState,
+} from "./botGroupRuntimeHelpers.ts";
 import * as Homes from "./botHomeService.ts";
 import * as Rooms from "./groupRoomsService.ts";
 
@@ -392,14 +394,7 @@ export const layer = Layer.effect(
     const gate = yield* Semaphore.make(1);
     const pendingAnswers = new Map<string, Deferred.Deferred<void>>();
     const workers = new Map<string, Fiber.Fiber<void, never>>();
-    const readRoom = (record: SavedRoom) => {
-      const native = !Array.isArray(record.participants) && mapRemoteRecordToDiscussionRoom(record);
-      return normalizeWebGroupRoom(
-        native ? serializeDiscussionRoomToRemoteRecord(native, driver.localId, record) : record,
-        0,
-        true,
-      );
-    };
+    const readRoom = (record: SavedRoom) => readRuntimeRoom(record, driver.localId);
     const read = rooms.read.pipe(Effect.mapError(() => failure("storage")));
     const change = Effect.fn("BotGroupRuntimeService.change")(function* (
       id: string,
@@ -472,11 +467,6 @@ export const layer = Layer.effect(
       if (!record) return yield* failure("room_missing");
       return readRoom(record)?.runtime ?? null;
     });
-    const stopState = (room: GroupChatRoom): GroupChatRoom =>
-      room.runtime?.status === "running" ||
-      room.runtime?.peerRequests.some((r) => r.status === "pending")
-        ? { ...room, runtime: interruptGroupRuntime(room.runtime) }
-        : room;
 
     const run = Effect.fn("BotGroupRuntimeService.run")(function* (
       id: string,
@@ -787,42 +777,9 @@ export const layer = Layer.effect(
           id,
           (room, now) => {
             created = false;
-            if (
-              room.runtime?.status === "running" ||
-              room.runtime?.runId === input.messageId ||
-              room.messages.some((m) => m.id === input.messageId)
-            )
-              return room;
-            const topic = room.messages.findLast((m) => m.role === "user" || m.topicReset);
-            if (
-              input.continueRound &&
-              (!topic || topic.role !== "user" || topic.text !== input.message)
-            )
-              return room;
-            const round = input.continueRound
-              ? Math.max(
-                  0,
-                  ...room.messages
-                    .slice(room.messages.findLastIndex((m) => m.role === "user"))
-                    .map((m) => m.round),
-                ) + 1
-              : 1;
-            const everyone = GROUP_ROOM_ALL_MENTION_TOKENS.map((handle) => ({
-              id: "",
-              name: "",
-              handle,
-            }));
-            const mentioned = groupMentionMatches(input.message, [
-              ...everyone,
-              ...room.participants,
-            ]);
-            const all = mentioned.some(({ member }) => member.id === "");
-            const members = room.participants.filter(
-              (m) =>
-                !m.muted &&
-                (all || !mentioned.length || mentioned.some((x) => x.member.id === m.id)),
-            );
-            if (!members.length) return room;
+            const selection = resolveRoundParticipants(room, input);
+            if (!selection) return room;
+            const { round, members } = selection;
             created = true;
             const runtime: BotGroupRuntime = {
               runId: input.messageId,
@@ -969,33 +926,7 @@ export const clientEditsLayer = Layer.effect(
       update: Effect.fn("BotGroupRuntimeService.saveClientRooms")(function* (input) {
         while (true) {
           const before = yield* store.read;
-          const byId = new Map(before.rooms.map((room) => [room.id, room]));
-          const records = input.rooms.map((record) => {
-            const { runtime: _clientState, ...fields } = record;
-            const previous = byId.get(record.id);
-            if (!previous?.runtime) return fields;
-            const current = normalizeWebGroupRoom(previous);
-            const state = current?.runtime;
-            if (!state) return fields;
-            if (
-              state.status === "running" ||
-              typeof record.updatedAt !== "string" ||
-              record.updatedAt <= current.updatedAt
-            )
-              return previous;
-            return {
-              ...fields,
-              runtime: state,
-            };
-          });
-          const ids = new Set(input.rooms.map((room) => room.id));
-          for (const previous of before.rooms) {
-            if (
-              !ids.has(previous.id) &&
-              normalizeWebGroupRoom(previous)?.runtime?.status === "running"
-            )
-              records.push(previous);
-          }
+          const records = mergeClientRooms(input.rooms, before.rooms);
           const result = yield* store
             .update({
               ...input,

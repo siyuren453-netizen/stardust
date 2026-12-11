@@ -81,7 +81,6 @@ export function selectHomeQuotaRings(
     slots.push({
       id: gemini.id,
       kind: "gemini",
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
       label: "Gemini",
       percent: gemini.headlinePercent,
     });

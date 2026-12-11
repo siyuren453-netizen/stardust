@@ -150,9 +150,11 @@ function OverviewTaskRow({
           fallbackText: text("Retry the previous step."),
         }),
       });
-    } finally {
+    } catch (error) {
       setBusy(false);
+      throw error;
     }
+    setBusy(false);
   }
 
   return (

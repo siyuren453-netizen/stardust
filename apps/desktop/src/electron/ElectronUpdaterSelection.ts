@@ -110,6 +110,7 @@ export const layer = Layer.unwrap(
     if (!buildInfo) return ElectronUpdater.layer;
     const fixturePort = fixtureUpdatePort();
     const { probe } = yield* DesktopBackendActiveWork.DesktopBackendActiveWork;
+    const runWithContext = Effect.runPromiseWith(yield* Effect.context());
     const shared: StardustUpdaterDeps = {
       buildInfo,
       // The network stack follows system proxy settings. Fixture requests stay on loopback.
@@ -126,7 +127,7 @@ export const layer = Layer.unwrap(
         });
       },
       quitApp: () => Electron.app.quit(),
-      checkActiveWork: () => Effect.runPromise(probe),
+      checkActiveWork: () => runWithContext(probe),
       onWillQuit: (listener) => {
         Electron.app.on("will-quit", listener);
         return () => {

@@ -35,7 +35,6 @@ export function analysisFixture(): readonly EnvironmentUsageStatus[] {
   return [
     {
       environmentId: EnvironmentId.make("test"),
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- test fixture environment label
       label: "Test",
       isPending: false,
       canReadDiagnostics: true,

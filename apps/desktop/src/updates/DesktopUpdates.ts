@@ -346,7 +346,7 @@ function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYm
     }
   }
 
-  if (updateFeedPointsUpstream(entries)) return Effect.succeed(Option.none());
+  if (updateFeedPointsUpstream(entries)) return Effect.succeedNone;
   return decodeAppUpdateYmlConfig(entries).pipe(
     Effect.map((config) => (config.provider ? Option.some(config) : Option.none())),
     Effect.orElseSucceed(() => Option.none<AppUpdateYmlConfig>()),

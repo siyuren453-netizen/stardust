@@ -34,7 +34,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { createPendingAttachmentId } from "../attachmentStore.ts";
-import migration from "../persistence/Migrations/123_GroupRooms.ts";
+import legacyMigration from "../persistence/Migrations/123_GroupRooms.ts";
+import recordMigration from "../persistence/Migrations/125_GroupRoomRecords.ts";
 import * as Homes from "./botHomeService.ts";
 import * as Driver from "./botGroupRuntimeService.ts";
 import * as Rooms from "./groupRoomsService.ts";
@@ -47,6 +48,7 @@ import * as Environment from "../environment/ServerEnvironment.ts";
 import * as Config from "../config.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 
+const migration = legacyMigration.pipe(Effect.andThen(recordMigration));
 const decodeReplies: Record<string, (value: unknown) => unknown> = {
   t3_thread_read: Schema.decodeUnknownSync(OrchestratorMcpThreadReadResult),
   t3_thread_send: Schema.decodeUnknownSync(OrchestratorMcpThreadSendResult),

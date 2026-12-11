@@ -121,6 +121,8 @@ const PROPER_NOUNS = [
   "Claude",
   "Claude Code",
   "Cursor",
+  "Devin",
+  "Gemini",
   "Grok",
   "Grok Build",
   "OpenCode",
@@ -361,6 +363,10 @@ export default defineRule({
     },
   },
   create(context) {
+    const filename = context.filename.replaceAll("\\", "/");
+    if (/(?:\/i18n\/(?:catalog|customText)\.ts|\.fixture\.tsx?)$/u.test(filename)) {
+      return {};
+    }
     const report = (node: ESTree.Node) => context.report({ node, message: MESSAGE });
     const reportLeaves = (expression: unknown) => {
       for (const leaf of literalLeaves(expression)) report(leaf);

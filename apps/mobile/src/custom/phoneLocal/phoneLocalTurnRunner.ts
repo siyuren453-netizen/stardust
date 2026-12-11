@@ -7,7 +7,6 @@ import {
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
@@ -15,12 +14,7 @@ import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 import { hydratePersistedLocalAttachments } from "./phoneLocalAttachments";
-import {
-  readLocalProviderApiKeyStrict,
-  saveLocalMessage,
-  type LocalAssistantRoundSegment,
-  type LocalToolCallRecord,
-} from "./phoneLocalDb";
+import { readLocalProviderApiKeyStrict } from "./phoneLocalDb";
 import { deriveTitleFromPrompt, utcToIso, type ThreadRuntimeState } from "./phoneLocalProjection";
 import { MAX_AGENT_TOOL_ROUNDS, runPhoneLocalAgentTurn } from "./phoneLocalProviderClient";
 import {
@@ -39,6 +33,26 @@ import {
   resolveProviderForSelection,
   type ProviderResolution,
 } from "./phoneLocalTurnContext";
+import {
+  buildAssistantConversationMessage,
+  buildAssistantTurnItem,
+  buildDynamicToolTurnItem,
+  buildErrorTurnItem,
+  buildInitialLocalRun,
+  buildReasoningTurnItem,
+  buildUserConversationMessage,
+  buildUserTurnItem,
+  createAssistantOutputPersister,
+  createRoundState,
+  finalizeInterruptedTurnItem,
+  hasRoundsOutput,
+  isRoundEmpty,
+  persistUserLocalMessage,
+  type ActiveToolCallMeta,
+  type LocalAssistantPhase,
+  type LocalRunTerminalStatus,
+  type MutableRoundState,
+} from "./phoneLocalTurnPersistence";
 
 export { resolveProviderForSelection, type ProviderResolution };
 
@@ -98,39 +112,8 @@ export function interruptActiveLocalRun(
     for (let index = 0; index < state.turnItems.length; index += 1) {
       const candidate = state.turnItems[index]!;
       if (candidate.runId !== activeRunId) continue;
-      const isStreamingItem =
-        (candidate.type === "assistant_message" || candidate.type === "reasoning") &&
-        candidate.streaming;
-      if (
-        candidate.status === "running" ||
-        candidate.status === "pending" ||
-        candidate.status === "waiting" ||
-        isStreamingItem
-      ) {
-        const finalizedItem: OrchestrationV2TurnItem =
-          candidate.type === "assistant_message"
-            ? {
-                ...candidate,
-                status: "interrupted",
-                phase: "final_answer",
-                streaming: false,
-                completedAt: stoppedAt,
-                updatedAt: stoppedAt,
-              }
-            : candidate.type === "reasoning"
-              ? {
-                  ...candidate,
-                  status: "interrupted",
-                  streaming: false,
-                  completedAt: stoppedAt,
-                  updatedAt: stoppedAt,
-                }
-              : {
-                  ...candidate,
-                  status: "interrupted",
-                  completedAt: stoppedAt,
-                  updatedAt: stoppedAt,
-                };
+      const finalizedItem = finalizeInterruptedTurnItem(candidate, stoppedAt);
+      if (finalizedItem) {
         state.turnItems[index] = finalizedItem;
         emitThreadEvent(state, {
           id: EventId.make(nextId("evt")),
@@ -225,64 +208,35 @@ export function startLocalAgentRun(
 
   const runId = RunId.make(nextId("run"));
   const runOrdinal = state.nextRunOrdinal++;
-  const userMessage: OrchestrationV2ConversationMessage = {
-    createdBy: "user",
-    creationSource: "mobile",
-    id: input.messageId,
+  const userMessage = buildUserConversationMessage({
+    messageId: input.messageId,
     threadId: state.thread.id,
     runId,
-    nodeId: null,
-    role: "user",
     text: input.text,
-    attachments: [...attachments],
-    streaming: false,
-    createdAt: now,
-    updatedAt: now,
-  };
+    attachments,
+    now,
+  });
   upsertMessage(state, userMessage);
 
-  const userItem: OrchestrationV2TurnItem = {
-    id: TurnItemId.make(nextId("item_u")),
+  const userItem = buildUserTurnItem({
     threadId: state.thread.id,
     runId,
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: state.nextItemOrdinal++,
-    status: "completed",
-    title: null,
-    startedAt: now,
-    completedAt: now,
-    updatedAt: now,
-    createdBy: "user",
-    creationSource: "mobile",
-    type: "user_message",
     messageId: input.messageId,
-    inputIntent: "turn_start",
+    ordinal: state.nextItemOrdinal++,
     text: input.text,
-    attachments: [...attachments],
-  };
+    attachments,
+    now,
+  });
   upsertTurnItem(state, userItem);
 
-  const run: OrchestrationV2Run = {
-    id: runId,
+  const run = buildInitialLocalRun({
+    runId,
     threadId: state.thread.id,
     ordinal: runOrdinal,
-    providerInstanceId: effectiveSelection.instanceId,
     modelSelection: effectiveSelection,
-    providerThreadId: null,
     userMessageId: input.messageId,
-    rootNodeId: null,
-    activeAttemptId: null,
-    status: "running",
-    requestedAt: now,
-    startedAt: now,
-    completedAt: null,
-    checkpointId: null,
-    contextHandoffId: null,
-  };
+    now,
+  });
   upsertRun(state, run);
   state.activeRunId = runId;
   state.latestRunId = runId;
@@ -315,17 +269,12 @@ export function startLocalAgentRun(
   });
   const seq = emitThreadShellUpdated(state);
   persistThreadMetadata(state);
-  const userMessageSequence = state.nextMessageSequence++;
-  void saveLocalMessage({
-    id: userMessage.id,
+  persistUserLocalMessage({
+    message: userMessage,
     threadId: state.thread.id,
-    role: "user",
-    text: userMessage.text,
-    reasoning: "",
-    toolCalls: [],
-    attachments: [...attachments],
-    createdAt: utcToIso(now),
-    sequence: userMessageSequence,
+    attachments,
+    createdAt: now,
+    sequence: state.nextMessageSequence++,
   });
 
   const controller = new AbortController();
@@ -334,44 +283,6 @@ export function startLocalAgentRun(
   void executeLocalAgentLoop(state, run, effectiveSelection, input.messageId, controller);
 
   return seq;
-}
-
-interface MutableRoundState {
-  readonly messageId: MessageId;
-  readonly assistantItemId: TurnItemId;
-  readonly reasoningItemId: TurnItemId;
-  readonly startedAt: DateTime.Utc;
-  reasoningText: string;
-  assistantText: string;
-  emittedReasoningTextLength: number;
-  emittedAssistantTextLength: number;
-  reasoningOrdinal: number | null;
-  assistantOrdinal: number | null;
-  reasoningStreaming: boolean;
-  assistantStreaming: boolean;
-  assistantPhase: "commentary" | "partial_answer" | "final_answer";
-  toolCalls: LocalToolCallRecord[];
-  status: "completed" | "failed" | "interrupted";
-}
-
-function createRoundState(messageId: MessageId): MutableRoundState {
-  return {
-    messageId,
-    assistantItemId: TurnItemId.make(nextId("item_a")),
-    reasoningItemId: TurnItemId.make(nextId("item_r")),
-    startedAt: DateTime.nowUnsafe(),
-    reasoningText: "",
-    assistantText: "",
-    emittedReasoningTextLength: 0,
-    emittedAssistantTextLength: 0,
-    reasoningOrdinal: null,
-    assistantOrdinal: null,
-    reasoningStreaming: false,
-    assistantStreaming: false,
-    assistantPhase: "partial_answer",
-    toolCalls: [],
-    status: "completed",
-  };
 }
 
 async function executeLocalAgentLoop(
@@ -386,35 +297,14 @@ async function executeLocalAgentLoop(
   const isCurrentRun = () => isLiveThreadState(threadId, state) && state.activeRunId === runId;
 
   const runMessageId = MessageId.make(nextId("msg_a"));
-  let allocatedMessageSequence: number | null = null;
-  let lastPersistedFingerprint: string | null = null;
-
   const completedRounds: MutableRoundState[] = [];
   let currentRound = createRoundState(runMessageId);
-  const activeToolCalls = new Map<
-    string,
-    {
-      readonly id: TurnItemId;
-      readonly ordinal: number;
-      readonly startedAt: DateTime.Utc;
-      readonly name: string;
-      readonly input: Record<string, unknown>;
-      readonly round: MutableRoundState;
-    }
-  >();
+  const activeToolCalls = new Map<string, ActiveToolCallMeta>();
 
   let lastStreamEmitAt = 0;
 
   const advanceToNextRoundIfNeeded = () => {
-    if (
-      currentRound.toolCalls.length === 0 &&
-      currentRound.reasoningOrdinal === null &&
-      currentRound.assistantOrdinal === null &&
-      currentRound.reasoningText.length === 0 &&
-      currentRound.assistantText.length === 0
-    ) {
-      return;
-    }
+    if (isRoundEmpty(currentRound)) return;
     currentRound.status = "completed";
     completedRounds.push(currentRound);
     currentRound = createRoundState(MessageId.make(nextId("msg_a")));
@@ -422,7 +312,7 @@ async function executeLocalAgentLoop(
 
   const emitReasoningStream = (
     streaming: boolean,
-    terminalStatus: "completed" | "failed" | "interrupted" = "completed",
+    terminalStatus: LocalRunTerminalStatus = "completed",
     at: DateTime.Utc = DateTime.nowUnsafe(),
     allowWhenInactive = false,
   ) => {
@@ -433,25 +323,17 @@ async function executeLocalAgentLoop(
     }
     currentRound.reasoningStreaming = streaming;
     currentRound.emittedReasoningTextLength = currentRound.reasoningText.length;
-    const reasoningItem: OrchestrationV2TurnItem = {
+    const reasoningItem = buildReasoningTurnItem({
       id: currentRound.reasoningItemId,
       threadId,
       runId,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
       ordinal: currentRound.reasoningOrdinal,
-      status: streaming ? "running" : terminalStatus,
-      title: null,
       startedAt: currentRound.startedAt,
-      completedAt: streaming ? null : at,
-      updatedAt: at,
-      type: "reasoning",
+      at,
       text: currentRound.reasoningText,
       streaming,
-    };
+      terminalStatus,
+    });
     upsertTurnItem(state, reasoningItem);
     emitThreadEvent(state, {
       id: EventId.make(nextId("evt")),
@@ -465,9 +347,9 @@ async function executeLocalAgentLoop(
 
   const emitAssistantStream = (
     streaming: boolean,
-    terminalStatus: "completed" | "failed" | "interrupted" = "completed",
+    terminalStatus: LocalRunTerminalStatus = "completed",
     at: DateTime.Utc = DateTime.nowUnsafe(),
-    phaseOverride?: "commentary" | "partial_answer" | "final_answer",
+    phaseOverride?: LocalAssistantPhase,
     allowWhenInactive = false,
   ) => {
     if (!(allowWhenInactive ? isLiveThreadState(threadId, state) : isCurrentRun())) return;
@@ -491,43 +373,30 @@ async function executeLocalAgentLoop(
     currentRound.assistantStreaming = streaming;
     currentRound.assistantPhase = phase;
     currentRound.emittedAssistantTextLength = currentRound.assistantText.length;
-    const assistantMessage: OrchestrationV2ConversationMessage = {
-      createdBy: "agent",
-      creationSource: "mobile",
+    const assistantMessage = buildAssistantConversationMessage({
       id: currentRound.messageId,
       threadId,
       runId,
-      nodeId: null,
-      role: "assistant",
       text: currentRound.assistantText,
-      attachments: [],
       streaming,
-      createdAt: currentRound.startedAt,
-      updatedAt: at,
-    };
+      startedAt: currentRound.startedAt,
+      at,
+    });
     upsertMessage(state, assistantMessage);
 
-    const assistantItem: OrchestrationV2TurnItem = {
+    const assistantItem = buildAssistantTurnItem({
       id: currentRound.assistantItemId,
+      messageId: currentRound.messageId,
       threadId,
       runId,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
       ordinal: currentRound.assistantOrdinal,
-      status: streaming ? "running" : terminalStatus,
-      title: null,
       startedAt: currentRound.startedAt,
-      completedAt: streaming ? null : at,
-      updatedAt: at,
-      type: "assistant_message",
-      phase,
-      messageId: currentRound.messageId,
+      at,
       text: currentRound.assistantText,
+      phase,
       streaming,
-    };
+      terminalStatus,
+    });
     upsertTurnItem(state, assistantItem);
     emitThreadEvent(state, {
       id: EventId.make(nextId("evt")),
@@ -548,7 +417,7 @@ async function executeLocalAgentLoop(
   };
 
   const finalizeInFlightItems = (
-    terminalStatus: "completed" | "failed" | "interrupted",
+    terminalStatus: LocalRunTerminalStatus,
     at: DateTime.Utc,
     allowWhenInactive = false,
   ) => {
@@ -568,25 +437,18 @@ async function executeLocalAgentLoop(
       emitAssistantStream(false, terminalStatus, at, undefined, allowWhenInactive);
     }
     for (const [callId, meta] of activeToolCalls.entries()) {
-      const finalizedToolItem: OrchestrationV2TurnItem = {
+      const finalizedToolItem = buildDynamicToolTurnItem({
         id: meta.id,
         threadId,
         runId,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
         ordinal: meta.ordinal,
         status: terminalStatus,
-        title: meta.name,
+        toolName: meta.name,
+        input: meta.input,
         startedAt: meta.startedAt,
         completedAt: at,
         updatedAt: at,
-        type: "dynamic_tool",
-        toolName: meta.name,
-        input: meta.input,
-      };
+      });
       upsertTurnItem(state, finalizedToolItem);
       if (!meta.round.toolCalls.some((entry) => entry.id === callId)) {
         meta.round.toolCalls.push({
@@ -610,73 +472,13 @@ async function executeLocalAgentLoop(
     }
   };
 
-  const persistGeneratedOutput = (
-    terminalStatus: "completed" | "failed" | "interrupted",
-    at: DateTime.Utc,
-  ) => {
-    if (!isLiveThreadState(threadId, state)) return;
-    const allRounds = [...completedRounds, currentRound];
-    const segments: LocalAssistantRoundSegment[] = [];
-    for (let index = 0; index < allRounds.length; index += 1) {
-      const round = allRounds[index]!;
-      if (
-        round.reasoningText.length === 0 &&
-        round.assistantText.length === 0 &&
-        round.toolCalls.length === 0
-      ) {
-        continue;
-      }
-      const isLast = index === allRounds.length - 1;
-      const segStatus = isLast ? terminalStatus : round.status;
-      const segPhase: "commentary" | "partial_answer" | "final_answer" =
-        round.toolCalls.length > 0
-          ? "commentary"
-          : round.assistantPhase === "commentary"
-            ? "commentary"
-            : "final_answer";
-      segments.push({
-        messageId: round.messageId,
-        reasoning: round.reasoningText,
-        text: round.assistantText,
-        toolCalls: [...round.toolCalls],
-        phase: segPhase,
-        status: segStatus,
-        createdAt: utcToIso(isLast ? at : round.startedAt),
-      });
-    }
-    if (segments.length === 0) return;
-
-    const fingerprint = JSON.stringify(segments);
-    if (fingerprint === lastPersistedFingerprint) return;
-    lastPersistedFingerprint = fingerprint;
-
-    if (allocatedMessageSequence === null) {
-      allocatedMessageSequence = state.nextMessageSequence++;
-    }
-
-    const combinedText = segments
-      .map((seg) => seg.text)
-      .filter((text) => text.length > 0)
-      .join("\n\n");
-    const combinedReasoning = segments
-      .map((seg) => seg.reasoning)
-      .filter((reasoning) => reasoning.length > 0)
-      .join("\n\n");
-    const allToolCalls = segments.flatMap((seg) => seg.toolCalls);
-
-    void saveLocalMessage({
-      id: runMessageId,
-      threadId,
-      role: "assistant",
-      text: combinedText,
-      reasoning: combinedReasoning,
-      toolCalls: allToolCalls,
-      attachments: [],
-      segments,
-      createdAt: utcToIso(at),
-      sequence: allocatedMessageSequence,
-    });
-  };
+  const persistGeneratedOutput = createAssistantOutputPersister({
+    runMessageId,
+    threadId,
+    isLive: () => isLiveThreadState(threadId, state),
+    allocateSequence: () => state.nextMessageSequence++,
+    getRounds: () => [...completedRounds, currentRound],
+  });
 
   // Flush and persist synchronously on abort so user stops (which clear activeRunId before aborting)
   // never lose streamed output or get ordered after a superseding user message.
@@ -694,29 +496,14 @@ async function executeLocalAgentLoop(
     finalizeInFlightItems("failed", failedAt);
     persistGeneratedOutput("failed", failedAt);
     state.lastError = errorMessage;
-    const errorItem: OrchestrationV2TurnItem = {
-      id: TurnItemId.make(nextId("item_err")),
+    const errorItem = buildErrorTurnItem({
       threadId,
       runId,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
       ordinal: state.nextItemOrdinal++,
-      status: "failed",
       title: m(msg("Execution failed")),
-      startedAt: failedAt,
-      completedAt: failedAt,
-      updatedAt: failedAt,
-      type: "error",
-      failure: {
-        class: "provider_error",
-        message: errorMessage.slice(0, 4000) || m(msg("On-device model call failed")),
-        code: null,
-        retryable: true,
-      },
-    };
+      message: errorMessage.slice(0, 4000) || m(msg("On-device model call failed")),
+      at: failedAt,
+    });
     upsertTurnItem(state, errorItem);
     const failedRun: OrchestrationV2Run = {
       ...initialRun,
@@ -938,25 +725,18 @@ async function executeLocalAgentLoop(
               input: call.arguments,
               round: currentRound,
             });
-            const toolItem: OrchestrationV2TurnItem = {
+            const toolItem = buildDynamicToolTurnItem({
               id: itemId,
               threadId,
               runId,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
               ordinal,
               status: "running",
-              title: call.name,
+              toolName: call.name,
+              input: call.arguments,
               startedAt: now,
               completedAt: null,
               updatedAt: now,
-              type: "dynamic_tool",
-              toolName: call.name,
-              input: call.arguments,
-            };
+            });
             upsertTurnItem(state, toolItem);
             emitThreadEvent(state, {
               id: EventId.make(nextId("evt")),
@@ -976,26 +756,19 @@ async function executeLocalAgentLoop(
             const ordinal = meta?.ordinal ?? state.nextItemOrdinal++;
             const toolStart = meta?.startedAt ?? now;
             const targetRound = meta?.round ?? currentRound;
-            const toolItem: OrchestrationV2TurnItem = {
+            const toolItem = buildDynamicToolTurnItem({
               id: itemId,
               threadId,
               runId,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
               ordinal,
               status: outcome.ok ? "completed" : "failed",
-              title: call.name,
+              toolName: call.name,
+              input: call.arguments,
               startedAt: toolStart,
               completedAt: now,
               updatedAt: now,
-              type: "dynamic_tool",
-              toolName: call.name,
-              input: call.arguments,
               output: outcome.result,
-            };
+            });
             upsertTurnItem(state, toolItem);
             targetRound.toolCalls.push({
               id: call.id,
@@ -1042,14 +815,7 @@ async function executeLocalAgentLoop(
         return;
       }
 
-      const hasAnyAssistantText =
-        completedRounds.some((round) => round.assistantText.trim().length > 0) ||
-        currentRound.assistantText.trim().length > 0;
-      const hasAnyToolCalls =
-        completedRounds.some((round) => round.toolCalls.length > 0) ||
-        currentRound.toolCalls.length > 0;
-
-      if (!hasAnyAssistantText && !hasAnyToolCalls) {
+      if (!hasRoundsOutput(completedRounds, currentRound)) {
         finishWithError(m(msg("Model returned an empty response.")));
         return;
       }

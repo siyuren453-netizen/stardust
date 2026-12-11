@@ -322,12 +322,14 @@ it("Escape cancels a column resize without closing the panel sheet", async () =>
   const bytes = await archive.generateAsync({ type: "arraybuffer" });
   const onCloseSheet = vi.fn();
   await using _screen = await render(
-    createElement(RightPanelSheet, {
-      animationDurationMs: 0,
-      open: true,
-      onClose: onCloseSheet,
-      // oxlint-disable-next-line react/no-children-prop -- .ts test uses createElement for a component with required children
-      children: createElement(
+    createElement(
+      RightPanelSheet,
+      {
+        animationDurationMs: 0,
+        open: true,
+        onClose: onCloseSheet,
+      } as never,
+      createElement(
         "div",
         { style: { display: "flex", width: "300px", height: "300px" } },
         createElement(Spreadsheet, {
@@ -337,7 +339,7 @@ it("Escape cancels a column resize without closing the panel sheet", async () =>
           onError: vi.fn(),
         }),
       ),
-    }),
+    ),
   );
   const grid = page.getByRole("grid", { name: "Sample" });
   await expect.element(grid).toBeVisible();

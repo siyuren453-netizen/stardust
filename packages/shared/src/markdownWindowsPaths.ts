@@ -50,25 +50,20 @@ function keepWindowsProsePathEscape(this: EscapeCompileContext) {
   if (this.stack.at(-1)?.type !== "fragment") keepWindowsPathEscape.call(this);
 }
 
-/**
- * Keeps escapes inside drive paths in prose only, for parsers that already escape Windows
- * destinations themselves. Prose paths end at whitespace: past that, nothing tells a path
- * from a sentence, and `C:\x and \*this\*` must still read `*this*`.
- */
-export function remarkKeepWindowsProsePaths(this: Processor) {
-  // oxlint-disable-next-line oxc/no-this-in-exported-function -- Unified calls the plugin with its processor as this.
+function keepWindowsProsePathsPlugin(this: Processor) {
   (this.data().fromMarkdownExtensions ??= []).push({
     exit: { characterEscape: keepWindowsProsePathEscape },
   });
 }
 
 /**
- * CommonMark reads the `\.` in `C:\me\.t3\shot.png` as an escape. Every backslash in a
- * Windows path is a separator, so link, image, and definition destinations that are
- * Windows paths keep the text as written, and so do escapes inside drive paths.
+ * Keeps escapes inside drive paths in prose only, for parsers that already escape Windows
+ * destinations themselves. Prose paths end at whitespace: past that, nothing tells a path
+ * from a sentence, and `C:\x and \*this\*` must still read `*this*`.
  */
-export function remarkKeepWindowsPaths(this: Processor) {
-  // oxlint-disable-next-line oxc/no-this-in-exported-function -- Unified calls the plugin with its processor as this.
+export const remarkKeepWindowsProsePaths = keepWindowsProsePathsPlugin;
+
+function keepWindowsPathsPlugin(this: Processor) {
   (this.data().fromMarkdownExtensions ??= []).push({
     exit: {
       resourceDestinationString: keepWindowsPathDestination,
@@ -77,3 +72,10 @@ export function remarkKeepWindowsPaths(this: Processor) {
     },
   });
 }
+
+/**
+ * CommonMark reads the `\.` in `C:\me\.t3\shot.png` as an escape. Every backslash in a
+ * Windows path is a separator, so link, image, and definition destinations that are
+ * Windows paths keep the text as written, and so do escapes inside drive paths.
+ */
+export const remarkKeepWindowsPaths = keepWindowsPathsPlugin;

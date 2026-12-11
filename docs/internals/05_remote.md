@@ -61,12 +61,14 @@ through `/api/preview/tunnel` on the environment's own origin:
   proxy that routes only loopback through the tunnel (excluding link-local addresses) and never
   falls back directly—a failed or disabled tunnel must error rather than silently load the
   reviewer's own localhost.
-- **Media tickets and local-owner check.** Desktop main holds no environment credentials, so the
-  renderer supplies a media ticket per connection (also tracking route switches). Because Chromium
-  cannot authenticate to SOCKS5 and a forwarded port is a plain local port, on Linux and macOS both
-  listeners serve only connections the system attributes to the current OS user (`/proc/net/tcp`
-  on Linux, `lsof` on macOS), and a connection whose owner cannot be read is refused. On Windows
-  the listeners do not check the owner.
+- **Media tickets, SOCKS5 credentials, and forwarded-port owner check.** Desktop main holds no
+  environment credentials, so the renderer supplies a media ticket per connection (also tracking
+  route switches). Embedded preview webviews authenticate through a local HTTP proxy bridge that
+  presents per-instance random credentials to the SOCKS5 listener (with a 5-second, 1 KB handshake
+  budget), avoiding per-connection `lsof` spawns on macOS and enforcing ownership on Windows as
+  well. Plain forwarded ports remain unauthenticated local listeners, so on Linux and macOS they
+  serve only connections the system attributes to the current OS user (`/proc/net/tcp` on Linux,
+  `lsof` on macOS), refusing connections whose owner cannot be read.
 
 ## Access and process ownership are separate
 

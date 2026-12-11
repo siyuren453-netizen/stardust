@@ -990,11 +990,9 @@ function shortLabelForAccount(driver: ProviderDriverKind, title: string): string
   const trimmed = title.trim();
   if (driver === "antigravity") {
     if (trimmed === "Antigravity" || trimmed === "Antigravity (Gemini)") {
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- proper provider brand name
       return "Gemini";
     }
     if (/^Antigravity\s+/i.test(trimmed)) {
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- proper provider brand name
       return `Gemini ${trimmed.replace(/^Antigravity\s+/i, "")}`;
     }
   }
