@@ -57,7 +57,9 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
   issues: msg("Issues", { $context: "navigation tab, issues from an issue tracker" }),
   workflows: msg("Workflows", { $context: "navigation tab, durable workflow runs" }),
   usage: msg("Usage", { $context: "navigation tab, provider usage limits" }),
-  fileTransfer: msg("File Transfer"),
+  fileTransfer: msg("Transfer", {
+    $context: "navigation tab, phone and computer file transfer",
+  }),
   systemMetrics: msg("System Metrics"),
 };
 

@@ -1,8 +1,10 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
+import { m } from "../../../i18n/messages";
 import {
   DEFAULT_HIDDEN_NAVIGATION_TABS,
+  NAVIGATION_TAB_LABELS,
   NAVIGATION_TAB_ORDER,
   navigationCustomizationAvailable,
   moveNavigationTab,
@@ -144,6 +146,20 @@ describe("navigation tab order", () => {
       NAVIGATION_TAB_ORDER as readonly string[],
       'Do not re-add the removed "board" tab to NAVIGATION_TAB_ORDER in navigation-tab-order.ts.',
     ).not.toContain("board");
+    expect(
+      m(NAVIGATION_TAB_LABELS.fileTransfer),
+      'Keep NAVIGATION_TAB_LABELS.fileTransfer as the short label "Transfer" (zh: "互传") instead of "File Transfer" so the bottom tab matches the compact two-character labels.',
+    ).toBe("Transfer");
+    const mobileZh = JSON.parse(
+      NodeFS.readFileSync(
+        NodePath.resolve(import.meta.dirname, "../../../i18n/translations/zh.json"),
+        "utf8",
+      ),
+    ) as Record<string, string>;
+    expect(
+      mobileZh["7dcf3591dbbb5967"],
+      'Keep the zh translation for NAVIGATION_TAB_LABELS.fileTransfer ("7dcf3591dbbb5967") as "互传" rather than "文件互传".',
+    ).toBe("互传");
     expect(
       resolveNavigationTabOrder(["threads", "assistants", "board", "usage"]) as readonly string[],
       'resolveNavigationTabOrder must drop legacy saved "board" entries instead of retaining them.',
