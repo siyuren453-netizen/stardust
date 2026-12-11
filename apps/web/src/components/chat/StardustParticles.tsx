@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import * as Schema from "effect/Schema";
 import { useErgonomicsPreferences } from "../../custom/ergonomicsPreferences";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useTheme } from "../../hooks/useTheme";
 import { getThemeDefinition, resolveThemeHalf } from "../../themePalette";
+import { KeepAliveHiddenContext } from "./backgroundThread";
 import { mountStardustParticles } from "./stardustParticlesCanvas";
 
 export function useStardustMotionPreference() {
@@ -12,6 +13,7 @@ export function useStardustMotionPreference() {
 }
 
 export function StardustParticles({ busy }: { busy: boolean }) {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
   const [enabled] = useStardustMotionPreference();
   const { performancePreset } = useErgonomicsPreferences();
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -57,7 +59,11 @@ export function StardustParticles({ busy }: { busy: boolean }) {
   }, [bridge, darkStardust, enabled, isMobile, particlesAllowed, reducedMotion]);
 
   if (!enabled || !particlesAllowed || reducedMotion || isMobile || !darkStardust) return null;
-  return <ParticleCanvas paused={busy || (bridge !== undefined && onBattery !== false)} />;
+  return (
+    <ParticleCanvas
+      paused={keepAliveHidden || busy || (bridge !== undefined && onBattery !== false)}
+    />
+  );
 }
 
 function ParticleCanvas({ paused }: { paused: boolean }) {

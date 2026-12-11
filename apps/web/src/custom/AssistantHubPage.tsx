@@ -226,8 +226,8 @@ function useTaskFamilyStatus(
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
-function MountedTaskFamily({ root }: { root: ScopedThreadRef }) {
-  useOpenThreadFamily(root, true);
+function MountedTaskFamily({ root, active }: { root: ScopedThreadRef; active: boolean }) {
+  useOpenThreadFamily(active ? root : null, active);
   return null;
 }
 
@@ -235,14 +235,19 @@ export function TaskFamilyState({
   roots,
   empty,
   showStatus,
+  hidden,
 }: {
   roots: ScopedThreadRef[];
   empty: boolean;
   showStatus: boolean;
+  hidden?: boolean;
 }) {
+  const keepAliveHidden = use(KeepAliveHiddenContext);
+  const effectiveHidden = hidden ?? keepAliveHidden;
+  const activeStatus = !effectiveHidden && showStatus;
   const t = useAssistantText();
-  const status = useTaskFamilyStatus(roots, showStatus);
-  const label = !showStatus
+  const status = useTaskFamilyStatus(roots, activeStatus);
+  const label = !activeStatus
     ? null
     : status === "failed"
       ? t("Could not load all delegated tasks")
@@ -255,9 +260,15 @@ export function TaskFamilyState({
           : null;
   return (
     <>
-      {roots.map((root) => (
-        <MountedTaskFamily key={`${root.environmentId}:${root.threadId}`} root={root} />
-      ))}
+      {!effectiveHidden
+        ? roots.map((root) => (
+            <MountedTaskFamily
+              key={`${root.environmentId}:${root.threadId}`}
+              root={root}
+              active={!effectiveHidden}
+            />
+          ))
+        : null}
       {label && (
         <p className="px-3 py-3 text-xs text-muted-foreground" role="status">
           {label}
@@ -756,7 +767,9 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const botHomesByThread = new Map(botHomes?.map((bot) => [bot.threadId, bot]));
   const createAssistant = useCreateBotThread();
   const { rooms } = useGroupChatRoomsState();
-  const activeRoomCount = useActiveGroupRoomCount(secondary ? rooms.map(({ id }) => id) : []);
+  const activeRoomCount = useActiveGroupRoomCount(
+    !hidden && secondary ? rooms.map(({ id }) => id) : [],
+  );
   const [query, setQuery] = useState("");
   const showDelegated = search.delegated === true;
   const assistantOnly = search.assistantOnly === true;
@@ -1176,6 +1189,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
 
           <TaskFamilyState
             roots={taskRoots}
+            hidden={hidden}
             showStatus={!hidden && (showDelegated || hasQuery)}
             empty={showDelegated && !hasQuery && results.tasks.length === 0}
           />
@@ -1270,44 +1284,47 @@ const AssistantHubContent = memo(function AssistantHubContent({
               </div>
             </section>
           ) : selected && selectedAssistant ? (
-            <AssistantConversation
-              key={assistantThreadKey(selectedAssistant)}
-              assistant={selectedAssistant}
-              history={selected.history}
-              selectedId={search.conversation}
-              isDefault={selectedAssistant.id === butler?.assistant.id}
-              supported={supported}
-              situationThreads={
-                selectedAssistant.assistantProfile?.kind === "butler"
-                  ? threads.filter(({ environmentId }) =>
-                      readableOnlineEnvironments.has(environmentId),
-                    )
-                  : undefined
-              }
-              delegatedTasks={allDelegatedTasks}
-              canOperate={canEdit}
-              onSelect={(id) => {
-                const location = router.state.location;
-                if (
-                  location.pathname !== "/bots" ||
-                  (location.search.host ?? initialEnvironmentId) !== selectedAssistant.environmentId
-                )
-                  return;
-                if (
-                  location.search.assistant !== search.assistant ||
-                  location.search.conversation !== search.conversation
-                )
-                  return;
-                void navigate({
-                  to: "/bots",
-                  search: {
-                    host: selectedAssistant.environmentId,
-                    assistant: selectedAssistant.id,
-                    conversation: id,
-                  },
-                });
-              }}
-            />
+            hidden ? null : (
+              <AssistantConversation
+                key={assistantThreadKey(selectedAssistant)}
+                assistant={selectedAssistant}
+                history={selected.history}
+                selectedId={search.conversation}
+                isDefault={selectedAssistant.id === butler?.assistant.id}
+                supported={supported}
+                situationThreads={
+                  selectedAssistant.assistantProfile?.kind === "butler"
+                    ? threads.filter(({ environmentId }) =>
+                        readableOnlineEnvironments.has(environmentId),
+                      )
+                    : undefined
+                }
+                delegatedTasks={allDelegatedTasks}
+                canOperate={canEdit}
+                onSelect={(id) => {
+                  const location = router.state.location;
+                  if (
+                    location.pathname !== "/bots" ||
+                    (location.search.host ?? initialEnvironmentId) !==
+                      selectedAssistant.environmentId
+                  )
+                    return;
+                  if (
+                    location.search.assistant !== search.assistant ||
+                    location.search.conversation !== search.conversation
+                  )
+                    return;
+                  void navigate({
+                    to: "/bots",
+                    search: {
+                      host: selectedAssistant.environmentId,
+                      assistant: selectedAssistant.id,
+                      conversation: id,
+                    },
+                  });
+                }}
+              />
+            )
           ) : (
             <>
               <PageTopBar title={t("Assistant")} />

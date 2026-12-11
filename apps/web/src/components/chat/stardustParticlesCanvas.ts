@@ -1,6 +1,12 @@
 import { observeResize } from "~/lib/observeResize";
 
 const FRAME_MS = 1000 / 8;
+export const DEFAULT_STARDUST_IDLE_PAUSE_MS = 15_000;
+const ACTIVITY_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+
+export interface MountStardustParticlesOptions {
+  readonly idlePauseMs?: number | undefined;
+}
 
 function randomFromSeed(seed: number) {
   return () => {
@@ -53,9 +59,13 @@ function sparkle() {
   });
 }
 
-export function mountStardustParticles(canvas: HTMLCanvasElement) {
+export function mountStardustParticles(
+  canvas: HTMLCanvasElement,
+  options?: MountStardustParticlesOptions,
+) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
+  const idlePauseMs = Math.max(0, options?.idlePauseMs ?? DEFAULT_STARDUST_IDLE_PAUSE_MS);
 
   const sprites = {
     dust: glow(64, "rgba(140,130,240,.14)", "transparent"),
@@ -89,8 +99,11 @@ export function mountStardustParticles(canvas: HTMLCanvasElement) {
   });
 
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let blocked = true;
   let hasArea = false;
+  let idlePaused = false;
+  let lastInteractionAt = performance.now();
   let cssWidth = 0;
   let cssHeight = 0;
   let dpr = 1;
@@ -124,38 +137,115 @@ export function mountStardustParticles(canvas: HTMLCanvasElement) {
     ctx.globalAlpha = 1;
   }
 
+  function clearIdleTimer() {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  }
+
+  function clearFrameTimer() {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  }
+
+  function isEligible() {
+    return hasArea && !blocked && focused && !document.hidden;
+  }
+
+  function scheduleIdlePause(now: number) {
+    clearIdleTimer();
+    const remaining = lastInteractionAt + idlePauseMs - now;
+    if (remaining <= 0) {
+      idlePaused = true;
+      sync();
+      return;
+    }
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      if (!isEligible() || idlePaused) return;
+      scheduleIdlePause(performance.now());
+    }, remaining);
+  }
+
   function tick() {
+    if (!isEligible() || idlePaused) {
+      timer = undefined;
+      return;
+    }
     const now = performance.now();
     const dt = Math.min(0.2, (now - last) / 1000);
     last = now;
     elapsed += dt;
     paint(dt);
+    if (lastInteractionAt + idlePauseMs <= now) {
+      idlePaused = true;
+      timer = undefined;
+      clearIdleTimer();
+      if (canvas.dataset.motion !== "paused") canvas.dataset.motion = "paused";
+      return;
+    }
     timer = setTimeout(tick, FRAME_MS);
   }
 
   function sync() {
-    const awake = hasArea && !blocked && focused && !document.hidden;
+    const eligible = isEligible();
+    const now = performance.now();
+    if (eligible && !idlePaused && lastInteractionAt + idlePauseMs <= now) {
+      idlePaused = true;
+    }
+    const awake = eligible && !idlePaused;
     const motion = awake ? "running" : "paused";
     if (canvas.dataset.motion !== motion) canvas.dataset.motion = motion;
-    if (awake && timer === undefined) {
-      last = performance.now();
-      timer = setTimeout(tick, FRAME_MS);
-    } else if (!awake && timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
+    if (awake) {
+      if (idleTimer === undefined) {
+        scheduleIdlePause(now);
+      }
+      if (timer === undefined) {
+        last = now;
+        timer = setTimeout(tick, FRAME_MS);
+      }
+    } else {
+      clearIdleTimer();
+      clearFrameTimer();
     }
   }
+
+  function wake() {
+    idlePaused = false;
+    lastInteractionAt = performance.now();
+    sync();
+  }
+
   const onFocus = () => {
     focused = true;
-    sync();
+    wake();
   };
   const onBlur = () => {
     focused = false;
     sync();
   };
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      sync();
+    } else {
+      wake();
+    }
+  };
+  const onActivity = () => {
+    if (!isEligible()) return;
+    if (idlePaused) {
+      wake();
+    } else {
+      lastInteractionAt = performance.now();
+    }
+  };
   const stopResize = observeResize(canvas, ([entry]) => {
     if (!entry) return;
     const { width, height } = entry.contentRect;
+    const wasHasArea = hasArea;
     hasArea = width > 0 && height > 0;
     if (hasArea) {
       dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -164,24 +254,40 @@ export function mountStardustParticles(canvas: HTMLCanvasElement) {
       canvas.width = Math.max(1, Math.round(width * dpr));
       canvas.height = Math.max(1, Math.round(height * dpr));
       paint(0);
+      if (!wasHasArea) {
+        idlePaused = false;
+        lastInteractionAt = performance.now();
+      }
     }
     sync();
   });
-  document.addEventListener("visibilitychange", sync);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("focus", onFocus);
   window.addEventListener("blur", onBlur);
+  for (const eventName of ACTIVITY_EVENTS) {
+    window.addEventListener(eventName, onActivity, { capture: true, passive: true });
+  }
 
   return {
     setPaused(value: boolean) {
+      const wasBlocked = blocked;
       blocked = value;
+      if (wasBlocked && !blocked) {
+        idlePaused = false;
+        lastInteractionAt = performance.now();
+      }
       sync();
     },
     destroy() {
-      clearTimeout(timer);
+      clearFrameTimer();
+      clearIdleTimer();
       stopResize();
-      document.removeEventListener("visibilitychange", sync);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("blur", onBlur);
+      for (const eventName of ACTIVITY_EVENTS) {
+        window.removeEventListener(eventName, onActivity, true);
+      }
     },
   };
 }

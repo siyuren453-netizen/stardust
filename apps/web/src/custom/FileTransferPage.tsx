@@ -18,6 +18,25 @@ import { FileTransferHostView } from "./FileTransferHostView";
 
 export { restoreTextDraftAfterFailedSend } from "@t3tools/client-runtime/file-transfer/state";
 
+const MAX_VISITED_TRANSFER_HOSTS = 2;
+
+function updateVisitedTransferHosts(
+  visitedHosts: readonly (EnvironmentId | null)[],
+  registeredHosts: ReadonlySet<EnvironmentId | null>,
+  activeHost: EnvironmentId | null,
+): readonly (EnvironmentId | null)[] {
+  const retained = visitedHosts.filter((id) => registeredHosts.has(id) && id !== activeHost);
+  retained.push(activeHost);
+  const next = retained.slice(-MAX_VISITED_TRANSFER_HOSTS);
+  if (
+    next.length === visitedHosts.length &&
+    next.every((id, index) => id === visitedHosts[index])
+  ) {
+    return visitedHosts;
+  }
+  return next;
+}
+
 export function FileTransferPage() {
   const keepAliveHidden = use(KeepAliveHiddenContext);
   const { allTargets, primaryEnvironmentId, labelById } = useMultiHostEnvironments();
@@ -27,18 +46,26 @@ export function FileTransferPage() {
     allTargets.some((target) => target.environmentId === selectedEnvironmentId)
       ? selectedEnvironmentId
       : (primaryEnvironmentId ?? allTargets[0]?.environmentId ?? null);
-  const [visitedHosts, setVisitedHosts] = useState(() => [effectiveEnvironmentId]);
+  const [visitedHosts, setVisitedHosts] = useState<readonly (EnvironmentId | null)[]>(() => [
+    effectiveEnvironmentId,
+  ]);
   const registeredHosts = new Set<EnvironmentId | null>(
     allTargets.map((target) => target.environmentId),
   );
   registeredHosts.add(effectiveEnvironmentId);
-  const retainedHosts = visitedHosts.filter((id) => registeredHosts.has(id));
-  if (
-    retainedHosts.length !== visitedHosts.length ||
-    !visitedHosts.includes(effectiveEnvironmentId)
-  ) {
-    if (!retainedHosts.includes(effectiveEnvironmentId)) retainedHosts.push(effectiveEnvironmentId);
-    setVisitedHosts(retainedHosts);
+  const registeredHostTokens: string[] = [];
+  for (const target of allTargets) {
+    registeredHostTokens.push(target.environmentId);
+  }
+  registeredHostTokens.push(effectiveEnvironmentId ?? "");
+  const registeredHostsKey = registeredHostTokens.join("\0");
+  const nextVisitedHosts = updateVisitedTransferHosts(
+    visitedHosts,
+    registeredHosts,
+    effectiveEnvironmentId,
+  );
+  if (nextVisitedHosts !== visitedHosts) {
+    setVisitedHosts(nextVisitedHosts);
   }
   const place = useLocation({
     select: (location): string | undefined =>
@@ -78,8 +105,9 @@ export function FileTransferPage() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Delivers a background notification when its originating host is shown.
   useEffect(() => {
+    const registered = new Set(registeredHostsKey.split("\0"));
     for (const id of pendingNoticesRef.current.keys()) {
-      if (!registeredHosts.has(id)) pendingNoticesRef.current.delete(id);
+      if (!registered.has(id ?? "")) pendingNoticesRef.current.delete(id);
     }
     if (keepAliveHidden) return;
     const notices = pendingNoticesRef.current.get(effectiveEnvironmentId);
@@ -87,9 +115,13 @@ export function FileTransferPage() {
       pendingNoticesRef.current.delete(effectiveEnvironmentId);
       for (const notice of notices) toastManager.add(notice);
     }
-  }, [effectiveEnvironmentId, keepAliveHidden, registeredHosts]);
+  }, [effectiveEnvironmentId, keepAliveHidden, registeredHostsKey]);
 
-  return visitedHosts.map((environmentId) => (
+  const renderedHosts = [...nextVisitedHosts].toSorted((left, right) =>
+    (left ?? "").localeCompare(right ?? ""),
+  );
+
+  return renderedHosts.map((environmentId) => (
     <FileTransferHostPage
       key={environmentId ?? ""}
       effectiveEnvironmentId={environmentId}

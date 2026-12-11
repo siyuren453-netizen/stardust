@@ -226,3 +226,82 @@ it("pauses hidden pages and reconnects to the current topics when visible", asyn
     "/api/custom/events?topics=build-progress,system-metrics",
   );
 });
+
+it("cancels and reconnects when a stream goes silent for 45 seconds", async () => {
+  const stalled = stream();
+  const recovered = stream();
+  fetchEvents.mockResolvedValueOnce(stalled.response).mockResolvedValueOnce(recovered.response);
+
+  const files = subscribe("file-transfer", EnvironmentId.make("idle-timeout"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchEvents).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(44_999);
+  expect(stalled.cancel).not.toHaveBeenCalled();
+  expect(files.onReconnect).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(stalled.cancel).toHaveBeenCalledOnce();
+  expect(fetchEvents.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(files.onReconnect).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(fetchEvents).toHaveBeenCalledTimes(2);
+  recovered.send(event("file-transfer", "snapshot", { version: 7 }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(files.onMessage).toHaveBeenCalledWith({ version: 7 }, "snapshot", true);
+});
+
+it("resets the 45-second idle watchdog on comment heartbeat frames", async () => {
+  const active = stream();
+  fetchEvents.mockResolvedValueOnce(active.response);
+
+  const metrics = subscribe("system-metrics", EnvironmentId.make("heartbeat-ping"));
+  await vi.advanceTimersByTimeAsync(0);
+
+  for (let i = 0; i < 4; i++) {
+    await vi.advanceTimersByTimeAsync(20_000);
+    active.send(": ping\n\n");
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  expect(active.cancel).not.toHaveBeenCalled();
+  expect(metrics.onReconnect).not.toHaveBeenCalled();
+  expect(fetchEvents).toHaveBeenCalledTimes(1);
+});
+
+it("retries multiplexed events after the 60-second legacy host TTL expires", async () => {
+  const environmentId = EnvironmentId.make("legacy-recovery");
+  const legacyStream = stream();
+  const secondLegacyStream = stream();
+  const multiplexed = stream();
+  fetchEvents
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(legacyStream.response)
+    .mockResolvedValueOnce(secondLegacyStream.response)
+    .mockResolvedValueOnce(multiplexed.response);
+
+  const first = subscribe("file-transfer", environmentId);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchEvents.mock.calls.map(([path]) => path)).toEqual([
+    "/api/custom/events?topics=file-transfer",
+    "/api/custom/file-transfer/events",
+  ]);
+  first.controller.abort();
+  await expect(first.finished).resolves.toBe(200);
+
+  await vi.advanceTimersByTimeAsync(59_000);
+  const stillLegacy = subscribe("peer-dispatch", environmentId);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchEvents.mock.calls[2]?.[0]).toBe("/api/custom/peer-dispatch/events");
+  stillLegacy.controller.abort();
+  await expect(stillLegacy.finished).resolves.toBe(200);
+
+  await vi.advanceTimersByTimeAsync(1_000);
+  const recovered = subscribe("file-transfer", environmentId);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchEvents.mock.calls[3]?.[0]).toBe("/api/custom/events?topics=file-transfer");
+  multiplexed.send(event("file-transfer", "snapshot", { version: 12 }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(recovered.onMessage).toHaveBeenCalledWith({ version: 12 }, "snapshot", true);
+});

@@ -27,22 +27,44 @@ interface Listener {
   finish: (outcome: Outcome) => void;
 }
 
+const STREAM_IDLE_TIMEOUT_MS = 45_000;
+const LEGACY_HOST_TTL_MS = 60_000;
+
 async function readFrames(
   body: ReadableStream<Uint8Array>,
-  signal: AbortSignal,
+  requestController: AbortController,
   onFrame: (event: string, data: string) => void,
 ) {
+  const { signal } = requestController;
   const reader = body.getReader();
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearIdleTimer = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  };
   const cancel = () => {
+    clearIdleTimer();
     void reader.cancel().catch(() => undefined);
+  };
+  const resetIdleTimer = () => {
+    clearIdleTimer();
+    if (signal.aborted) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      requestController.abort();
+    }, STREAM_IDLE_TIMEOUT_MS);
   };
   signal.addEventListener("abort", cancel, { once: true });
   const decoder = new TextDecoder();
   let carry = "";
   try {
+    resetIdleTimer();
     while (!signal.aborted) {
       const chunk = await reader.read();
       if (chunk.done || signal.aborted) break;
+      if (chunk.value.byteLength > 0) resetIdleTimer();
       const parsed = parseSseFrames(decoder.decode(chunk.value, { stream: true }), carry);
       carry = parsed.rest;
       for (const frame of parsed.events) {
@@ -51,10 +73,25 @@ async function readFrames(
       }
     }
   } finally {
+    clearIdleTimer();
     signal.removeEventListener("abort", cancel);
     cancel();
     reader.releaseLock();
   }
+}
+
+function linkAbortController(parent: AbortSignal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (parent.aborted) {
+    controller.abort();
+  } else {
+    parent.addEventListener("abort", abort, { once: true });
+  }
+  return {
+    controller,
+    cleanup: () => parent.removeEventListener("abort", abort),
+  };
 }
 
 async function openStream(path: string, environmentId: EnvironmentId | null, signal: AbortSignal) {
@@ -68,36 +105,55 @@ async function openStream(path: string, environmentId: EnvironmentId | null, sig
 }
 
 async function consumeLegacy(input: Subscription, environmentId: EnvironmentId | null) {
-  const response = await openStream(
-    `/api/custom/${input.topic}/events`,
-    environmentId,
-    input.signal,
-  );
-  if (!response.ok || !response.body || input.signal.aborted) {
-    void response.body?.cancel().catch(() => undefined);
-    return response.status;
-  }
-  input.onOpen?.();
-  await readFrames(response.body, input.signal, (event, data) => {
-    const file = input.topic === "file-transfer";
-    if (file ? event !== "ready" && event !== "change" : event !== "snapshot") return;
-    let payload: unknown;
-    try {
-      payload = JSON.parse(data);
-    } catch {
-      return;
+  const { controller: requestController, cleanup } = linkAbortController(input.signal);
+  try {
+    const response = await openStream(
+      `/api/custom/${input.topic}/events`,
+      environmentId,
+      requestController.signal,
+    );
+    if (!response.ok || !response.body || input.signal.aborted) {
+      void response.body?.cancel().catch(() => undefined);
+      return response.status;
     }
-    input.onMessage(payload, event === "change" ? "update" : "snapshot", false);
-  });
-  return response.status;
+    input.onOpen?.();
+    await readFrames(response.body, requestController, (event, data) => {
+      const file = input.topic === "file-transfer";
+      if (file ? event !== "ready" && event !== "change" : event !== "snapshot") return;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(data);
+      } catch {
+        return;
+      }
+      input.onMessage(payload, event === "change" ? "update" : "snapshot", false);
+    });
+    return response.status;
+  } finally {
+    cleanup();
+  }
 }
 
 function isTransientStreamStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
 }
 
-const legacyHosts = new Set<EnvironmentId | null>();
+const legacyHosts = new Map<EnvironmentId | null, number>();
 const hosts = new Map<EnvironmentId | null, ReturnType<typeof createHost>>();
+
+function isLegacyHost(environmentId: EnvironmentId | null): boolean {
+  const expiresAt = legacyHosts.get(environmentId);
+  if (expiresAt === undefined) return false;
+  if (Date.now() >= expiresAt) {
+    legacyHosts.delete(environmentId);
+    return false;
+  }
+  return true;
+}
+
+function markLegacyHost(environmentId: EnvironmentId | null): void {
+  legacyHosts.set(environmentId, Date.now() + LEGACY_HOST_TTL_MS);
+}
 
 function createHost(environmentId: EnvironmentId | null) {
   const listeners = new Set<Listener>();
@@ -134,25 +190,27 @@ function createHost(environmentId: EnvironmentId | null) {
     const attempt = new AbortController();
     controller = attempt;
     const { signal } = attempt;
+    const { controller: requestController, cleanup } = linkAbortController(signal);
     try {
       const response = await openStream(
         `/api/custom/events?topics=${topics}`,
         environmentId,
-        signal,
+        requestController.signal,
       );
       if (signal.aborted || !response.ok || !response.body) {
         void response.body?.cancel().catch(() => undefined);
         if (signal.aborted) return;
         if (response.status >= 400 && !isTransientStreamStatus(response.status)) {
           const legacy = response.status === 404 || response.status === 405;
-          if (legacy) legacyHosts.add(environmentId);
+          if (legacy) markLegacyHost(environmentId);
           for (const listener of listeners) listener.finish(legacy ? "legacy" : response.status);
           return;
         }
       } else {
+        legacyHosts.delete(environmentId);
         open = true;
         for (const { input } of listeners) input.onOpen?.();
-        await readFrames(response.body, signal, (event, data) => {
+        await readFrames(response.body, requestController, (event, data) => {
           const message = parseCustomEventMessage(event, data);
           if (!message) return;
           delay = 1_500;
@@ -164,6 +222,8 @@ function createHost(environmentId: EnvironmentId | null) {
       }
     } catch {
       // A fresh connection starts with a snapshot for each active topic.
+    } finally {
+      cleanup();
     }
     if (signal.aborted) return;
     open = false;
@@ -208,7 +268,7 @@ function createHost(environmentId: EnvironmentId | null) {
 export async function consumeCustomEvents(input: Subscription): Promise<number> {
   if (input.signal.aborted) return 0;
   const environmentId = input.environmentId ?? readPrimaryEnvironmentId();
-  if (!legacyHosts.has(environmentId)) {
+  if (!isLegacyHost(environmentId)) {
     const host = hosts.get(environmentId) ?? createHost(environmentId);
     hosts.set(environmentId, host);
     const result = await host(input);
