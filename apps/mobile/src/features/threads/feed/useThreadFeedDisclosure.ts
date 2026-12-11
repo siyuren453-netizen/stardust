@@ -12,6 +12,7 @@ import {
 import { copyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
 import type { ThreadFeedLatestRun } from "../../../lib/threadActivity";
 import type { GroupedThreadFeedRow } from "../pending-thread-feed";
+import { toggleRunFold } from "./runFoldDisclosure";
 import { feedContentEnd } from "./threadFeedDerivations";
 import {
   DISCLOSURE_DETAIL_DELAY_MS,
@@ -19,17 +20,6 @@ import {
   type DisclosureLayout,
   type ThreadFeedInteractionState,
 } from "./types";
-
-export function createInitialInteractionState(): ThreadFeedInteractionState {
-  return {
-    copiedRowId: null,
-    expandedWorkGroups: {},
-    expandedWorkRows: {},
-    expandedTurnIds: new Set(),
-    collapsedRunIds: new Set(),
-    revealedMessageId: null,
-  };
-}
 
 export function useThreadFeedDisclosure(input: {
   readonly listRef: RefObject<LegendListRef | null>;
@@ -227,21 +217,9 @@ export function useThreadFeedDisclosure(input: {
 
   const onToggleTurnFold = (runId: RunId) => {
     preserveDisclosurePosition(`run-fold:${runId}`);
-    setInteractionState((current) => {
-      const next = new Set(current.expandedTurnIds);
-      if (input.expandProcessByDefault) {
-        const collapsed = new Set(current.collapsedRunIds);
-        if (next.delete(runId) || !collapsed.has(runId)) collapsed.add(runId);
-        else collapsed.delete(runId);
-        return { ...current, expandedTurnIds: next, collapsedRunIds: collapsed };
-      }
-      if (next.has(runId)) {
-        next.delete(runId);
-      } else {
-        next.add(runId);
-      }
-      return { ...current, expandedTurnIds: next };
-    });
+    setInteractionState((current) =>
+      toggleRunFold(current, runId, input.expandProcessByDefault === true),
+    );
   };
 
   return {

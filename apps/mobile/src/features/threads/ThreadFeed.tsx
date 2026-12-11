@@ -2,7 +2,6 @@ import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { useIsFocused } from "@react-navigation/native";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { hasQuestionAnswer } from "@t3tools/client-runtime/work-log/user-input";
-import type { MessageId, RunId } from "@t3tools/contracts";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { useGT, useLocale, useMessages } from "gt-react-native";
@@ -70,12 +69,11 @@ import {
   THREAD_MEDIA_VIEWABILITY_CONFIG,
   type MarkdownStyleSets,
   type ThreadFeedHistoryControls,
+  type ThreadFeedInteractionState,
   type ThreadFeedProps,
 } from "./feed/types";
-import {
-  createInitialInteractionState,
-  useThreadFeedDisclosure,
-} from "./feed/useThreadFeedDisclosure";
+import { createInitialInteractionState } from "./feed/runFoldDisclosure";
+import { useThreadFeedDisclosure } from "./feed/useThreadFeedDisclosure";
 import { useThreadFeedLinkAndMedia } from "./feed/useThreadFeedLinkAndMedia";
 import {
   useThreadFeedMessageJump,
@@ -202,12 +200,15 @@ function useMarkdownStyles(options?: {
 
 // A hook's return value is frozen to the compiler, so ThreadFeed's later
 // hooks can't drag this derivation into an uncached scope.
+// Folds open only from the person's own taps, so a live run stays one row until they open it.
 function useThreadFeedPresentation(
   props: ThreadFeedProps,
-  expandedTurnIds: ReadonlySet<RunId>,
-  collapsedRunIds: ReadonlySet<RunId>,
-  expandedWorkGroups: Record<string, boolean>,
-  revealedMessageId: MessageId | null,
+  {
+    expandedTurnIds,
+    collapsedRunIds,
+    expandedWorkGroups,
+    revealedMessageId,
+  }: ThreadFeedInteractionState,
 ) {
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
@@ -264,14 +265,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const splitLayout = (props.layoutVariant ?? "compact") !== "compact";
   const reduceMotion = useReduceMotionEnabled();
   const [interactionState, setInteractionState] = useState(createInitialInteractionState);
-  const {
-    copiedRowId,
-    expandedWorkGroups,
-    expandedWorkRows,
-    expandedTurnIds,
-    collapsedRunIds,
-    revealedMessageId,
-  } = interactionState;
+  const { copiedRowId, expandedWorkGroups, expandedWorkRows, expandedTurnIds, revealedMessageId } =
+    interactionState;
 
   const barInset = useBarInset();
   const columnTopInset = useContentTopInset();
@@ -394,24 +389,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
-  const effectiveExpandedTurnIds = useMemo(() => {
-    if (unsettledTurnId === null || collapsedRunIds.has(unsettledTurnId)) {
-      return expandedTurnIds;
-    }
-    const next = new Set(expandedTurnIds);
-    next.add(unsettledTurnId);
-    return next;
-  }, [collapsedRunIds, expandedTurnIds, unsettledTurnId]);
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const presentedFeed = appendGuestPendingMessages(
     appendPendingTurn(
-      useThreadFeedPresentation(
-        props,
-        effectiveExpandedTurnIds,
-        collapsedRunIds,
-        expandedWorkGroups,
-        revealedMessageId,
-      ),
+      useThreadFeedPresentation(props, interactionState),
       { zen: props.toolCallVisibility === "zen" },
       m,
     ),
