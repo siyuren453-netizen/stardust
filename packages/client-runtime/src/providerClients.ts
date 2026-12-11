@@ -1,3 +1,4 @@
+import { msg } from "gt-i18n";
 import {
   AntigravitySettings,
   ClaudeSettings,
@@ -66,7 +67,7 @@ export const providerClients = makeProviderClientRegistry([
   },
   {
     driverKind: ProviderDriverKind.make("customApi"),
-    label: "Custom API",
+    label: msg("Custom API"),
     icon: customApiIcon,
     settingsSchema: CustomApiSettings,
     hasDefaultInstance: false,

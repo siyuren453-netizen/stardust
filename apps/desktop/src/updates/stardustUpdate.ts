@@ -32,29 +32,34 @@ export type StardustUpdateErrorCode =
   | "install-failed";
 
 /**
- * User-facing English source text; the web UI translates these exact strings, so keep them free of
- * interpolated values. Details go to the cause and the update log.
+ * User-facing English source text wrapped in `msg()` and resolved via `m()` at call time.
+ * Keep entries free of interpolated values so both desktop i18n and web fallback catalogs match.
  */
 const STARDUST_UPDATE_ERROR_MESSAGES: Readonly<Record<StardustUpdateErrorCode, string>> = {
-  network: "Couldn’t reach GitHub to check for updates. Try again later.",
-  "rate-limited": "GitHub is rate-limiting update checks. Try again later.",
-  "invalid-release": "The latest release information is invalid.",
-  "no-asset": "The latest release has no verifiable Mac Apple Silicon build.",
-  "digest-mismatch": "The downloaded update failed its checksum. It was deleted; try again.",
-  "extract-failed": "Couldn’t unpack the downloaded update. Try again.",
-  "bundle-mismatch": "The downloaded update is not Stardust, so it was not installed.",
-  "version-mismatch":
+  network: msg("Couldn’t reach GitHub to check for updates. Try again later."),
+  "rate-limited": msg("GitHub is rate-limiting update checks. Try again later."),
+  "invalid-release": msg("The latest release information is invalid."),
+  "no-asset": msg("The latest release has no verifiable Mac Apple Silicon build."),
+  "digest-mismatch": msg("The downloaded update failed its checksum. It was deleted; try again."),
+  "extract-failed": msg("Couldn’t unpack the downloaded update. Try again."),
+  "bundle-mismatch": msg("The downloaded update is not Stardust, so it was not installed."),
+  "version-mismatch": msg(
     "The downloaded update does not match the release version, so it was not installed.",
-  "signature-invalid":
+  ),
+  "signature-invalid": msg(
     "The downloaded update failed its code signature check, so it was not installed.",
-  "not-writable":
+  ),
+  "not-writable": msg(
     "Stardust can’t replace itself in this folder. Move it to Applications or a folder you can write to, then try again.",
-  translocated:
+  ),
+  translocated: msg(
     "macOS is running Stardust from a temporary location. Move it to the Applications folder, open it from there, then try again.",
-  "no-download": "No downloaded update is ready to install.",
-  "active-work":
+  ),
+  "no-download": msg("No downloaded update is ready to install."),
+  "active-work": msg(
     "Active tasks or builds are still running. Wait for them to finish or force restart to install the update.",
-  "install-failed": "Couldn’t start the update installer. Your current version is unchanged.",
+  ),
+  "install-failed": msg("Couldn’t start the update installer. Your current version is unchanged."),
 };
 
 export interface ActiveWorkSummary {
@@ -74,7 +79,7 @@ export function formatActiveWorkWarning(summary: ActiveWorkSummary): string {
     .map((label) => label.trim())
     .filter((label) => label.length > 0)
     .slice(0, 3);
-  if (!tasks && !builds) return STARDUST_UPDATE_ERROR_MESSAGES["active-work"];
+  if (!tasks && !builds) return m(STARDUST_UPDATE_ERROR_MESSAGES["active-work"]);
   const taskCount = m(msg("{count, plural, one {# active task} other {# active tasks}}"), {
     count: String(tasks),
   });
@@ -142,7 +147,7 @@ export class StardustUpdateError extends Error {
   constructor(
     code: StardustUpdateErrorCode,
     detail?: string,
-    message = STARDUST_UPDATE_ERROR_MESSAGES[code],
+    message = m(STARDUST_UPDATE_ERROR_MESSAGES[code]),
   ) {
     super(message);
     this.name = "StardustUpdateError";
@@ -316,9 +321,9 @@ export function parseStardustRelease(
     "no-asset",
     `release ${tag} has no complete ${target} asset`,
     target === "Windows-x64"
-      ? "The latest release has no verifiable Windows x64 build."
+      ? m(msg("The latest release has no verifiable Windows x64 build."))
       : target === "macOS-x64"
-        ? "The latest release has no verifiable Mac Intel build."
+        ? m(msg("The latest release has no verifiable Mac Intel build."))
         : undefined,
   );
 }

@@ -9,7 +9,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { T, useGT } from "gt-react";
+import { msg, T, useGT } from "gt-react";
 import { FolderPlusIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useRef, useState } from "react";
@@ -88,10 +88,10 @@ export function DraftHeroHeadline({
   const [greeting] = useState(() => {
     const hour = new Date().getHours();
     return hour >= 5 && hour < 12
-      ? "Good morning"
+      ? msg("Good morning")
       : hour >= 12 && hour < 18
-        ? "Good afternoon"
-        : "Good evening";
+        ? msg("Good afternoon")
+        : msg("Good evening");
   });
   const threads = useVisibleThreadShells();
   const boards = useTaskBoard((state) => state.data?.tasks);

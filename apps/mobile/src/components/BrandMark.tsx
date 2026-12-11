@@ -1,3 +1,4 @@
+import { T, useGT } from "gt-react-native";
 import { View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
@@ -7,6 +8,7 @@ import { AppText as Text } from "./ui/AppText";
 const ThemedPath = withUniwind(Path);
 
 export function BrandMark(props: { readonly compact?: boolean; readonly stageLabel?: string }) {
+  const gt = useGT();
   const compact = props.compact ?? false;
   const iconSize = compact ? 32 : 44;
   const glyphSize = compact ? 19 : 25;
@@ -30,10 +32,12 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
         </Svg>
       </View>
       <View className="gap-0.5">
-        <Text className="font-t3-bold text-lg tracking-[-0.3px] text-foreground">微光</Text>
+        <Text className="font-t3-bold text-lg tracking-[-0.3px] text-foreground">
+          {gt("Glimmer", { $context: "app brand name" })}
+        </Text>
         {!compact ? (
           <Text className="text-xs font-medium text-foreground-muted">
-            随时掌控你的智能体与协作工作台
+            <T>Control your agents and workspace anywhere</T>
           </Text>
         ) : null}
       </View>

@@ -477,6 +477,7 @@ export const zhCN: Record<string, string> = {
   interrupted: "已中断",
   "Failed to open project": "打开项目失败",
   "Finding pull request...": "正在查找拉取请求…",
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- zh-CN translation catalog entry
   Message: "消息",
   "Files and folders": "文件和文件夹",
   "Pull requests": "拉取请求",
@@ -872,6 +873,7 @@ export const zhCN: Record<string, string> = {
     "调整整个界面的颜色和边框对比度。",
   "Choose how Dev and Nightly environments are identified.": "选择如何标识 Dev 和 Nightly 环境。",
   Artwork: "背景图案",
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- zh-CN translation catalog entry
   Label: "名称",
   Typography: "字体排版",
   "Everything outside code blocks and the terminal.": "应用于代码块和终端之外的所有界面。",
@@ -951,6 +953,7 @@ export const zhCN: Record<string, string> = {
   Surface: "表面",
   "Raised surface": "抬升表面",
   Overlay: "覆盖层",
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- zh-CN translation catalog entry
   Text: "文本",
   "Muted text": "弱化文本",
   Border: "边框",
@@ -1743,6 +1746,7 @@ export const zhCN: Record<string, string> = {
   "Newest first": "最新优先",
   "Oldest first": "最早优先",
   Resolved: "已解决",
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- zh-CN translation catalog entry
   Description: "描述",
   "Pull request description": "拉取请求说明",
   "_No description provided._": "_未提供说明。_",
@@ -4339,6 +4343,7 @@ export const zhCN: Record<string, string> = {
   "Composer: Opposite Queue or Steer Action": "输入框：执行相反的排队或引导操作",
   "Composer: Start in Background": "输入框：在后台开始",
   "Composer: Send and Start New Thread": "输入框：发送并新建会话",
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- zh-CN translation catalog entry
   "Queue: Edit Last Queued Message": "队列：编辑最后一条排队消息",
   "Reopen Closed Tab": "重新打开已关闭标签页",
   "Preview: Focus URL": "预览：聚焦地址栏",
@@ -7028,4 +7033,18 @@ export const zhCN: Record<string, string> = {
   "Session Mode": "会话模式",
   "Service tier": "服务档位",
   Max: "最高",
+  "Add to another machine": "添加到另一台机器",
+  "MIT License": "MIT 许可证",
+  "Custom API": "自定义 API",
+  "{label}: Disabled in settings.": "{label}：已在设置中禁用。",
+  "{label}: Unavailable.": "{label}：当前不可用。",
+  "{label}: Unavailable. {detail}": "{label}：当前不可用。{detail}",
+  "{label}: Limited.": "{label}：当前受限。",
+  "{label}: Limited. {detail}": "{label}：当前受限。{detail}",
+  "{label}: Not ready.": "{label}：尚未就绪。",
+  "{label}: Not ready. {detail}": "{label}：尚未就绪。{detail}",
+  "The latest release has no verifiable Mac Intel build.":
+    "最新版本没有可校验的 Mac Intel 安装包。",
+  "Active tasks or builds are still running. Wait for them to finish or force restart to install the update.":
+    "当前仍有任务或编译正在运行。请等待完成后重试，或强制重启以安装更新。",
 };

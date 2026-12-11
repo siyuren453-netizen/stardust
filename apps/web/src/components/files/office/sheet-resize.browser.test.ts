@@ -326,6 +326,7 @@ it("Escape cancels a column resize without closing the panel sheet", async () =>
       animationDurationMs: 0,
       open: true,
       onClose: onCloseSheet,
+      // oxlint-disable-next-line react/no-children-prop -- .ts test uses createElement for a component with required children
       children: createElement(
         "div",
         { style: { display: "flex", width: "300px", height: "300px" } },

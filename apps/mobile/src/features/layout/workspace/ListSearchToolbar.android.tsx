@@ -59,7 +59,7 @@ export function ListSearchToolbar(props: {
   }, [searching, closeSearch, navigation, isTabActive, section]);
   return (
     <AppBar
-      title="微光"
+      title={gt("Glimmer", { $context: "app brand name" })}
       titleContent={
         <WorkspaceConnectionTitle
           grow

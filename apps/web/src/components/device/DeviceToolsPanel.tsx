@@ -173,7 +173,7 @@ const IOS_PERMISSIONS: ReadonlyArray<{
       return uiText("Media library");
     },
   },
-  { value: "faceid", label: "Face ID" },
+  { value: "faceid", label: msg("Face ID") },
 ];
 const ANDROID_PERMISSIONS: ReadonlyArray<{
   value: DevicePermission;

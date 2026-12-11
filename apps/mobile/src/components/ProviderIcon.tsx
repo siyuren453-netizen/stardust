@@ -74,10 +74,12 @@ export function resolveAgentProductName(input: {
   readonly displayName?: string | null | undefined;
   readonly modelSlug?: string | null | undefined;
 }): string {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- provider product name stays English
   if (isDevinProviderHint(input)) return "Devin";
   const normalized = (input.provider ?? "").trim().toLowerCase();
   if (normalized === "claudeagent" || normalized.includes("claude")) return "Claude";
   if (normalized === "codex" || normalized.includes("openai")) return "Codex";
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- provider product name stays English
   if (normalized === "antigravity" || normalized.includes("gemini")) return "Gemini";
   if (normalized === "cursor") return "Cursor";
   if (normalized === "grok") return "Grok";
@@ -93,6 +95,7 @@ export function resolveAgentProductName(input: {
     return "Claude";
   }
   if (model.includes("gemini") || model.includes("neon") || model.includes("carbon")) {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- provider product name stays English
     return "Gemini";
   }
   if (

@@ -1,3 +1,6 @@
+import { msg } from "gt-react-native";
+
+import { m } from "../i18n/messages";
 import type { ThreadQuotaOverview, ThreadQuotaProviderCard } from "./threadQuota";
 
 export type CanonicalQuotaProviderKey = "claudeAgent" | "codex" | "antigravity";
@@ -156,30 +159,32 @@ export function formatQuotaResetPhrase(resetsInMs: number | null, zh: boolean): 
     return "";
   }
   if (resetsInMs <= 0) {
-    return zh ? "即将重置" : "Resets soon";
+    return zh ? "即将重置" : m(msg("Resets soon"));
   }
   const totalMinutes = Math.max(1, Math.round(resetsInMs / 60_000));
   if (totalMinutes < 60) {
-    return zh ? `约 ${totalMinutes} 分钟后重置` : `Resets in ~${totalMinutes}m`;
+    return zh
+      ? `约 ${totalMinutes} 分钟后重置`
+      : m(msg("Resets in ~{minutes}m", { minutes: String(totalMinutes) }));
   }
   const hours = Math.round(totalMinutes / 60);
   if (hours < 24) {
-    return zh ? `约 ${hours} 小时后重置` : `Resets in ~${hours}h`;
+    return zh ? `约 ${hours} 小时后重置` : m(msg("Resets in ~{hours}h", { hours: String(hours) }));
   }
   const days = Math.round(hours / 24);
-  return zh ? `约 ${days} 天后重置` : `Resets in ~${days}d`;
+  return zh ? `约 ${days} 天后重置` : m(msg("Resets in ~{days}d", { days: String(days) }));
 }
 
 /** Formats relative past timestamps matching 手机-04/07/08 (e.g. "刚刚", "18 分钟前", "昨天"). */
 export function formatNaturalRelativeTime(timestampMs: number, nowMs: number, zh: boolean): string {
-  if (!Number.isFinite(timestampMs)) return zh ? "刚刚" : "Just now";
+  if (!Number.isFinite(timestampMs)) return zh ? "刚刚" : m(msg("Just now"));
   const diffMs = Math.max(0, nowMs - timestampMs);
   const minutes = Math.floor(diffMs / 60_000);
-  if (minutes < 1) return zh ? "刚刚" : "Just now";
+  if (minutes < 1) return zh ? "刚刚" : m(msg("Just now"));
   if (minutes < 60) return zh ? `${minutes} 分钟前` : `${minutes}m ago`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return zh ? `${hours} 小时前` : `${hours}h ago`;
   const days = Math.floor(hours / 24);
-  if (days === 1) return zh ? "昨天" : "Yesterday";
+  if (days === 1) return zh ? "昨天" : m(msg("Yesterday"));
   return zh ? `${days} 天前` : `${days}d ago`;
 }
