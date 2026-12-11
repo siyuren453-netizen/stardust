@@ -37,7 +37,14 @@ import {
   updatePhoneControlSettings,
 } from "../phoneControl/phoneControlSettings";
 import {
+  __clearInMemoryAttachmentsCacheForTests,
   __resetPhoneLocalAttachmentsForTests,
+  __setAttachmentDiskAdapterForTests,
+  commitLocalAttachmentUpload,
+  createLocalAttachmentUploadSlot,
+  flushPendingLocalAttachmentDiskOps,
+  getLocalAttachment,
+  getPendingUploadSlotCountForTests,
   storeLocalAttachment,
 } from "./phoneLocalAttachments";
 import {
@@ -51,6 +58,7 @@ import {
   listLocalThreads,
   upsertLocalProvider,
 } from "./phoneLocalDb";
+import { handlePhoneLocalHttpRequest } from "./phoneLocalHttpBridge";
 import {
   PHONE_LOCAL_PROJECT_ID,
   buildPhoneLocalServerConfig,
@@ -74,6 +82,7 @@ import {
   __setPhoneControlExecutorOverrideForTests,
   executePhoneLocalTool,
 } from "./phoneLocalTools";
+import { buildConversationHistory } from "./phoneLocalTurnContext";
 import { __setPhoneLocalFetchOverrideForTests } from "./phoneLocalTurnRunner";
 
 const encodeConfig = Schema.encodeSync(ServerConfig);
@@ -1187,11 +1196,26 @@ describe("phoneLocalRuntime regression checks", () => {
     );
     expect(turn1AssistantMsg?.reasoning_content).toBe("第一轮先思考问题");
 
-    // P1-3: Turn 2 final UI projection must include the post-tool tail text, not just pre-tool text.
+    // P1-3 + #06: Turn 2 keeps pre-tool commentary before the tool card and flushes the throttled
+    // post-tool final answer into a separate bubble after the tool card.
     const finalProj = (await getPhoneLocalThreadProjection(launched.threadId))!;
-    const finalAssistant = finalProj.messages.at(-1);
-    expect(finalAssistant?.text).toContain("先查一下目录。");
-    expect(finalAssistant?.text).toContain("目录检查完毕！");
+    const turn2RunId = finalProj.runs[1]!.id;
+    const turn2Items = finalProj.turnItems
+      .filter((item) => item.runId === turn2RunId)
+      .sort((a, b) => a.ordinal - b.ordinal);
+    const preToolMsg = turn2Items.find(
+      (item) => item.type === "assistant_message" && item.text.includes("先查一下目录。"),
+    );
+    const toolCard = turn2Items.find((item) => item.type === "dynamic_tool");
+    const postToolMsg = turn2Items.find(
+      (item) => item.type === "assistant_message" && item.text.includes("目录检查完毕！"),
+    );
+    expect(preToolMsg).toBeDefined();
+    expect(toolCard).toBeDefined();
+    expect(postToolMsg).toBeDefined();
+    expect(preToolMsg!.ordinal).toBeLessThan(toolCard!.ordinal);
+    expect(toolCard!.ordinal).toBeLessThan(postToolMsg!.ordinal);
+    expect(finalProj.messages.at(-1)?.text).toBe("目录检查完毕！");
   });
 
   it("declares 5-level reasoningEffort capabilities on local models and forwards high/off selections to provider payloads", async () => {
@@ -1546,5 +1570,794 @@ describe("phoneLocalRuntime regression checks", () => {
     ]);
     const finalProj = (await getPhoneLocalThreadProjection(thread.threadId))!;
     expect(finalProj.messages.at(-1)?.text).toBe("已查到联系人并创建提醒。");
+  });
+
+  it("persists partial reasoning, text, and tool calls idempotently on manual stop and mid-stream error (#05)", async () => {
+    const provider = await upsertLocalProvider({
+      name: "PersistProvider",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.persist.test/v1",
+      models: ["deepseek-reasoner"],
+      enabled: true,
+      apiKey: "sk-persist",
+    });
+
+    // 1. User manually stops mid-stream (with buffered tail inside throttle window) after round 1 tool call.
+    let virtualNow = 5_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => virtualNow);
+    let requestIndex = 0;
+    let resolveRound2Streamed!: () => void;
+    const round2Streamed = new Promise<void>((resolve) => {
+      resolveRound2Streamed = resolve;
+    });
+
+    __setPhoneLocalFetchOverrideForTests((_url, init) => {
+      requestIndex += 1;
+      if (requestIndex === 1) {
+        virtualNow += 100;
+        return Promise.resolve(
+          sseResponse([
+            'data: {"choices":[{"delta":{"reasoning_content":"先查工作区"}}]}\n\n',
+            'data: {"choices":[{"delta":{"content":"先帮你列一下目录。"}}]}\n\n',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_stop_1","function":{"name":"local_list_files","arguments":"{\\"path\\":\\"\\"}"}}]}}]}\n\n',
+            "data: [DONE]\n\n",
+          ]),
+        );
+      }
+      // Round 2 streams partial reasoning + partial text (inside 48ms throttle window) then waits for user stop.
+      const encoder = new TextEncoder();
+      let step = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          step += 1;
+          if (step === 1) {
+            virtualNow += 100;
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"reasoning_content":"正在整理"}}]}\n\n'),
+            );
+            return;
+          }
+          if (step === 2) {
+            // Stay inside 48ms throttle window so assistant text is still buffered until stop flushes it.
+            virtualNow += 10;
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"已列出部分结果"}}]}\n\n'),
+            );
+            resolveRound2Streamed();
+            return;
+          }
+          return new Promise<void>((resolve) => {
+            init?.signal?.addEventListener(
+              "abort",
+              () => {
+                controller.error(new Error("aborted by user"));
+                resolve();
+              },
+              { once: true },
+            );
+          });
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      );
+    });
+
+    const launched = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_stop_persist"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "Stop persistence test",
+      modelSelection: {
+        instanceId: toLocalProviderInstanceId(provider.id),
+        model: "deepseek-reasoner",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg_stop_p1"),
+        text: "查一下并总结",
+        attachments: [],
+      },
+    });
+
+    await round2Streamed;
+    await dispatchPhoneLocalCommand({
+      type: "thread.stop",
+      commandId: CommandId.make("cmd_stop_click"),
+      threadId: launched.threadId,
+    });
+    for (let i = 0; i < 8; i += 1) {
+      await Promise.resolve();
+    }
+
+    const savedAfterStop = await listLocalMessages(launched.threadId);
+    expect(savedAfterStop).toHaveLength(2);
+    expect(savedAfterStop[0]?.role).toBe("user");
+    expect(savedAfterStop[1]?.role).toBe("assistant");
+    expect(savedAfterStop[1]?.text).toContain("先帮你列一下目录。");
+    expect(savedAfterStop[1]?.text).toContain("已列出部分结果");
+    expect(savedAfterStop[1]?.reasoning).toContain("先查工作区");
+    expect(savedAfterStop[1]?.reasoning).toContain("正在整理");
+    expect(savedAfterStop[1]?.toolCalls).toHaveLength(1);
+    expect(savedAfterStop[1]?.segments).toHaveLength(2);
+    expect(savedAfterStop[1]?.segments?.[1]?.status).toBe("interrupted");
+
+    // Simulate cold restart and verify interrupted output restores cleanly in order.
+    __resetPhoneLocalStateForTests();
+    const restoredAfterStop = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    expect(restoredAfterStop.runs[0]?.status).toBe("interrupted");
+    expect(
+      restoredAfterStop.turnItems.map((item) => ({
+        type: item.type,
+        status: item.status,
+        text:
+          item.type === "user_message" ||
+          item.type === "assistant_message" ||
+          item.type === "reasoning"
+            ? item.text
+            : item.type === "dynamic_tool"
+              ? item.toolName
+              : "",
+      })),
+    ).toEqual([
+      { type: "user_message", status: "completed", text: "查一下并总结" },
+      { type: "reasoning", status: "completed", text: "先查工作区" },
+      { type: "assistant_message", status: "completed", text: "先帮你列一下目录。" },
+      { type: "dynamic_tool", status: "completed", text: "local_list_files" },
+      { type: "reasoning", status: "interrupted", text: "正在整理" },
+      { type: "assistant_message", status: "interrupted", text: "已列出部分结果" },
+    ]);
+
+    // 2. Mid-stream network error persists generated content before exiting.
+    __setPhoneLocalFetchOverrideForTests(async () => {
+      const encoder = new TextEncoder();
+      let step = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          step += 1;
+          virtualNow += 100;
+          if (step === 1) {
+            controller.enqueue(
+              encoder.encode(
+                'data: {"choices":[{"delta":{"reasoning_content":"出错前思考"}}]}\n\n',
+              ),
+            );
+            return;
+          }
+          if (step === 2) {
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"出错前正文"}}]}\n\n'),
+            );
+            return;
+          }
+          controller.error(new Error("Socket hang up"));
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    });
+
+    await dispatchPhoneLocalCommand({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "mobile",
+      commandId: CommandId.make("cmd_err_persist"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("msg_err_p2"),
+      text: "触发报错落盘",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(launched.threadId);
+      expect(proj?.runs).toHaveLength(2);
+      expect(proj?.runs[1]?.status).toBe("failed");
+    });
+
+    const savedAfterErr = await listLocalMessages(launched.threadId);
+    expect(savedAfterErr).toHaveLength(4);
+    expect(savedAfterErr[3]?.role).toBe("assistant");
+    expect(savedAfterErr[3]?.text).toBe("出错前正文");
+    expect(savedAfterErr[3]?.reasoning).toBe("出错前思考");
+    expect(savedAfterErr[3]?.segments?.[0]?.status).toBe("failed");
+
+    __resetPhoneLocalStateForTests();
+    const restoredAfterErr = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    expect(restoredAfterErr.runs).toHaveLength(2);
+    expect(restoredAfterErr.runs[1]?.status).toBe("failed");
+    expect(restoredAfterErr.messages.at(-1)?.text).toBe("出错前正文");
+  });
+
+  it("persists attachments to disk across restart, prunes expired upload slots, and cleans attachments on thread delete (#05)", async () => {
+    const diskFiles = new Map<string, string>();
+    __setAttachmentDiskAdapterForTests({
+      write: async (id, serialized) => {
+        diskFiles.set(id, serialized);
+      },
+      read: async (id) => diskFiles.get(id) ?? null,
+      remove: async (id) => {
+        diskFiles.delete(id);
+      },
+    });
+
+    const provider = await upsertLocalProvider({
+      name: "AttachProvider",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.attach.test/v1",
+      models: ["gpt-4.1"],
+      enabled: true,
+      apiKey: "sk-attach",
+    });
+
+    // 1. Expired upload slots are rejected and pruned on subsequent calls.
+    let fakeNow = 10_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+    const expiredSlot = createLocalAttachmentUploadSlot({
+      type: "file",
+      name: "stale.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    });
+    expect(getPendingUploadSlotCountForTests()).toBe(1);
+    fakeNow += 11 * 60_000;
+    expect(commitLocalAttachmentUpload(expiredSlot.attachmentId, new Uint8Array([65]))).toBeNull();
+    expect(getPendingUploadSlotCountForTests()).toBe(0);
+
+    // 2. Upload a UTF-8 text file via upload slot and store an image attachment.
+    const txtSlot = createLocalAttachmentUploadSlot({
+      type: "file",
+      name: "spec.md",
+      mimeType: "text/markdown",
+      sizeBytes: 18,
+    });
+    const txtBytes = new TextEncoder().encode("# 需求说明\n正文");
+    const committedTxt = commitLocalAttachmentUpload(
+      txtSlot.attachmentId,
+      txtBytes,
+      "text/markdown",
+    );
+    expect(committedTxt?.textContent).toBe("# 需求说明\n正文");
+
+    const imgId = ChatAttachmentId.make("plimg_persist_1");
+    storeLocalAttachment({
+      id: imgId,
+      type: "image",
+      name: "screen.png",
+      mimeType: "image/png",
+      sizeBytes: 12,
+      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+    });
+    await flushPendingLocalAttachmentDiskOps();
+    expect(diskFiles.has(txtSlot.attachmentId)).toBe(true);
+    expect(diskFiles.has(imgId)).toBe(true);
+    nowSpy.mockRestore();
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    __setPhoneLocalFetchOverrideForTests(async (_url, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"已收到附件。"}}]}\n\n',
+        "data: [DONE]\n",
+      ]);
+    });
+
+    const txtAttachmentId = ChatAttachmentId.make(txtSlot.attachmentId);
+    const launched = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_att_launch"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "Attachment persistence test",
+      modelSelection: {
+        instanceId: toLocalProviderInstanceId(provider.id),
+        model: "gpt-4.1",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg_att_1"),
+        text: "请分析附件",
+        attachments: [
+          {
+            type: "image",
+            id: imgId,
+            name: "screen.png",
+            mimeType: "image/png",
+            sizeBytes: 12,
+          },
+          {
+            type: "file",
+            id: txtAttachmentId,
+            name: "spec.md",
+            mimeType: "text/markdown",
+            sizeBytes: txtBytes.byteLength,
+          },
+        ],
+      },
+    });
+
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(launched.threadId);
+      expect(proj?.runs.at(-1)?.status).toBe("completed");
+    });
+
+    // 3. Simulate cold restart: wipe volatile runtime state AND in-memory attachment cache (disk + DB survive).
+    __clearInMemoryAttachmentsCacheForTests();
+    __resetPhoneLocalStateForTests();
+    expect(getLocalAttachment(imgId)).toBeNull();
+    expect(getLocalAttachment(txtAttachmentId)).toBeNull();
+
+    const restoredProj = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    expect(restoredProj.messages[0]?.attachments).toHaveLength(2);
+    expect(restoredProj.messages[0]?.attachments.map((att) => att.id)).toEqual([
+      imgId,
+      txtAttachmentId,
+    ]);
+    const restoredUserItem = restoredProj.turnItems[0];
+    expect(restoredUserItem?.type).toBe("user_message");
+    if (restoredUserItem?.type === "user_message") {
+      expect(restoredUserItem.attachments.map((att) => att.id)).toEqual([imgId, txtAttachmentId]);
+    }
+    expect(getLocalAttachment(imgId)?.dataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(getLocalAttachment(txtAttachmentId)?.textContent).toBe("# 需求说明\n正文");
+
+    // HTTP asset bridge also serves restored text attachment cleanly after restart.
+    const assetRes = await handlePhoneLocalHttpRequest(
+      `http://phone-local.invalid/api/assets/${txtAttachmentId}/spec.md`,
+    );
+    expect(assetRes.status).toBe(200);
+    expect(await assetRes.text()).toBe("# 需求说明\n正文");
+
+    // Follow-up turn after restart still sends Turn 1's restored attachments to the provider.
+    await dispatchPhoneLocalCommand({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "mobile",
+      commandId: CommandId.make("cmd_att_turn2"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("msg_att_2"),
+      text: "补充总结一下",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    await vi.waitFor(() => {
+      expect(capturedBodies).toHaveLength(2);
+    });
+    const turn2Messages = capturedBodies[1]?.messages as Array<{
+      readonly role: string;
+      readonly content: unknown;
+    }>;
+    expect(turn2Messages[1]?.content).toEqual([
+      { type: "text", text: "请分析附件\n\n[Attached file: spec.md]\n# 需求说明\n正文" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } },
+    ]);
+
+    // 4. Deleting the thread removes attachments from both RAM and persistent disk storage.
+    await dispatchPhoneLocalCommand({
+      type: "thread.delete",
+      commandId: CommandId.make("cmd_att_del"),
+      threadId: launched.threadId,
+    });
+    await flushPendingLocalAttachmentDiskOps();
+    expect(getLocalAttachment(imgId)).toBeNull();
+    expect(getLocalAttachment(txtAttachmentId)).toBeNull();
+    expect(diskFiles.size).toBe(0);
+  });
+
+  it("preserves interleaved multi-round tool timeline live and across restart, and trims history to char budget (#06)", async () => {
+    const provider = await upsertLocalProvider({
+      name: "TimelineProvider",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.timeline.test/v1",
+      models: ["gpt-5-mini"],
+      enabled: true,
+      apiKey: "sk-timeline",
+    });
+
+    await executePhoneLocalTool("local_write_file", {
+      path: "notes.txt",
+      content: "第一行要点",
+    });
+
+    const recordedPayloads: Array<Array<Record<string, unknown>>> = [];
+    let step = 0;
+    __setPhoneLocalFetchOverrideForTests(async (_url, init) => {
+      step += 1;
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        readonly messages: Array<Record<string, unknown>>;
+      };
+      recordedPayloads.push(body.messages);
+
+      if (step === 1) {
+        return sseResponse([
+          'data: {"choices":[{"delta":{"reasoning_content":"先看目录"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"我先列出目录。"}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_r1","function":{"name":"local_list_files","arguments":"{\\"path\\":\\"\\"}"}}]}}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      }
+      if (step === 2) {
+        return sseResponse([
+          'data: {"choices":[{"delta":{"reasoning_content":"再读 notes.txt"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"找到 notes.txt，开始读取。"}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_r2","function":{"name":"local_read_file","arguments":"{\\"path\\":\\"notes.txt\\"}"}}]}}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      }
+      if (step === 3) {
+        return sseResponse([
+          'data: {"choices":[{"delta":{"reasoning_content":"整理结论"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"文件内容是：第一行要点。"}}]}\n\n',
+          "data: [DONE]\n\n",
+        ]);
+      }
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"第二轮收到。"}}]}\n\n',
+        "data: [DONE]\n\n",
+      ]);
+    });
+
+    const launched = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_tl_1"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "Multi-round timeline test",
+      modelSelection: {
+        instanceId: toLocalProviderInstanceId(provider.id),
+        model: "gpt-5-mini",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg_tl_1"),
+        text: "帮我查目录并读 notes.txt",
+        attachments: [],
+      },
+    });
+
+    await vi.waitFor(async () => {
+      const proj = await getPhoneLocalThreadProjection(launched.threadId);
+      expect(proj?.runs.at(-1)?.status).toBe("completed");
+    });
+
+    const summarizeTimeline = (
+      items: ReadonlyArray<(typeof launched.projection.turnItems)[number]>,
+    ) =>
+      [...items]
+        .sort((a, b) => a.ordinal - b.ordinal)
+        .map((item) => ({
+          type: item.type,
+          ...(item.type === "assistant_message" ? { phase: item.phase, text: item.text } : {}),
+          ...(item.type === "reasoning" || item.type === "user_message" ? { text: item.text } : {}),
+          ...(item.type === "dynamic_tool" ? { toolName: item.toolName } : {}),
+        }));
+
+    const expectedSequence = [
+      { type: "user_message", text: "帮我查目录并读 notes.txt" },
+      { type: "reasoning", text: "先看目录" },
+      { type: "assistant_message", phase: "commentary", text: "我先列出目录。" },
+      { type: "dynamic_tool", toolName: "local_list_files" },
+      { type: "reasoning", text: "再读 notes.txt" },
+      { type: "assistant_message", phase: "commentary", text: "找到 notes.txt，开始读取。" },
+      { type: "dynamic_tool", toolName: "local_read_file" },
+      { type: "reasoning", text: "整理结论" },
+      { type: "assistant_message", phase: "final_answer", text: "文件内容是：第一行要点。" },
+    ];
+
+    const liveProj = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    expect(summarizeTimeline(liveProj.turnItems)).toEqual(expectedSequence);
+    const liveOrdinals = liveProj.turnItems.map((item) => item.ordinal);
+    for (let i = 1; i < liveOrdinals.length; i += 1) {
+      expect(liveOrdinals[i]!).toBeGreaterThan(liveOrdinals[i - 1]!);
+    }
+    const liveAssistantIds = liveProj.turnItems
+      .filter((item) => item.type === "assistant_message")
+      .map((item) => item.id);
+    expect(new Set(liveAssistantIds).size).toBe(3);
+
+    // Cold restart restores the exact interleaved timeline and passes contract schema encoding.
+    __resetPhoneLocalStateForTests();
+    const restoredProj = (await getPhoneLocalThreadProjection(launched.threadId))!;
+    expect(summarizeTimeline(restoredProj.turnItems)).toEqual(expectedSequence);
+    expect(encodeThreadProjection(restoredProj).turnItems).toHaveLength(9);
+
+    // Turn 2 after restart sends true multi-round alternating assistant(toolCalls) -> tool -> assistant history.
+    await dispatchPhoneLocalCommand({
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "mobile",
+      commandId: CommandId.make("cmd_tl_2"),
+      threadId: launched.threadId,
+      messageId: MessageId.make("msg_tl_2"),
+      text: "再总结一句",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+
+    await vi.waitFor(() => {
+      expect(recordedPayloads).toHaveLength(4);
+    });
+
+    // Skip index 0 (system prompt); verify exact alternating order of restored Turn 1 + new Turn 2 user prompt.
+    const turn2History = recordedPayloads[3]!.slice(1);
+    expect(turn2History.map((entry) => entry.role)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "assistant",
+      "tool",
+      "assistant",
+      "user",
+    ]);
+    expect(turn2History[1]?.content).toBe("我先列出目录。");
+    expect(turn2History[1]?.reasoning_content).toBe("先看目录");
+    expect((turn2History[1]?.tool_calls as ReadonlyArray<unknown>)?.length).toBe(1);
+    expect(turn2History[2]?.name).toBe("local_list_files");
+    expect(turn2History[3]?.content).toBe("找到 notes.txt，开始读取。");
+    expect((turn2History[3]?.tool_calls as ReadonlyArray<unknown>)?.length).toBe(1);
+    expect(turn2History[4]?.name).toBe("local_read_file");
+    expect(turn2History[5]?.content).toBe("文件内容是：第一行要点。");
+    expect(turn2History[6]?.content).toBe("再总结一句");
+
+    // Verify history char budget trims oldest turns first while keeping newest complete tool pairs + latest user prompt.
+    const largeThread = hydrateThreadFromDb(
+      {
+        id: "thread_budget_1",
+        title: "Budget test",
+        modelSelection: null,
+        createdAt: "2026-12-10T08:00:00.000Z",
+        updatedAt: "2026-12-10T08:10:00.000Z",
+        archivedAt: null,
+        pinned: false,
+      },
+      [
+        {
+          id: "u_old",
+          threadId: "thread_budget_1",
+          role: "user",
+          text: `旧问题:${"A".repeat(400)}`,
+          reasoning: "",
+          toolCalls: [],
+          createdAt: "2026-12-10T08:00:00.000Z",
+          sequence: 1,
+        },
+        {
+          id: "a_old",
+          threadId: "thread_budget_1",
+          role: "assistant",
+          text: `旧回答:${"B".repeat(400)}`,
+          reasoning: "",
+          toolCalls: [],
+          createdAt: "2026-12-10T08:01:00.000Z",
+          sequence: 2,
+        },
+        {
+          id: "u_recent",
+          threadId: "thread_budget_1",
+          role: "user",
+          text: "最近问题",
+          reasoning: "",
+          toolCalls: [],
+          createdAt: "2026-12-10T08:02:00.000Z",
+          sequence: 3,
+        },
+        {
+          id: "a_recent",
+          threadId: "thread_budget_1",
+          role: "assistant",
+          text: "最近结论",
+          reasoning: "",
+          toolCalls: [],
+          segments: [
+            {
+              messageId: "a_recent_1",
+              reasoning: "",
+              text: "先调工具",
+              toolCalls: [
+                {
+                  id: "tc_recent_1",
+                  name: "local_list_files",
+                  input: { path: "" },
+                  output: { entries: ["a.txt"] },
+                  status: "completed",
+                  startedAt: "2026-12-10T08:02:01.000Z",
+                  completedAt: "2026-12-10T08:02:02.000Z",
+                },
+              ],
+              phase: "commentary",
+              status: "completed",
+            },
+            {
+              messageId: "a_recent_2",
+              reasoning: "",
+              text: "最近结论",
+              toolCalls: [],
+              phase: "final_answer",
+              status: "completed",
+            },
+          ],
+          createdAt: "2026-12-10T08:02:05.000Z",
+          sequence: 4,
+        },
+        {
+          id: "u_latest",
+          threadId: "thread_budget_1",
+          role: "user",
+          text: "当前最新提问",
+          reasoning: "",
+          toolCalls: [],
+          createdAt: "2026-12-10T08:03:00.000Z",
+          sequence: 5,
+        },
+      ],
+      1,
+    );
+    const activeRunId = largeThread.runs.at(-1)!.id;
+    const trimmed = buildConversationHistory(
+      largeThread,
+      MessageId.make("u_latest"),
+      activeRunId,
+      "openai-compatible",
+      { maxHistoryChars: 350 },
+    );
+    expect(trimmed.ok).toBe(true);
+    if (trimmed.ok) {
+      // Oldest 800+ char turn was dropped; recent complete tool pair + latest prompt remain intact.
+      expect(trimmed.history[0]?.role).toBe("user");
+      expect(trimmed.history.map((entry) => entry.role)).toEqual([
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "user",
+      ]);
+      expect(trimmed.history[0]?.content).toBe("最近问题");
+      expect(trimmed.history.at(-1)?.content).toBe("当前最新提问");
+    }
+
+    // Gemini protocol folds multi-round tool calls chronologically without broken thoughtSignature parts.
+    const geminiHist = buildConversationHistory(
+      largeThread,
+      MessageId.make("u_latest"),
+      activeRunId,
+      "gemini",
+      { maxHistoryChars: 5_000 },
+    );
+    expect(geminiHist.ok).toBe(true);
+    if (geminiHist.ok) {
+      const recentAssistant = geminiHist.history.find(
+        (entry) => entry.role === "assistant" && entry.content.includes("先调工具"),
+      );
+      expect(recentAssistant).toBeDefined();
+      const text = recentAssistant!.content;
+      expect(text.indexOf("先调工具")).toBeLessThan(text.indexOf("local_list_files"));
+      expect(text.indexOf("local_list_files")).toBeLessThan(text.indexOf("最近结论"));
+    }
+
+    // Manual stop while a tool call is actively executing persists the interrupted tool card too.
+    let resolveToolStarted!: () => void;
+    const toolStarted = new Promise<void>((resolve) => {
+      resolveToolStarted = resolve;
+    });
+    __setPhoneControlExecutorOverrideForTests(async (request) => {
+      resolveToolStarted();
+      return new Promise((resolve) => {
+        request.signal?.addEventListener(
+          "abort",
+          () =>
+            resolve({
+              requestId: "req_abort",
+              ok: false,
+              errorCode: "CANCELLED",
+              errorMessage: "cancelled",
+              approvalStatus: "not_required",
+              durationMs: 1,
+            }),
+          { once: true },
+        );
+      });
+    });
+    __setPhoneLocalFetchOverrideForTests(async () =>
+      sseResponse([
+        'data: {"choices":[{"delta":{"content":"准备检查诊断"}}]}\n\n',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_hang_1","function":{"name":"phone_diagnostics","arguments":"{}"}}]}}]}\n\n',
+        "data: [DONE]\n\n",
+      ]),
+    );
+    const toolStopThread = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_tool_stop"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "Stop running tool test",
+      modelSelection: {
+        instanceId: toLocalProviderInstanceId(provider.id),
+        model: "gpt-5-mini",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: {
+        messageId: MessageId.make("msg_tool_stop_1"),
+        text: "诊断手机",
+        attachments: [],
+      },
+    });
+    await toolStarted;
+    await dispatchPhoneLocalCommand({
+      type: "thread.stop",
+      commandId: CommandId.make("cmd_tool_stop_click"),
+      threadId: toolStopThread.threadId,
+    });
+    const savedToolStop = await listLocalMessages(toolStopThread.threadId);
+    expect(savedToolStop).toHaveLength(2);
+    expect(savedToolStop[1]?.toolCalls[0]?.status).toBe("interrupted");
+    expect(savedToolStop[1]?.text).toBe("准备检查诊断");
+
+    // Legacy SQLite rows without attachments_json / segments_json columns still decode cleanly.
+    const legacyDb = {
+      getAllAsync: async () => [
+        {
+          id: "legacy_u1",
+          thread_id: "legacy_t1",
+          role: "user",
+          text: "旧用户消息",
+          reasoning: "",
+          tool_calls_json: "[]",
+          created_at: "2026-12-01T00:00:00.000Z",
+          sequence: 1,
+        },
+        {
+          id: "legacy_a1",
+          thread_id: "legacy_t1",
+          role: "assistant",
+          text: "旧最终回答",
+          reasoning: "旧思考",
+          tool_calls_json: JSON.stringify([
+            {
+              id: "legacy_tc_1",
+              name: "local_list_files",
+              input: {},
+              output: { entries: [] },
+              status: "completed",
+              startedAt: "2026-12-01T00:00:01.000Z",
+              completedAt: "2026-12-01T00:00:02.000Z",
+            },
+          ]),
+          created_at: "2026-12-01T00:00:03.000Z",
+          sequence: 2,
+        },
+      ],
+    } as unknown as SQLiteDatabase;
+    __setDatabaseOverrideForTests(legacyDb);
+    const legacyRows = await listLocalMessages("legacy_t1");
+    expect(legacyRows).toHaveLength(2);
+    expect(legacyRows[0]?.attachments).toBeUndefined();
+    expect(legacyRows[1]?.segments).toBeUndefined();
+    const legacyHydrated = hydrateThreadFromDb(
+      {
+        id: "legacy_t1",
+        title: "旧会话",
+        modelSelection: null,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:03.000Z",
+        archivedAt: null,
+        pinned: false,
+      },
+      legacyRows,
+      1,
+    );
+    expect(legacyHydrated.turnItems.map((item) => item.type)).toEqual([
+      "user_message",
+      "reasoning",
+      "dynamic_tool",
+      "assistant_message",
+    ]);
+    __setDatabaseOverrideForTests(null);
   });
 });

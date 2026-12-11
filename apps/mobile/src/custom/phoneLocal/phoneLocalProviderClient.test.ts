@@ -22,8 +22,10 @@ import {
   testLocalProviderConnection,
 } from "./phoneLocalProviderClient";
 import {
+  MAX_WEB_FETCH_BYTES,
   __resetPhoneLocalWorkspaceForTests,
   executePhoneLocalTool,
+  isPrivateOrLoopbackHost,
   sanitizeWorkspaceRelativePath,
 } from "./phoneLocalTools";
 
@@ -910,5 +912,271 @@ describe("scanLocalProviderModels and testLocalProviderConnection", () => {
       path: "../outside.txt",
     });
     expect(rejected.ok).toBe(false);
+  });
+
+  it("blocks private/loopback URLs and unsafe redirects, rejects binary content-types, enforces 256KB streaming cap and request timeout in local_web_fetch (#07)", async () => {
+    // 1. Private & loopback addresses (including IPv4-mapped IPv6 and shorthand IPv4) are blocked before calling fetch.
+    const blockedUrls = [
+      "http://localhost/admin",
+      "http://localhost./admin",
+      "https://api.localhost:8080/v1",
+      "http://127.0.0.1:3000/",
+      "http://127.255.255.1/",
+      "http://0.0.0.0/",
+      "http://[::1]:8080/",
+      "http://[::]/",
+      "http://10.0.0.5/",
+      "http://172.16.0.1/",
+      "http://172.31.255.254/",
+      "http://192.168.1.1/",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://100.64.0.1/",
+      "http://100.127.255.254/",
+      "http://[fc00::1]/",
+      "http://[fd12:3456::1]/",
+      "http://[fe80::1]/",
+      "http://[::ffff:127.0.0.1]/",
+      "http://[::ffff:169.254.169.254]/",
+      "http://[::ffff:10.0.0.1]/",
+      "http://127.1/",
+      "http://0x7f000001/",
+    ];
+    const neverFetch = vi.fn<typeof globalThis.fetch>(async () => new Response("should not run"));
+    for (const url of blockedUrls) {
+      const res = await executePhoneLocalTool(
+        "local_web_fetch",
+        { url },
+        { fetchImpl: neverFetch },
+      );
+      expect(res.ok, `Expected blocked URL: ${url}`).toBe(false);
+      expect(String((res.result as { error?: string }).error ?? "")).toMatch(
+        /private|loopback|blocked/iu,
+      );
+    }
+    expect(neverFetch).not.toHaveBeenCalled();
+
+    // Public boundary hosts remain allowed.
+    for (const host of [
+      "example.com",
+      "172.15.255.255",
+      "172.32.0.1",
+      "100.63.255.255",
+      "100.128.0.1",
+      "[2001:4860:4860::8888]",
+    ]) {
+      expect(isPrivateOrLoopbackHost(host), `Expected public host: ${host}`).toBe(false);
+    }
+
+    // 2. Manual redirect hops validate every target URL: safe public redirect works, redirect to private IP is blocked.
+    const seenRedirectUrls: string[] = [];
+    const safeRedirectFetch: typeof globalThis.fetch = async (url, init) => {
+      seenRedirectUrls.push(String(url));
+      expect(init?.redirect).toBe("manual");
+      if (seenRedirectUrls.length === 1) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://docs.example.com/final" },
+        });
+      }
+      return new Response("<html><body><h1>标题</h1><p>内容</p></body></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    };
+    const safeRedirectRes = await executePhoneLocalTool(
+      "local_web_fetch",
+      { url: "https://example.com/start" },
+      { fetchImpl: safeRedirectFetch },
+    );
+    expect(safeRedirectRes.ok).toBe(true);
+    expect(seenRedirectUrls).toEqual([
+      "https://example.com/start",
+      "https://docs.example.com/final",
+    ]);
+    expect(safeRedirectRes.result).toMatchObject({
+      url: "https://docs.example.com/final",
+      ok: true,
+    });
+    expect(String((safeRedirectRes.result as { content?: string }).content ?? "")).toContain(
+      "标题",
+    );
+    expect(String((safeRedirectRes.result as { content?: string }).content ?? "")).toContain(
+      "内容",
+    );
+
+    const evilRedirectCalls: string[] = [];
+    const evilRedirectFetch: typeof globalThis.fetch = async (url) => {
+      evilRedirectCalls.push(String(url));
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "http://169.254.169.254/latest/meta-data/" },
+      });
+    };
+    const evilRedirectRes = await executePhoneLocalTool(
+      "local_web_fetch",
+      { url: "https://example.com/redirect-ssrf" },
+      { fetchImpl: evilRedirectFetch },
+    );
+    expect(evilRedirectRes.ok).toBe(false);
+    expect(evilRedirectCalls).toEqual(["https://example.com/redirect-ssrf"]);
+
+    // Defense-in-depth: if underlying fetch auto-followed to a private response.url, still block & cancel body.
+    let autoRedirectCancelled = false;
+    const autoRedirectRes = await executePhoneLocalTool(
+      "local_web_fetch",
+      { url: "https://example.com/auto-redirect" },
+      {
+        fetchImpl: async () => {
+          const stream = new ReadableStream<Uint8Array>({
+            cancel() {
+              autoRedirectCancelled = true;
+            },
+          });
+          const res = new Response(stream, {
+            status: 200,
+            headers: { "Content-Type": "text/plain" },
+          });
+          Object.defineProperty(res, "url", { value: "http://127.0.0.1:9000/internal" });
+          return res;
+        },
+      },
+    );
+    expect(autoRedirectRes.ok).toBe(false);
+    expect(autoRedirectCancelled).toBe(true);
+
+    // Redirect loop exceeding max hops fails cleanly.
+    const loopRes = await executePhoneLocalTool(
+      "local_web_fetch",
+      { url: "https://example.com/loop" },
+      {
+        fetchImpl: async () =>
+          new Response(null, {
+            status: 302,
+            headers: { Location: "https://example.com/loop" },
+          }),
+      },
+    );
+    expect(loopRes.ok).toBe(false);
+    expect(String((loopRes.result as { error?: string }).error ?? "")).toMatch(/redirects/iu);
+
+    // 3. Binary content-types are rejected and stream is cancelled immediately without reading.
+    for (const mime of [
+      "image/png",
+      "video/mp4",
+      "audio/mpeg",
+      "application/zip",
+      "application/octet-stream",
+      "application/pdf",
+    ]) {
+      let pulled = 0;
+      let cancelled = false;
+      const binaryStream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            pulled += 1;
+            controller.enqueue(new Uint8Array([1, 2, 3]));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const res = await executePhoneLocalTool(
+        "local_web_fetch",
+        { url: "https://cdn.example.com/file.bin" },
+        {
+          fetchImpl: async () =>
+            new Response(binaryStream, { status: 200, headers: { "Content-Type": mime } }),
+        },
+      );
+      expect(res.ok, `Expected binary rejection for ${mime}`).toBe(false);
+      expect(String((res.result as { error?: string }).error ?? "")).toMatch(/binary/iu);
+      expect(pulled).toBe(0);
+      expect(cancelled).toBe(true);
+    }
+
+    // 4. Streaming byte cap stops reading at MAX_WEB_FETCH_BYTES (256KB) instead of buffering multi-MB bodies.
+    let pulledChunks = 0;
+    let streamCancelled = false;
+    const chunkSize = 32 * 1024;
+    const chunkBytes = new TextEncoder().encode("x".repeat(chunkSize));
+    const hugeStream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulledChunks += 1;
+          if (pulledChunks > 100) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(chunkBytes);
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const hugeRes = await executePhoneLocalTool(
+      "local_web_fetch",
+      { url: "https://example.com/huge.txt", maxChars: 1024 },
+      {
+        fetchImpl: async () =>
+          new Response(hugeStream, {
+            status: 200,
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          }),
+      },
+    );
+    expect(hugeRes.ok).toBe(true);
+    expect(streamCancelled).toBe(true);
+    expect(pulledChunks).toBeLessThanOrEqual(MAX_WEB_FETCH_BYTES / chunkSize);
+    expect(hugeRes.result).toMatchObject({
+      ok: true,
+      truncated: true,
+    });
+    expect(String((hugeRes.result as { content?: string }).content ?? "")).toHaveLength(1024);
+
+    // 5. Request timeout aborts stalled fetch and returns a timeout error.
+    const timeoutRes = await executePhoneLocalTool(
+      "local_web_fetch",
+      { url: "https://slow.example.com/hang" },
+      {
+        webFetchTimeoutMs: 30,
+        fetchImpl: (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted by timeout")), {
+              once: true,
+            });
+          }),
+      },
+    );
+    expect(timeoutRes.ok).toBe(false);
+    expect(String((timeoutRes.result as { error?: string }).error ?? "")).toMatch(/timed out/iu);
+
+    // 6. External AbortSignal aborts an in-flight streaming body immediately.
+    const externalAbort = new AbortController();
+    const stalledBodyResPromise = executePhoneLocalTool(
+      "local_web_fetch",
+      { url: "https://slow.example.com/stalled-body" },
+      {
+        signal: externalAbort.signal,
+        webFetchTimeoutMs: 5_000,
+        fetchImpl: async () => {
+          const stalledStream = new ReadableStream<Uint8Array>({
+            pull() {
+              return new Promise(() => {});
+            },
+          });
+          return new Response(stalledStream, {
+            status: 200,
+            headers: { "Content-Type": "text/plain" },
+          });
+        },
+      },
+    );
+    setTimeout(() => externalAbort.abort(), 15);
+    const stalledBodyRes = await stalledBodyResPromise;
+    expect(stalledBodyRes.ok).toBe(false);
   });
 });

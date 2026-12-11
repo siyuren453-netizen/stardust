@@ -1,5 +1,6 @@
 import {
   PHONE_LOCAL_PROVIDER_PROTOCOLS,
+  type ChatAttachment,
   type ModelSelection,
   type PhoneLocalProviderProtocol,
   type ProviderInteractionMode,
@@ -9,6 +10,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { deleteLocalAttachments } from "./phoneLocalAttachments";
 
 const DATABASE_NAME = "glimmer-phone-local.db";
 const SECURE_STORE_KEY_PREFIX = "glimmer.phone-local.provider.";
@@ -72,9 +74,19 @@ export interface LocalToolCallRecord {
   readonly name: string;
   readonly input: unknown;
   readonly output?: unknown;
-  readonly status: "running" | "completed" | "failed";
+  readonly status: "running" | "completed" | "failed" | "interrupted";
   readonly startedAt: string;
   readonly completedAt?: string | null | undefined;
+}
+
+export interface LocalAssistantRoundSegment {
+  readonly messageId?: string | undefined;
+  readonly reasoning: string;
+  readonly text: string;
+  readonly toolCalls: ReadonlyArray<LocalToolCallRecord>;
+  readonly phase?: "commentary" | "partial_answer" | "final_answer" | undefined;
+  readonly status?: "completed" | "failed" | "interrupted" | undefined;
+  readonly createdAt?: string | undefined;
 }
 
 export interface LocalMessageRecord {
@@ -84,6 +96,8 @@ export interface LocalMessageRecord {
   readonly text: string;
   readonly reasoning: string;
   readonly toolCalls: ReadonlyArray<LocalToolCallRecord>;
+  readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  readonly segments?: ReadonlyArray<LocalAssistantRoundSegment> | undefined;
   readonly createdAt: string;
   readonly sequence: number;
 }
@@ -119,6 +133,8 @@ type MessageRow = {
   readonly text: string;
   readonly reasoning: string;
   readonly tool_calls_json: string;
+  readonly attachments_json?: string | null;
+  readonly segments_json?: string | null;
   readonly created_at: string;
   readonly sequence: number;
 };
@@ -245,6 +261,8 @@ async function openDatabase(): Promise<SQLiteDatabase | null> {
           text TEXT NOT NULL,
           reasoning TEXT NOT NULL DEFAULT '',
           tool_calls_json TEXT NOT NULL DEFAULT '[]',
+          attachments_json TEXT NOT NULL DEFAULT '[]',
+          segments_json TEXT,
           created_at TEXT NOT NULL,
           sequence INTEGER NOT NULL,
           FOREIGN KEY (thread_id) REFERENCES local_threads(id) ON DELETE CASCADE
@@ -256,6 +274,8 @@ async function openDatabase(): Promise<SQLiteDatabase | null> {
         "ALTER TABLE local_providers ADD COLUMN api_key_origin TEXT;",
         "ALTER TABLE local_threads ADD COLUMN runtime_mode TEXT NOT NULL DEFAULT 'full-access';",
         "ALTER TABLE local_threads ADD COLUMN interaction_mode TEXT NOT NULL DEFAULT 'default';",
+        "ALTER TABLE local_messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]';",
+        "ALTER TABLE local_messages ADD COLUMN segments_json TEXT;",
       ]) {
         try {
           await db.execAsync(migration);
@@ -640,9 +660,82 @@ export async function saveLocalThread(thread: LocalThreadRecord): Promise<void> 
   }
 }
 
+function parseAttachmentsJson(raw: string | null | undefined): ReadonlyArray<ChatAttachment> {
+  const parsed = safeJsonParse<unknown>(raw, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (entry): entry is ChatAttachment =>
+      entry !== null &&
+      typeof entry === "object" &&
+      typeof (entry as { readonly id?: unknown }).id === "string" &&
+      typeof (entry as { readonly type?: unknown }).type === "string",
+  );
+}
+
+function parseSegmentsJson(
+  raw: string | null | undefined,
+): ReadonlyArray<LocalAssistantRoundSegment> | undefined {
+  if (!raw) return undefined;
+  const parsed = safeJsonParse<unknown>(raw, null);
+  if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
+  const normalized: LocalAssistantRoundSegment[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const candidate = item as Record<string, unknown>;
+    const toolCalls = Array.isArray(candidate.toolCalls)
+      ? (candidate.toolCalls as ReadonlyArray<LocalToolCallRecord>)
+      : [];
+    const phase =
+      candidate.phase === "commentary" ||
+      candidate.phase === "partial_answer" ||
+      candidate.phase === "final_answer"
+        ? candidate.phase
+        : undefined;
+    const status =
+      candidate.status === "completed" ||
+      candidate.status === "failed" ||
+      candidate.status === "interrupted"
+        ? candidate.status
+        : undefined;
+    normalized.push({
+      ...(typeof candidate.messageId === "string" && candidate.messageId.length > 0
+        ? { messageId: candidate.messageId }
+        : {}),
+      reasoning: typeof candidate.reasoning === "string" ? candidate.reasoning : "",
+      text: typeof candidate.text === "string" ? candidate.text : "",
+      toolCalls,
+      ...(phase ? { phase } : {}),
+      ...(status ? { status } : {}),
+      ...(typeof candidate.createdAt === "string" ? { createdAt: candidate.createdAt } : {}),
+    });
+  }
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 export async function deleteLocalThread(threadId: string): Promise<void> {
+  const attachmentIds = new Set<string>();
+  for (const msg of memoryMessages.get(threadId) ?? []) {
+    for (const att of msg.attachments ?? []) {
+      if (att.id) attachmentIds.add(att.id);
+    }
+  }
   const db = await openDatabase();
   if (db) {
+    if (typeof db.getAllAsync === "function") {
+      try {
+        const rows = await db.getAllAsync<{ readonly attachments_json?: string | null }>(
+          "SELECT attachments_json FROM local_messages WHERE thread_id = ?",
+          threadId,
+        );
+        for (const row of rows) {
+          for (const att of parseAttachmentsJson(row.attachments_json)) {
+            if (att.id) attachmentIds.add(att.id);
+          }
+        }
+      } catch {
+        // Ignore if database does not yet have attachments_json or query fails.
+      }
+    }
     if (typeof db.withTransactionAsync === "function") {
       await db.withTransactionAsync(async () => {
         await db.runAsync("DELETE FROM local_messages WHERE thread_id = ?", threadId);
@@ -666,6 +759,18 @@ export async function deleteLocalThread(threadId: string): Promise<void> {
   }
   memoryThreads.delete(threadId);
   memoryMessages.delete(threadId);
+  if (attachmentIds.size > 0) {
+    for (const otherMessages of memoryMessages.values()) {
+      for (const msg of otherMessages) {
+        for (const att of msg.attachments ?? []) {
+          attachmentIds.delete(att.id);
+        }
+      }
+    }
+    if (attachmentIds.size > 0) {
+      deleteLocalAttachments(attachmentIds);
+    }
+  }
 }
 
 export async function listLocalMessages(
@@ -675,22 +780,28 @@ export async function listLocalMessages(
   if (db) {
     try {
       const rows = await db.getAllAsync<MessageRow>(
-        "SELECT id, thread_id, role, text, reasoning, tool_calls_json, created_at, sequence FROM local_messages WHERE thread_id = ? ORDER BY sequence ASC",
+        "SELECT id, thread_id, role, text, reasoning, tool_calls_json, attachments_json, segments_json, created_at, sequence FROM local_messages WHERE thread_id = ? ORDER BY sequence ASC",
         threadId,
       );
-      const records = rows.map((row): LocalMessageRecord => ({
-        id: row.id,
-        threadId: row.thread_id,
-        role:
-          row.role === "user" || row.role === "assistant" || row.role === "system"
-            ? row.role
-            : "assistant",
-        text: row.text,
-        reasoning: row.reasoning,
-        toolCalls: safeJsonParse<ReadonlyArray<LocalToolCallRecord>>(row.tool_calls_json, []),
-        createdAt: row.created_at,
-        sequence: row.sequence,
-      }));
+      const records = rows.map((row): LocalMessageRecord => {
+        const attachments = parseAttachmentsJson(row.attachments_json);
+        const segments = parseSegmentsJson(row.segments_json);
+        return {
+          id: row.id,
+          threadId: row.thread_id,
+          role:
+            row.role === "user" || row.role === "assistant" || row.role === "system"
+              ? row.role
+              : "assistant",
+          text: row.text,
+          reasoning: row.reasoning,
+          toolCalls: safeJsonParse<ReadonlyArray<LocalToolCallRecord>>(row.tool_calls_json, []),
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...(segments && segments.length > 0 ? { segments } : {}),
+          createdAt: row.created_at,
+          sequence: row.sequence,
+        };
+      });
       memoryMessages.set(threadId, [...records]);
       return records;
     } catch {
@@ -703,37 +814,49 @@ export async function listLocalMessages(
 }
 
 export async function saveLocalMessage(message: LocalMessageRecord): Promise<void> {
-  const list = memoryMessages.get(message.threadId) ?? [];
-  const existingIndex = list.findIndex((entry) => entry.id === message.id);
+  const normalizedAttachments = message.attachments ? [...message.attachments] : [];
+  const normalizedSegments =
+    message.segments && message.segments.length > 0 ? [...message.segments] : undefined;
+  const normalizedMessage: LocalMessageRecord = {
+    ...message,
+    ...(normalizedAttachments.length > 0 ? { attachments: normalizedAttachments } : {}),
+    ...(normalizedSegments ? { segments: normalizedSegments } : {}),
+  };
+  const list = memoryMessages.get(normalizedMessage.threadId) ?? [];
+  const existingIndex = list.findIndex((entry) => entry.id === normalizedMessage.id);
   if (existingIndex >= 0) {
-    list[existingIndex] = message;
+    list[existingIndex] = normalizedMessage;
   } else {
-    list.push(message);
+    list.push(normalizedMessage);
   }
   list.sort((left, right) => left.sequence - right.sequence);
-  memoryMessages.set(message.threadId, list);
+  memoryMessages.set(normalizedMessage.threadId, list);
 
   const db = await openDatabase();
   if (db) {
     try {
       await db.runAsync(
         `INSERT INTO local_messages
-          (id, thread_id, role, text, reasoning, tool_calls_json, created_at, sequence)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          (id, thread_id, role, text, reasoning, tool_calls_json, attachments_json, segments_json, created_at, sequence)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            role = excluded.role,
            text = excluded.text,
            reasoning = excluded.reasoning,
            tool_calls_json = excluded.tool_calls_json,
+           attachments_json = excluded.attachments_json,
+           segments_json = excluded.segments_json,
            sequence = excluded.sequence`,
-        message.id,
-        message.threadId,
-        message.role,
-        message.text,
-        message.reasoning,
-        JSON.stringify(message.toolCalls),
-        message.createdAt,
-        message.sequence,
+        normalizedMessage.id,
+        normalizedMessage.threadId,
+        normalizedMessage.role,
+        normalizedMessage.text,
+        normalizedMessage.reasoning,
+        JSON.stringify(normalizedMessage.toolCalls),
+        JSON.stringify(normalizedAttachments),
+        normalizedSegments ? JSON.stringify(normalizedSegments) : null,
+        normalizedMessage.createdAt,
+        normalizedMessage.sequence,
       );
     } catch {
       // Ignore SQLite error.

@@ -87,6 +87,7 @@ export interface ThreadRuntimeState {
   queuedDispatches: QueuedLocalDispatch[];
   nextItemOrdinal: number;
   nextRunOrdinal: number;
+  nextMessageSequence: number;
   activeRunId: RunId | null;
   latestRunId: RunId | null;
   abortController: AbortController | null;
@@ -473,6 +474,7 @@ export function hydrateThreadFromDb(
     readonly requestedAt: DateTime.Utc;
     readonly startedAt: DateTime.Utc;
     completedAt: DateTime.Utc;
+    status: "completed" | "failed" | "interrupted";
   };
   let currentRun: SyntheticRun | null = null;
 
@@ -488,7 +490,7 @@ export function hydrateThreadFromDb(
       userMessageId: active.userMessageId,
       rootNodeId: null,
       activeAttemptId: null,
-      status: "completed",
+      status: active.status,
       requestedAt: active.requestedAt,
       startedAt: active.startedAt,
       completedAt: active.completedAt,
@@ -506,12 +508,27 @@ export function hydrateThreadFromDb(
       requestedAt: ts,
       startedAt: ts,
       completedAt: ts,
+      status: "completed",
     };
   };
 
+  const normalizeItemStatus = (
+    status: string | undefined,
+  ): "completed" | "failed" | "interrupted" => {
+    if (status === "failed") return "failed";
+    if (status === "interrupted") return "interrupted";
+    return "completed";
+  };
+
+  let maxSequence = 0;
+
   for (const row of dbMessages) {
+    if (row.sequence > maxSequence) {
+      maxSequence = row.sequence;
+    }
     const msgId = MessageId.make(row.id);
     const ts = toUtc(row.createdAt);
+    const restoredAttachments = row.attachments ? [...row.attachments] : [];
     let rowRunId: RunId | null;
     if (row.role === "user") {
       finalizeCurrentRun(currentRun);
@@ -528,21 +545,21 @@ export function hydrateThreadFromDb(
       rowRunId = currentRun?.id ?? null;
     }
 
-    messages.push({
-      createdBy: row.role === "user" ? "user" : "agent",
-      creationSource: "mobile",
-      id: msgId,
-      threadId,
-      runId: rowRunId,
-      nodeId: null,
-      role: row.role,
-      text: row.text,
-      attachments: [],
-      streaming: false,
-      createdAt: ts,
-      updatedAt: ts,
-    });
     if (row.role === "user") {
+      messages.push({
+        createdBy: "user",
+        creationSource: "mobile",
+        id: msgId,
+        threadId,
+        runId: rowRunId,
+        nodeId: null,
+        role: "user",
+        text: row.text,
+        attachments: restoredAttachments,
+        streaming: false,
+        createdAt: ts,
+        updatedAt: ts,
+      });
       turnItems.push({
         id: TurnItemId.make(`item_u_${row.id}`),
         threadId,
@@ -564,77 +581,214 @@ export function hydrateThreadFromDb(
         messageId: msgId,
         inputIntent: "turn_start",
         text: row.text,
-        attachments: [],
+        attachments: restoredAttachments,
       });
     } else if (row.role === "assistant") {
-      if (row.reasoning.trim().length > 0) {
-        turnItems.push({
-          id: TurnItemId.make(`item_r_${row.id}`),
+      if (row.segments && row.segments.length > 0) {
+        let lastSegStatus: "completed" | "failed" | "interrupted" = "completed";
+        for (let segIndex = 0; segIndex < row.segments.length; segIndex += 1) {
+          const seg = row.segments[segIndex]!;
+          const segTs = seg.createdAt ? toUtc(seg.createdAt) : ts;
+          const segStatus = normalizeItemStatus(seg.status);
+          lastSegStatus = segStatus;
+
+          if (seg.reasoning.trim().length > 0) {
+            turnItems.push({
+              id: TurnItemId.make(`item_r_${row.id}_${segIndex}`),
+              threadId,
+              runId: rowRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: ordinal++,
+              status: segStatus,
+              title: null,
+              startedAt: segTs,
+              completedAt: segTs,
+              updatedAt: segTs,
+              type: "reasoning",
+              text: seg.reasoning,
+              streaming: false,
+            });
+          }
+
+          if (seg.text.length > 0) {
+            const segMsgId = MessageId.make(
+              seg.messageId && seg.messageId.trim().length > 0
+                ? seg.messageId
+                : segIndex === 0
+                  ? row.id
+                  : `${row.id}_seg_${segIndex}`,
+            );
+            const segPhase =
+              seg.phase ?? (seg.toolCalls.length > 0 ? "commentary" : "final_answer");
+            messages.push({
+              createdBy: "agent",
+              creationSource: "mobile",
+              id: segMsgId,
+              threadId,
+              runId: rowRunId,
+              nodeId: null,
+              role: "assistant",
+              text: seg.text,
+              attachments: [],
+              streaming: false,
+              createdAt: segTs,
+              updatedAt: segTs,
+            });
+            turnItems.push({
+              id: TurnItemId.make(`item_a_${row.id}_${segIndex}`),
+              threadId,
+              runId: rowRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: ordinal++,
+              status: segStatus,
+              title: null,
+              startedAt: segTs,
+              completedAt: segTs,
+              updatedAt: segTs,
+              type: "assistant_message",
+              phase: segPhase,
+              messageId: segMsgId,
+              text: seg.text,
+              streaming: false,
+            });
+          }
+
+          for (const tc of seg.toolCalls) {
+            const tcStart = toUtc(tc.startedAt);
+            const tcEnd = tc.completedAt ? toUtc(tc.completedAt) : segTs;
+            turnItems.push({
+              id: TurnItemId.make(`item_t_${tc.id}`),
+              threadId,
+              runId: rowRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: ordinal++,
+              status: normalizeItemStatus(tc.status),
+              title: tc.name,
+              startedAt: tcStart,
+              completedAt: tcEnd,
+              updatedAt: tcEnd,
+              type: "dynamic_tool",
+              toolName: tc.name,
+              input: tc.input,
+              ...(tc.output !== undefined ? { output: tc.output } : {}),
+            });
+          }
+        }
+        if (currentRun) {
+          currentRun.status = lastSegStatus;
+        }
+      } else {
+        // Legacy single-row record without segments: preserve historical reasoning -> toolCalls -> text order.
+        messages.push({
+          createdBy: "agent",
+          creationSource: "mobile",
+          id: msgId,
           threadId,
           runId: rowRunId,
           nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: ordinal++,
-          status: "completed",
-          title: null,
-          startedAt: ts,
-          completedAt: ts,
-          updatedAt: ts,
-          type: "reasoning",
-          text: row.reasoning,
-          streaming: false,
-        });
-      }
-      for (const tc of row.toolCalls) {
-        const tcStart = toUtc(tc.startedAt);
-        const tcEnd = tc.completedAt ? toUtc(tc.completedAt) : ts;
-        turnItems.push({
-          id: TurnItemId.make(`item_t_${tc.id}`),
-          threadId,
-          runId: rowRunId,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: ordinal++,
-          status: tc.status === "failed" ? "failed" : "completed",
-          title: tc.name,
-          startedAt: tcStart,
-          completedAt: tcEnd,
-          updatedAt: tcEnd,
-          type: "dynamic_tool",
-          toolName: tc.name,
-          input: tc.input,
-          ...(tc.output !== undefined ? { output: tc.output } : {}),
-        });
-      }
-      if (row.text.length > 0) {
-        turnItems.push({
-          id: TurnItemId.make(`item_a_${row.id}`),
-          threadId,
-          runId: rowRunId,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: ordinal++,
-          status: "completed",
-          title: null,
-          startedAt: ts,
-          completedAt: ts,
-          updatedAt: ts,
-          type: "assistant_message",
-          phase: "final_answer",
-          messageId: msgId,
+          role: "assistant",
           text: row.text,
+          attachments: restoredAttachments,
           streaming: false,
+          createdAt: ts,
+          updatedAt: ts,
         });
+        if (row.reasoning.trim().length > 0) {
+          turnItems.push({
+            id: TurnItemId.make(`item_r_${row.id}`),
+            threadId,
+            runId: rowRunId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: ordinal++,
+            status: "completed",
+            title: null,
+            startedAt: ts,
+            completedAt: ts,
+            updatedAt: ts,
+            type: "reasoning",
+            text: row.reasoning,
+            streaming: false,
+          });
+        }
+        for (const tc of row.toolCalls) {
+          const tcStart = toUtc(tc.startedAt);
+          const tcEnd = tc.completedAt ? toUtc(tc.completedAt) : ts;
+          turnItems.push({
+            id: TurnItemId.make(`item_t_${tc.id}`),
+            threadId,
+            runId: rowRunId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: ordinal++,
+            status: normalizeItemStatus(tc.status),
+            title: tc.name,
+            startedAt: tcStart,
+            completedAt: tcEnd,
+            updatedAt: tcEnd,
+            type: "dynamic_tool",
+            toolName: tc.name,
+            input: tc.input,
+            ...(tc.output !== undefined ? { output: tc.output } : {}),
+          });
+        }
+        if (row.text.length > 0) {
+          turnItems.push({
+            id: TurnItemId.make(`item_a_${row.id}`),
+            threadId,
+            runId: rowRunId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: ordinal++,
+            status: "completed",
+            title: null,
+            startedAt: ts,
+            completedAt: ts,
+            updatedAt: ts,
+            type: "assistant_message",
+            phase: "final_answer",
+            messageId: msgId,
+            text: row.text,
+            streaming: false,
+          });
+        }
       }
+    } else {
+      messages.push({
+        createdBy: "agent",
+        creationSource: "mobile",
+        id: msgId,
+        threadId,
+        runId: rowRunId,
+        nodeId: null,
+        role: row.role,
+        text: row.text,
+        attachments: restoredAttachments,
+        streaming: false,
+        createdAt: ts,
+        updatedAt: ts,
+      });
     }
   }
 
@@ -648,6 +802,7 @@ export function hydrateThreadFromDb(
     queuedDispatches: [],
     nextItemOrdinal: ordinal,
     nextRunOrdinal: runs.length + 1,
+    nextMessageSequence: maxSequence + 1,
     activeRunId: null,
     latestRunId: runs.at(-1)?.id ?? null,
     abortController: null,

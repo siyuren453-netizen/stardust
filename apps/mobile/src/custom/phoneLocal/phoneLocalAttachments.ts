@@ -19,9 +19,128 @@ interface PendingUploadSlot {
   readonly expiresAt: number;
 }
 
+export interface LocalAttachmentDiskAdapter {
+  readonly write: (attachmentId: string, serializedJson: string) => Promise<void>;
+  readonly read: (attachmentId: string) => Promise<string | null>;
+  readonly remove: (attachmentId: string) => Promise<void>;
+}
+
+const ATTACHMENTS_DIR_NAME = "glimmer-local-attachments";
 const storedAttachments = new Map<string, StoredLocalAttachment>();
 const pendingUploadSlots = new Map<string, PendingUploadSlot>();
+const pendingDiskOps = new Map<string, Promise<void>>();
 let uploadCounter = 0;
+let diskAdapterOverrideForTests: LocalAttachmentDiskAdapter | null = null;
+let expoDiskAdapterPromise: Promise<LocalAttachmentDiskAdapter | null> | null = null;
+
+function sanitizeAttachmentFileName(attachmentId: string): string {
+  const cleaned = attachmentId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 120);
+  return `${cleaned || "att"}.json`;
+}
+
+function isValidStoredLocalAttachment(value: unknown): value is StoredLocalAttachment {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.id === "string" &&
+    candidate.id.length > 0 &&
+    (candidate.type === "image" || candidate.type === "file") &&
+    typeof candidate.name === "string" &&
+    typeof candidate.mimeType === "string" &&
+    typeof candidate.sizeBytes === "number" &&
+    Number.isFinite(candidate.sizeBytes) &&
+    (candidate.dataUrl === undefined || typeof candidate.dataUrl === "string") &&
+    (candidate.textContent === undefined || typeof candidate.textContent === "string")
+  );
+}
+
+async function resolveDiskAdapter(): Promise<LocalAttachmentDiskAdapter | null> {
+  if (diskAdapterOverrideForTests !== null) {
+    return diskAdapterOverrideForTests;
+  }
+  if (expoDiskAdapterPromise !== null) {
+    return expoDiskAdapterPromise;
+  }
+  expoDiskAdapterPromise = (async () => {
+    try {
+      const expoFs = await import("expo-file-system");
+      if (
+        !expoFs ||
+        typeof expoFs.Directory !== "function" ||
+        typeof expoFs.File !== "function" ||
+        !expoFs.Paths
+      ) {
+        return null;
+      }
+      const documentDir = expoFs.Paths.document;
+      if (!documentDir || typeof documentDir.uri !== "string" || documentDir.uri.length === 0) {
+        return null;
+      }
+      const getRootDir = () => new expoFs.Directory(documentDir, ATTACHMENTS_DIR_NAME);
+      return {
+        write: async (attachmentId: string, serializedJson: string) => {
+          const rootDir = getRootDir();
+          if (!rootDir.exists) {
+            rootDir.create({ intermediates: true, idempotent: true });
+          }
+          const targetFile = new expoFs.File(rootDir, sanitizeAttachmentFileName(attachmentId));
+          targetFile.create({ intermediates: true, overwrite: true });
+          await targetFile.write(serializedJson);
+        },
+        read: async (attachmentId: string) => {
+          const rootDir = getRootDir();
+          if (!rootDir.exists) return null;
+          const targetFile = new expoFs.File(rootDir, sanitizeAttachmentFileName(attachmentId));
+          if (!targetFile.exists) return null;
+          return targetFile.text();
+        },
+        remove: async (attachmentId: string) => {
+          const rootDir = getRootDir();
+          if (!rootDir.exists) return;
+          const targetFile = new expoFs.File(rootDir, sanitizeAttachmentFileName(attachmentId));
+          if (targetFile.exists) {
+            targetFile.delete();
+          }
+        },
+      };
+    } catch {
+      return null;
+    }
+  })();
+  return expoDiskAdapterPromise;
+}
+
+function enqueueDiskOp(attachmentId: string, task: () => Promise<void>): Promise<void> {
+  const previous = pendingDiskOps.get(attachmentId) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(task)
+    .catch(() => undefined);
+  pendingDiskOps.set(attachmentId, next);
+  void next.finally(() => {
+    if (pendingDiskOps.get(attachmentId) === next) {
+      pendingDiskOps.delete(attachmentId);
+    }
+  });
+  return next;
+}
+
+export function __setAttachmentDiskAdapterForTests(
+  adapter: LocalAttachmentDiskAdapter | null,
+): void {
+  diskAdapterOverrideForTests = adapter;
+  expoDiskAdapterPromise = null;
+}
+
+export async function flushPendingLocalAttachmentDiskOps(): Promise<void> {
+  while (pendingDiskOps.size > 0) {
+    await Promise.all(pendingDiskOps.values());
+  }
+}
+
+export function __clearInMemoryAttachmentsCacheForTests(): void {
+  storedAttachments.clear();
+}
 
 const TEXT_MIME_EXACT = new Set([
   "application/json",
@@ -132,16 +251,89 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return out;
 }
 
+export function pruneExpiredUploadSlots(now: number = Date.now()): number {
+  let pruned = 0;
+  for (const [token, slot] of pendingUploadSlots.entries()) {
+    if (slot.expiresAt <= now) {
+      pendingUploadSlots.delete(token);
+      pruned += 1;
+    }
+  }
+  return pruned;
+}
+
+export function getPendingUploadSlotCountForTests(): number {
+  return pendingUploadSlots.size;
+}
+
 export function storeLocalAttachment(entry: StoredLocalAttachment): void {
   storedAttachments.set(entry.id, entry);
+  const serialized = JSON.stringify(entry);
+  void enqueueDiskOp(entry.id, async () => {
+    const adapter = await resolveDiskAdapter();
+    if (!adapter) return;
+    await adapter.write(entry.id, serialized);
+  });
 }
 
 export function getLocalAttachment(attachmentId: string): StoredLocalAttachment | null {
   return storedAttachments.get(attachmentId) ?? null;
 }
 
+export async function ensureLocalAttachmentLoaded(
+  attachmentId: string,
+): Promise<StoredLocalAttachment | null> {
+  const cached = storedAttachments.get(attachmentId);
+  if (cached) return cached;
+  const inflight = pendingDiskOps.get(attachmentId);
+  if (inflight) {
+    await inflight;
+    const afterInflight = storedAttachments.get(attachmentId);
+    if (afterInflight) return afterInflight;
+  }
+  const adapter = await resolveDiskAdapter();
+  if (!adapter) return null;
+  try {
+    const raw = await adapter.read(attachmentId);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isValidStoredLocalAttachment(parsed)) return null;
+    storedAttachments.set(parsed.id, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function hydratePersistedLocalAttachments(
+  attachmentIds: Iterable<string>,
+): Promise<void> {
+  const uniqueIds = new Set<string>();
+  for (const id of attachmentIds) {
+    if (id && !storedAttachments.has(id)) {
+      uniqueIds.add(id);
+    }
+  }
+  if (uniqueIds.size === 0) return;
+  await Promise.all([...uniqueIds].map((id) => ensureLocalAttachmentLoaded(id)));
+}
+
 export function deleteLocalAttachment(attachmentId: string): void {
   storedAttachments.delete(attachmentId);
+  void enqueueDiskOp(attachmentId, async () => {
+    const adapter = await resolveDiskAdapter();
+    if (!adapter) return;
+    await adapter.remove(attachmentId);
+  });
+}
+
+export function deleteLocalAttachments(attachmentIds: Iterable<string>): void {
+  const seen = new Set<string>();
+  for (const id of attachmentIds) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    deleteLocalAttachment(id);
+  }
 }
 
 export function createLocalAttachmentUploadSlot(input: {
@@ -154,9 +346,11 @@ export function createLocalAttachmentUploadSlot(input: {
   readonly relativeUrl: string;
   readonly expiresAt: number;
 } {
+  const now = Date.now();
+  pruneExpiredUploadSlots(now);
   uploadCounter += 1;
-  const token = `platt_${Date.now().toString(36)}_${uploadCounter}`;
-  const expiresAt = Date.now() + 10 * 60_000;
+  const token = `platt_${now.toString(36)}_${uploadCounter}`;
+  const expiresAt = now + 10 * 60_000;
   pendingUploadSlots.set(token, {
     attachmentId: token,
     type: input.type,
@@ -177,9 +371,12 @@ export function commitLocalAttachmentUpload(
   bytes: Uint8Array,
   overrideMimeType?: string | null,
 ): StoredLocalAttachment | null {
+  const now = Date.now();
+  pruneExpiredUploadSlots(now);
   const slot = pendingUploadSlots.get(token);
   if (!slot) return null;
   pendingUploadSlots.delete(token);
+  if (slot.expiresAt <= now) return null;
 
   const mimeType =
     overrideMimeType && overrideMimeType.trim().length > 0
@@ -196,7 +393,7 @@ export function commitLocalAttachmentUpload(
       sizeBytes: bytes.byteLength || slot.sizeBytes,
       dataUrl,
     };
-    storedAttachments.set(record.id, record);
+    storeLocalAttachment(record);
     return record;
   }
 
@@ -216,12 +413,15 @@ export function commitLocalAttachmentUpload(
     sizeBytes: bytes.byteLength || slot.sizeBytes,
     ...(textContent !== undefined ? { textContent } : {}),
   };
-  storedAttachments.set(record.id, record);
+  storeLocalAttachment(record);
   return record;
 }
 
 export function __resetPhoneLocalAttachmentsForTests(): void {
   storedAttachments.clear();
   pendingUploadSlots.clear();
+  pendingDiskOps.clear();
   uploadCounter = 0;
+  diskAdapterOverrideForTests = null;
+  expoDiskAdapterPromise = null;
 }
