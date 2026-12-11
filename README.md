@@ -13,12 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="https://www.xiaoxin666.cn/stardust"><strong>产品官网与积木工坊</strong></a> ·
+  <a href="https://www.xiaoxin666.cn/stardust"><strong>产品官网</strong></a> ·
   <a href="#download">下载 v1.2.9</a> ·
   <a href="https://github.com/zds-xiaoxin/stardust-legacy/releases">历史版本 / Older releases</a> ·
   <a href="#release-highlights">v1.2.9</a> ·
   <a href="#highlights">核心亮点</a> ·
-  <a href="#workshop">星尘积木工坊</a> ·
   <a href="#updates-privacy">更新与隐私</a> ·
   <a href="README.en.md"><strong>English</strong></a>
 </p>
@@ -123,28 +122,6 @@ macOS 原生全屏时，星尘按窗口状态布置顶栏。Windows x64 的工�
 - **产物面板**：集中管理当前会话与项目产出的文档、图片和代码文件。
 
 <p align="center"><a href="assets/community/v1.2.6/zh-artifacts.webp"><img src="assets/community/v1.2.6/zh-artifacts.webp" alt="会话产物" width="880"></a></p>
-
----
-
-<a id="workshop"></a>
-
-## 星尘积木工坊 · 把喜欢的动画装进你自己的工作台
-
-在打磨 V18 流体星舰的过程中，我们还做出了多套风格迥异的高完成度推理滑块方案（**V16 星尘观测站**、**V19-A 16-Bit 街机像素星舰**、**V19-B 赛博机甲 HUD**、**V17 聚变核心 / 日食弹弓 / 星钢淬火**）。
-
-不想拘泥于默认样式？可以在 **[开源小新 · 星尘积木工坊](https://www.xiaoxin666.cn/stardust#workshop)** 在线拖动全部方案试玩，或者打开本仓库的 **[`stardust-kit/`](stardust-kit/README.md)** 目录：每套方案都带一个可直接在浏览器打开的 `demo.html`，以及独立源码和 AI 改造 Prompt，可以装进你自己的工作台。
-
-<p align="center">
-  <img src="assets/community/v1.2.0/demo-slider-gallery.gif" alt="星尘积木工坊：V18 流体星舰 / V16 星尘观测站 / V19 像素星舰 / V19 赛博机甲 HUD" width="94%" />
-</p>
-
-| 积木方案                  | 视觉风格                                        | 仓库目录                                                                          | 在线体验                                                     |
-| ------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| **V18 流体写实星舰**      | 工坊可试玩 · 连续飞行 + 离屏贴图 + 2s 自动休眠  | [`stardust-kit/v18-starship-fluid`](stardust-kit/v18-starship-fluid/)             | [demo.html](stardust-kit/v18-starship-fluid/demo.html)       |
-| **V16 星尘观测站**        | 治愈像素叙事 · 小机器人夜间逐件点亮观测站与流星 | [`stardust-kit/v16-stardust-observatory`](stardust-kit/v16-stardust-observatory/) | [demo.html](stardust-kit/v16-stardust-observatory/demo.html) |
-| **V19-A 16-Bit 像素星舰** | 复古街机高精像素火箭与圆润火焰烟球              | [`stardust-kit/v19-pixel-starship`](stardust-kit/v19-pixel-starship/)             | [demo.html](stardust-kit/v19-pixel-starship/demo.html)       |
-| **V19-B 赛博机甲 HUD**    | 高达 / EVA 遥测网格、流体光带尾迹与曲速护盾     | [`stardust-kit/v19-cyber-hud`](stardust-kit/v19-cyber-hud/)                       | [demo.html](stardust-kit/v19-cyber-hud/demo.html)            |
-| **V17 高对比实验 4 套**   | 星舰 / 聚变核心超频 / 日食引力弹弓 / 星钢淬火   | [`stardust-kit/v17-thrill-experiments`](stardust-kit/v17-thrill-experiments/)     | [demo.html](stardust-kit/v17-thrill-experiments/demo.html)   |
 
 ---
 

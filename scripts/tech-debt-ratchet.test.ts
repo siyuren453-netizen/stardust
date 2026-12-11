@@ -54,7 +54,6 @@ it.live("keeps source lint debt within the existing limits", () =>
           "evals",
           "infra",
           "packaging",
-          "stardust-kit",
           "vite.config.ts",
         ],
         { cwd: `${import.meta.dirname}/..`, stderr: "inherit" },

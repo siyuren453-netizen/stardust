@@ -13,12 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="https://www.xiaoxin666.cn/stardust/en/"><strong>Website & Interactive Workshop</strong></a> ·
+  <a href="https://www.xiaoxin666.cn/stardust/en/"><strong>Website</strong></a> ·
   <a href="#download">Download v1.2.9</a> ·
   <a href="https://github.com/zds-xiaoxin/stardust-legacy/releases">历史版本 / Older releases</a> ·
   <a href="#release-highlights">v1.2.9</a> ·
   <a href="#highlights">Highlights</a> ·
-  <a href="#workshop">Stardust Kit</a> ·
   <a href="#updates-privacy">Updates & Privacy</a> ·
   <a href="README.md"><strong>中文</strong></a>
 </p>
@@ -123,28 +122,6 @@ Switch reasoning effort across 5 high-contrast stages of a continuous Starship l
 - **Artifact Wall**: Browse all generated docs, images, and deliverables per thread or project.
 
 <p align="center"><a href="assets/community/v1.2.6/en-artifacts.webp"><img src="assets/community/v1.2.6/en-artifacts.webp" alt="Thread artifacts" width="880"></a></p>
-
----
-
-<a id="workshop"></a>
-
-## Stardust Kit · Try & Remix Every Slider Engine
-
-Alongside the **V18 Fluid Starship**, we open-sourced all alternative reasoning slider concepts explored during development — **V16 Stardust Observatory**, **V19-A 16-Bit Pixel Starship**, **V19-B Cyber Mecha HUD**, and **V17 High-Contrast Experiments** (Fusion Reactor / Solar Eclipse / Starsteel Forge).
-
-Try every engine live in the **[Stardust Interactive Workshop](https://www.xiaoxin666.cn/stardust/en/#workshop)**, or open **[`stardust-kit/`](stardust-kit/README.md#english)**: every engine ships a `demo.html` you can open in any browser, plus standalone source code and an AI integration prompt for your own workbench.
-
-<p align="center">
-  <img src="assets/community/v1.2.0/demo-slider-gallery.gif" alt="Stardust Kit slider engines running side-by-side" width="94%" />
-</p>
-
-| Kit Module                      | Visual Style                                                   | Directory                                                                         | Live Demo                                                    |
-| ------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| **V18 Fluid Starship**          | Workshop demo · 5-stage launch + sprite atlas + 2s auto-sleep  | [`stardust-kit/v18-starship-fluid`](stardust-kit/v18-starship-fluid/)             | [demo.html](stardust-kit/v18-starship-fluid/demo.html)       |
-| **V16 Stardust Observatory**    | Cozy pixel narrative · Midnight robot waking observatory props | [`stardust-kit/v16-stardust-observatory`](stardust-kit/v16-stardust-observatory/) | [demo.html](stardust-kit/v16-stardust-observatory/demo.html) |
-| **V19-A 16-Bit Pixel Starship** | Retro hi-bit arcade pixel rocket & fireball plumes             | [`stardust-kit/v19-pixel-starship`](stardust-kit/v19-pixel-starship/)             | [demo.html](stardust-kit/v19-pixel-starship/demo.html)       |
-| **V19-B Cyber Mecha HUD**       | Telemetry grid, luminous ribbon contrails & warp shield        | [`stardust-kit/v19-cyber-hud`](stardust-kit/v19-cyber-hud/)                       | [demo.html](stardust-kit/v19-cyber-hud/demo.html)            |
-| **V17 Experiments (4 Themes)**  | Starship / Fusion Reactor / Solar Eclipse / Starsteel Forge    | [`stardust-kit/v17-thrill-experiments`](stardust-kit/v17-thrill-experiments/)     | [demo.html](stardust-kit/v17-thrill-experiments/demo.html)   |
 
 ---
 

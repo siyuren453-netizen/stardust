@@ -584,10 +584,7 @@
     "scripts/check-changed-command.ts": 1,
     "scripts/lib/server-compile-cache.ts": 1,
     "scripts/prepare-server-compile-cache.cjs": 1,
-    "scripts/stardust-release/smoke.ts": 1,
-    "stardust-kit/galaxy-effort-slider/GalaxyEffortSlider.tsx": 2,
-    "stardust-kit/stardust-icon/StardustMark.tsx": 1,
-    "stardust-kit/v18-starship-fluid/CosmicEffortSlider.tsx": 2
+    "scripts/stardust-release/smoke.ts": 1
   },
   "allowlist": {
     "4ff146f2495d84c7": 1,

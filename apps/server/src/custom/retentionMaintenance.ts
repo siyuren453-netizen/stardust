@@ -10,8 +10,10 @@ import * as ServerConfig from "../config.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as DatabaseStorage from "../persistence/DatabaseStorage.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { cleanAntigravityCache } from "./antigravityCacheRetention.ts";
 import { trimArchivedToolOutput } from "./archivedToolOutput.ts";
+import { cleanMergedWorktrees, rotateRuntimeLogs } from "./worktreeAndLogRetention.ts";
 
 const INITIAL_DELAY = "3 minutes";
 const INTERVAL = "24 hours";
@@ -68,6 +70,12 @@ export const layer = Layer.effectDiscard(
             items === null ? Effect.void : Effect.logInfo("归档会话输出自动精简完成", { items }),
         }),
       );
+      yield* cleanMergedWorktrees(stateDir, now).pipe(
+        Effect.catch(() => Effect.logWarning("工作树自动清理未完成")),
+      );
+      yield* rotateRuntimeLogs(stateDir, now).pipe(
+        Effect.catch(() => Effect.logWarning("运行日志自动清理未完成")),
+      );
     });
     yield* forkParked(
       Effect.sleep(INITIAL_DELAY).pipe(
@@ -75,4 +83,4 @@ export const layer = Layer.effectDiscard(
       ),
     );
   }),
-);
+).pipe(Layer.provide(VcsProcess.layer));
