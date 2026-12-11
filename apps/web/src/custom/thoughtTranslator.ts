@@ -11,6 +11,7 @@ export type {
   ThoughtTranslationKind,
   ThoughtTranslatorConfig,
 };
+import { createThoughtTranslationRequests } from "@t3tools/shared/custom/thought-translate-queue";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
@@ -62,66 +63,9 @@ let configSyncInFlight = false;
 let pendingConfigPush: ThoughtTranslatorConfig | null = null;
 let inFlightSyncPromise: Promise<boolean> | null = null;
 
-interface InFlightTranslation {
-  promise: Promise<ThoughtTranslationResult>;
-  readonly controller: AbortController;
-  activeWaiters: number;
-}
-
 const translationCache = new Map<string, string>();
-const inFlightTranslations = new Map<string, InFlightTranslation>();
-
-function waitForInFlightTranslation(
-  cacheKey: string,
-  entry: InFlightTranslation,
-  signal: AbortSignal | undefined,
-): Promise<ThoughtTranslationResult> {
-  if (signal?.aborted) {
-    return Promise.reject(createAbortError());
-  }
-
-  entry.activeWaiters += 1;
-
-  return new Promise<ThoughtTranslationResult>((resolve, reject) => {
-    let settled = false;
-
-    const detachWaiter = (): boolean => {
-      if (settled) return false;
-      settled = true;
-      if (signal) {
-        signal.removeEventListener("abort", handleAbort);
-      }
-      entry.activeWaiters = Math.max(0, entry.activeWaiters - 1);
-      return true;
-    };
-
-    const handleAbort = () => {
-      if (!detachWaiter()) return;
-      if (entry.activeWaiters === 0) {
-        if (inFlightTranslations.get(cacheKey) === entry) {
-          inFlightTranslations.delete(cacheKey);
-        }
-        entry.controller.abort();
-      }
-      reject(createAbortError());
-    };
-
-    if (signal) {
-      signal.addEventListener("abort", handleAbort, { once: true });
-    }
-
-    void entry.promise.then(
-      (result) => {
-        if (!detachWaiter()) return;
-        resolve(result);
-      },
-      (error) => {
-        if (!detachWaiter()) return;
-        reject(error);
-      },
-    );
-  });
-}
+const translationRequests =
+  createThoughtTranslationRequests<ThoughtTranslationResult>(enqueueThoughtTranslation);
 
 function readStorageItem(key: string): string | null {
   if (typeof localStorage === "undefined") return null;
@@ -644,10 +588,7 @@ function storeCachedThoughtTranslation(cacheKey: string, translatedText: string)
 
 function clearThoughtTranslationCache(): void {
   translationCache.clear();
-  for (const entry of inFlightTranslations.values()) {
-    entry.controller.abort();
-  }
-  inFlightTranslations.clear();
+  translationRequests.clear(true);
 }
 
 function sliceWithoutSplittingSurrogatePair(text: string, maxLength: number): string {
@@ -754,33 +695,29 @@ export async function requestThoughtTranslation(input: {
     if (cached !== null) {
       return { ok: true, translatedText: cached, fromCache: true };
     }
-    const pending = inFlightTranslations.get(cacheKey);
-    if (pending && !pending.controller.signal.aborted) {
-      return waitForInFlightTranslation(cacheKey, pending, input.signal);
-    }
   }
 
   const fetchImpl = input.fetchImpl ?? globalThis.fetch;
   // Only include apiKey when explicitly entered for this call; otherwise let the server load its encrypted key.
   const explicitApiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
-  const controller = new AbortController();
-  const entry: InFlightTranslation = {
-    promise: Promise.resolve({ ok: false, error: "" }),
-    controller,
-    activeWaiters: 0,
-  };
-
-  const requestPromise: Promise<ThoughtTranslationResult> = (async () => {
-    try {
-      const timeoutMs = resolveThoughtTranslationTimeoutMs(kind, text.length);
-      const response = await enqueueThoughtTranslation(controller.signal, () =>
-        fetchWebCustomApi("/api/custom/translate", {
+  return translationRequests.run({
+    key: cacheKey,
+    signal: input.signal,
+    replace: input.forceRetry,
+    onResult(result) {
+      if (result.ok && !input.isStreaming)
+        storeCachedThoughtTranslation(cacheKey, result.translatedText);
+    },
+    request: async (signal): Promise<ThoughtTranslationResult> => {
+      try {
+        const timeoutMs = resolveThoughtTranslationTimeoutMs(kind, text.length);
+        const response = await fetchWebCustomApi("/api/custom/translate", {
           method: "POST",
           target,
           fetchImpl,
           timeoutMs,
           headers: { "Content-Type": "application/json", Accept: "application/json" },
-          signal: controller.signal,
+          signal,
           body: JSON.stringify({
             mode: config.mode,
             text,
@@ -796,42 +733,31 @@ export async function requestThoughtTranslation(input: {
                 }
               : {}),
           }),
-        }),
-      );
+        });
 
-      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-      if (!response.ok || !payload || payload.ok !== true) {
+        const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!response.ok || !payload || payload.ok !== true) {
+          const message =
+            payload && typeof payload.message === "string" && payload.message.trim().length > 0
+              ? payload.message
+              : `HTTP ${response.status}`;
+          return { ok: false, error: message };
+        }
+
+        const translatedText =
+          typeof payload.translatedText === "string" ? payload.translatedText.trim() : "";
+        if (translatedText.length === 0) {
+          return { ok: false, error: vialTranslateText("Empty translation returned.") };
+        }
+
+        return { ok: true, translatedText, fromCache: false };
+      } catch (error) {
         const message =
-          payload && typeof payload.message === "string" && payload.message.trim().length > 0
-            ? payload.message
-            : `HTTP ${response.status}`;
+          error instanceof Error ? error.message : vialTranslateText("Network error.");
         return { ok: false, error: message };
       }
-
-      const translatedText =
-        typeof payload.translatedText === "string" ? payload.translatedText.trim() : "";
-      if (translatedText.length === 0) {
-        return { ok: false, error: vialTranslateText("Empty translation returned.") };
-      }
-
-      if (!input.isStreaming && inFlightTranslations.get(cacheKey) === entry) {
-        storeCachedThoughtTranslation(cacheKey, translatedText);
-      }
-      return { ok: true, translatedText, fromCache: false };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : vialTranslateText("Network error.");
-      return { ok: false, error: message };
-    } finally {
-      if (inFlightTranslations.get(cacheKey) === entry) {
-        inFlightTranslations.delete(cacheKey);
-      }
-    }
-  })();
-
-  entry.promise = requestPromise;
-
-  inFlightTranslations.set(cacheKey, entry);
-  return waitForInFlightTranslation(cacheKey, entry, input.signal);
+    },
+  });
 }
 
 export async function diagnoseThoughtTranslator(input: {
@@ -1054,6 +980,6 @@ export function __resetThoughtTranslatorStateForTests(): void {
   configSyncInFlight = false;
   pendingConfigPush = null;
   inFlightSyncPromise = null;
-  resetThoughtTranslationQueueForTests();
   clearThoughtTranslationCache();
+  resetThoughtTranslationQueueForTests();
 }

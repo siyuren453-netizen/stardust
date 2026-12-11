@@ -118,7 +118,16 @@ function parseIsoMs(value: unknown): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0;
 }
 
-function readSnapshotRecord(raw: unknown): GroupRoomsRemoteSnapshot | null {
+export const GROUP_ROOMS_API_PATH = "/api/custom/group-rooms";
+
+export function buildGroupRoomsPutPayload(
+  rooms: readonly Record<string, unknown>[],
+  expectedVersion?: number | null,
+) {
+  return { ...(expectedVersion != null ? { expectedVersion } : {}), rooms };
+}
+
+export function parseGroupRoomsSnapshotRecord(raw: unknown): GroupRoomsRemoteSnapshot | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.version !== "number" || !Number.isSafeInteger(raw.version) || raw.version < 0) {
     return null;
@@ -135,14 +144,14 @@ function readSnapshotRecord(raw: unknown): GroupRoomsRemoteSnapshot | null {
 
 export function parseGroupRoomsSnapshotPayload(raw: unknown): GroupRoomsRemoteSnapshot | null {
   if (!isRecord(raw) || raw.ok !== true) return null;
-  return readSnapshotRecord(raw);
+  return parseGroupRoomsSnapshotRecord(raw);
 }
 
 export function parseGroupRoomsConflictPayload(raw: unknown): GroupRoomsRemoteSnapshot | null {
   if (!isRecord(raw) || raw.ok !== false || raw.errorCode !== "version_conflict") {
     return null;
   }
-  return readSnapshotRecord(raw.snapshot);
+  return parseGroupRoomsSnapshotRecord(raw.snapshot);
 }
 
 function readThreadBindingId(value: unknown): string | null {
@@ -557,7 +566,7 @@ export function serializeDiscussionRoomToRemoteRecord(
   };
 }
 
-function resolveDiscussionRoomUpdatedAtMs(room: DiscussionRoom): number {
+export function resolveDiscussionRoomUpdatedAtMs(room: DiscussionRoom): number {
   const explicit = parseIsoMs(room.updatedAt);
   if (explicit > 0) return explicit;
   let latestRound = 0;

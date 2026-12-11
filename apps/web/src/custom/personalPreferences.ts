@@ -1,4 +1,5 @@
 import {
+  PERSONAL_SYNC_API_PATH,
   parsePersonalSyncPayload,
   sanitizeSyncQuickPrompts,
   type PersonalSyncSnapshot,
@@ -33,7 +34,7 @@ export interface PersonalSyncRequestOptions {
 }
 
 export const PERSONAL_PREFERENCES_STORAGE_KEY = "stardust:custom:personal-preferences:v1";
-export const PERSONAL_SYNC_API_PATH = "/api/custom/personal-sync";
+export { PERSONAL_SYNC_API_PATH };
 
 const DEFAULT_PERSONAL_PREFERENCES: PersonalPreferences = Object.freeze({
   compactSidebar: true,

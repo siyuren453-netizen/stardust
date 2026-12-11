@@ -1,9 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile heavy-load queue client intentionally returns concise Chinese status errors */
-import {
-  type HeavyLoadQueueSnapshot as MobileHeavyLoadQueueSnapshot,
-  type HeavyLoadWaitingItem as MobileHeavyLoadWaitingItem,
-  parseHeavyLoadQueueSnapshot as parseMobileHeavyLoadQueueSnapshot,
-} from "@t3tools/shared/custom/custom-streams";
+import { type HeavyLoadQueueSnapshot as MobileHeavyLoadQueueSnapshot } from "@t3tools/shared/custom/custom-streams";
 export {
   type HeavyLoadQueueSnapshot as MobileHeavyLoadQueueSnapshot,
   type HeavyLoadActiveItem as MobileHeavyLoadActiveItem,
@@ -16,8 +12,23 @@ export {
 } from "@t3tools/shared/custom/custom-streams";
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 
-export const MOBILE_HEAVY_LOAD_QUEUE_API_BASE = "/api/custom/load-queue";
-export const MOBILE_HEAVY_LOAD_QUEUE_EVENTS_PATH = `${MOBILE_HEAVY_LOAD_QUEUE_API_BASE}/events`;
+import {
+  HEAVY_LOAD_QUEUE_API_PATH as MOBILE_HEAVY_LOAD_QUEUE_API_BASE,
+  HEAVY_LOAD_QUEUE_EVENTS_PATH as MOBILE_HEAVY_LOAD_QUEUE_EVENTS_PATH,
+  buildQueueConfigPatch,
+  buildQueueEntrySelector,
+  heavyLoadQueuePath,
+  parseHeavyLoadQueueResult,
+  parseHeavyLoadQueueFrame,
+} from "@t3tools/shared/custom/heavy-load-queue-protocol";
+export { MOBILE_HEAVY_LOAD_QUEUE_API_BASE, MOBILE_HEAVY_LOAD_QUEUE_EVENTS_PATH };
+export {
+  findQueuedEntryForThread as findMobileQueuedEntryForThread,
+  formatQueueElapsedSeconds as formatMobileQueueElapsed,
+} from "@t3tools/shared/custom/heavy-load-queue-protocol";
+import { readCustomServerError } from "@t3tools/shared/custom/http-payload";
+import { consumeMobileEventStream } from "./customEventsClient";
+
 export const MOBILE_HEAVY_LOAD_QUEUE_FALLBACK_ACTIVE_POLL_MS = 5_000;
 export const MOBILE_HEAVY_LOAD_QUEUE_FALLBACK_IDLE_POLL_MS = 12_000;
 
@@ -71,18 +82,6 @@ const STARTING_OR_PENDING_STATUSES: ReadonlySet<string> = new Set([
   "pending",
 ]);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function findMobileQueuedEntryForThread(
-  snapshot: MobileHeavyLoadQueueSnapshot | null | undefined,
-  threadId: string | null | undefined,
-): MobileHeavyLoadWaitingItem | null {
-  if (!snapshot || !threadId) return null;
-  return snapshot.queued.find((entry) => entry.threadId === threadId) ?? null;
-}
-
 export function isThreadStartingOrPending(status: string | null | undefined): boolean {
   if (!status) return false;
   return STARTING_OR_PENDING_STATUSES.has(status.trim().toLowerCase());
@@ -101,29 +100,6 @@ export function shouldPollMobileHeavyLoadQueue(input: {
   return input.hasQueuedEntries || isThreadStartingOrPending(input.threadStatus);
 }
 
-export function formatMobileQueueElapsed(enqueuedAtMs: number, nowMs: number): string {
-  const totalSeconds =
-    Number.isFinite(enqueuedAtMs) && enqueuedAtMs > 0
-      ? Math.max(0, Math.floor((nowMs - enqueuedAtMs) / 1_000))
-      : 0;
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
-}
-
-function readMobileServerError(payload: unknown, status: number): string {
-  if (isRecord(payload)) {
-    if (typeof payload.error === "string" && payload.error.trim().length > 0) {
-      return payload.error.trim();
-    }
-    if (typeof payload.message === "string" && payload.message.trim().length > 0) {
-      return payload.message.trim();
-    }
-  }
-  return `请求失败 (${status})`;
-}
-
 export async function fetchMobileHeavyLoadQueueStatus(input: {
   readonly connection: CustomServerConnection | null | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
@@ -132,7 +108,7 @@ export async function fetchMobileHeavyLoadQueueStatus(input: {
   if (!input.connection) {
     return { ok: false, error: "当前未连接服务端" };
   }
-  const pathname = `${MOBILE_HEAVY_LOAD_QUEUE_API_BASE}/status`;
+  const pathname = heavyLoadQueuePath("status");
   if (!buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
     return { ok: false, error: "服务端地址无效" };
   }
@@ -145,15 +121,15 @@ export async function fetchMobileHeavyLoadQueueStatus(input: {
       signal: input.signal,
     });
     const payload: unknown = await response.json().catch(() => null);
-    const snapshot = parseMobileHeavyLoadQueueSnapshot(payload);
-    if (!response.ok || !snapshot) {
+    const result = parseHeavyLoadQueueResult(payload);
+    if (!response.ok || !result) {
       return {
         ok: false,
         status: response.status,
-        error: readMobileServerError(payload, response.status),
+        error: readCustomServerError(payload) ?? `请求失败 (${response.status})`,
       };
     }
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: result.snapshot };
   } catch (error) {
     return {
       ok: false,
@@ -172,7 +148,7 @@ export async function updateMobileHeavyLoadQueueConfig(input: {
   if (!input.connection) {
     return { ok: false, error: "当前未连接服务端" };
   }
-  const pathname = `${MOBILE_HEAVY_LOAD_QUEUE_API_BASE}/config`;
+  const pathname = heavyLoadQueuePath("config");
   if (!buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
     return { ok: false, error: "服务端地址无效" };
   }
@@ -182,22 +158,20 @@ export async function updateMobileHeavyLoadQueueConfig(input: {
       pathname,
       method: "PUT",
       includeJsonContentType: true,
-      body: JSON.stringify({
-        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-        ...(input.maxConcurrent !== undefined ? { maxConcurrent: input.maxConcurrent } : {}),
-      }),
+      body: JSON.stringify(buildQueueConfigPatch(input)),
       fetchImpl: input.fetchImpl,
       signal: input.signal,
     });
     const payload: unknown = await response.json().catch(() => null);
-    const snapshot = parseMobileHeavyLoadQueueSnapshot(payload);
-    if (!response.ok || !snapshot) {
+    const result = parseHeavyLoadQueueResult(payload);
+    if (!response.ok || !result) {
       return {
         ok: false,
         status: response.status,
-        error: readMobileServerError(payload, response.status),
+        error: readCustomServerError(payload) ?? `请求失败 (${response.status})`,
       };
     }
+    const { snapshot } = result;
     publishMobileHeavyLoadQueueSnapshot(input.connection, snapshot);
     return { ok: true, snapshot };
   } catch (error) {
@@ -218,7 +192,7 @@ export async function prioritizeMobileHeavyLoadQueueEntry(input: {
   if (!input.connection) {
     return { ok: false, error: "当前未连接服务端" };
   }
-  const pathname = `${MOBILE_HEAVY_LOAD_QUEUE_API_BASE}/prioritize`;
+  const pathname = heavyLoadQueuePath("prioritize");
   if (!buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
     return { ok: false, error: "服务端地址无效" };
   }
@@ -228,22 +202,20 @@ export async function prioritizeMobileHeavyLoadQueueEntry(input: {
       pathname,
       method: "POST",
       includeJsonContentType: true,
-      body: JSON.stringify({
-        ...(input.queueId !== undefined ? { queueId: input.queueId } : {}),
-        ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
-      }),
+      body: JSON.stringify(buildQueueEntrySelector(input)),
       fetchImpl: input.fetchImpl,
       signal: input.signal,
     });
     const payload: unknown = await response.json().catch(() => null);
-    const snapshot = parseMobileHeavyLoadQueueSnapshot(payload);
-    if (!response.ok || !snapshot) {
+    const result = parseHeavyLoadQueueResult(payload);
+    if (!response.ok || !result) {
       return { ok: false, status: response.status, error: `请求失败 (${response.status})` };
     }
+    const { snapshot } = result;
     publishMobileHeavyLoadQueueSnapshot(input.connection, snapshot);
     return {
       ok: true,
-      found: isRecord(payload) && payload.found === true,
+      found: result.found,
       snapshot,
     };
   } catch (error) {
@@ -264,7 +236,7 @@ export async function cancelMobileHeavyLoadQueueEntry(input: {
   if (!input.connection) {
     return { ok: false, error: "当前未连接服务端" };
   }
-  const pathname = `${MOBILE_HEAVY_LOAD_QUEUE_API_BASE}/cancel`;
+  const pathname = heavyLoadQueuePath("cancel");
   if (!buildCustomApiUrl(input.connection.httpBaseUrl, pathname)) {
     return { ok: false, error: "服务端地址无效" };
   }
@@ -274,26 +246,21 @@ export async function cancelMobileHeavyLoadQueueEntry(input: {
       pathname,
       method: "POST",
       includeJsonContentType: true,
-      body: JSON.stringify({
-        ...(input.queueId !== undefined ? { queueId: input.queueId } : {}),
-        ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
-      }),
+      body: JSON.stringify(buildQueueEntrySelector(input)),
       fetchImpl: input.fetchImpl,
       signal: input.signal,
     });
     const payload: unknown = await response.json().catch(() => null);
-    const snapshot = parseMobileHeavyLoadQueueSnapshot(payload);
-    if (!response.ok || !snapshot) {
+    const result = parseHeavyLoadQueueResult(payload);
+    if (!response.ok || !result) {
       return { ok: false, status: response.status, error: `请求失败 (${response.status})` };
     }
+    const { snapshot } = result;
     publishMobileHeavyLoadQueueSnapshot(input.connection, snapshot);
     return {
       ok: true,
-      cancelled: isRecord(payload) && payload.cancelled === true,
-      cancelledCount:
-        isRecord(payload) && typeof payload.cancelledCount === "number"
-          ? payload.cancelledCount
-          : 0,
+      cancelled: result.cancelled,
+      cancelledCount: result.cancelledCount,
       snapshot,
     };
   } catch (error) {
@@ -327,71 +294,16 @@ export const openHeavyLoadQueueEventStream: HeavyLoadQueueStreamOpener = async (
   deliver,
   fetchImpl,
 ) => {
-  const controller = new AbortController();
-  const stop = () => controller.abort();
-  signal.addEventListener("abort", stop, { once: true });
-  let deadline = setTimeout(stop, 45_000);
-  try {
-    if (signal.aborted) return;
-    const resolvedFetch =
-      fetchImpl ?? ((await import("expo/fetch")).fetch as typeof globalThis.fetch);
-    const response = await fetchCustomApi({
-      connection,
-      pathname: MOBILE_HEAVY_LOAD_QUEUE_EVENTS_PATH,
-      method: "GET",
-      headers: { Accept: "text/event-stream" },
-      fetchImpl: resolvedFetch,
-      timeoutMs: 0,
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
-    }
-    if (
-      !response.body?.getReader ||
-      !response.headers.get("content-type")?.includes("text/event-stream")
-    ) {
-      throw Object.assign(new Error("Streaming unavailable"), { status: 415 });
-    }
-    const reader = response.body.getReader();
-    const decode = new TextDecoder();
-    let buffer = "";
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done || signal.aborted) break;
-        clearTimeout(deadline);
-        deadline = setTimeout(stop, 45_000);
-        buffer = (buffer + decode.decode(value, { stream: true })).replace(/\r\n/g, "\n");
-        let end;
-        while ((end = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, end);
-          buffer = buffer.slice(end + 2);
-          let eventName = "";
-          const dataLines: string[] = [];
-          for (const line of frame.split("\n")) {
-            if (line.startsWith("event:")) eventName = line.slice(6).trim();
-            if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""));
-          }
-          if ((eventName === "" || eventName === "snapshot") && dataLines.length > 0) {
-            try {
-              const parsed: unknown = JSON.parse(dataLines.join("\n"));
-              const snapshot = parseMobileHeavyLoadQueueSnapshot(parsed);
-              if (snapshot) deliver(snapshot);
-            } catch {
-              // Ignore malformed frames on partial disconnects.
-            }
-          }
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
-  } finally {
-    clearTimeout(deadline);
-    stop();
-    signal.removeEventListener("abort", stop);
-  }
+  await consumeMobileEventStream({
+    connection,
+    pathname: MOBILE_HEAVY_LOAD_QUEUE_EVENTS_PATH,
+    signal,
+    fetchImpl,
+    onFrame(event, data) {
+      const snapshot = parseHeavyLoadQueueFrame(event, data);
+      if (snapshot) deliver(snapshot);
+    },
+  });
 };
 
 interface HeavyLoadQueueHostState {

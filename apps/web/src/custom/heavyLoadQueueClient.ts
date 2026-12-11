@@ -27,7 +27,20 @@ import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentSession, readPreparedConnection, sessionHasScope } from "../state/session";
 import { fetchWebCustomApi } from "./customHttpClient";
 
-const HEAVY_LOAD_QUEUE_API_BASE = "/api/custom/load-queue";
+import {
+  HEAVY_LOAD_QUEUE_EVENTS_PATH,
+  buildQueueConfigPatch,
+  buildQueueEntrySelector,
+  heavyLoadQueuePath,
+  parseHeavyLoadQueueResult,
+  parseHeavyLoadQueueFrame,
+} from "@t3tools/shared/custom/heavy-load-queue-protocol";
+export {
+  findQueuedEntryForThread,
+  formatQueueElapsedSeconds,
+} from "@t3tools/shared/custom/heavy-load-queue-protocol";
+import { readCustomServerError } from "@t3tools/shared/custom/http-payload";
+import { consumeSseStream, parseSseFrames } from "@t3tools/shared/custom/sse-client";
 
 const SSE_INITIAL_RETRY_MS = 1_500;
 const SSE_MAX_RETRY_MS = 30_000;
@@ -87,53 +100,12 @@ function isAuthFailureStatus(status: number | undefined): boolean {
   return status === 401 || status === 403;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export function parseHeavyLoadQueueSseFrames(
   chunk: string,
   carry = "",
 ): { readonly events: readonly HeavyLoadSseFrame[]; readonly rest: string } {
-  const combined = (carry + chunk).replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-  const segments = combined.split("\n\n");
-  const rest = segments.pop() ?? "";
-  const events: HeavyLoadSseFrame[] = [];
-
-  for (const rawBlock of segments) {
-    if (!rawBlock.trim()) continue;
-    let eventName = "message";
-    const dataLines: string[] = [];
-
-    for (const line of rawBlock.split("\n")) {
-      if (line.length === 0 || line.startsWith(":")) continue;
-      const colonIndex = line.indexOf(":");
-      const field = colonIndex === -1 ? line : line.slice(0, colonIndex);
-      let value = colonIndex === -1 ? "" : line.slice(colonIndex + 1);
-      if (value.startsWith(" ")) {
-        value = value.slice(1);
-      }
-      if (field === "event") {
-        eventName = value.trim() || "message";
-      } else if (field === "data") {
-        dataLines.push(value);
-      }
-    }
-
-    if (dataLines.length > 0) {
-      events.push({ event: eventName, data: dataLines.join("\n") });
-    }
-  }
-
-  return { events, rest };
-}
-
-export function findQueuedEntryForThread(
-  snapshot: HeavyLoadQueueSnapshot | null | undefined,
-  threadId: string | null | undefined,
-): HeavyLoadQueueWaitingItem | null {
-  if (!snapshot || !threadId) return null;
-  return snapshot.queued.find((entry) => entry.threadId === threadId) ?? null;
+  const { events, rest } = parseSseFrames(chunk, carry, true);
+  return { events: events.map(({ event, data }) => ({ event, data })), rest };
 }
 
 export function isHeavyLoadQueueActiveThreadStatus(status: string | null | undefined): boolean {
@@ -146,38 +118,13 @@ export function isHeavyLoadQueueTerminalThreadStatus(status: string | null | und
   return TERMINAL_QUEUE_THREAD_STATUSES.has(status.trim().toLowerCase());
 }
 
-export function formatQueueElapsedSeconds(enqueuedAtMs: number, nowMs: number): string {
-  const totalSeconds =
-    Number.isFinite(enqueuedAtMs) && enqueuedAtMs > 0
-      ? Math.max(0, Math.floor((nowMs - enqueuedAtMs) / 1_000))
-      : 0;
-  if (totalSeconds < 60) {
-    return `${totalSeconds}s`;
-  }
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
-}
-
-function readServerError(payload: unknown, fallback: string): string {
-  if (isRecord(payload)) {
-    if (typeof payload.error === "string" && payload.error.trim().length > 0) {
-      return payload.error.trim();
-    }
-    if (typeof payload.message === "string" && payload.message.trim().length > 0) {
-      return payload.message.trim();
-    }
-  }
-  return fallback;
-}
-
 export async function fetchHeavyLoadQueueStatus(options?: {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
 }): Promise<HeavyLoadQueueFetchResult> {
   try {
-    const response = await fetchWebCustomApi(`${HEAVY_LOAD_QUEUE_API_BASE}/status`, {
+    const response = await fetchWebCustomApi(heavyLoadQueuePath("status"), {
       method: "GET",
       environmentId: options?.environmentId,
       headers: { Accept: "application/json" },
@@ -185,14 +132,15 @@ export async function fetchHeavyLoadQueueStatus(options?: {
       ...(options?.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
     });
     const payload: unknown = await response.json().catch(() => null);
-    const snapshot = parseHeavyLoadQueueSnapshot(payload);
-    if (!response.ok || !snapshot) {
+    const result = parseHeavyLoadQueueResult(payload);
+    if (!response.ok || !result) {
       return {
         ok: false,
         status: response.status,
-        error: readServerError(payload, `HTTP ${response.status}`),
+        error: readCustomServerError(payload) ?? `HTTP ${response.status}`,
       };
     }
+    const { snapshot } = result;
     publishSharedHeavyLoadQueueSnapshot(options?.environmentId ?? null, snapshot);
     notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
     return { ok: true, snapshot };
@@ -212,29 +160,27 @@ export async function updateHeavyLoadQueueConfig(input: {
   readonly fetchImpl?: typeof fetch | undefined;
 }): Promise<HeavyLoadQueueUpdateConfigResult> {
   try {
-    const response = await fetchWebCustomApi(`${HEAVY_LOAD_QUEUE_API_BASE}/config`, {
+    const response = await fetchWebCustomApi(heavyLoadQueuePath("config"), {
       method: "PUT",
       environmentId: input.environmentId,
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-        ...(input.maxConcurrent !== undefined ? { maxConcurrent: input.maxConcurrent } : {}),
-      }),
+      body: JSON.stringify(buildQueueConfigPatch(input)),
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
       ...(input.fetchImpl !== undefined ? { fetchImpl: input.fetchImpl } : {}),
     });
     const payload: unknown = await response.json().catch(() => null);
-    const snapshot = parseHeavyLoadQueueSnapshot(payload);
-    if (!response.ok || !snapshot) {
+    const result = parseHeavyLoadQueueResult(payload);
+    if (!response.ok || !result) {
       return {
         ok: false,
         status: response.status,
-        error: readServerError(payload, `HTTP ${response.status}`),
+        error: readCustomServerError(payload) ?? `HTTP ${response.status}`,
       };
     }
+    const { snapshot } = result;
     publishSharedHeavyLoadQueueSnapshot(input.environmentId ?? null, snapshot);
     notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
     return { ok: true, snapshot };
@@ -254,34 +200,32 @@ export async function prioritizeHeavyLoadQueueEntry(input: {
   readonly fetchImpl?: typeof fetch | undefined;
 }): Promise<HeavyLoadQueuePrioritizeResult> {
   try {
-    const response = await fetchWebCustomApi(`${HEAVY_LOAD_QUEUE_API_BASE}/prioritize`, {
+    const response = await fetchWebCustomApi(heavyLoadQueuePath("prioritize"), {
       method: "POST",
       environmentId: input.environmentId,
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        ...(input.queueId !== undefined ? { queueId: input.queueId } : {}),
-        ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
-      }),
+      body: JSON.stringify(buildQueueEntrySelector(input)),
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
       ...(input.fetchImpl !== undefined ? { fetchImpl: input.fetchImpl } : {}),
     });
     const payload: unknown = await response.json().catch(() => null);
-    const snapshot = parseHeavyLoadQueueSnapshot(payload);
-    if (!response.ok || !snapshot) {
+    const result = parseHeavyLoadQueueResult(payload);
+    if (!response.ok || !result) {
       return {
         ok: false,
         status: response.status,
-        error: readServerError(payload, `HTTP ${response.status}`),
+        error: readCustomServerError(payload) ?? `HTTP ${response.status}`,
       };
     }
+    const { snapshot } = result;
     publishSharedHeavyLoadQueueSnapshot(input.environmentId ?? null, snapshot);
     notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
     return {
       ok: true,
-      found: isRecord(payload) && payload.found === true,
+      found: result.found,
       snapshot,
     };
   } catch (error) {
@@ -300,38 +244,33 @@ export async function cancelHeavyLoadQueueEntry(input: {
   readonly fetchImpl?: typeof fetch | undefined;
 }): Promise<HeavyLoadQueueCancelResult> {
   try {
-    const response = await fetchWebCustomApi(`${HEAVY_LOAD_QUEUE_API_BASE}/cancel`, {
+    const response = await fetchWebCustomApi(heavyLoadQueuePath("cancel"), {
       method: "POST",
       environmentId: input.environmentId,
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        ...(input.queueId !== undefined ? { queueId: input.queueId } : {}),
-        ...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
-      }),
+      body: JSON.stringify(buildQueueEntrySelector(input)),
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
       ...(input.fetchImpl !== undefined ? { fetchImpl: input.fetchImpl } : {}),
     });
     const payload: unknown = await response.json().catch(() => null);
-    const snapshot = parseHeavyLoadQueueSnapshot(payload);
-    if (!response.ok || !snapshot) {
+    const result = parseHeavyLoadQueueResult(payload);
+    if (!response.ok || !result) {
       return {
         ok: false,
         status: response.status,
-        error: readServerError(payload, `HTTP ${response.status}`),
+        error: readCustomServerError(payload) ?? `HTTP ${response.status}`,
       };
     }
+    const { snapshot } = result;
     publishSharedHeavyLoadQueueSnapshot(input.environmentId ?? null, snapshot);
     notifyAuthRecoveredSubscriptions(input.environmentId ?? null);
     return {
       ok: true,
-      cancelled: isRecord(payload) && payload.cancelled === true,
-      cancelledCount:
-        isRecord(payload) && typeof payload.cancelledCount === "number"
-          ? payload.cancelledCount
-          : 0,
+      cancelled: result.cancelled,
+      cancelledCount: result.cancelledCount,
       snapshot,
     };
   } catch (error) {
@@ -613,100 +552,57 @@ function subscribeHeavyLoadQueueEvents(input: {
       }
     };
 
+    let opened = false;
     try {
-      let fetchErrorMessage: string | null = null;
-      const response = await fetchWebCustomApi(`${HEAVY_LOAD_QUEUE_API_BASE}/events`, {
-        method: "GET",
-        environmentId: input.environmentId,
-        headers: {
-          Accept: "text/event-stream",
-          "Cache-Control": "no-cache",
-        },
+      const status = await consumeSseStream({
         signal: controller.signal,
-        timeoutMs: 0,
-        ...(input.fetchImpl !== undefined ? { fetchImpl: input.fetchImpl } : {}),
-        ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
-      }).catch((error: unknown) => {
-        fetchErrorMessage = error instanceof Error ? error.message : "Queue stream error";
-        return null;
+        allowLoneCarriageReturn: true,
+        open: (signal) =>
+          fetchWebCustomApi(HEAVY_LOAD_QUEUE_EVENTS_PATH, {
+            method: "GET",
+            environmentId: input.environmentId,
+            headers: { Accept: "text/event-stream", "Cache-Control": "no-cache" },
+            signal,
+            timeoutMs: 0,
+            ...(input.fetchImpl !== undefined ? { fetchImpl: input.fetchImpl } : {}),
+            ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+          }),
+        onOpen() {
+          opened = true;
+          authBlocked = false;
+          retryDelayMs = SSE_INITIAL_RETRY_MS;
+          authFailureCount = 0;
+          lastAuthFailureAtMs = null;
+          endpointMissing = false;
+        },
+        onFrame(event, data) {
+          const snapshot = parseHeavyLoadQueueFrame(event, data);
+          if (snapshot) input.onSnapshot(snapshot);
+        },
       });
-
-      if (disposed || controller.signal.aborted) {
-        void response?.body?.cancel().catch(() => undefined);
-        return;
-      }
-      if (!response || !response.ok || !response.body) {
-        releaseActiveController();
-        void response?.body?.cancel().catch(() => undefined);
-        if (response && !response.ok) {
-          // Do not auto-loop on 401/403/404 after fetchWebCustomApi has exhausted DPoP retry.
-          if (isAuthFailureStatus(response.status)) {
-            authBlocked = true;
-            authFailureCount += 1;
-            lastAuthFailureAtMs = nowMs();
-            input.onError?.(`HTTP ${response.status}`);
-            return;
-          }
-          if (response.status === 404) {
-            endpointMissing = true;
-            input.onError?.(`HTTP ${response.status}`);
-            return;
-          }
-          input.onError?.(`HTTP ${response.status}`);
-        } else if (fetchErrorMessage !== null) {
-          input.onError?.(fetchErrorMessage);
-        }
-        scheduleReconnect();
-        return;
-      }
-
-      authBlocked = false;
-      retryDelayMs = SSE_INITIAL_RETRY_MS;
-      authFailureCount = 0;
-      lastAuthFailureAtMs = null;
-      endpointMissing = false;
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let carry = "";
-
-      const readLoop = async (): Promise<boolean> => {
-        for (;;) {
-          const readResult = await reader.read().catch(() => null);
-          if (disposed || controller.signal.aborted) {
-            return false;
-          }
-          if (readResult === null || readResult.done) {
-            return true;
-          }
-          const chunk = decoder.decode(readResult.value, { stream: true });
-          const parsed = parseHeavyLoadQueueSseFrames(chunk, carry);
-          carry = parsed.rest;
-          for (const frame of parsed.events) {
-            if (frame.event === "snapshot" || frame.event === "message") {
-              let parsedJson: unknown = null;
-              try {
-                parsedJson = JSON.parse(frame.data);
-              } catch {
-                continue;
-              }
-              const snapshot = parseHeavyLoadQueueSnapshot(parsedJson);
-              if (snapshot !== null) {
-                input.onSnapshot(snapshot);
-              }
-            }
-          }
-        }
-      };
-
-      const endedUnexpectedly = await readLoop();
+      if (disposed || controller.signal.aborted) return;
       releaseActiveController();
-      void reader.cancel().catch(() => undefined);
-      if (endedUnexpectedly && !disposed && !controller.signal.aborted && !authBlocked) {
-        scheduleReconnect();
+      if (isAuthFailureStatus(status)) {
+        authBlocked = true;
+        authFailureCount += 1;
+        lastAuthFailureAtMs = nowMs();
+        input.onError?.(`HTTP ${status}`);
+        return;
       }
+      if (status === 404) {
+        endpointMissing = true;
+        input.onError?.(`HTTP ${status}`);
+        return;
+      }
+      if (status < 200 || status >= 300) input.onError?.(`HTTP ${status}`);
+    } catch (error) {
+      if (disposed || controller.signal.aborted) return;
+      releaseActiveController();
+      if (!opened) input.onError?.(error instanceof Error ? error.message : "Queue stream error");
     } finally {
       releaseActiveController();
     }
+    scheduleReconnect();
   };
 
   const handleVisibilityChange = () => {

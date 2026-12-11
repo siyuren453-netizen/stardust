@@ -285,8 +285,8 @@ export const CUSTOM_EVENT_TOPICS = [
 ] as const;
 export type CustomEventTopic = (typeof CUSTOM_EVENT_TOPICS)[number];
 
-export interface CustomEventMessage {
-  readonly topic: CustomEventTopic;
+export interface CustomEventMessage<Topic extends string = CustomEventTopic> {
+  readonly topic: Topic;
   readonly kind: "snapshot" | "update";
   readonly payload: unknown;
   readonly timestamp: number;
@@ -294,7 +294,13 @@ export interface CustomEventMessage {
 
 export function parseCustomEventMessage(event: string, data: string): CustomEventMessage | null {
   const topic = CUSTOM_EVENT_TOPICS.find((candidate) => candidate === event);
-  if (!topic) return null;
+  return topic ? parseCustomEventEnvelope(topic, data) : null;
+}
+
+export function parseCustomEventEnvelope<Topic extends string>(
+  topic: Topic,
+  data: string,
+): CustomEventMessage<Topic> | null {
   let record: unknown;
   try {
     record = JSON.parse(data);

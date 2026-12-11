@@ -1,5 +1,7 @@
 import {
-  parseGroupRoomsSnapshotPayload,
+  GROUP_ROOMS_API_PATH as API_BASE,
+  buildGroupRoomsPutPayload,
+  parseGroupRoomsSnapshotRecord,
   parseGroupRoomsConflictPayload,
   serializeWebGroupRoom,
   type GroupRoomsRemoteSnapshot as ParsedGroupRoomsSnapshot,
@@ -21,19 +23,12 @@ import {
   type GroupChatRoom,
 } from "./orchestratorRooms";
 
-const API_BASE = "/api/custom/group-rooms";
 const INITIAL_RETRY_MS = 1_500;
 const MAX_RETRY_MS = 30_000;
 const AUTH_RETRY_INITIAL_MS = 2_000;
 const AUTH_RETRY_MAX_MS = 60_000;
 const RECOVERY_DEBOUNCE_MS = 250;
 const PUSH_DEBOUNCE_MS = 500;
-
-function parseRemoteGroupRoomsSnapshot(value: unknown) {
-  return value !== null && typeof value === "object"
-    ? parseGroupRoomsSnapshotPayload({ ...value, ok: true })
-    : null;
-}
 
 function roomsSyncFingerprint(rooms: readonly GroupChatRoom[]): string {
   return JSON.stringify(rooms);
@@ -80,10 +75,7 @@ async function pushRoomsOnce(
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: JSON.stringify({
-        ...(state.version !== null ? { expectedVersion: state.version } : {}),
-        rooms: payload,
-      }),
+      body: JSON.stringify(buildGroupRoomsPutPayload(payload, state.version)),
       signal: state.controller.signal,
     });
     if (response.status === 404) {
@@ -92,7 +84,7 @@ async function pushRoomsOnce(
     }
     const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (response.ok) {
-      const snapshot = parseRemoteGroupRoomsSnapshot(raw);
+      const snapshot = parseGroupRoomsSnapshotRecord(raw);
       if (snapshot) {
         state.version = snapshot.version;
       }
@@ -101,7 +93,7 @@ async function pushRoomsOnce(
     }
     if (response.status === 409 && allowConflictRetry && raw && typeof raw === "object") {
       const conflictSnapshot =
-        parseGroupRoomsConflictPayload(raw) ?? parseRemoteGroupRoomsSnapshot(raw.snapshot);
+        parseGroupRoomsConflictPayload(raw) ?? parseGroupRoomsSnapshotRecord(raw.snapshot);
       if (conflictSnapshot) {
         state.version = conflictSnapshot.version;
         const merged = mergeGroupRoomsFromRemoteSnapshot(conflictSnapshot.rooms);
@@ -210,7 +202,7 @@ function createSyncHostState(environmentId: EnvironmentId): SyncHostState {
         topic: "group-rooms",
         signal,
         onMessage(payload) {
-          const snapshot = parseRemoteGroupRoomsSnapshot(payload);
+          const snapshot = parseGroupRoomsSnapshotRecord(payload);
           if (!snapshot) return;
           state.retryDelayMs = INITIAL_RETRY_MS;
           state.authBlocked = false;
