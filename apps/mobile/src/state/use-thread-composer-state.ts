@@ -493,6 +493,7 @@ export function useThreadComposerState(input: {
   const keepFullHistory =
     selectedThreadKey !== null && fullHistoryThreadKeys[selectedThreadKey] === true;
   const stopTarget = resolveThreadComposerStop({
+    connected: selectedEnvironmentRuntime?.connectionState === "connected",
     detailRuntime: selectedThreadRuntime,
     shellRuntime: selectedThreadShell?.runtime,
     pendingMessageId: selectedThreadQueuedMessages[0]?.messageId ?? null,

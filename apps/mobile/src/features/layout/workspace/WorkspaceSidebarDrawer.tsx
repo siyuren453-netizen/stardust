@@ -44,7 +44,7 @@ import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../../lib/g
 import {
   buildMobileMachineContext,
   resolveProjectGroupMachineLabel,
-  resolveRemoteThreadMachineLabel,
+  resolveSingleMachineLabel,
 } from "../../../lib/machineLabels";
 import { useProjects, useThreadShells } from "../../../state/entities";
 import { useEnvironments } from "../../../state/environments";
@@ -291,7 +291,7 @@ export function WorkspaceSidebarContent(props: {
 
   const machineContext = buildMobileMachineContext(
     environments,
-    threads.map((thread) => thread.environmentId),
+    [...threads, ...archivedThreadsFromSnapshots].map((thread) => thread.environmentId),
   );
 
   const summary = buildDrawerThreadSummary({
@@ -1020,7 +1020,7 @@ export function WorkspaceSidebarContent(props: {
                     presentationsWithProviders.get(item.thread.environmentId)?.serverConfig
                       ?.providers ?? [];
                   const visual = resolveOverviewThreadProviderVisual(providers, item.thread);
-                  const remoteMachineLabel = resolveRemoteThreadMachineLabel(
+                  const machineLabel = resolveSingleMachineLabel(
                     { environmentId: item.thread.environmentId, context: machineContext },
                     m,
                   );
@@ -1078,7 +1078,7 @@ export function WorkspaceSidebarContent(props: {
                           maxWidth: 126,
                         }}
                       >
-                        {remoteMachineLabel ? (
+                        {machineLabel ? (
                           <Text
                             testID={`drawer-thread-machine-${item.key}`}
                             numberOfLines={1}
@@ -1089,7 +1089,7 @@ export function WorkspaceSidebarContent(props: {
                               flexShrink: 1,
                             }}
                           >
-                            {remoteMachineLabel}
+                            {machineLabel}
                           </Text>
                         ) : null}
                         <ProviderIcon

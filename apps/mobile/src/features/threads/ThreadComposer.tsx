@@ -1101,7 +1101,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                           accessibilityLabel={gt("Stop agent")}
                           icon="stop.fill"
                           variant="primary"
-                          disabled={!props.canOperateThread}
                           onPress={props.onStopThread}
                         />
                       ) : showResumeAction ? (
@@ -1181,7 +1180,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       accessibilityLabel={gt("Stop agent")}
                       icon="stop.fill"
                       variant="primary"
-                      disabled={!props.canOperateThread}
                       onPress={props.onStopThread}
                     />
                   ) : showResumeAction && voicePresentation.showsSend ? (

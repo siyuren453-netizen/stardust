@@ -8,10 +8,7 @@ import {
   useNavigationState,
 } from "@react-navigation/native";
 import { use, useCallback, useEffect, useRef } from "react";
-import { Pressable, View } from "react-native";
-import { SymbolView } from "../../../components/ui/AppSymbol";
-import { useFileTransferBadge } from "../../../custom/useFileTransferBadge";
-import { useFileTransferManagerSnapshot } from "../../../custom/fileTransferManager";
+import { useFileTransferActionState } from "../../../custom/useFileTransferActionState";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
@@ -48,7 +45,6 @@ export function WorkspaceToolbar(props: {
   const m = useMessages();
   const navigation = useNavigation();
   const workspace = useWorkspaceTabs()!;
-  const { activeTask: activeFileTransfer } = useFileTransferManagerSnapshot();
   const activeNewTask = useActiveNewTask();
   const deviceType = useDeviceType();
   const sidebarTabs = useSidebarWorkspaceTabs();
@@ -72,7 +68,7 @@ export function WorkspaceToolbar(props: {
   const settingsMenu = useSettingsEnvironmentMenu();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
-  const hasUnreadTransfers = useFileTransferBadge(
+  const fileTransfer = useFileTransferActionState(
     selectedTab === "threads" && tabActive && focused,
   );
   const tab = workspace.state.tabs[selectedTab];
@@ -172,6 +168,7 @@ export function WorkspaceToolbar(props: {
   ) : compactButtonSearch && tab.searchMode === "resting" ? (
     <Toolbar.Button
       identifier="workspace-search"
+      visibilityPriority="high"
       accessibilityLabel={searchLabel}
       icon="magnifyingglass"
       onPress={focusSearch}
@@ -231,39 +228,17 @@ export function WorkspaceToolbar(props: {
       ) : (
         <Toolbar placement="right">
           {selectedTab === "threads" && tab.searchMode === "resting" ? (
-            activeFileTransfer === null && !hasUnreadTransfers ? (
-              <Toolbar.Button
-                identifier="workspace-file-transfer"
-                accessibilityLabel={gt("File Transfer")}
-                icon="arrow.left.arrow.right"
-                separateBackground
-                onPress={() => navigation.navigate("FileTransfer")}
-              />
-            ) : (
-              <Toolbar.Custom key="workspace-file-transfer-active">
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    activeFileTransfer === null
-                      ? gt("File Transfer, new items")
-                      : activeFileTransfer.percent !== null
-                        ? gt("File Transfer, {percent}% complete", {
-                            percent: activeFileTransfer.percent,
-                          })
-                        : gt("File Transfer, transferring")
-                  }
-                  onPress={() => navigation.navigate("FileTransfer")}
-                  className="size-[44px] items-center justify-center active:opacity-70"
-                >
-                  <SymbolView
-                    name="arrow.left.arrow.right"
-                    size={18}
-                    tintColorClassName="accent-icon"
-                  />
-                  <View className="absolute right-1.5 top-1.5 size-2 rounded-full bg-primary" />
-                </Pressable>
-              </Toolbar.Custom>
-            )
+            <Toolbar.Button
+              identifier="workspace-file-transfer"
+              accessibilityLabel={fileTransfer.accessibilityLabel}
+              icon={
+                fileTransfer.highlighted
+                  ? "arrow.left.arrow.right.circle.fill"
+                  : "arrow.left.arrow.right"
+              }
+              visibilityPriority="high"
+              onPress={() => navigation.navigate("FileTransfer")}
+            />
           ) : null}
           {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
@@ -274,6 +249,8 @@ export function WorkspaceToolbar(props: {
           sidebarTabs === "picker" ||
           floatingTabs ? null : (
             <Toolbar.Button
+              identifier="workspace-compose"
+              visibilityPriority="high"
               accessibilityLabel={compose.label}
               icon="square.and.pencil"
               onPress={compose.onPress}

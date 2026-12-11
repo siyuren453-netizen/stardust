@@ -46,6 +46,9 @@ const state = vi.hoisted(() => ({
   modelUnavailable: vi.fn(() => false),
   familyMount: vi.fn(() => () => {}),
   threadShells: null as unknown as Atom.Writable<ReadonlyArray<unknown>>,
+  environments: null as unknown as Atom.Writable<
+    Array<{ environmentId: string; connectionState: string }>
+  >,
   manager: null as unknown as ReturnType<
     typeof import("./thread-outbox-manager").createThreadOutboxManager
   >,
@@ -84,11 +87,11 @@ vi.mock("./projects", async () => {
 });
 vi.mock("./workspace", async () => {
   const { Atom } = await import("effect/reactivity");
-  return {
-    workspaceConnections: {
-      environmentsAtom: Atom.make([{ environmentId: "secondary", connectionState: "connected" }]),
-    },
-  };
+  const environmentsAtom = Atom.make([
+    { environmentId: "secondary", connectionState: "connected" },
+  ]);
+  state.environments = environmentsAtom;
+  return { workspaceConnections: { environmentsAtom } };
 });
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -234,6 +237,9 @@ function startDelivery(): void {
 beforeEach(() => {
   setOperateGrant("primary", true);
   setOperateGrant("secondary", false);
+  appAtomRegistry.set(state.environments, [
+    { environmentId: "secondary", connectionState: "connected" },
+  ]);
   state.draftText = "Keep this draft separate";
   state.config.shellThreadFamilies = false;
   state.modelUnavailable.mockReset().mockReturnValue(false);
@@ -275,19 +281,23 @@ describe("stopping an outbox message", () => {
     return removed.promise.finally(release);
   }
 
-  it("restores a waiting message to the existing draft without sending it", async () => {
-    const queued = message();
-    await state.manager.enqueue(queued);
-    startDelivery();
-    const removed = waitForRemoval();
-    expect(stopPendingThreadMessage(queued.environmentId, queued.threadId, queued.messageId)).toBe(
-      true,
-    );
-    await removed;
-    expect(state.start).not.toHaveBeenCalled();
-    expect(state.interrupt).not.toHaveBeenCalled();
-    expect(state.draftText).toBe("Keep this draft separate\nKeep this queued");
-  });
+  it.each(["connected", "offline"])(
+    "restores a waiting message to the draft without a remote grant while %s",
+    async (connectionState) => {
+      appAtomRegistry.set(state.environments, [{ environmentId: "secondary", connectionState }]);
+      const queued = message();
+      await state.manager.enqueue(queued);
+      startDelivery();
+      const removed = waitForRemoval();
+      expect(
+        stopPendingThreadMessage(queued.environmentId, queued.threadId, queued.messageId),
+      ).toBe(true);
+      await removed;
+      expect(state.start).not.toHaveBeenCalled();
+      expect(state.interrupt).not.toHaveBeenCalled();
+      expect(state.draftText).toBe("Keep this draft separate\nKeep this queued");
+    },
+  );
 
   it("stops waiting for an attachment upload and restores the unsent message", async () => {
     setOperateGrant("secondary", true);

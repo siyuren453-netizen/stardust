@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 
+import { makeMagpieQuotaFixture } from "../test-fixtures";
 import { CODEX_QUOTA_POOL_GROUP_KEY } from "./codexQuotaPool";
 import {
   buildThreadQuotaOverview,
@@ -260,6 +262,84 @@ describe("threadQuota", () => {
       now: NOW,
     });
     expect(unselected.pillLabel).toBe("额度 Claude 60%");
+  });
+
+  it("associates the selected local Codex with its five-account CLIProxy pool", () => {
+    const { providers, usageLimitSources, instanceId, now } = makeMagpieQuotaFixture();
+    const overview = buildThreadQuotaOverview({
+      providers,
+      usageLimitSources,
+      activeSelection: { instanceId, model: "gpt-6.2-sol" },
+      now,
+    });
+
+    expect(overview.cards.map(({ driver, headlinePercent }) => [driver, headlinePercent])).toEqual([
+      ["codex", 70],
+      ["antigravity", 96],
+    ]);
+    expect(overview.activeCard).toBe(overview.byProviderKey.get(instanceId));
+    expect(overview.activeCard).toMatchObject({
+      driver: "codex",
+      instanceIds: [instanceId],
+      accountCount: 5,
+      usableCount: 5,
+      headlinePercent: 70,
+      soonestResetMs: 3 * 60 * 60 * 1000,
+    });
+    expect(overview.activeCard?.primaryWindows.map(({ percent }) => percent)).toEqual([80, 70]);
+    expect(overview.pillPercent).toBe(70);
+  });
+
+  it("keeps distinct CLIProxy drivers separate and counts exhausted accounts", () => {
+    const { usageLimitSources, now } = makeMagpieQuotaFixture();
+    const source = usageLimitSources[0]!;
+    const grok = (id: string, usedPercent: number) => ({
+      id,
+      driver: ProviderDriverKind.make("grok"),
+      usageLimits: {
+        checkedAt: source.checkedAt,
+        windows: [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent }],
+      },
+    });
+    const overview = buildThreadQuotaOverview({
+      providers: [],
+      usageLimitSources: [
+        { ...source, accounts: [...source.accounts, grok("grok-a", 100), grok("grok-b", 30)] },
+      ],
+      now,
+    });
+    expect(overview.cards).toMatchObject([
+      { driver: "codex", accountCount: 5, usableCount: 5, headlinePercent: 70 },
+      { driver: "grok", accountCount: 2, usableCount: 1, headlinePercent: 35 },
+    ]);
+  });
+
+  it("keeps measured local quota when CLIProxy also reports the same driver and ignores a failed source", () => {
+    const { providers, usageLimitSources, instanceId, now } = makeMagpieQuotaFixture();
+    const localCodex = makeProvider({
+      instanceId,
+      driver: "codex",
+      usageLimits: {
+        checkedAt: usageLimitSources[0]!.checkedAt,
+        windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 12 }],
+      },
+    });
+    const overview = buildThreadQuotaOverview({
+      providers: [localCodex],
+      usageLimitSources,
+      activeSelection: { instanceId, model: "gpt-6.2-sol" },
+      now,
+    });
+    expect(overview.cards).toHaveLength(1);
+    expect(overview.activeCard?.headlinePercent).toBe(88);
+
+    const failed = buildThreadQuotaOverview({
+      providers,
+      usageLimitSources: usageLimitSources.map((source) => ({ ...source, error: "Probe failed" })),
+      now,
+    });
+    expect(failed.cards.some((card) => card.id.startsWith("cliproxy:"))).toBe(false);
+    expect(failed.byProviderKey.get(instanceId)?.headlinePercent).toBeNull();
   });
 
   it("matches active GPT/Codex selection to its covering HTTP quota pool instead of falling back to Claude", () => {

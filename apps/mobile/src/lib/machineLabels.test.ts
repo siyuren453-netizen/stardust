@@ -5,7 +5,6 @@ import { m } from "../i18n/messages";
 import {
   buildMobileMachineContext,
   resolveProjectGroupMachineLabel,
-  resolveRemoteThreadMachineLabel,
   resolveSingleMachineLabel,
   type MachineEnvironmentLike,
 } from "./machineLabels";
@@ -18,36 +17,38 @@ const envLinux = EnvironmentId.make("env-linux");
 const envPhone = EnvironmentId.make(PHONE_LOCAL_ENV_ID);
 
 describe("machineLabels", () => {
-  it("hides all machine labels when only one computer (plus phone-local) is connected", () => {
-    const envs: MachineEnvironmentLike[] = [
-      {
-        environmentId: envLocal,
-        label: "Windows PC",
-        relayManaged: false,
-        connection: { phase: "connected" },
-      },
-      {
-        environmentId: envPhone,
-        label: "On-Device",
-        connection: { phase: "connected" },
-      },
-    ];
-    const ctx = buildMobileMachineContext(envs);
+  it("only adds labels to a single computer when phone-local is present", () => {
+    const computer = {
+      environmentId: envLocal,
+      label: "Windows PC",
+      connection: { phase: "connected" },
+    };
+    const ctx = buildMobileMachineContext([computer]);
     expect(ctx.showMachineLabels).toBe(false);
-    expect(ctx.connectedComputerEnvironments).toHaveLength(1);
     expect(ctx.primaryEnvironmentId).toBe(envLocal);
-    expect(
-      resolveProjectGroupMachineLabel(
-        { environmentIds: [envLocal], context: ctx },
-        identityResolve,
-      ),
-    ).toBeNull();
-    expect(
-      resolveRemoteThreadMachineLabel({ environmentId: envLocal, context: ctx }, identityResolve),
-    ).toBeNull();
     expect(
       resolveSingleMachineLabel({ environmentId: envLocal, context: ctx }, identityResolve),
     ).toBeNull();
+
+    expect(
+      buildMobileMachineContext([computer, { environmentId: envPhone }]).showMachineLabels,
+    ).toBe(true);
+    expect(buildMobileMachineContext([computer], [envPhone]).showMachineLabels).toBe(true);
+    expect(buildMobileMachineContext([{ environmentId: envPhone }]).showMachineLabels).toBe(false);
+  });
+
+  it("keeps both machine names when one paired computer is disabled and offline", () => {
+    const ctx = buildMobileMachineContext([
+      { environmentId: envLocal, label: "DESKTOP-GKL51MT", entry: { enabled: false } },
+      { environmentId: envMac, label: "rensiyu的Mac Mini", connection: { phase: "connected" } },
+    ]);
+    expect(ctx.showMachineLabels).toBe(true);
+    expect(ctx.primaryEnvironmentId).toBe(envMac);
+    expect(
+      [envLocal, envMac].map((environmentId) =>
+        resolveSingleMachineLabel({ environmentId, context: ctx }, identityResolve),
+      ),
+    ).toEqual(["DESKTOP-GKL51MT", "rensiyu的Mac Mini"]);
   });
 
   it("uses computer names for both primary and secondary environments and merged groups", () => {
@@ -102,13 +103,6 @@ describe("machineLabels", () => {
         identityResolve,
       ),
     ).toBe("rensiyu的Mac Mini + Ubuntu Server");
-
-    expect(
-      resolveRemoteThreadMachineLabel({ environmentId: envLocal, context: ctx }, identityResolve),
-    ).toBeNull();
-    expect(
-      resolveRemoteThreadMachineLabel({ environmentId: envMac, context: ctx }, identityResolve),
-    ).toBe("rensiyu的Mac Mini");
 
     expect(
       resolveSingleMachineLabel({ environmentId: envLocal, context: ctx }, identityResolve),

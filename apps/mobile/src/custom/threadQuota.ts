@@ -1,3 +1,4 @@
+import { collectLimitPools, type LimitAccount } from "@t3tools/shared/usageLimits";
 import { isLocalUsageAddress } from "../features/usage/usageSourceLabels";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -13,6 +14,7 @@ import {
 import {
   CODEX_QUOTA_POOL_GROUP_KEY,
   buildCodexQuotaPoolSummary,
+  buildLimitPoolUnifiedQuotaCard,
   codexAccountAuthIssue,
   codexAccountBlockReason,
   codexQuotaPoolText,
@@ -281,6 +283,62 @@ export function formatCompactProviderQuotaDetail(
   return card.statusText;
 }
 
+function buildCliProxyQuotaCards(
+  sources: UsageLimitSourceSnapshots,
+  now: number,
+  t: CodexQuotaPoolTranslator,
+): ThreadQuotaProviderCard[] {
+  const accounts: LimitAccount[] = [];
+  for (const source of sources) {
+    if (source.kind !== "cliproxy" || source.error !== undefined) continue;
+    for (const account of source.accounts) {
+      const limits = account.usageLimits;
+      if (!limits) continue;
+      accounts.push({
+        key: JSON.stringify([source.id, account.id, account.workspaceId]),
+        driver: account.driver,
+        displayName: null,
+        email: account.email,
+        plan: account.plan,
+        accentColor: undefined,
+        environments: [],
+        sourceLabel: source.label,
+        redeem: null,
+        limits: limits.unavailable ? { ...limits, windows: [] } : limits,
+      });
+    }
+  }
+
+  return collectLimitPools(accounts, now).map((pool) => {
+    const { driver } = pool;
+    const pooled = buildLimitPoolUnifiedQuotaCard({ pool, driverLabel: driver, now, t });
+    const { headlinePercent, soonestResetMs } = computeHeadlineAndReset(pooled.windows);
+    const usableCount = pooled.accounts.filter(
+      (account) => account.usable && account.windows.length > 0,
+    ).length;
+    const providerKey = driver === "codex" ? CODEX_QUOTA_POOL_GROUP_KEY : `cliproxy:${driver}`;
+    const isPooled = pooled.accounts.length >= 2;
+    return {
+      id: `cliproxy:${driver}`,
+      providerKey,
+      driver,
+      instanceIds: [],
+      title: unifiedQuotaProviderTitle(driver, pooled.title, { isCodexPooled: isPooled, t }),
+      shortLabel: shortProviderLabel(driver, pooled.title),
+      accountCount: pooled.accounts.length,
+      usableCount,
+      isPooled,
+      isActive: false,
+      headlinePercent,
+      tone: usableCount === 0 ? "critical" : quotaRemainingTone(headlinePercent),
+      soonestResetMs,
+      statusText: usableCount === 0 ? t(headlinePercent === 0 ? "Exhausted" : "Unavailable") : null,
+      primaryWindows: pooled.windows,
+      secondaryWindows: [],
+    };
+  });
+}
+
 export function buildThreadQuotaOverview(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settings?:
@@ -294,8 +352,7 @@ export function buildThreadQuotaOverview(input: {
   readonly t?: CodexQuotaPoolTranslator | undefined;
 }): ThreadQuotaOverview {
   const t = input.t ?? codexQuotaPoolText;
-  const cards: ThreadQuotaProviderCard[] = [];
-  const byProviderKey = new Map<string, ThreadQuotaProviderCard>();
+  let cards: ThreadQuotaProviderCard[] = [];
   const activeInstanceId = input.activeSelection?.instanceId ?? null;
   const activeModelSlug = input.activeSelection?.model ?? null;
 
@@ -400,10 +457,6 @@ export function buildThreadQuotaOverview(input: {
       codexPoolSummary: codexSummary,
     };
     cards.push(codexCard);
-    byProviderKey.set(providerKey, codexCard);
-    for (const instanceId of codexInstanceIds) {
-      byProviderKey.set(instanceId, codexCard);
-    }
   }
 
   for (const provider of input.providers) {
@@ -417,7 +470,42 @@ export function buildThreadQuotaOverview(input: {
     });
     if (!card) continue;
     cards.push(card);
-    byProviderKey.set(card.providerKey, card);
+  }
+
+  const providersById = new Map(nativeProviders.map((provider) => [provider.instanceId, provider]));
+  for (const proxyCard of buildCliProxyQuotaCards(input.usageLimitSources ?? [], input.now, t)) {
+    if (proxyCard.headlinePercent === null) continue;
+    const localCardsWithQuota = cards.filter(
+      (card) =>
+        card.driver === proxyCard.driver &&
+        card.headlinePercent !== null &&
+        card.primaryWindows.length > 0 &&
+        card.instanceIds.some((instanceId) => {
+          const provider = providersById.get(instanceId);
+          return (
+            provider !== undefined &&
+            isProviderAvailable(provider) &&
+            !codexAccountAuthIssue(provider) &&
+            !provider.usageLimits?.unavailable &&
+            !codexAccountBlockReason(provider.usageLimits) &&
+            (provider.usageLimits?.windows.length ?? 0) > 0
+          );
+        }),
+    );
+    const card =
+      localCardsWithQuota.find((card) => card.isActive) ?? localCardsWithQuota[0] ?? proxyCard;
+    const instanceIds = nativeProviders
+      .filter(
+        (provider) =>
+          provider.driver === proxyCard.driver && provider.enabled && provider.installed,
+      )
+      .map((provider) => provider.instanceId);
+    cards = cards.filter((card) => card.driver !== proxyCard.driver);
+    cards.push({
+      ...card,
+      instanceIds,
+      isActive: activeInstanceId !== null && instanceIds.includes(activeInstanceId),
+    });
   }
 
   for (const source of input.usageLimitSources ?? []) {
@@ -496,10 +584,6 @@ export function buildThreadQuotaOverview(input: {
       secondaryWindows: [],
     };
     cards.push(httpCard);
-    byProviderKey.set(httpCard.providerKey, httpCard);
-    for (const instanceId of coveredInstanceIds) {
-      byProviderKey.set(instanceId, httpCard);
-    }
   }
 
   // Hermes lacks Array#toSorted; copy before sorting.
@@ -509,6 +593,11 @@ export function buildThreadQuotaOverview(input: {
     return left.title.localeCompare(right.title);
   });
 
+  const byProviderKey = new Map<string, ThreadQuotaProviderCard>();
+  for (const card of cards) {
+    byProviderKey.set(card.providerKey, card);
+    for (const instanceId of card.instanceIds) byProviderKey.set(instanceId, card);
+  }
   const activeCard = orderedCards.find((card) => card.isActive) ?? null;
   const hasAnyQuotaData = orderedCards.some(
     (card) => card.headlinePercent !== null || card.statusText !== null,

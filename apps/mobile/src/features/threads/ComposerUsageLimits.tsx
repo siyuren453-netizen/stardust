@@ -351,14 +351,12 @@ export function ComposerUsageLimits({
         })
       : null;
   const showPooledCodex = codexPoolSummary !== null && codexPoolSummary.isPooled;
-  const pooledCodexIds = showPooledCodex
-    ? new Set(codexPoolSummary.accounts.map((account) => account.instanceId))
-    : null;
-  const nonCodexAccounts = showPooledCodex
-    ? report.accounts.filter((account) =>
-        account.instanceId ? !pooledCodexIds!.has(account.instanceId) : account.driver !== "codex",
-      )
-    : report.accounts;
+  const pooledCodexIds = new Set(
+    showPooledCodex ? codexPoolSummary.accounts.map((account) => account.instanceId) : [],
+  );
+  const remainingAccounts = report.accounts.filter(
+    (account) => account.instanceId === undefined || !pooledCodexIds.has(account.instanceId),
+  );
 
   return (
     <View className="overflow-hidden rounded-[20px] border-continuous bg-card">
@@ -372,7 +370,7 @@ export function ComposerUsageLimits({
             close={close}
           />
         ) : null}
-        {nonCodexAccounts.map((account, index) => {
+        {remainingAccounts.map((account, index) => {
           const resetCreditInput =
             account.resetCreditInput ??
             (account.instanceId ? { instanceId: account.instanceId } : undefined);
@@ -411,7 +409,7 @@ export function ComposerUsageLimits({
             />
           );
         })}
-        {!showPooledCodex && nonCodexAccounts.length === 0 ? (
+        {!showPooledCodex && remainingAccounts.length === 0 ? (
           <View className="flex-row items-center gap-3 px-4 pt-3">
             <Text className="min-w-0 flex-1 text-base text-foreground">
               <T>Usage limits</T>
@@ -423,7 +421,7 @@ export function ComposerUsageLimits({
           <Text
             key={notice}
             className={
-              !showPooledCodex && nonCodexAccounts.length === 0
+              !showPooledCodex && remainingAccounts.length === 0
                 ? "px-4 py-3 text-xs text-foreground-muted"
                 : "border-t border-border-subtle px-4 py-3 text-xs text-foreground-muted"
             }

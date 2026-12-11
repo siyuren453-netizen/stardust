@@ -2,6 +2,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { makeMagpieQuotaFixture } from "../test-fixtures";
 import { buildThreadHeaderMetrics } from "./threadHeaderMetrics";
 
 const instanceId = ProviderInstanceId.make("antigravity");
@@ -69,6 +70,19 @@ describe("thread header metrics", () => {
     });
     expect(metrics.subtitle).toBe(`${quota} · Context 84% · Mac Studio`);
     expect(metrics.iosSubtitle).toBe(metrics.subtitle);
+  });
+
+  it("shows the CLIProxy Codex quota in the header when the selected instance cannot report usage", () => {
+    const { providers, usageLimitSources, instanceId, now } = makeMagpieQuotaFixture();
+    const metrics = buildThreadHeaderMetrics({
+      ...base,
+      serverConfig: { providers, usageLimitSources },
+      activeSelection: { instanceId, model: "gpt-6.2-sol" },
+      now,
+      projection: contextProjection(100_000),
+    });
+    expect(metrics.iosSubtitle).toBe("Codex 70% · Context 84% · Mac Studio");
+    expect(metrics.subtitle).toBe(metrics.iosSubtitle);
   });
 
   it("reports token counts when size is unknown and keeps the machine name without usage", () => {

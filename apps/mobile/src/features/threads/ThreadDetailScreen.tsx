@@ -3043,11 +3043,7 @@ function ThreadDetailBody(
                         props.activePendingApprovals.length > 0 &&
                         props.activePendingUserInput === null
                       }
-                      canStopThread={
-                        props.canStopThread &&
-                        !props.activePendingApproval &&
-                        !props.activePendingUserInput
-                      }
+                      canStopThread={props.canStopThread}
                       environmentId={props.environmentId}
                       projectCwd={props.threadCwd ?? props.projectWorkspaceRoot}
                       // Keep follow-ups in the draft until server creation succeeds, or rejection strands them in the outbox.

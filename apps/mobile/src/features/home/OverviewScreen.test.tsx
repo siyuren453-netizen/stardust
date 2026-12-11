@@ -4,11 +4,22 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vite-plus/test";
 
-const { Children, useEnvironments, useThreadShells, useAtomValue } = vi.hoisted(() => ({
+const {
+  Children,
+  useEnvironments,
+  useThreadShells,
+  useAtomValue,
+  platform,
+  navigate,
+  headerAction,
+} = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => <>{children}</>,
   useEnvironments: vi.fn(),
   useThreadShells: vi.fn(),
   useAtomValue: vi.fn(),
+  platform: { OS: "ios" },
+  navigate: vi.fn(),
+  headerAction: { onPress: undefined as (() => void) | undefined },
 }));
 
 vi.mock("expo-haptics", () => ({}));
@@ -29,19 +40,35 @@ vi.mock("react-native", () => ({
       {children}
     </button>
   ),
-  Platform: { OS: "ios" },
+  Platform: platform,
   StyleSheet: { hairlineWidth: 1 },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("react-native-svg", () => ({ default: Children, Path: () => null }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue }));
-vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
+vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate }) }));
 vi.mock("../../components/ProviderIcon", () => ({
   ProviderIcon: () => null,
   resolveAgentProductName: () => "Codex",
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+vi.mock("../../components/ui/IconButton", () => ({
+  IconButton: ({
+    accessibilityLabel,
+    onPress,
+  }: {
+    accessibilityLabel: string;
+    onPress(): void;
+  }) => {
+    headerAction.onPress = onPress;
+    return <button aria-label={accessibilityLabel} />;
+  },
+}));
+vi.mock("../../custom/useFileTransferBadge", () => ({ useFileTransferBadge: () => true }));
+vi.mock("../../custom/fileTransferManager", () => ({
+  useFileTransferManagerSnapshot: () => ({ activeTask: null }),
+}));
 vi.mock("../../components/ui/Chip", () => ({ Chip: () => null }));
 vi.mock("../../components/ui/GlimmerPixelFox", () => ({ GlimmerPixelFox: () => null }));
 vi.mock("../../components/ui/NeutralStatusMark", () => ({
@@ -123,6 +150,21 @@ it.each([
   const markup = renderToStaticMarkup(<OverviewScreen />);
   expect(markup).toContain('data-testid="overview-approval-review">Open to review</button>');
   expect(markup).not.toMatch(/overview-approve-(decline|session|once)/);
+});
+
+it("opens File Transfer directly from the Android phone header", () => {
+  setup();
+  navigate.mockClear();
+  platform.OS = "android";
+  try {
+    const markup = renderToStaticMarkup(<OverviewScreen />);
+    expect(markup).toContain('aria-label="File Transfer, new items"');
+    headerAction.onPress?.();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("FileTransfer");
+  } finally {
+    platform.OS = "ios";
+    headerAction.onPress = undefined;
+  }
 });
 
 it("shows phone-local separately and reports offline only for paired computers", () => {

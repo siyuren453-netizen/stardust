@@ -23,6 +23,7 @@ import Svg, { Path } from "react-native-svg";
 
 import { ProviderIcon, resolveAgentProductName } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { IconButton } from "../../components/ui/IconButton";
 import { Chip } from "../../components/ui/Chip";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlimmerPixelFox } from "../../components/ui/GlimmerPixelFox";
@@ -36,6 +37,7 @@ import {
   formatQuotaResetPhrase,
 } from "../../custom/quotaPaceModel";
 import { SubscriptionQuotaTrackList } from "../../custom/ThreadQuotaBar";
+import { useFileTransferActionState } from "../../custom/useFileTransferActionState";
 import { buildThreadQuotaOverview } from "../../custom/threadQuota";
 import { useNowMinuteMs } from "../../lib/clock";
 import {
@@ -387,6 +389,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
   const tokens = getGlimmerDepthTokens(themeAppearance);
   const statusColors = overviewStatusColors(tokens);
   const screenActive = useTabScreenActive();
+  const fileTransfer = useFileTransferActionState(Platform.OS === "android" && screenActive);
   const insets = useSafeAreaInsets();
   const workspace = useWorkspaceTabs();
   const { environments, isReady } = useEnvironments();
@@ -563,6 +566,12 @@ export function OverviewScreen(props: OverviewScreenProps) {
             </Pressable>
           </View>
 
+          <IconButton
+            accessibilityLabel={fileTransfer.accessibilityLabel}
+            icon="arrow.left.arrow.right"
+            variant={fileTransfer.highlighted ? "primary" : "tonal"}
+            onPress={() => navigation.navigate("FileTransfer")}
+          />
           <Pressable
             testID="overview-new-thread-btn"
             accessibilityRole="button"
@@ -822,6 +831,7 @@ export function OverviewScreen(props: OverviewScreenProps) {
               </Text>
               {snapshot.error.map(({ key, thread, failedThread }) => {
                 const target = failedThread ?? thread;
+                const machineLabel = machineLabelFor(target);
                 return (
                   <Pressable
                     key={key}
@@ -843,6 +853,11 @@ export function OverviewScreen(props: OverviewScreenProps) {
                     <Text numberOfLines={2} style={{ fontSize: 14, color: tokens.t1 }}>
                       {displayThreadTitle(target.title, m)}
                     </Text>
+                    {machineLabel ? (
+                      <Text numberOfLines={1} style={{ fontSize: 12.5, color: tokens.t2 }}>
+                        {machineLabel}
+                      </Text>
+                    ) : null}
                     {target.runtime?.lastError ? (
                       <Text numberOfLines={2} style={{ fontSize: 12.5, color: tokens.delText }}>
                         {target.runtime.lastError}
@@ -1350,7 +1365,9 @@ export function OverviewScreen(props: OverviewScreenProps) {
                                   numberOfLines={1}
                                   style={{ flex: 1, fontSize: 13.5, color: tokens.t2 }}
                                 >
-                                  {displayThreadTitle(subtask.title, m)}
+                                  {[displayThreadTitle(subtask.title, m), machineLabelFor(subtask)]
+                                    .filter(Boolean)
+                                    .join(" · ")}
                                 </Text>
                               </View>
                               {running ? (

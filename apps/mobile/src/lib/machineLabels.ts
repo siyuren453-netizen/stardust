@@ -63,20 +63,18 @@ export function buildMobileMachineContext(
     }
   }
 
-  const distinctComputerIds = new Set<EnvironmentId>();
-  for (const env of connectedComputerEnvironments) {
-    distinctComputerIds.add(env.environmentId);
-  }
-  if (extraEnvironmentIds) {
-    for (const id of extraEnvironmentIds) {
-      if (!isPhoneLocalEnvironmentId(id)) {
-        distinctComputerIds.add(id);
-      }
-    }
-  }
-
+  const environmentIds = new Set([
+    ...environments.map((env) => env.environmentId),
+    ...(extraEnvironmentIds ?? []),
+  ]);
+  const distinctComputerIds = new Set(
+    [...environmentIds].filter((id) => !isPhoneLocalEnvironmentId(id)),
+  );
+  const hasPhoneLocal = [...environmentIds].some(isPhoneLocalEnvironmentId);
   const showMachineLabels =
-    connectedComputerEnvironments.length >= 2 || distinctComputerIds.size >= 2;
+    computerEnvironments.length >= 2 ||
+    distinctComputerIds.size >= 2 ||
+    (distinctComputerIds.size > 0 && hasPhoneLocal);
 
   return {
     computerEnvironments,
@@ -104,18 +102,6 @@ export function resolveSingleMachineLabel(
       ? resolve(msg("Phone Local"))
       : resolveRemoteMachineFallbackLabel(resolve))
   );
-}
-
-/** Hides the primary computer's badge on a thread row to keep the list compact. */
-export function resolveRemoteThreadMachineLabel(
-  input: {
-    readonly environmentId: EnvironmentId;
-    readonly context: MobileMachineContext;
-  },
-  resolve: MessageResolver,
-): string | null {
-  if (input.environmentId === input.context.primaryEnvironmentId) return null;
-  return resolveSingleMachineLabel(input, resolve);
 }
 
 /** Shows the primary computer first in a project group that spans multiple environments. */

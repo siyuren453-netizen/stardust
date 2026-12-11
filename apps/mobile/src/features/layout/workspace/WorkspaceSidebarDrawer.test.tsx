@@ -420,7 +420,7 @@ describe("WorkspaceSidebarDrawer", () => {
     }
   });
 
-  it("keeps identically named projects on separate machines and remote thread trailing machine name when 2+ computers are connected", () => {
+  it("labels projects and threads from both paired computers when one is offline", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     mockEnvironmentsRef.current = [
       {
@@ -433,7 +433,7 @@ describe("WorkspaceSidebarDrawer", () => {
         environmentId: EnvironmentId.make("env-2"),
         label: "rensiyu的Mac Mini",
         relayManaged: true,
-        connection: { phase: "connected" },
+        connection: { phase: "offline" },
       },
     ];
     mockExtraThreadsRef.current = [
@@ -472,7 +472,9 @@ describe("WorkspaceSidebarDrawer", () => {
         container.querySelector('[data-testid="drawer-group-machine-project:env-2:proj-2"]')
           ?.textContent,
       ).toBe("rensiyu的Mac Mini");
-      expect(container.querySelector('[data-testid="drawer-thread-machine-env-1:t-1"]')).toBeNull();
+      expect(
+        container.querySelector('[data-testid="drawer-thread-machine-env-1:t-1"]')?.textContent,
+      ).toBe("Local PC");
       const remoteTag = container.querySelector(
         '[data-testid="drawer-thread-machine-env-2:t-remote"]',
       );

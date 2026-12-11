@@ -5,8 +5,7 @@ import { BackHandler, Keyboard } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
 import { GlimmerHeaderTitle } from "../../../components/ui/GlimmerHeaderTitle";
-import { useFileTransferBadge } from "../../../custom/useFileTransferBadge";
-import { useFileTransferManagerSnapshot } from "../../../custom/fileTransferManager";
+import { useFileTransferActionState } from "../../../custom/useFileTransferActionState";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
@@ -65,24 +64,14 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     return () => subscription.remove();
   }, [closeSearch, searching, listFocused, navigation, isTabActive]);
 
-  const hasUnreadTransfers = useFileTransferBadge(listFocused);
-  const { activeTask: activeFileTransfer } = useFileTransferManagerSnapshot();
-  const fileTransferLabel =
-    activeFileTransfer === null
-      ? hasUnreadTransfers
-        ? gt("File Transfer, new items")
-        : gt("File Transfer")
-      : activeFileTransfer.percent !== null
-        ? gt("File Transfer, {percent}% complete", { percent: activeFileTransfer.percent })
-        : gt("File Transfer, transferring");
-
+  const fileTransfer = useFileTransferActionState(listFocused);
   const actions = props.onOpenFileTransfer
     ? [
         {
           icon: "arrow.left.arrow.right" as const,
-          accessibilityLabel: fileTransferLabel,
-          badgeDot: activeFileTransfer !== null || hasUnreadTransfers,
-          selected: activeFileTransfer !== null,
+          accessibilityLabel: fileTransfer.accessibilityLabel,
+          badgeDot: fileTransfer.highlighted,
+          selected: fileTransfer.transferring,
           onPress: props.onOpenFileTransfer,
         },
       ]

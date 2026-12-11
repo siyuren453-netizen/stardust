@@ -1,5 +1,6 @@
+import { buildHomeListMachineContext } from "./home-list-machine-labels";
 import {
-  buildMobileMachineContext,
+  resolveSingleMachineLabel,
   resolveRemoteMachineFallbackLabel,
 } from "../../lib/machineLabels";
 import * as Haptics from "expo-haptics";
@@ -981,13 +982,18 @@ export function HomeScreen(props: HomeScreenProps) {
     if (swipeEnabled) activateVisibleRows(displayListItems);
   }, [activateVisibleRows, displayListItems, swipeEnabled]);
 
-  const machineContext = buildMobileMachineContext(
-    props.environments.map((env) => ({
-      environmentId: env.environmentId,
-      label: env.label,
-      connection: { phase: env.connectionState },
-    })),
+  const machineContext = useMemo(
+    () =>
+      buildHomeListMachineContext({
+        environments: props.environments,
+        pairedEnvironments: props.pairedEnvironments,
+        threads: listThreads,
+        pendingTasks: props.pendingTasks,
+      }),
+    [props.environments, props.pairedEnvironments, listThreads, props.pendingTasks],
   );
+  const listMachineLabel = (environmentId: EnvironmentId) =>
+    resolveSingleMachineLabel({ environmentId, context: machineContext }, m);
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
     if (item.type === "v2-pending") {
       const pendingScopeKey = scopedProjectKey(
@@ -1006,11 +1012,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 selectedThreadKey)
           }
           project={projectByKey.get(pendingScopeKey) ?? null}
-          environmentLabel={
-            machineContext.showMachineLabels
-              ? (machineContext.environmentLabelById.get(item.pendingTask.environmentId) ?? null)
-              : null
-          }
+          environmentLabel={listMachineLabel(item.pendingTask.environmentId)}
           environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
           showPendingDivider={item.showPendingDivider}
           showTrailingDivider={item.showTrailingDivider}
@@ -1082,11 +1084,7 @@ export function HomeScreen(props: HomeScreenProps) {
         project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
-        environmentLabel={
-          machineContext.showMachineLabels
-            ? (machineContext.environmentLabelById.get(thread.environmentId) ?? null)
-            : null
-        }
+        environmentLabel={listMachineLabel(thread.environmentId)}
         environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
         searchMatch={
           // Only rows listed for their messages show one and open at it.
@@ -1143,6 +1141,8 @@ export function HomeScreen(props: HomeScreenProps) {
     projectByKey,
     projectTitleByProjectKey: v2ProjectTitleByProjectKey,
     listEnvironments,
+    showMachineLabels: machineContext.showMachineLabels,
+    environmentLabelById: machineContext.environmentLabelById,
     savedConnectionsById: props.savedConnectionsById,
     searchQuery: props.searchQuery,
     selectedThreadKey,
@@ -1260,8 +1260,7 @@ export function HomeScreen(props: HomeScreenProps) {
   for (const [id, label] of machineContext.environmentLabelById) {
     environmentLabelById.set(id, label);
   }
-  const hasMultipleEnvironments =
-    props.environments.length > 1 || Object.keys(props.savedConnectionsById).length > 1;
+  const hasMultipleEnvironments = machineContext.showMachineLabels;
   const fallbackArchiveEnvironmentIds =
     props.selectedEnvironmentId !== null
       ? [props.selectedEnvironmentId]

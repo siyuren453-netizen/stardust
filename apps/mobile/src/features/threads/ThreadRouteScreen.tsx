@@ -736,13 +736,7 @@ function ThreadRouteContent(
   };
   const handleStopThread = () => {
     const target = composer.stopTarget;
-    if (
-      !selectedThread ||
-      !target ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
-    ) {
-      return;
-    }
+    if (!selectedThread || !target) return;
     if (target.kind === "cancel-outbox") {
       return stopPendingThreadMessage(
         selectedThread.environmentId,
@@ -750,6 +744,11 @@ function ThreadRouteContent(
         target.messageId,
       );
     }
+    if (
+      routeConnectionState !== "connected" ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
+    )
+      return;
     return interruptThreadTurn({
       environmentId: selectedThread.environmentId,
       input: {
@@ -1185,7 +1184,13 @@ function ThreadRouteContent(
         connectionStateLabel={routeConnectionState}
         historyControls={historyControls}
         activeThreadBusy={composer.activeThreadBusy}
-        canStopThread={awaitingBootstrapTurn || composer.stopTarget !== null}
+        canStopThread={
+          composer.stopTarget?.kind === "cancel-outbox" ||
+          (canOperateThread &&
+            (awaitingBootstrapTurn || composer.stopTarget?.kind === "interrupt") &&
+            requests.activePendingApproval === null &&
+            requests.activePendingUserInput === null)
+        }
         queuedRunEdit={composer.queuedRunEdit}
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}
@@ -1217,7 +1222,11 @@ function ThreadRouteContent(
         onNativePasteText={composer.onNativePasteText}
         onRemoveDraftImage={composer.onRemoveDraftImage}
         serverConfig={serverConfig}
-        onStopThread={awaitingBootstrapTurn ? handleCancelWorktreeSetup : handleStopThread}
+        onStopThread={
+          awaitingBootstrapTurn && composer.stopTarget?.kind !== "cancel-outbox"
+            ? handleCancelWorktreeSetup
+            : handleStopThread
+        }
         onResumeQueue={composer.canResume ? handleResumeQueue : null}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
