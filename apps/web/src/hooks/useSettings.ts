@@ -841,9 +841,3 @@ export function __setClientSettingsForTests(settings: ClientSettings): void {
   clientSettingsHydrationStatus = "ready";
   clientSettingsHydrationPromise = null;
 }
-
-export function useLegacySidebarEnabled() {
-  return useClientSettings(
-    (settings) => settings.legacySidebarEnabled && !settings.boringSidebarEnabled,
-  );
-}

@@ -1,7 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { useUiText } from "~/i18n/useUiText";
-import { useLegacySidebarEnabled } from "../hooks/useSettings";
 import { useWorkbenchMode } from "../workbenchMode";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
@@ -57,7 +56,6 @@ import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { SidebarChromeHeader } from "./sidebar/SidebarChrome";
 
 const LegacyThreadSidebar = lazy(() => import("./LegacySidebar"));
-const ThreadSidebar = lazy(() => import("./Sidebar"));
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { ShellSecondaryNav, showsThreadList } from "./shell/ShellSecondaryNav";
 import { ShellStatusBar } from "./shell/ShellStatusBar";
@@ -581,7 +579,6 @@ export function AppSidebarLayout({
   const gt = useGT();
   const text = useUiText();
   const sidebarArea = workspaceAreaProps("sidebar", 0, text("Threads"));
-  const customSidebar = useLegacySidebarEnabled();
   const workbenchMode = useWorkbenchMode((state) => state.mode);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
@@ -720,11 +717,7 @@ export function AppSidebarLayout({
                 <div className="shell-sidebar-column">
                   <ShellSecondaryNav pathname={pathname}>
                     <Suspense fallback={null}>
-                      {customSidebar && workbenchMode !== "full" ? (
-                        <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
-                      ) : (
-                        <ThreadSidebar routeReveal={sidebarRouteReveal} />
-                      )}
+                      <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
                     </Suspense>
                   </ShellSecondaryNav>
                 </div>

@@ -2,7 +2,6 @@ import { useGT } from "gt-react";
 import { PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import {
   useState,
-  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -10,9 +9,8 @@ import {
 } from "react";
 
 import { useUiText } from "../../i18n/useUiText";
-import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
-import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
+import { SidebarInput } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export interface SidebarThreadHeaderProps {
@@ -159,42 +157,5 @@ export function SidebarThreadHeader({
         </div>
       </div>
     </div>
-  );
-}
-
-export function SidebarHeaderIconButton({
-  label,
-  tooltip = label,
-  className,
-  children,
-  ...rest
-}: {
-  label: string;
-  tooltip?: ReactNode;
-  className?: string | undefined;
-  children?: ReactNode;
-} & Omit<
-  ComponentProps<typeof SidebarMenuButton>,
-  "children" | "className" | "tooltip" | "isActive" | "aria-label"
->) {
-  return (
-    <SharedTooltipTrigger
-      render={
-        <SidebarMenuButton
-          size="icon"
-          type="button"
-          aria-label={label}
-          {...rest}
-          className={cn("relative size-7 shrink-0", className)}
-        />
-      }
-      label={tooltip}
-    >
-      {children}
-      <span
-        aria-hidden
-        className="pointer-events-none absolute left-1/2 top-1/2 size-[max(100%,3rem)] -translate-1/2 pointer-fine:hidden"
-      />
-    </SharedTooltipTrigger>
   );
 }
