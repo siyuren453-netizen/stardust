@@ -119,4 +119,35 @@ describe("streamingMarkdownCache", () => {
     expect(capped.tail).toContain("Paragraph two");
     expect(capped.tail).toContain("Tail paragraph");
   });
+
+  it("evicts only the least recently used entry above 32 items and refreshes recency on hit", () => {
+    const cache = createStreamingMarkdownCache();
+    const paragraph = `${"Cached streaming paragraph content for LRU verification. ".repeat(4)}\n\n`;
+    const initialSplits = new Map<string, ReturnType<typeof cache.split>>();
+
+    for (let i = 0; i < 32; i += 1) {
+      const key = `seg-${i}`;
+      initialSplits.set(key, cache.split(key, `${paragraph}tail-${i}`, { minChunkChars: 100 }));
+    }
+
+    // Touch seg-0 so seg-1 becomes the least recently used entry.
+    const refreshed0 = cache.split("seg-0", `${paragraph}tail-0 more`, { minChunkChars: 100 });
+    expect(refreshed0.stableChunks).toBe(initialSplits.get("seg-0")!.stableChunks);
+
+    // Inserting a 33rd key should evict only seg-1, preserving seg-0 and seg-2..seg-31.
+    cache.split("seg-32", `${paragraph}tail-32`, { minChunkChars: 100 });
+
+    const hit0 = cache.split("seg-0", `${paragraph}tail-0 more!`, { minChunkChars: 100 });
+    expect(hit0.stableChunks).toBe(initialSplits.get("seg-0")!.stableChunks);
+
+    const hit2 = cache.split("seg-2", `${paragraph}tail-2 more`, { minChunkChars: 100 });
+    expect(hit2.stableChunks).toBe(initialSplits.get("seg-2")!.stableChunks);
+
+    const hit31 = cache.split("seg-31", `${paragraph}tail-31 more`, { minChunkChars: 100 });
+    expect(hit31.stableChunks).toBe(initialSplits.get("seg-31")!.stableChunks);
+
+    // seg-1 was evicted, so its frozen chunk references must be rebuilt instead of reused.
+    const missed1 = cache.split("seg-1", `${paragraph}tail-1 more`, { minChunkChars: 100 });
+    expect(missed1.stableChunks).not.toBe(initialSplits.get("seg-1")!.stableChunks);
+  });
 });

@@ -253,14 +253,21 @@ export function splitStreamingMarkdown(
   };
 }
 
+const MAX_STREAMING_MARKDOWN_CACHE_ENTRIES = 32;
+
 export function createStreamingMarkdownCache(): StreamingMarkdownCache {
   const entries = new Map<string, StreamingMarkdownSplit>();
   return {
     split(key, markdown, options) {
       const previous = entries.get(key) ?? null;
       const next = splitStreamingMarkdown(markdown, previous, options);
-      if (entries.size > 32 && !entries.has(key)) {
-        entries.clear();
+      if (entries.has(key)) {
+        entries.delete(key);
+      } else if (entries.size >= MAX_STREAMING_MARKDOWN_CACHE_ENTRIES) {
+        const oldestKey = entries.keys().next().value;
+        if (oldestKey !== undefined) {
+          entries.delete(oldestKey);
+        }
       }
       entries.set(key, next);
       return next;

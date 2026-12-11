@@ -26,4 +26,3 @@ function RainyWindowBackgroundImpl(props: RainyWindowBackgroundProps) {
 }
 
 export const RainyWindowBackground = memo(RainyWindowBackgroundImpl);
-export default RainyWindowBackground;

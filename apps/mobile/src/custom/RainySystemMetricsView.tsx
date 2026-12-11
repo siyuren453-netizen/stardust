@@ -140,17 +140,15 @@ export function RainySystemMetricsView({
 
   const activePillStyle = isDark
     ? {
-        backgroundColor: "#232C3B",
+        backgroundColor: rainyTokens.selectedBg,
         borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: "rgba(255, 255, 255, 0.08)",
+        borderTopColor: rainyTokens.iconButtonTopHighlight,
       }
     : {
         backgroundColor: rainyTokens.surfaceCardSolid,
-        shadowColor: "#0F1724",
+        ...rainyTokens.cardShadow,
         shadowOpacity: 0.08,
         shadowRadius: 4,
-        shadowOffset: { width: 0, height: 1 },
-        elevation: 1,
       };
 
   const hostSummaryLine = !isConnected

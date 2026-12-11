@@ -23,6 +23,26 @@ const {
 }));
 
 vi.mock("expo-haptics", () => ({}));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: <T,>(props: {
+    readonly data: readonly T[];
+    readonly ListHeaderComponent?: ReactNode;
+    readonly ListEmptyComponent?: ReactNode;
+    readonly keyExtractor?: (item: T, index: number) => string;
+    readonly renderItem: (input: { item: T; index: number }) => ReactNode;
+  }) => (
+    <div>
+      {props.ListHeaderComponent}
+      {props.data.length === 0
+        ? props.ListEmptyComponent
+        : props.data.map((item, index) => (
+            <div key={props.keyExtractor?.(item, index) ?? String(index)}>
+              {props.renderItem({ item, index })}
+            </div>
+          ))}
+    </div>
+  ),
+}));
 vi.mock("react-native", () => ({
   View: ({ children, testID }: { children?: ReactNode; testID?: string }) => (
     <div data-testid={testID}>{children}</div>

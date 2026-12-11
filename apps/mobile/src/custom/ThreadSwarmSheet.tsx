@@ -51,6 +51,8 @@ import {
 export { formatSwarmProviderInstanceLabel } from "./ThreadSwarmSheetParts";
 
 export const SWARM_OPEN_POLL_MS = 4_000;
+export const SWARM_BOARDS_QUERY_LIMIT = 12;
+export const SWARM_BOARDS_QUERY_TAIL = 25;
 const SWARM_COPIED_FEEDBACK_MS = 1_800;
 
 export function shouldPollThreadSwarm(input: {
@@ -131,9 +133,9 @@ export function createThreadSwarmPoller(deps: ThreadSwarmPollerDeps): ThreadSwar
     return deps
       .fetchBoards({
         connection: target.connection,
-        limit: target.sheetOpen ? 12 : 8,
-        boardTail: 25,
-        activeOnly: !target.sheetOpen,
+        limit: SWARM_BOARDS_QUERY_LIMIT,
+        boardTail: SWARM_BOARDS_QUERY_TAIL,
+        activeOnly: false,
         signal: controller.signal,
       })
       .then(
@@ -453,8 +455,8 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
         fetchBoards: fetchMobileSwarmBoards,
         onBoards: (next) => {
           setPayload(next);
-          const matched = next.boards.find((board) => boardMatchesThread(board, props.threadId));
-          if (matched) {
+          const matched = selectRelevantSwarmBoardForReview(next.boards, props.threadId);
+          if (matched && boardMatchesThread(matched, props.threadId)) {
             setReviewBoardByThread({
               key: `${next.connectionKey}\0${props.threadId}`,
               board: matched,
@@ -479,11 +481,10 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
     shouldPoll,
   ]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches /boost & ordinary subagent statuses and completed Swarm review entry on demand with screenActive and in-flight guards
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches /boost & ordinary subagent statuses on demand with screenActive and in-flight guards
   useEffect(() => {
     if (!shouldPoll || connection === null || connectionKey === null) return;
     const controller = new AbortController();
-    const reviewKey = `${connectionKey}\0${props.threadId}`;
     let inFlight = false;
     let timer: ReturnType<typeof setInterval> | null = null;
     let authStopped = false;
@@ -496,60 +497,38 @@ export function ThreadSwarmPill(props: ThreadSwarmPillProps) {
       }
     };
 
-    const fetchAuxiliary = (includeCompletedReview: boolean) => {
+    const fetchAuxiliary = () => {
       if (inFlight || authStopped || controller.signal.aborted) return;
       inFlight = true;
-      const subagentPromise = fetchMobileSubagentStatuses({
+      void fetchMobileSubagentStatuses({
         connection,
         rootThreadId: props.threadId,
         limit: 120,
         signal: controller.signal,
-      }).then((result) => {
-        if (controller.signal.aborted) return;
-        if (result.ok) {
-          setSubagentPayload({
-            connectionKey,
-            rootThreadId: props.threadId,
-            subagents: result.subagents,
-          });
-        } else if (result.status === 401 || result.status === 403) {
-          stopPollingOnAuthFailure();
-        }
-      });
-
-      const reviewPromise = includeCompletedReview
-        ? fetchMobileSwarmBoards({
-            connection,
-            limit: 10,
-            boardTail: 15,
-            activeOnly: false,
-            signal: controller.signal,
-          }).then((result) => {
-            if (controller.signal.aborted) return;
-            if (!result.ok) {
-              if (result.status === 401 || result.status === 403) {
-                stopPollingOnAuthFailure();
-              }
-              return;
-            }
-            const matched = selectRelevantSwarmBoardForReview(result.boards, props.threadId);
-            if (matched && boardMatchesThread(matched, props.threadId)) {
-              setReviewBoardByThread({ key: reviewKey, board: matched });
-            }
-          })
-        : Promise.resolve();
-
-      void Promise.allSettled([subagentPromise, reviewPromise]).finally(() => {
-        inFlight = false;
-      });
+      })
+        .then((result) => {
+          if (controller.signal.aborted) return;
+          if (result.ok) {
+            setSubagentPayload({
+              connectionKey,
+              rootThreadId: props.threadId,
+              subagents: result.subagents,
+            });
+          } else if (result.status === 401 || result.status === 403) {
+            stopPollingOnAuthFailure();
+          }
+        })
+        .finally(() => {
+          inFlight = false;
+        });
     };
 
-    fetchAuxiliary(!sheetOpen);
+    fetchAuxiliary();
     if (!sheetOpen) {
       return () => controller.abort();
     }
     timer = setInterval(() => {
-      fetchAuxiliary(false);
+      fetchAuxiliary();
     }, SWARM_OPEN_POLL_MS);
     return () => {
       if (timer !== null) clearInterval(timer);

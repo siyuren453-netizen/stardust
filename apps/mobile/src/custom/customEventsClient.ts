@@ -1,8 +1,132 @@
 import {
   parseCustomEventMessage,
+  type CustomEventMessage,
   type CustomEventTopic,
 } from "@t3tools/shared/custom/custom-streams";
 import { fetchCustomApi, type CustomServerConnection } from "./customHttp";
+
+export type MobileCustomEventTopic = CustomEventTopic | "load-queue";
+
+type ParsedMobileCustomEventMessage =
+  | CustomEventMessage
+  | {
+      readonly topic: "load-queue";
+      readonly kind: "snapshot" | "update";
+      readonly payload: unknown;
+      readonly timestamp: number;
+    };
+
+export function parseMobileCustomEventMessage(
+  event: string,
+  data: string,
+): ParsedMobileCustomEventMessage | null {
+  const shared = parseCustomEventMessage(event, data);
+  if (shared) return shared;
+  if (event !== "load-queue") return null;
+  let record: unknown;
+  try {
+    record = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (
+    typeof record !== "object" ||
+    record === null ||
+    Array.isArray(record) ||
+    !("topic" in record) ||
+    record.topic !== "load-queue" ||
+    !("kind" in record) ||
+    (record.kind !== "snapshot" && record.kind !== "update") ||
+    !("payload" in record) ||
+    !Object.hasOwn(record, "payload") ||
+    !("timestamp" in record) ||
+    typeof record.timestamp !== "number" ||
+    !Number.isFinite(record.timestamp)
+  ) {
+    return null;
+  }
+  return {
+    topic: "load-queue",
+    kind: record.kind,
+    timestamp: record.timestamp,
+    payload: record.payload,
+  };
+}
+
+function dispatchSseFrame(frame: string, onFrame: (event: string, data: string) => void): void {
+  let event = "";
+  const data: string[] = [];
+  for (const line of frame.split("\n")) {
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+  }
+  onFrame(event, data.join("\n"));
+}
+
+export function createIncrementalSseFrameParser(
+  onFrame: (event: string, data: string) => void,
+  isAborted: () => boolean = () => false,
+) {
+  const pendingChunks: string[] = [];
+  let pendingCarriageReturn = false;
+  let endsWithNewline = false;
+
+  const push = (rawChunk: string): void => {
+    if (rawChunk.length === 0 || isAborted()) return;
+
+    let chunk = rawChunk;
+    if (pendingCarriageReturn) {
+      pendingCarriageReturn = false;
+      if (chunk.charCodeAt(0) !== 10) {
+        chunk = `\r${chunk}`;
+      }
+    }
+
+    if (chunk.charCodeAt(chunk.length - 1) === 13) {
+      pendingCarriageReturn = true;
+      chunk = chunk.slice(0, -1);
+      if (chunk.length === 0) return;
+    }
+
+    const normalized = chunk.includes("\r") ? chunk.replace(/\r\n/g, "\n") : chunk;
+    if (normalized.length === 0) return;
+
+    let cursor = 0;
+    if (endsWithNewline && normalized.charCodeAt(0) === 10) {
+      const joined = pendingChunks.join("");
+      pendingChunks.length = 0;
+      endsWithNewline = false;
+      cursor = 1;
+      dispatchSseFrame(joined.slice(0, -1), onFrame);
+      if (isAborted()) return;
+    }
+
+    let end: number;
+    while (!isAborted() && (end = normalized.indexOf("\n\n", cursor)) >= 0) {
+      const piece = normalized.slice(cursor, end);
+      if (pendingChunks.length > 0) {
+        pendingChunks.push(piece);
+        const frame = pendingChunks.join("");
+        pendingChunks.length = 0;
+        dispatchSseFrame(frame, onFrame);
+      } else {
+        dispatchSseFrame(piece, onFrame);
+      }
+      cursor = end + 2;
+    }
+
+    if (isAborted()) return;
+    const remainder = cursor === 0 ? normalized : normalized.slice(cursor);
+    if (remainder.length > 0) {
+      pendingChunks.push(remainder);
+      endsWithNewline = remainder.charCodeAt(remainder.length - 1) === 10;
+    } else {
+      endsWithNewline = false;
+    }
+  };
+
+  return { push };
+}
 
 type Receive = (payload: unknown, signal: AbortSignal) => void;
 interface Subscription {
@@ -14,9 +138,9 @@ interface Subscription {
 }
 type StreamConnection = (
   connection: CustomServerConnection,
-  topics: CustomEventTopic[],
+  topics: MobileCustomEventTopic[],
   signal: AbortSignal,
-  deliver: (topic: CustomEventTopic, payload: unknown) => void,
+  deliver: (topic: MobileCustomEventTopic, payload: unknown) => void,
 ) => Promise<void>;
 
 const openStream: StreamConnection = async (connection, topics, signal, deliver) => {
@@ -25,7 +149,7 @@ const openStream: StreamConnection = async (connection, topics, signal, deliver)
     pathname: "/api/custom/events?topics=" + encodeURIComponent(topics.join(",")),
     signal,
     onFrame(event, data) {
-      const message = parseCustomEventMessage(event, data);
+      const message = parseMobileCustomEventMessage(event, data);
       if (message) deliver(message.topic, message.payload);
     },
   });
@@ -74,26 +198,14 @@ export async function consumeMobileEventStream({
     };
     controller.signal.addEventListener("abort", cancelReader, { once: true });
     const decode = new TextDecoder();
-    let buffer = "";
+    const parser = createIncrementalSseFrameParser(onFrame, () => controller.signal.aborted);
     try {
       while (!controller.signal.aborted) {
         const { value, done } = await reader.read();
         if (done || controller.signal.aborted) break;
         clearTimeout(deadline);
         deadline = setTimeout(stop, 45_000);
-        buffer = (buffer + decode.decode(value, { stream: true })).replace(/\r\n/g, "\n");
-        let end;
-        while (!controller.signal.aborted && (end = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, end);
-          buffer = buffer.slice(end + 2);
-          let event = "";
-          const data: string[] = [];
-          for (const line of frame.split("\n")) {
-            if (line.startsWith("event:")) event = line.slice(6).trim();
-            if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
-          }
-          onFrame(event, data.join("\n"));
-        }
+        parser.push(decode.decode(value, { stream: true }));
       }
     } finally {
       controller.signal.removeEventListener("abort", cancelReader);
@@ -173,7 +285,7 @@ interface TopicState {
   last?: unknown;
 }
 interface Host {
-  topics: Map<CustomEventTopic, TopicState>;
+  topics: Map<MobileCustomEventTopic, TopicState>;
   stop: () => void;
   controller: AbortController;
   fallback: boolean;
@@ -188,7 +300,7 @@ export function createCustomEventsClient(deps: {
   onActiveChange: (listener: () => void) => () => void;
 }) {
   const hosts = new Map<string, Host>();
-  return (connection: CustomServerConnection, topic: CustomEventTopic, sub: Subscription) => {
+  return (connection: CustomServerConnection, topic: MobileCustomEventTopic, sub: Subscription) => {
     const key = JSON.stringify([
       connection.httpBaseUrl,
       connection.dpop?.environmentId,
@@ -214,7 +326,7 @@ export function createCustomEventsClient(deps: {
       h.controller = new AbortController();
       const signal = h.controller.signal;
       if (!h.topics.size || !deps.active()) return;
-      function deliver(t: CustomEventTopic, payload: unknown) {
+      function deliver(t: MobileCustomEventTopic, payload: unknown) {
         if (signal.aborted) return;
         const state = h.topics.get(t);
         if (!state) return;
@@ -271,14 +383,14 @@ export function createCustomEventsClient(deps: {
         signal.addEventListener("abort", cancel, { once: true });
       }
       for (const state of h.topics.values()) state.due = 0;
-      const pending = new Set<CustomEventTopic>();
-      const dirty = new Set<CustomEventTopic>();
+      const pending = new Set<MobileCustomEventTopic>();
+      const dirty = new Set<MobileCustomEventTopic>();
       if (h.fallback || !deps.open) {
         void poll();
         return;
       }
       const open = deps.open;
-      function receiveEvent(topic: CustomEventTopic, payload: unknown) {
+      function receiveEvent(topic: MobileCustomEventTopic, payload: unknown) {
         const state = h.topics.get(topic);
         const first = state?.listeners.values().next().value;
         if (!first?.refreshOnEvent?.(payload)) {

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { LegendList, type LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { scopeProject, scopeThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -38,6 +39,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { GlimmerBrandStar, NeutralStatusMark } from "../../../components/ui/NeutralStatusMark";
 import { useUnreadFileTransferCount } from "../../../custom/useFileTransferBadge";
 import { useReduceMotionEnabled } from "../../../lib/appState";
+import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { useHardwareBack } from "../../../lib/backHandler";
 import { useNowMinuteMs } from "../../../lib/clock";
 import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../../lib/glimmerDepthSurface";
@@ -76,6 +78,25 @@ const SCRIM_ENTER = FadeIn.duration(200);
 const SCRIM_EXIT = FadeOut.duration(180);
 const PANEL_ENTER = SlideInLeft.duration(280).easing(DRAWER_EASE);
 const PANEL_EXIT = SlideOutLeft.duration(220).easing(DRAWER_EASE);
+
+type DrawerListRow =
+  | {
+      readonly kind: "group-header";
+      readonly key: string;
+      readonly groupId: string;
+      readonly title: string;
+      readonly count: number;
+      readonly machineLabel: string | null;
+      readonly isFirst: boolean;
+    }
+  | {
+      readonly kind: "thread";
+      readonly key: string;
+      readonly item: DrawerThreadItem;
+    };
+
+const drawerRowKeyExtractor = (row: DrawerListRow) => row.key;
+const drawerRowItemType = (row: DrawerListRow) => row.kind;
 
 export interface WorkspaceSidebarDrawerProps {
   readonly activePathname: string;
@@ -452,6 +473,202 @@ export function WorkspaceSidebarContent(props: {
       case "archived":
         return gt("Archived", { $context: "drawer thread filter" });
     }
+  };
+
+  const drawerListRows: DrawerListRow[] = [];
+  summary.groups.forEach((group, groupIndex) => {
+    const projectMachineLabel =
+      groupMode === "project"
+        ? resolveProjectGroupMachineLabel(
+            {
+              environmentIds: group.items.map((item) => item.thread.environmentId),
+              context: machineContext,
+            },
+            m,
+          )
+        : null;
+    drawerListRows.push({
+      kind: "group-header",
+      key: `group:${group.id}`,
+      groupId: group.id,
+      title: group.title,
+      count: group.items.length,
+      machineLabel: projectMachineLabel,
+      isFirst: groupIndex === 0,
+    });
+    for (const item of group.items) {
+      drawerListRows.push({
+        kind: "thread",
+        key: `thread:${item.key}`,
+        item,
+      });
+    }
+  });
+
+  const drawerListExtraData = {
+    activeThreadKey,
+    themeAppearance,
+    presentationsWithProviders,
+    machineContext,
+  };
+
+  const drawerEmptyComponent =
+    filter === "archived" && archivedSnapshots.isLoading && summary.groups.length === 0 ? (
+      <View style={{ paddingVertical: 24, alignItems: "center", gap: 8 }}>
+        <AppActivityIndicator />
+        <Text style={{ fontSize: 13.5, color: tokens.t3 }}>{gt("Loading archived sessions…")}</Text>
+      </View>
+    ) : (
+      <View style={{ paddingVertical: 24, alignItems: "center" }}>
+        <Text style={{ fontSize: 13.5, color: tokens.t3 }}>
+          {filter === "archived" ? gt("No archived sessions") : gt("No matching sessions")}
+        </Text>
+      </View>
+    );
+
+  const renderDrawerRow = ({ item: row }: LegendListRenderItemProps<DrawerListRow>) => {
+    if (row.kind === "group-header") {
+      return (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            paddingHorizontal: 10,
+            paddingTop: row.isFirst ? 0 : 10,
+            paddingBottom: 4,
+          }}
+        >
+          <View
+            style={{
+              flex: 1,
+              minWidth: 0,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: 12.5,
+                fontWeight: "600",
+                color: tokens.t3,
+                flexShrink: 1,
+              }}
+            >
+              {row.title}
+            </Text>
+            {row.machineLabel ? (
+              <View
+                testID={`drawer-group-machine-${row.groupId}`}
+                style={{
+                  flexShrink: 1,
+                  paddingHorizontal: 6,
+                  paddingVertical: 1,
+                  borderRadius: 9999,
+                  backgroundColor: tokens.sheet2,
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={1.25}
+                  style={{ fontSize: 11, fontWeight: "500", color: tokens.t2 }}
+                >
+                  {row.machineLabel}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <Text
+            style={[
+              GLIMMER_TABULAR_NUM_STYLE,
+              { fontSize: 12.5, fontWeight: "500", color: tokens.t3, flexShrink: 0 },
+            ]}
+          >
+            {row.count}
+          </Text>
+        </View>
+      );
+    }
+
+    const { item } = row;
+    const selected = activeThreadKey === item.key;
+    const providers =
+      presentationsWithProviders.get(item.thread.environmentId)?.serverConfig?.providers ?? [];
+    const visual = resolveOverviewThreadProviderVisual(providers, item.thread);
+    const machineLabel = resolveSingleMachineLabel(
+      { environmentId: item.thread.environmentId, context: machineContext },
+      m,
+    );
+    return (
+      <Pressable
+        testID={`drawer-thread-row-${item.key}`}
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+        onPress={() => handleSelectThread(item)}
+        style={({ pressed }) => ({
+          minHeight: 44,
+          paddingHorizontal: 10,
+          paddingVertical: 7,
+          borderRadius: 13,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          backgroundColor: selected ? tokens.selectedBg : pressed ? tokens.sheet2 : "transparent",
+        })}
+      >
+        <View
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <NeutralStatusMark kind={item.statusKind} appearance={themeAppearance} />
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              fontSize: 14.5,
+              fontWeight: selected ? "500" : "400",
+              color: tokens.t1,
+            }}
+          >
+            {displayThreadTitle(item.thread.title, m)}
+          </Text>
+        </View>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            flexShrink: 0,
+            maxWidth: 126,
+          }}
+        >
+          {machineLabel ? (
+            <Text
+              testID={`drawer-thread-machine-${item.key}`}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.25}
+              style={{
+                fontSize: 11.5,
+                color: tokens.t3,
+                flexShrink: 1,
+              }}
+            >
+              {machineLabel}
+            </Text>
+          ) : null}
+          <ProviderIcon provider={visual.provider} iconUrl={visual.iconUrl} size={16} />
+        </View>
+      </Pressable>
+    );
   };
 
   return (
@@ -920,192 +1137,21 @@ export function WorkspaceSidebarContent(props: {
       </View>
 
       {/* Grouped thread list */}
-      <ScrollView
+      <LegendList
+        renderScrollComponent={NativeScrollView}
+        data={drawerListRows}
+        renderItem={renderDrawerRow}
+        keyExtractor={drawerRowKeyExtractor}
+        getItemType={drawerRowItemType}
+        estimatedItemSize={46}
+        recycleItems
+        extraData={drawerListExtraData}
+        ListEmptyComponent={drawerEmptyComponent}
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ gap: 10, paddingBottom: 8 }}
-      >
-        {filter === "archived" && archivedSnapshots.isLoading && summary.groups.length === 0 ? (
-          <View style={{ paddingVertical: 24, alignItems: "center", gap: 8 }}>
-            <AppActivityIndicator />
-            <Text style={{ fontSize: 13.5, color: tokens.t3 }}>
-              {gt("Loading archived sessions…")}
-            </Text>
-          </View>
-        ) : summary.groups.length === 0 ? (
-          <View style={{ paddingVertical: 24, alignItems: "center" }}>
-            <Text style={{ fontSize: 13.5, color: tokens.t3 }}>
-              {filter === "archived" ? gt("No archived sessions") : gt("No matching sessions")}
-            </Text>
-          </View>
-        ) : (
-          summary.groups.map((group) => {
-            const projectMachineLabel =
-              groupMode === "project"
-                ? resolveProjectGroupMachineLabel(
-                    {
-                      environmentIds: group.items.map((item) => item.thread.environmentId),
-                      context: machineContext,
-                    },
-                    m,
-                  )
-                : null;
-            return (
-              <View key={group.id}>
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    paddingHorizontal: 10,
-                    paddingBottom: 4,
-                  }}
-                >
-                  <View
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                    }}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={{
-                        fontSize: 12.5,
-                        fontWeight: "600",
-                        color: tokens.t3,
-                        flexShrink: 1,
-                      }}
-                    >
-                      {group.title}
-                    </Text>
-                    {projectMachineLabel ? (
-                      <View
-                        testID={`drawer-group-machine-${group.id}`}
-                        style={{
-                          flexShrink: 1,
-                          paddingHorizontal: 6,
-                          paddingVertical: 1,
-                          borderRadius: 9999,
-                          backgroundColor: tokens.sheet2,
-                        }}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          maxFontSizeMultiplier={1.25}
-                          style={{ fontSize: 11, fontWeight: "500", color: tokens.t2 }}
-                        >
-                          {projectMachineLabel}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                  <Text
-                    style={[
-                      GLIMMER_TABULAR_NUM_STYLE,
-                      { fontSize: 12.5, fontWeight: "500", color: tokens.t3, flexShrink: 0 },
-                    ]}
-                  >
-                    {group.items.length}
-                  </Text>
-                </View>
-
-                {group.items.map((item) => {
-                  const selected = activeThreadKey === item.key;
-                  const providers =
-                    presentationsWithProviders.get(item.thread.environmentId)?.serverConfig
-                      ?.providers ?? [];
-                  const visual = resolveOverviewThreadProviderVisual(providers, item.thread);
-                  const machineLabel = resolveSingleMachineLabel(
-                    { environmentId: item.thread.environmentId, context: machineContext },
-                    m,
-                  );
-                  return (
-                    <Pressable
-                      key={item.key}
-                      testID={`drawer-thread-row-${item.key}`}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      onPress={() => handleSelectThread(item)}
-                      style={({ pressed }) => ({
-                        minHeight: 44,
-                        paddingHorizontal: 10,
-                        paddingVertical: 7,
-                        borderRadius: 13,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 8,
-                        backgroundColor: selected
-                          ? tokens.selectedBg
-                          : pressed
-                            ? tokens.sheet2
-                            : "transparent",
-                      })}
-                    >
-                      <View
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 8,
-                        }}
-                      >
-                        <NeutralStatusMark kind={item.statusKind} appearance={themeAppearance} />
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            flex: 1,
-                            fontSize: 14.5,
-                            fontWeight: selected ? "500" : "400",
-                            color: tokens.t1,
-                          }}
-                        >
-                          {displayThreadTitle(item.thread.title, m)}
-                        </Text>
-                      </View>
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 6,
-                          flexShrink: 0,
-                          maxWidth: 126,
-                        }}
-                      >
-                        {machineLabel ? (
-                          <Text
-                            testID={`drawer-thread-machine-${item.key}`}
-                            numberOfLines={1}
-                            maxFontSizeMultiplier={1.25}
-                            style={{
-                              fontSize: 11.5,
-                              color: tokens.t3,
-                              flexShrink: 1,
-                            }}
-                          >
-                            {machineLabel}
-                          </Text>
-                        ) : null}
-                        <ProviderIcon
-                          provider={visual.provider}
-                          iconUrl={visual.iconUrl}
-                          size={16}
-                        />
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            );
-          })
-        )}
-      </ScrollView>
+        contentContainerStyle={{ paddingBottom: 8 }}
+      />
 
       {/* Footer: Fleet strip + Settings */}
       <View

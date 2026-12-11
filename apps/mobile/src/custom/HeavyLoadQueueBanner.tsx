@@ -11,6 +11,7 @@ import { useAppActive } from "../lib/appState";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import { useThreadShell } from "../state/entities";
 import { usePreparedConnection } from "../state/session";
+import { subscribeCustomEvents, type SubscribeCustomEvents } from "./customEventsClient";
 import {
   resolveCustomServerConnectionFromPrepared,
   type CustomServerConnection,
@@ -19,12 +20,13 @@ import {
   EMPTY_MOBILE_HEAVY_LOAD_QUEUE_SNAPSHOT,
   MOBILE_HEAVY_LOAD_QUEUE_FALLBACK_ACTIVE_POLL_MS,
   cancelMobileHeavyLoadQueueEntry,
+  fetchMobileHeavyLoadQueueStatus,
   findMobileQueuedEntryForThread,
   formatMobileQueueElapsed,
   isHeavyLoadQueueAuthStatus,
+  parseMobileHeavyLoadQueueSnapshot,
   prioritizeMobileHeavyLoadQueueEntry,
   shouldPollMobileHeavyLoadQueue,
-  subscribeMobileHeavyLoadQueue,
   type FetchMobileHeavyLoadQueueResult,
   type MobileHeavyLoadQueueSnapshot,
 } from "./heavyLoadQueue";
@@ -247,6 +249,37 @@ export function createHeavyLoadQueueClockController(
   };
 }
 
+export function subscribeHeavyLoadQueueBannerEvents(
+  connection: CustomServerConnection,
+  onSnapshot: (snapshot: MobileHeavyLoadQueueSnapshot) => void,
+  deps?: {
+    readonly subscribe?: SubscribeCustomEvents | undefined;
+    readonly fetchStatus?: typeof fetchMobileHeavyLoadQueueStatus | undefined;
+  },
+): () => void {
+  const subscribe = deps?.subscribe ?? subscribeCustomEvents;
+  const fetchStatus = deps?.fetchStatus ?? fetchMobileHeavyLoadQueueStatus;
+  return subscribe(connection, "load-queue", {
+    receive: (payload) => {
+      const next = parseMobileHeavyLoadQueueSnapshot(payload);
+      if (next) {
+        onSnapshot(next);
+      }
+    },
+    poll: async (signal) => {
+      const result = await fetchStatus({ connection, signal });
+      if (result.ok) {
+        return result.snapshot;
+      }
+      if (isHeavyLoadQueueAuthStatus(result.status)) {
+        return { ok: false, status: result.status, error: result.error };
+      }
+      return null;
+    },
+    interval: () => HEAVY_LOAD_QUEUE_POLL_INTERVAL_MS,
+  });
+}
+
 export interface HeavyLoadQueueBannerProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
@@ -297,16 +330,14 @@ export function HeavyLoadQueueBanner(props: HeavyLoadQueueBannerProps) {
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the heavy-load queue SSE stream (with low-frequency fallback) only while active thread is starting/pending or queue is non-empty
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to shared customEventsClient load-queue SSE push (with automatic fallback polling) only while active thread is starting/pending or queue is non-empty
   useEffect(() => {
     if (!shouldPoll || connection === null) {
       return;
     }
-    return subscribeMobileHeavyLoadQueue(connection, {
-      onSnapshot: (nextSnapshot) => {
-        setNowMs(Date.now());
-        setSnapshot(nextSnapshot);
-      },
+    return subscribeHeavyLoadQueueBannerEvents(connection, (nextSnapshot) => {
+      setNowMs(Date.now());
+      setSnapshot(nextSnapshot);
     });
   }, [connection, shouldPoll]);
 

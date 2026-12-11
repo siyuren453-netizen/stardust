@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { createCustomEventsClient } from "./customEventsClient";
+import {
+  consumeMobileEventStream,
+  createCustomEventsClient,
+  createIncrementalSseFrameParser,
+  parseMobileCustomEventMessage,
+} from "./customEventsClient";
 
 describe("custom events coordinator", () => {
   it("reconnects the combined stream with backoff, then falls back once on a legacy host", async () => {
@@ -203,5 +208,86 @@ describe("custom events coordinator", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("parses SSE frames incrementally across CRLF, LF, lone CR, and multi-line chunk boundaries", async () => {
+    const frames: Array<{ readonly event: string; readonly data: string }> = [];
+    const parser = createIncrementalSseFrameParser((event, data) => {
+      frames.push({ event, data });
+    });
+
+    // Split CRLF and frame delimiters right across chunk edges, including a lone CR sequence.
+    const pieces = [
+      "event: load-queue\r",
+      '\ndata: {"topic":"load-queue",',
+      '"kind":"snapshot"}\r',
+      "\n\r",
+      "\nevent: file-transfer\n",
+      "data: line1\r\n",
+      "data: line2\n",
+      "\n",
+      "data: keep\r",
+      "mid\r\n\r\n",
+      "data: trail\r",
+      "\r",
+      "\n\n",
+    ];
+    for (const piece of pieces) {
+      parser.push(piece);
+    }
+
+    expect(frames).toEqual([
+      { event: "load-queue", data: '{"topic":"load-queue","kind":"snapshot"}' },
+      { event: "file-transfer", data: "line1\nline2" },
+      { event: "", data: "keep\rmid" },
+      { event: "", data: "trail\r" },
+    ]);
+
+    // End-to-end streaming test through consumeMobileEventStream + load-queue topic parsing.
+    const encoder = new TextEncoder();
+    const payload = {
+      version: 3,
+      enabled: true,
+      maxConcurrent: 3,
+      active: [],
+      queued: [],
+      updatedAt: "2026-12-11T00:00:00.000Z",
+    };
+    const rawStreamText = [
+      `: ping\r\n\r\n`,
+      `event: load-queue\r\n`,
+      `data: ${JSON.stringify({ topic: "load-queue", kind: "update", payload, timestamp: 1234 })}\r\n\r\n`,
+    ].join("");
+    const byteChunks = Array.from(rawStreamText, (ch) => encoder.encode(ch));
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of byteChunks) {
+          controller.enqueue(chunk);
+        }
+        controller.close();
+      },
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async () => {
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+
+    const receivedTopics: Array<{ readonly topic: string; readonly payload: unknown }> = [];
+    await consumeMobileEventStream({
+      connection: { httpBaseUrl: "https://host.test", bearerToken: "tok" },
+      pathname: "/api/custom/events?topics=load-queue",
+      signal: new AbortController().signal,
+      fetchImpl,
+      onFrame(event, data) {
+        const parsed = parseMobileCustomEventMessage(event, data);
+        if (parsed) {
+          receivedTopics.push({ topic: parsed.topic, payload: parsed.payload });
+        }
+      },
+    });
+
+    expect(receivedTopics).toEqual([{ topic: "load-queue", payload }]);
   });
 });

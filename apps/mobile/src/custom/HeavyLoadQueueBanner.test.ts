@@ -29,6 +29,7 @@ vi.mock("../state/session", () => ({
   usePreparedConnection: () => ({ _tag: "None" }),
 }));
 
+import { createCustomEventsClient } from "./customEventsClient";
 import type { CustomServerConnection } from "./customHttp";
 import type {
   FetchMobileHeavyLoadQueueResult,
@@ -42,6 +43,7 @@ import {
   isHeavyLoadQueueBannerActive,
   shouldPollHeavyLoadQueueBanner,
   shouldTickHeavyLoadQueueClock,
+  subscribeHeavyLoadQueueBannerEvents,
 } from "./HeavyLoadQueueBanner";
 
 function makeConnection(url: string): CustomServerConnection {
@@ -319,5 +321,76 @@ describe("HeavyLoadQueueBanner gating and controllers", () => {
     vi.advanceTimersByTime(HEAVY_LOAD_QUEUE_POLL_INTERVAL_MS * 5);
     expect(fetchStatus).toHaveBeenCalledTimes(1);
     poller.dispose();
+  });
+
+  it("subscribes to customEventsClient load-queue SSE push first and falls back cleanly on 404/401", async () => {
+    vi.useFakeTimers();
+    const snapshots: MobileHeavyLoadQueueSnapshot[] = [];
+    const fetchStatus = vi.fn(async () => ({
+      ok: true as const,
+      snapshot: makeSnapshot(9),
+    }));
+    const open = vi.fn(
+      async (
+        _connection: CustomServerConnection,
+        topics: string[],
+        _signal: AbortSignal,
+        deliver: (topic: "load-queue", payload: unknown) => void,
+      ) => {
+        expect(topics).toEqual(["load-queue"]);
+        deliver("load-queue", makeSnapshot(7));
+        await new Promise(() => undefined);
+      },
+    );
+    const client = createCustomEventsClient({
+      open: open as Parameters<typeof createCustomEventsClient>[0]["open"],
+      active: () => true,
+      onActiveChange: () => () => {},
+    });
+
+    const release = subscribeHeavyLoadQueueBannerEvents(
+      makeConnection("https://host.local"),
+      (snapshot) => snapshots.push(snapshot),
+      { subscribe: client, fetchStatus },
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(fetchStatus).not.toHaveBeenCalled();
+    expect(snapshots.map((item) => item.version)).toEqual([7]);
+
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // On a legacy host (SSE 404), it falls back to polling and stops after 401.
+    const fallbackFetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true as const, snapshot: makeSnapshot(10) })
+      .mockResolvedValueOnce({ ok: false as const, status: 401, error: "Unauthorized" });
+    const legacyClient = createCustomEventsClient({
+      open: vi.fn(async () => {
+        throw Object.assign(new Error("HTTP 404"), { status: 404 });
+      }),
+      active: () => true,
+      onActiveChange: () => () => {},
+    });
+    const fallbackSnapshots: MobileHeavyLoadQueueSnapshot[] = [];
+    const releaseLegacy = subscribeHeavyLoadQueueBannerEvents(
+      makeConnection("https://legacy.local"),
+      (snapshot) => fallbackSnapshots.push(snapshot),
+      { subscribe: legacyClient, fetchStatus: fallbackFetch },
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fallbackSnapshots.map((item) => item.version)).toEqual([10]);
+    expect(fallbackFetch).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(HEAVY_LOAD_QUEUE_POLL_INTERVAL_MS);
+    expect(fallbackFetch).toHaveBeenCalledTimes(2);
+
+    // 401 stops any further fallback polls.
+    await vi.advanceTimersByTimeAsync(HEAVY_LOAD_QUEUE_POLL_INTERVAL_MS * 4);
+    expect(fallbackFetch).toHaveBeenCalledTimes(2);
+    releaseLegacy();
   });
 });
