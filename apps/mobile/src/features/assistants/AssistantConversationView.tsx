@@ -47,6 +47,8 @@ import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useThreadShell } from "../../state/entities";
 
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import { ThreadHtmlRender } from "../threads/HtmlRenderWebView";
+import { ThreadMcpApp } from "../threads/McpAppWebView";
 import { PendingApprovalCard } from "../threads/PendingApprovalCard";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 
@@ -61,6 +63,7 @@ import type {
   useAssistantConversation,
 } from "./use-assistant-conversation";
 
+const CHAT_HORIZONTAL_PADDING = 16;
 const EMPTY_MOBILE_CHAT_BUBBLES: ReadonlyArray<MobileChatBubbleEntry> = [];
 
 function AssistantChatBubbleSeparator() {
@@ -133,6 +136,9 @@ export function AssistantConversationView({
   const navigation = useNavigation();
   const markdownStyles = useMarkdownPreviewStyles();
   const [quotaOpen, setQuotaOpen] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const contentWidth = Math.max(0, viewportWidth - CHAT_HORIZONTAL_PADDING * 2);
+  const iconColor = themeVariables?.["--color-icon-subtle"] ?? depthTokens.t3;
   const { environments } = useEnvironments();
 
   const { assistantThreadId, conversationThreadId, name } = props.chat;
@@ -276,10 +282,12 @@ export function AssistantConversationView({
             locale,
             lineColor: depthTokens.line,
             markdownStyles,
+            contentWidth,
+            iconColor,
           }}
           keyExtractor={(entry) => entry.id}
           getItemType={(entry) =>
-            entry.type === "message" && entry.message.role === "user" ? "user" : "assistant"
+            entry.type === "message" ? `message:${entry.message.role}` : entry.type
           }
           estimatedItemSize={120}
           drawDistance={500}
@@ -293,10 +301,13 @@ export function AssistantConversationView({
           onScrollBeginDrag={handleScrollBeginDrag}
           onScrollEndDrag={handleScrollEndDrag}
           onContentSizeChange={handleContentSizeChange}
-          onLayout={handleLayout}
+          onLayout={(event) => {
+            setViewportWidth(event.nativeEvent.layout.width);
+            handleLayout(event);
+          }}
           // The measured content includes the bar overlap; the native scroll offset starts at zero.
           contentContainerStyle={{
-            paddingHorizontal: 16,
+            paddingHorizontal: CHAT_HORIZONTAL_PADDING,
             paddingTop: props.topOverlap + 12,
             paddingBottom: 16,
           }}
@@ -336,6 +347,31 @@ export function AssistantConversationView({
             </Pressable>
           }
           renderItem={({ item: entry }) => {
+            if (entry.type === "html-render") {
+              return contentWidth > 0 ? (
+                <ThreadHtmlRender
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  render={entry.render}
+                  frameWidth={contentWidth}
+                  iconColor={iconColor}
+                />
+              ) : null;
+            }
+            if (entry.type === "mcp-app") {
+              return contentWidth > 0 ? (
+                <ThreadMcpApp
+                  key={entry.app.attachmentId}
+                  environmentId={environmentId}
+                  threadId={entry.sourceThreadId}
+                  conversationThreadId={threadId}
+                  itemId={entry.itemId}
+                  revision={entry.revision}
+                  app={entry.app}
+                  width={contentWidth}
+                />
+              ) : null;
+            }
             if (entry.type === "message" && entry.message.role === "user") {
               const presentedText = resolveUserMessagePresentation(entry.message).text;
               const userMarkdown =

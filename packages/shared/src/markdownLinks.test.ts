@@ -85,6 +85,7 @@ describe("inlineCodeFilePathCandidate", () => {
     "api.example.technology:8080",
     "Node-1.Example.NET.:5432",
     "server.local:3000",
+    "api.service.internal:8080",
   ])("keeps %s out of inline and explicit file links", (source) => {
     expect([inlineCodeFilePathCandidate(source), parseMarkdownFileLink(source)]).toEqual([
       null,
@@ -99,6 +100,8 @@ describe("inlineCodeFilePathCandidate", () => {
     ["README.md:12", { path: "README.md", line: 12 }],
     ["assistantHubWorkspaceLogic.ts:392", { path: "assistantHubWorkspaceLogic.ts", line: 392 }],
     ["allocator.cc:217", { path: "allocator.cc", line: 217 }],
+    ["script.pl:42", { path: "script.pl", line: 42 }],
+    ["allocator.android.cc:217", { path: "allocator.android.cc", line: 217 }],
     ["./example.cn:443", { path: "./example.cn", line: 443 }],
     ["src/example.app:80", { path: "src/example.app", line: 80 }],
   ])("keeps the file position in %s", (source, position) => {

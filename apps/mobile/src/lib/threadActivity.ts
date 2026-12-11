@@ -1268,16 +1268,24 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
     : null;
 }
 
-function finalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
+function retainedAssistantReplyIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
   const ids = new Set<MessageId>();
-  for (const entry of feed) {
+  for (const [index, entry] of feed.entries()) {
+    if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+    const { message } = entry;
+    const item = message.projectedItem?.item;
+    const phase = item?.type === "assistant_message" ? item.phase : undefined;
+    const previous = feed[index - 1];
     if (
-      entry.type === "message" &&
-      entry.message.role === "assistant" &&
-      entry.message.projectedItem?.item.type === "assistant_message" &&
-      entry.message.projectedItem.item.phase === "final_answer"
+      phase === "final_answer" ||
+      ((previous?.type === "html-render" || previous?.type === "mcp-app") &&
+        previous.runId !== null &&
+        previous.runId === message.runId &&
+        phase === undefined &&
+        !message.streaming &&
+        message.text.trim() !== "")
     ) {
-      ids.add(entry.message.id);
+      ids.add(message.id);
     }
   }
   return ids;
@@ -1292,7 +1300,7 @@ function deriveThreadFeedRunFolds(
   resolve: MessageResolver,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const terminalAssistantMessageIdByRun = new Map<RunId, string>();
-  const retainedAnswerIds = finalAnswerIds(feed);
+  const retainedAnswerIds = retainedAssistantReplyIds(feed);
   const interruptedRunIds = new Set<RunId>();
   const failedRunIds = new Set(feedFailedRunIds);
   const promptIndexByRunId = new Map<RunId, number>();
@@ -1809,7 +1817,7 @@ function zenAnswerMessageIds(
 ): ReadonlySet<MessageId> {
   const replies: Array<{ readonly message: ThreadFeedMessage; readonly index: number }> = [];
   const lastReplyByResponse = new Map<string, MessageId>();
-  const keptAnswers = new Set(finalAnswerIds(feed));
+  const keptAnswers = new Set(retainedAssistantReplyIds(feed));
   let userMessages = 0;
   let awaitingReply = false;
   let candidate: MessageId | null = null;

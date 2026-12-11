@@ -10,7 +10,7 @@ it("clears the overlaid bar and uses one size-driven scroll controller", () => {
   expect(view).toContain("paddingTop: props.topOverlap + 12");
   expect(view).not.toMatch(/flexGrow: 1|maintainScrollAtEnd|initialScrollAtEnd/);
   expect(view).toContain("onContentSizeChange={handleContentSizeChange}");
-  expect(view).toContain("onLayout={handleLayout}");
+  expect(view).toMatch(/onLayout=\{[\s\S]*?handleLayout\(event\);/);
 });
 
 it("exposes quota details from the bar and model settings from the composer", () => {

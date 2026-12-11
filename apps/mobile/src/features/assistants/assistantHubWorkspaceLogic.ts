@@ -3,10 +3,16 @@ import {
   type EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { resolveToolHost } from "../../lib/tool-host";
-import type { EnvironmentId, AssistantPreset, OrchestrationV2RunStatus } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  AssistantPreset,
+  OrchestrationV2RunStatus,
+  RunId,
+} from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import { workEntryHiddenByToolCallVisibility } from "@t3tools/client-runtime/work-log/presentation";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -389,70 +395,80 @@ export function resolveAssistantRuntimeStatus(
   return { label: resolve(msg("Working…")), tone: "active", spinning: true };
 }
 
-export type MobileChatBubbleEntry = Extract<ThreadFeedEntry, { type: "message" | "sent-message" }>;
+export type MobileChatBubbleEntry = Extract<
+  ThreadFeedEntry,
+  { type: "message" | "sent-message" | "html-render" | "mcp-app" }
+>;
 
-/**
- * Keeps assistant chats focused on user messages, image/file attachments, and final assistant
- * replies. Pre-tool assistant narration is only collapsed when a later non-empty assistant text
- * reply actually arrives in the same response segment, so tool calls or failures never swallow
- * prior explanations.
- */
 export function selectAssistantChatBubbles(
   feed: ReadonlyArray<ThreadFeedEntry>,
 ): MobileChatBubbleEntry[] {
   const result: MobileChatBubbleEntry[] = [];
-  for (let index = 0; index < feed.length; index += 1) {
-    const entry = feed[index];
-    if (!entry) continue;
+  for (const [index, entry] of feed.entries()) {
+    if (entry.type === "html-render" || entry.type === "mcp-app") {
+      result.push(entry);
+      continue;
+    }
     if (entry.type === "sent-message") {
       if (entry.text.trim().length > 0) result.push(entry);
       continue;
     }
-    if (entry.type !== "message") {
+    if (entry.type !== "message") continue;
+    const { message } = entry;
+    if (message.text.trim().length === 0 && message.attachments.length === 0) continue;
+
+    const item = message.projectedItem?.item;
+    const previous = feed[index - 1];
+    if (
+      message.role === "assistant" &&
+      message.attachments.length === 0 &&
+      !message.streaming &&
+      item?.type === "assistant_message" &&
+      item.phase === "commentary" &&
+      item.delivery !== "async" &&
+      previous?.type !== "html-render" &&
+      previous?.type !== "mcp-app" &&
+      message.runId !== null &&
+      hasAnswerAfterToolCalls(feed, index, message.runId)
+    ) {
       continue;
     }
-    const hasText = entry.message.text.trim().length > 0;
-    const hasAttachments = entry.message.attachments.length > 0;
-    if (!hasText && !hasAttachments) {
-      continue;
-    }
-    if (entry.message.role === "user") {
-      result.push(entry);
-      continue;
-    }
-    if (hasAttachments) {
-      result.push(entry);
-      continue;
-    }
-    const currentRunId = entry.message.runId;
-    let supersededInSameResponse = false;
-    for (let nextIndex = index + 1; nextIndex < feed.length; nextIndex += 1) {
-      const next = feed[nextIndex];
-      if (!next) continue;
-      if (next.type === "message" && next.message.role === "user") {
-        break;
-      }
-      if (next.type === "sent-message") {
-        continue;
-      }
-      const nextRunId = next.type === "message" ? next.message.runId : next.runId;
-      if (currentRunId !== null && nextRunId !== null && nextRunId !== currentRunId) {
-        break;
-      }
-      if (
-        next.type === "message" &&
-        next.message.role === "assistant" &&
-        next.message.text.trim().length > 0
-      ) {
-        supersededInSameResponse = true;
-        break;
-      }
-    }
-    if (!supersededInSameResponse) {
-      result.push(entry);
-    }
+    result.push(entry);
   }
   return result;
+}
+
+function hasAnswerAfterToolCalls(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  commentaryIndex: number,
+  runId: RunId,
+): boolean {
+  let sawToolCall = false;
+  for (let index = commentaryIndex + 1; index < feed.length; index += 1) {
+    const entry = feed[index]!;
+    if (entry.type === "message") {
+      const { message } = entry;
+      const item = message.projectedItem?.item;
+      return (
+        sawToolCall &&
+        message.role === "assistant" &&
+        message.runId === runId &&
+        !message.streaming &&
+        message.text.trim().length > 0 &&
+        item?.type === "assistant_message" &&
+        item.phase !== "commentary" &&
+        item.phase !== "partial_answer" &&
+        item.delivery !== "async"
+      );
+    }
+    if (entry.type !== "activity-group" || entry.runId !== runId) return false;
+    for (const { workEntry } of entry.activities) {
+      if (workEntry.itemType === "reasoning") continue;
+      if (!workEntryHiddenByToolCallVisibility(workEntry, "hideSuccessful")) return false;
+      sawToolCall = true;
+    }
+  }
+  return false;
 }
 
 export interface AssistantPendingSubagentTask {

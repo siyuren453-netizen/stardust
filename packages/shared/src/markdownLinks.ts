@@ -128,6 +128,7 @@ const HOST_PORT_PATTERN =
 const IPV4_HOST_PATTERN = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const ADDITIONAL_HOST_PORT_TLDS = new Set([
   "email",
+  "internal",
   "local",
   "museum",
   "network",
@@ -197,7 +198,6 @@ const COUNTRY_HOSTNAME_TLDS = new Set([
   "tr",
   "sg",
   "hk",
-  // C++ sources end in `.cc`, so `allocator.cc:217` names a file, not a host and port.
   "cc",
 ]);
 
@@ -220,9 +220,11 @@ function isBareHostPort(value: string): boolean {
   const dot = host.lastIndexOf(".");
   if (dot < 0) return false;
   const suffix = host.slice(dot + 1);
+  // Bare C++ and Perl filenames also end in country-code domains.
+  if (suffix === "cc" || suffix === "pl") return false;
   return (
     GENERIC_HOSTNAME_TLDS.has(suffix) ||
-    (suffix !== "cc" && COUNTRY_HOSTNAME_TLDS.has(suffix)) ||
+    COUNTRY_HOSTNAME_TLDS.has(suffix) ||
     ADDITIONAL_HOST_PORT_TLDS.has(suffix)
   );
 }

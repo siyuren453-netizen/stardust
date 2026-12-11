@@ -858,19 +858,28 @@ interface SupersededAttemptFold {
   readonly hiddenEntryIds: ReadonlySet<string>;
 }
 
-// Only an explicit final phase proves a reply cut short by steering was an answer.
 function retainedAssistantReplyEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlySet<string> {
   const replyEntryIds = new Set<string>();
   const lastOutputByAttemptId = new Map<RunAttemptId, TimelineEntry>();
-  for (const entry of timelineEntries) {
-    if (
-      entry.kind === "message" &&
-      entry.projectedItem?.item.type === "assistant_message" &&
-      entry.projectedItem.item.phase === "final_answer"
-    )
-      replyEntryIds.add(entry.id);
+  for (const [index, entry] of timelineEntries.entries()) {
+    if (entry.kind === "message" && entry.message.role === "assistant") {
+      const item = entry.projectedItem?.item;
+      const phase = item?.type === "assistant_message" ? item.phase : undefined;
+      const previous = timelineEntries[index - 1];
+      if (
+        phase === "final_answer" ||
+        ((previous?.kind === "html-render" || previous?.kind === "mcp-app") &&
+          previous.runId !== null &&
+          previous.runId === entry.message.runId &&
+          phase === undefined &&
+          !entry.message.streaming &&
+          entry.message.text.trim() !== "")
+      ) {
+        replyEntryIds.add(entry.id);
+      }
+    }
 
     if (
       entry.attempt?.status !== "superseded" ||

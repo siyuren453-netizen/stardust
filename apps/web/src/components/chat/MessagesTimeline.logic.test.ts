@@ -84,67 +84,113 @@ describe("deriveMessagesTimelineRows", () => {
     ["html-render", "other-run", false],
     ["html-render", null, false],
     [null, null, false],
-  ] as const)("suppresses the empty fallback for %s in %s: %s", (kind, renderRun, expected) => {
-    const at = "2026-11-06T00:00:00Z";
-    const runId = RunId.make("reply-run");
-    const renderBase = {
-      id: "render",
-      createdAt: at,
-      runId: renderRun ? RunId.make(renderRun) : null,
-    };
-    const embedded: TimelineEntry[] =
-      kind === "html-render"
-        ? [
-            {
-              ...renderBase,
-              kind,
-              htmlRender: { attachmentId: "preview", title: "Preview", height: 420 },
-            },
-          ]
-        : kind === "mcp-app"
+  ] as const)(
+    "associates an embedded %s result with its reply in %s: %s",
+    (kind, renderRun, expected) => {
+      const at = "2026-11-06T00:00:00Z";
+      const runId = RunId.make("reply-run");
+      const renderBase = {
+        id: "render",
+        createdAt: at,
+        runId: renderRun ? RunId.make(renderRun) : null,
+      };
+      const embedded: TimelineEntry[] =
+        kind === "html-render"
           ? [
               {
                 ...renderBase,
                 kind,
-                sourceThreadId: ThreadId.make("thread"),
-                itemId: TurnItemId.make("app"),
-                revision: "1",
-                mcpApp: {
-                  attachmentId: "app",
-                  server: "weather",
-                  tool: "weather",
-                  resourceUri: "ui://weather",
-                },
+                htmlRender: { attachmentId: "preview", title: "Preview", height: 420 },
               },
             ]
-          : [];
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [
-        ...embedded,
-        {
-          kind: "message",
-          id: "reply",
-          createdAt: at,
-          message: {
-            id: MessageId.make("reply"),
-            role: "assistant",
-            runId,
-            text: "",
-            streaming: false,
+          : kind === "mcp-app"
+            ? [
+                {
+                  ...renderBase,
+                  kind,
+                  sourceThreadId: ThreadId.make("thread"),
+                  itemId: TurnItemId.make("app"),
+                  revision: "1",
+                  mcpApp: {
+                    attachmentId: "app",
+                    server: "weather",
+                    tool: "weather",
+                    resourceUri: "ui://weather",
+                  },
+                },
+              ]
+            : [];
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: [
+          ...embedded,
+          {
+            kind: "message",
+            id: "reply",
             createdAt: at,
-            updatedAt: at,
+            message: {
+              id: MessageId.make("reply"),
+              role: "assistant",
+              runId,
+              text: "",
+              streaming: false,
+              createdAt: at,
+              updatedAt: at,
+            },
           },
+        ],
+        latestRun: null,
+        isWorking: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      const reply = rows.find((row) => row.kind === "message" && row.id === "reply");
+      expect(reply).toMatchObject({ suppressEmptyResponse: expected });
+
+      const reportReply: TimelineEntry = {
+        kind: "message",
+        id: "assistant:14",
+        createdAt: "2026-11-06T01:07:00Z",
+        message: {
+          id: MessageId.make("assistant:14"),
+          role: "assistant",
+          runId,
+          text: "报告的主要结论。",
+          streaming: false,
+          createdAt: "2026-11-06T01:07:00Z",
+          updatedAt: "2026-11-06T01:07:00Z",
         },
-      ],
-      latestRun: null,
-      isWorking: false,
-      activeTurnStartedAt: null,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    const reply = rows.find((row) => row.kind === "message" && row.id === "reply");
-    expect(reply).toMatchObject({ suppressEmptyResponse: expected });
-  });
+      };
+      const wakeReply: TimelineEntry = {
+        ...reportReply,
+        id: "assistant:15",
+        createdAt: "2026-11-06T01:14:00Z",
+        message: {
+          ...reportReply.message,
+          id: MessageId.make("assistant:15"),
+          text: "后台命令已完成。",
+          createdAt: "2026-11-06T01:14:00Z",
+          updatedAt: "2026-11-06T01:14:00Z",
+        },
+      };
+      const timelineEntries = [...embedded, reportReply, wakeReply];
+      const deriveRows = (toolCallVisibility: "showAll" | "zen") =>
+        deriveMessagesTimelineRows({
+          timelineEntries,
+          isWorking: false,
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+          toolCallVisibility,
+        })
+          .filter((row) => row.kind === "message")
+          .map((row) => row.id);
+
+      expect(deriveRows("zen")).toEqual(
+        expected ? ["assistant:14", "assistant:15"] : ["assistant:15"],
+      );
+      if (expected) expect(deriveRows("showAll")).toEqual(["assistant:14", "assistant:15"]);
+    },
+  );
 
   it.each(["alone", "before tool", "before commentary and tool"])(
     "keeps an unfinished task update static %s",

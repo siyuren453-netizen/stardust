@@ -19,7 +19,10 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -102,6 +105,8 @@ vi.mock("../../components/ComposerEditor", () => ({ ComposerEditor: () => null }
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
 vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 vi.mock("../../components/ui/VideoPreviewModal", () => ({ VideoPreviewModal: () => null }));
+vi.mock("../threads/HtmlRenderWebView", () => ({ ThreadHtmlRender: () => null }));
+vi.mock("../threads/McpAppWebView", () => ({ ThreadMcpApp: () => null }));
 vi.mock("../threads/ComposerAttachmentButton", () => ({ ComposerAttachmentButton: () => null }));
 vi.mock("../../state/composer-attachment-uploads", () => ({
   uploadComposerAttachmentShared: vi.fn(),
@@ -143,10 +148,6 @@ vi.mock("../../components/ui/useBarInset", () => ({
 }));
 vi.mock("../../lib/uuid", () => ({
   uuidv4: () => "test-uuid",
-}));
-vi.mock("../../lib/threadActivity", () => ({
-  buildThreadFeed: () => [],
-  createThreadFeedCache: () => ({}),
 }));
 vi.mock("../../native/NativeScrollViewMarker", () => ({
   NativeScrollView: (props: { children?: ReactNode }) => props.children,
@@ -268,7 +269,11 @@ import {
   SPECIALIST_PRESETS,
 } from "../../custom/assistantProfiles";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-import type { ThreadFeedEntry } from "../../lib/threadActivity";
+import {
+  buildThreadFeed,
+  deriveThreadFeedPresentation,
+  type ThreadFeedEntry,
+} from "../../lib/threadActivity";
 import { buildAssistantCardMenu, buildAssistantHubLookupMaps } from "./assistantHubWorkspaceLogic";
 import { ThreadBotActions, useThreadBotActions } from "./ThreadBotActions";
 import {
@@ -292,6 +297,81 @@ import {
   isAssistantScrollNearBottom,
   resolveAssistantStickToBottom,
 } from "./use-assistant-conversation-scroll";
+
+type AssistantFeedTestItem =
+  | Pick<
+      Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>,
+      "type" | "messageId" | "text" | "streaming" | "phase"
+    >
+  | Pick<
+      Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+      "type" | "toolName" | "input" | "output"
+    >
+  | Pick<
+      Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
+      "type" | "input" | "output" | "exitCode"
+    >
+  | Pick<
+      Extract<OrchestrationV2TurnItem, { type: "notification" }>,
+      "type" | "source" | "outcome" | "summary"
+    >;
+
+const assistantCommand = {
+  type: "command_execution",
+  input: "check",
+  output: "ok",
+  exitCode: 0,
+} as const;
+
+function assistantMessage(
+  id: string,
+  text: string,
+  phase?: "commentary" | "partial_answer" | "final_answer",
+) {
+  return {
+    type: "assistant_message",
+    messageId: MessageId.make(id),
+    text,
+    streaming: false,
+    ...(phase ? { phase } : {}),
+  } as const;
+}
+
+function buildAssistantFeed(
+  items: readonly AssistantFeedTestItem[],
+  times: readonly string[] = [],
+) {
+  return buildThreadFeed(
+    items.map((item, position) => {
+      const id = TurnItemId.make(`item-${position}`);
+      const threadId = ThreadId.make("assistant-thread");
+      const time = DateTime.makeUnsafe(`2026-12-01T${times[position] ?? `01:07:0${position}`}Z`);
+      return {
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: id,
+        item: {
+          id,
+          threadId,
+          runId: RunId.make("same-run"),
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: position,
+          status: "completed",
+          title: null,
+          startedAt: time,
+          completedAt: time,
+          updatedAt: time,
+          ...item,
+        },
+      };
+    }),
+  );
+}
 
 function makeShell(overrides: Partial<EnvironmentThreadShell> = {}): EnvironmentThreadShell {
   return {
@@ -1021,138 +1101,17 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(combined).not.toContain("#7692FF");
   });
 
-  it("hides thinking traces, run durations, and intermediate pre-tool narration in assistant chat while keeping final replies", () => {
-    const run1 = RunId.make("run-1");
-    const run2 = RunId.make("run-2");
-    const feed: ReadonlyArray<ThreadFeedEntry> = [
-      {
-        type: "message",
-        id: "u1",
-        createdAt: "2026-12-01T04:20:09.000Z",
-        message: {
-          id: MessageId.make("u1"),
-          role: "user",
-          text: "同步最新发版记录",
-          attachments: [],
-          runId: run1,
-          streaming: false,
-          visibility: "local",
-          sourceThreadId: ThreadId.make("thread-1"),
-          createdAt: "2026-12-01T04:20:09.000Z",
-          updatedAt: "2026-12-01T04:20:09.000Z",
-        },
-      },
-      {
-        type: "thinking",
-        id: "t1",
-        createdAt: "2026-12-01T04:20:20.000Z",
-        runId: run1,
-      },
-      {
-        type: "message",
-        id: "a1-mid",
-        createdAt: "2026-12-01T04:20:32.000Z",
-        message: {
-          id: MessageId.make("a1-mid"),
-          role: "assistant",
-          text: "我快速核实一遍线上状态，确认无误后汇报给你。",
-          attachments: [],
-          runId: run1,
-          streaming: false,
-          visibility: "local",
-          sourceThreadId: ThreadId.make("thread-1"),
-          createdAt: "2026-12-01T04:20:32.000Z",
-          updatedAt: "2026-12-01T04:20:32.000Z",
-        },
-      },
-      {
-        type: "work-toggle",
-        id: "wt1",
-        createdAt: "2026-12-01T04:20:45.000Z",
-        runId: run1,
-        groupId: "g1",
-        hiddenCount: 2,
-        expanded: false,
-        summary: "Ran command",
-        summaryKind: "command",
-        hasFailure: false,
-        live: false,
-        shimmer: false,
-      },
-      {
-        type: "message",
-        id: "a1-final",
-        createdAt: "2026-12-01T04:21:11.000Z",
-        message: {
-          id: MessageId.make("a1-final"),
-          role: "assistant",
-          text: "微光 v2.5.0 已核实全部绿灯。",
-          attachments: [],
-          runId: run1,
-          streaming: false,
-          visibility: "local",
-          sourceThreadId: ThreadId.make("thread-1"),
-          createdAt: "2026-12-01T04:21:11.000Z",
-          updatedAt: "2026-12-01T04:21:11.000Z",
-        },
-      },
-      {
-        type: "message",
-        id: "u2",
-        createdAt: "2026-12-01T04:22:00.000Z",
-        message: {
-          id: MessageId.make("u2"),
-          role: "user",
-          text: "继续看下公网状态",
-          attachments: [],
-          runId: run2,
-          streaming: false,
-          visibility: "local",
-          sourceThreadId: ThreadId.make("thread-1"),
-          createdAt: "2026-12-01T04:22:00.000Z",
-          updatedAt: "2026-12-01T04:22:00.000Z",
-        },
-      },
-      {
-        type: "message",
-        id: "a2-mid",
-        createdAt: "2026-12-01T04:22:05.000Z",
-        message: {
-          id: MessageId.make("a2-mid"),
-          role: "assistant",
-          text: "好的，我现在去查一下。",
-          attachments: [],
-          runId: run2,
-          streaming: false,
-          visibility: "local",
-          sourceThreadId: ThreadId.make("thread-1"),
-          createdAt: "2026-12-01T04:22:05.000Z",
-          updatedAt: "2026-12-01T04:22:05.000Z",
-        },
-      },
-      {
-        type: "work-toggle",
-        id: "wt2",
-        createdAt: "2026-12-01T04:22:08.000Z",
-        runId: run2,
-        groupId: "g2",
-        hiddenCount: 1,
-        expanded: false,
-        summary: "Running command",
-        summaryKind: "command",
-        hasFailure: false,
-        live: true,
-        shimmer: true,
-      },
-    ];
-
-    // Pre-tool narration `a1-mid` is collapsed because `a1-final` provides a later non-empty text
-    // reply in the same run; `a2-mid` is preserved because run2 has not produced a later text reply yet.
+  it("folds explicit pre-tool commentary only when that response has a later answer", () => {
+    const feed = buildAssistantFeed([
+      assistantMessage("commentary", "我正在核实线上状态。", "commentary"),
+      assistantCommand,
+      assistantMessage("final", "线上状态正常。", "final_answer"),
+      assistantMessage("last-commentary", "我再查下公网。", "commentary"),
+      assistantCommand,
+    ]);
     expect(selectAssistantChatBubbles(feed).map((entry) => entry.id)).toEqual([
-      "u1",
-      "a1-final",
-      "u2",
-      "a2-mid",
+      "final",
+      "last-commentary",
     ]);
 
     const workspaceSource = readAssistantWorkspaceSource();
@@ -1164,6 +1123,99 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(workspaceSource).toContain("threadEnvironment.delete");
     expect(workspaceSource).toContain("assistantConversationOf");
   });
+
+  it.each(["html-render", "mcp-app"] as const)(
+    "keeps the %s card and both replies when background work wakes the same run",
+    (card) => {
+      const tool =
+        card === "html-render"
+          ? {
+              toolName: "t3-code.html_render",
+              output: { htmlRender: { attachmentId: "report", title: "运行报告", height: 320 } },
+            }
+          : {
+              toolName: "reports.summary",
+              output: {
+                t3McpApp: {
+                  attachmentId: "report",
+                  server: "reports",
+                  tool: "summary",
+                  resourceUri: "ui://reports/summary",
+                },
+              },
+            };
+      const feed = buildAssistantFeed(
+        [
+          assistantMessage("intro", "报告放在下面。", "commentary"),
+          { type: "dynamic_tool", input: {}, ...tool },
+          assistantMessage("assistant:14", "主要结论。".repeat(164) + "核实完毕"),
+          {
+            type: "notification",
+            source: { kind: "background_task" },
+            outcome: "completed",
+            summary: "后台命令已完成",
+          },
+          assistantMessage("assistant:15", "后台命令已完成。"),
+        ],
+        ["01:06:55", "01:07:00", "01:07:05", "01:14:00", "01:14:05"],
+      );
+
+      expect(
+        selectAssistantChatBubbles(feed).map((entry) =>
+          entry.type === "message" ? entry.id : entry.type,
+        ),
+      ).toEqual(["intro", card, "assistant:14", "assistant:15"]);
+
+      const rows = deriveThreadFeedPresentation(
+        feed,
+        null,
+        new Set(),
+        undefined,
+        null,
+        false,
+        undefined,
+        {
+          toolCallVisibility: "zen",
+          revealedMessageId: null,
+        },
+      );
+      expect(
+        rows
+          .filter((entry) => entry.type === card || entry.type === "message")
+          .map((entry) => (entry.type === "message" ? entry.id : entry.type)),
+      ).toEqual([card, "assistant:14", "assistant:15"]);
+    },
+  );
+
+  it("keeps commentary if a same-run notification starts the next response", () => {
+    const feed = buildAssistantFeed([
+      assistantMessage("first", "我等命令执行完。", "commentary"),
+      assistantCommand,
+      {
+        type: "notification",
+        source: { kind: "background_task" },
+        outcome: "completed",
+        summary: "后台命令已完成",
+      },
+      assistantMessage("second", "后台结果已收到。"),
+    ]);
+    expect(selectAssistantChatBubbles(feed).map((entry) => entry.id)).toEqual(["first", "second"]);
+  });
+
+  it.each(["final_answer", "partial_answer", undefined] as const)(
+    "keeps a reply with phase %s even when another tool and reply follow immediately",
+    (phase) => {
+      const feed = buildAssistantFeed([
+        assistantMessage("first", "第一项已完成。", phase),
+        assistantCommand,
+        assistantMessage("second", "第二项也完成了。"),
+      ]);
+      expect(selectAssistantChatBubbles(feed).map((entry) => entry.id)).toEqual([
+        "first",
+        "second",
+      ]);
+    },
+  );
 
   it("preserves attachment-only user/assistant messages and never collapses attachment replies", () => {
     const run1 = RunId.make("run-attach-1");
