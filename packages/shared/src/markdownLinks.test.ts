@@ -32,7 +32,6 @@ describe("inlineCodeFilePathCandidate", () => {
   // regression: #13909 model ids in inline code do not become file chips
   it.each([
     ["src\\main.ts", "src/main.ts"],
-    ["allocator.cc:217", "allocator.cc:217"],
     ["src/http.ts:42-64", "src/http.ts:42-64"],
     ["http.ts:42-64", "http.ts:42-64"],
     ["origin/main", null],
@@ -74,6 +73,38 @@ describe("inlineCodeFilePathCandidate", () => {
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
+
+  it.each([
+    "api.h54ea1acc.nyat.app:30590",
+    "127.0.0.1:3425",
+    "192.168.31.14:24800",
+    "localhost:3000",
+    "example.io:443",
+    "example.cn:443",
+    "api.example.co.uk:8443",
+    "api.example.technology:8080",
+    "Node-1.Example.NET.:5432",
+    "server.local:3000",
+  ])("keeps %s out of inline and explicit file links", (source) => {
+    expect([inlineCodeFilePathCandidate(source), parseMarkdownFileLink(source)]).toEqual([
+      null,
+      null,
+    ]);
+  });
+
+  it.each([
+    ["http.ts:42", { path: "http.ts", line: 42 }],
+    ["src/index.ts:10:3", { path: "src/index.ts", line: 10, column: 3 }],
+    ["./main.tf#L42C3", { path: "./main.tf", line: 42, column: 3 }],
+    ["README.md:12", { path: "README.md", line: 12 }],
+    ["assistantHubWorkspaceLogic.ts:392", { path: "assistantHubWorkspaceLogic.ts", line: 392 }],
+    ["allocator.cc:217", { path: "allocator.cc", line: 217 }],
+    ["./example.cn:443", { path: "./example.cn", line: 443 }],
+    ["src/example.app:80", { path: "src/example.app", line: 80 }],
+  ])("keeps the file position in %s", (source, position) => {
+    expect(inlineCodeFilePathCandidate(source)).toBe(source);
+    expect(parseMarkdownFileLink(source)).toEqual(position);
+  });
 });
 
 describe("parseMarkdownFileLink", () => {
@@ -88,6 +119,9 @@ describe("parseMarkdownFileLink", () => {
     ["+page.svelte", "+page.svelte"],
     ["[id].tsx", "[id].tsx"],
     ["/\\server\\share\\x.ts", "/\\server\\share\\x.ts"],
+    ["example.app", "example.app"],
+    ["example.app:42:3", "example.app"],
+    ["example.app:42-50", "example.app"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
   });

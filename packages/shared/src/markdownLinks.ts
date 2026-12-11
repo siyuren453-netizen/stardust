@@ -123,6 +123,20 @@ export const EXTENSIONLESS_FILE_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
+const HOST_PORT_PATTERN =
+  /^([a-z\d](?:[a-z\d-]*[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]*[a-z\d])?)*)\.?:\d+$/i;
+const IPV4_HOST_PATTERN = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+const ADDITIONAL_HOST_PORT_TLDS = new Set([
+  "email",
+  "local",
+  "museum",
+  "network",
+  "services",
+  "software",
+  "solutions",
+  "technology",
+  "test",
+]);
 
 const GENERIC_HOSTNAME_TLDS = new Set([
   "com",
@@ -199,6 +213,20 @@ function looksLikeHostname(segment: string, hasPosition: boolean): boolean {
   return !hasPosition && COUNTRY_HOSTNAME_TLDS.has(lastLabel);
 }
 
+function isBareHostPort(value: string): boolean {
+  const host = HOST_PORT_PATTERN.exec(value)?.[1]?.toLowerCase();
+  if (host === undefined) return false;
+  if (SINGLE_LABEL_HOSTNAMES.has(host) || IPV4_HOST_PATTERN.test(host)) return true;
+  const dot = host.lastIndexOf(".");
+  if (dot < 0) return false;
+  const suffix = host.slice(dot + 1);
+  return (
+    GENERIC_HOSTNAME_TLDS.has(suffix) ||
+    (suffix !== "cc" && COUNTRY_HOSTNAME_TLDS.has(suffix)) ||
+    ADDITIONAL_HOST_PORT_TLDS.has(suffix)
+  );
+}
+
 export function inlineCodeFilePathCandidate(codeText: string): string | null {
   const trimmed = codeText.trim();
   if (trimmed.length === 0 || trimmed.includes("`") || /[<>]/.test(trimmed)) return null;
@@ -209,6 +237,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
   const hasPosition = POSITION_SUFFIX_PATTERN.test(candidate);
   if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
+  if (hasPosition && isBareHostPort(candidate)) return null;
   if (ELIDED_PATH_SEGMENT_PATTERN.test(candidate.replace(POSITION_SUFFIX_PATTERN, ""))) return null;
 
   const hasExplicitPathShape =
@@ -430,7 +459,7 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
     splitMarkdownLinkSearchAndHash(normalized);
   const path = stripSlashPrefixedWindowsDrive(safeDecodeURIComponent(source.path.trim()));
   const hash = safeDecodeURIComponent(source.hash.trim());
-  if (path.length === 0 || hasExternalScheme(path)) return null;
+  if (path.length === 0 || hasExternalScheme(path) || isBareHostPort(path)) return null;
 
   const position = parseFilePathLink(path, hash);
   // `src\a.ts` is Windows-relative. A link that already parses keeps its spelling, since POSIX
