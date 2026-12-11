@@ -12,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
 import {
+  AntigravityCliUsageError,
   AntigravityKeyringError,
   decodeGoKeyringSecret,
   makeAntigravityUsageProbe,
@@ -77,6 +78,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
     authMethod?: "oauth-personal" | "oauth-business" | "gemini-api-key";
     keyringSecret?: string;
     readKeyringSecret?: Parameters<typeof makeAntigravityUsageProbe>[0]["readKeyringSecret"];
+    runCliUsage?: Parameters<typeof makeAntigravityUsageProbe>[0]["runCliUsage"];
     /** Reads the OS keyring instead of `keyringSecret`. */
     nativeKeyring?: boolean;
   } = {},
@@ -170,6 +172,7 @@ const fixture = Effect.fn("AntigravityUsageTest.fixture")(function* (
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: options.authMethod ?? "oauth-personal",
+    ...(options.runCliUsage ? { runCliUsage: options.runCliUsage } : {}),
     ...(options.nativeKeyring
       ? {}
       : { readKeyringSecret: options.readKeyringSecret ?? Effect.succeed(options.keyringSecret) }),
@@ -1091,6 +1094,141 @@ describe("Antigravity subscription limits", () => {
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       Effect.provideService(HostProcess.Platform, "darwin"),
     ),
+  );
+
+  it.effect(
+    "reads macOS quota via the CLI usage command without touching the system Keychain",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* TestClock.setTime(
+          DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-11T14:30:00Z")),
+        );
+        let cliCalls = 0;
+        let keyringCalls = 0;
+        const cliPayload = JSON.stringify({
+          status: "SUCCESS",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    {
+                      id: "gemini-weekly",
+                      name: "Weekly Limit Remaining",
+                      description: "You have used some of your weekly limit.",
+                      window: "weekly",
+                      remaining_fraction: 0.88,
+                      reset_time: "2026-12-16T10:13:44Z",
+                    },
+                    {
+                      id: "gemini-5h",
+                      name: "Five Hour Limit Remaining",
+                      description: "You have used some of your 5-hour limit.",
+                      window: "5h",
+                      remaining_fraction: 0.87,
+                      reset_time: "2026-12-11T16:20:23Z",
+                    },
+                  ],
+                },
+                {
+                  name: "Claude and GPT models",
+                  buckets: [
+                    {
+                      id: "3p-5h",
+                      name: "Five Hour Limit Remaining",
+                      window: "5h",
+                      remaining_fraction: 1,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+        const usage = yield* fixture({
+          missingToken: true,
+          readKeyringSecret: Effect.sync(() => {
+            keyringCalls++;
+            return undefined;
+          }),
+          runCliUsage: Effect.sync(() => {
+            cliCalls++;
+            return { _tag: "ok" as const, stdout: cliPayload };
+          }),
+        });
+
+        // Unsigned macOS profile still does not run the CLI against the machine-wide Keychain.
+        expect(yield* usage.hasSavedSignIn).toBe(false);
+        expect((yield* usage.probe).unavailable?.reason).toBe("unsupported");
+        expect(cliCalls).toBe(0);
+        expect(keyringCalls).toBe(0);
+
+        const authStatePath = path.join(
+          path.dirname(usage.tokenPath),
+          "cache",
+          "acp-auth-state.json",
+        );
+        yield* fs.makeDirectory(path.dirname(authStatePath), { recursive: true });
+        yield* fs.writeFileString(authStatePath, JSON.stringify({ methodId: "oauth-personal" }));
+
+        const [signedIn, limits] = yield* Effect.all([usage.hasSavedSignIn, usage.probe], {
+          concurrency: 2,
+        });
+        expect(signedIn).toBe(true);
+        expect(cliCalls).toBe(1);
+        expect(keyringCalls).toBe(0);
+        expect(usage.requests).toEqual([]);
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows.map((window) => [window.id, Math.round(window.usedPercent)])).toEqual(
+          [
+            ["3p-5h", 0],
+            ["gemini-5h", 13],
+            ["gemini-weekly", 12],
+          ],
+        );
+
+        // Cached within 45s, invalidated immediately by clear.
+        yield* TestClock.adjust("44 seconds");
+        expect((yield* usage.probe).unavailable).toBeUndefined();
+        expect(cliCalls).toBe(1);
+        yield* usage.clear;
+        expect((yield* usage.probe).unavailable).toBeUndefined();
+        expect(cliCalls).toBe(2);
+
+        // Native macOS keyring fallback without runCliUsage must never access @napi-rs/keyring.
+        const nativeMac = yield* fixture({
+          authMethod: "oauth-business",
+          missingToken: true,
+          nativeKeyring: true,
+        });
+        expect(yield* nativeMac.hasSavedSignIn).toBe(false);
+        expect((yield* nativeMac.probe).unavailable?.reason).toBe("unsupported");
+
+        // Signed-out and failing CLI outcomes map to unsupported and probeFailed respectively.
+        const signedOutCli = yield* fixture({
+          authMethod: "oauth-business",
+          missingToken: true,
+          runCliUsage: Effect.succeed({ _tag: "signedOut" as const }),
+        });
+        expect(yield* signedOutCli.hasSavedSignIn).toBe(false);
+        expect((yield* signedOutCli.probe).unavailable?.reason).toBe("unsupported");
+
+        const failedCli = yield* fixture({
+          authMethod: "oauth-business",
+          missingToken: true,
+          runCliUsage: Effect.fail(new AntigravityCliUsageError({ detail: "boom" })),
+        });
+        expect(yield* failedCli.hasSavedSignIn).toBe(false);
+        expect((yield* failedCli.probe).unavailable?.reason).toBe("probeFailed");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+      ),
   );
 
   it.effect.runIf(HostProcess.Platform.defaultValue() === "win32")(

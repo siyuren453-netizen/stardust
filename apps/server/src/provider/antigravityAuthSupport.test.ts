@@ -27,6 +27,7 @@ import {
   type AntigravityAuthConfig,
   type AntigravityProfile,
   buildAntigravityAcpSpawnInput,
+  buildAntigravityUsageEnvironment,
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
@@ -72,6 +73,7 @@ describe("Antigravity process environment", () => {
       GEMINI_HOME: "/shared-gemini-home",
       gemini_home: "/alias-shared-home",
       AGY_ACP_FORCE_FILE_STORAGE: "0",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
       agy_cli_disable_auto_update: "0",
       BROWSER: "open-real-browser",
       browser: "another-real-browser",
@@ -156,6 +158,47 @@ describe("Antigravity process environment", () => {
       spawnFor({ authMethod: "oauth-personal", apiKey: "", gcpProject: "", gcpLocation: "" })
         .SSH_CONNECTION,
     ).toBe("127.0.0.1 0 127.0.0.1 0");
+  });
+
+  it("sanitizes ambient credentials and display variables for `agy usage --json`", () => {
+    const personalEnv = buildAntigravityUsageEnvironment({
+      profileDirectory: profile.geminiHome,
+      baseEnv: {
+        HOME: "/Users/developer",
+        PATH: "/usr/bin",
+        DISPLAY: ":0",
+        WAYLAND_DISPLAY: "wayland-0",
+        GEMINI_API_KEY: "ambient-gemini-key",
+        GOOGLE_API_KEY: "ambient-google-key",
+        GOOGLE_CLOUD_PROJECT: "ambient-project",
+        GOOGLE_CLOUD_LOCATION: "ambient-location",
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+      },
+    });
+    expect(personalEnv).toEqual({
+      HOME: "/Users/developer",
+      PATH: "/usr/bin",
+      GEMINI_HOME: profile.geminiHome,
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    });
+
+    const enterpriseEnv = buildAntigravityUsageEnvironment({
+      profileDirectory: profile.geminiHome,
+      baseEnv: { PATH: "/usr/bin" },
+      auth: {
+        authMethod: "oauth-business",
+        apiKey: "",
+        gcpProject: "enterprise-proj",
+        gcpLocation: "us-central1",
+      },
+    });
+    expect(enterpriseEnv).toEqual({
+      PATH: "/usr/bin",
+      GOOGLE_CLOUD_PROJECT: "enterprise-proj",
+      GOOGLE_CLOUD_LOCATION: "us-central1",
+      GEMINI_HOME: profile.geminiHome,
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    });
   });
 
   it("isolates TEMP and TMP to the profile directory on Windows", () => {

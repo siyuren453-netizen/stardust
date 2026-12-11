@@ -74,6 +74,7 @@ const removedEnvironmentKeys = new Set([
   "AGY_ACP_ENABLE_OAUTH",
   "GEMINI_HOME",
   "AGY_ACP_FORCE_FILE_STORAGE",
+  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
   "AGY_CLI_DISABLE_AUTO_UPDATE",
   "BROWSER",
   "PYTHONUNBUFFERED",
@@ -544,6 +545,32 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   }
   return profile;
 });
+
+export function buildAntigravityUsageEnvironment(input: {
+  readonly profileDirectory: string;
+  readonly baseEnv?: NodeJS.ProcessEnv;
+  readonly auth?: AntigravityAuthConfig;
+}): NodeJS.ProcessEnv {
+  const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
+  const environment: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(input.baseEnv ?? process.env)) {
+    const upper = key.toUpperCase();
+    if (!removedEnvironmentKeys.has(upper) && upper !== "DISPLAY" && upper !== "WAYLAND_DISPLAY") {
+      environment[key] = value;
+    }
+  }
+  return {
+    ...environment,
+    ...(auth.authMethod === "oauth-business"
+      ? {
+          ...(auth.gcpProject ? { GOOGLE_CLOUD_PROJECT: auth.gcpProject } : {}),
+          ...(auth.gcpLocation ? { GOOGLE_CLOUD_LOCATION: auth.gcpLocation } : {}),
+        }
+      : {}),
+    GEMINI_HOME: input.profileDirectory,
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+  };
+}
 
 export function buildAntigravityAcpSpawnInput(input: {
   readonly installation: { readonly executablePath: string };

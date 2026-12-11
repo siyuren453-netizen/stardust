@@ -44,6 +44,7 @@ import {
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
+  buildAntigravityUsageEnvironment,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
@@ -70,7 +71,7 @@ import {
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityProvider } from "../AntigravityProvider.ts";
-import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
+import { makeAntigravityUsageProbe, runAntigravityCliUsage } from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -162,8 +163,9 @@ export const AntigravityDriver: ProviderDriver<
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* mergeProviderInstanceEnvironment(environment);
+    const platform = yield* HostProcess.Platform;
     const userHome = resolveAntigravityUserHome(
-      yield* HostProcess.Platform,
+      platform,
       processEnvironment,
       yield* HostProcess.HomeDirectory,
     );
@@ -187,6 +189,23 @@ export const AntigravityDriver: ProviderDriver<
     const usageLimitsProbe = yield* makeAntigravityUsageProbe({
       profileDirectory,
       authMethod: auth.authMethod,
+      ...(platform === "darwin"
+        ? {
+            runCliUsage: runAntigravityCliUsage({
+              spawner,
+              resolveSpawn: installation.resolve(settings.binaryPath, processEnvironment).pipe(
+                Effect.map((executable) => ({
+                  command: executable.executablePath,
+                  env: buildAntigravityUsageEnvironment({
+                    profileDirectory,
+                    baseEnv: processEnvironment,
+                    auth,
+                  }),
+                })),
+              ),
+            }),
+          }
+        : {}),
     });
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");

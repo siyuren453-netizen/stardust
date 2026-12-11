@@ -15,6 +15,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as ChildProcess from "effect/process/ChildProcess";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
   FetchHttpClient,
   HttpClient,
@@ -23,6 +25,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
+import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
@@ -91,6 +94,38 @@ const Summary = Schema.Struct({
   ),
   buckets: Schema.optional(Schema.Array(Bucket)),
 });
+const CliUsageBucket = Schema.Struct({
+  id: Schema.optional(Schema.NonEmptyString),
+  bucketId: Schema.optional(Schema.NonEmptyString),
+  name: Schema.optional(Schema.String),
+  displayName: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  window: Schema.optional(Schema.String),
+  remaining_fraction: Schema.optional(Schema.Number),
+  remainingFraction: Schema.optional(Schema.Number),
+  reset_time: Schema.optional(Schema.String),
+  resetTime: Schema.optional(Schema.String),
+  disabled: Schema.optional(Schema.Boolean),
+});
+const CliUsageGroup = Schema.Struct({
+  name: Schema.optional(Schema.String),
+  displayName: Schema.optional(Schema.String),
+  buckets: Schema.optional(Schema.Array(CliUsageBucket)),
+});
+const CliUsageOutput = Schema.Struct({
+  status: Schema.optional(Schema.String),
+  command: Schema.optional(
+    Schema.Struct({
+      name: Schema.optional(Schema.String),
+      data: Schema.optional(
+        Schema.Struct({
+          groups: Schema.optional(Schema.Array(CliUsageGroup)),
+          buckets: Schema.optional(Schema.Array(CliUsageBucket)),
+        }),
+      ),
+    }),
+  ),
+});
 const Models = Schema.Struct({
   models: Schema.Record(
     Schema.String,
@@ -108,6 +143,7 @@ const decodeAcpAuthState = Schema.decodeEffect(Schema.fromJsonString(AcpAuthStat
 const decodeTokenResponse = Schema.decodeUnknownEffect(TokenResponse);
 const decodeUserInfo = Schema.decodeUnknownEffect(UserInfo);
 const decodeSummary = Schema.decodeUnknownEffect(Summary);
+const decodeCliUsageOutput = Schema.decodeEffect(Schema.fromJsonString(CliUsageOutput));
 const decodeModels = Schema.decodeUnknownEffect(Models);
 
 function iso(value: string | undefined): string | undefined {
@@ -181,6 +217,93 @@ export class AntigravityKeyringError extends Schema.TaggedError<AntigravityKeyri
   }
 }
 
+export type AntigravityCliUsageResult =
+  | { readonly _tag: "ok"; readonly stdout: string }
+  | { readonly _tag: "signedOut" };
+
+export class AntigravityCliUsageError extends Schema.TaggedError<AntigravityCliUsageError>()(
+  "AntigravityCliUsageError",
+  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export const runAntigravityCliUsage = Effect.fn("AntigravityUsageProbe.runCliUsage")(
+  function* (input: {
+    readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    readonly resolveSpawn: Effect.Effect<
+      { readonly command: string; readonly env: NodeJS.ProcessEnv },
+      unknown
+    >;
+  }): Effect.fn.Return<AntigravityCliUsageResult, AntigravityCliUsageError> {
+    const { command, env } = yield* input.resolveSpawn.pipe(
+      Effect.mapError(
+        (cause) =>
+          new AntigravityCliUsageError({
+            detail: "Could not resolve the Antigravity CLI executable.",
+            cause,
+          }),
+      ),
+    );
+    const child = yield* input.spawner
+      .spawn(
+        ChildProcess.make(command, ["usage", "--json"], {
+          env,
+          extendEnv: false,
+          shell: false,
+          stdin: "ignore",
+        }),
+      )
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new AntigravityCliUsageError({
+              detail: "Could not start the Antigravity CLI usage check.",
+              cause,
+            }),
+        ),
+      );
+    const [stdout, stderr, exitCode] = yield* Effect.all(
+      [
+        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+        child.exitCode,
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new AntigravityCliUsageError({
+            detail: "Could not read the Antigravity CLI usage output.",
+            cause,
+          }),
+      ),
+    );
+    if (!stdout.truncated && Number(exitCode) === 0 && stdout.text.trim().length > 0) {
+      return { _tag: "ok", stdout: stdout.text } satisfies AntigravityCliUsageResult;
+    }
+    const combined = `${stderr.text}\n${stdout.text}`;
+    if (/please sign in|not signed in|sign in required|authentication required/i.test(combined)) {
+      return { _tag: "signedOut" } satisfies AntigravityCliUsageResult;
+    }
+    return yield* new AntigravityCliUsageError({
+      detail: "Antigravity CLI usage check returned a non-zero exit status.",
+    });
+  },
+  Effect.scoped,
+  Effect.timeoutOrElse({
+    duration: "15 seconds",
+    orElse: () =>
+      Effect.fail(
+        new AntigravityCliUsageError({
+          detail: "Antigravity CLI usage check timed out.",
+        }),
+      ),
+  }),
+);
+
 // A single-executable server resolves packages on disk only through `require`.
 const requireExternal = NodeModule.createRequire(import.meta.url);
 
@@ -242,25 +365,28 @@ export function readWindowsCliCredential(
   }
 }
 
-// Loaded lazily: a native binding that fails to load must not take the provider down.
+// go-keyring on macOS deletes and recreates its Keychain item on every OAuth refresh, dropping T3
+// from the item ACL and raising a password modal. macOS uses the CLI's own `usage --json` instead.
 const readCliKeyringSecret = (platform: NodeJS.Platform, architecture: NodeJS.Architecture) =>
-  Effect.tryPromise({
-    try: async () => {
-      const secret =
-        platform === "win32"
-          ? readWindowsCliCredential(architecture)
-          : await new (
-              requireExternal("@napi-rs/keyring") as {
-                readonly AsyncEntry: new (
-                  service: string,
-                  user: string,
-                ) => { getSecret(): Promise<Uint8Array | null | undefined> };
-              }
-            ).AsyncEntry("gemini", "antigravity").getSecret();
-      return secret ? decodeGoKeyringSecret(secret) : undefined;
-    },
-    catch: (cause) => new AntigravityKeyringError({ cause }),
-  });
+  platform === "darwin"
+    ? Effect.succeed(undefined)
+    : Effect.tryPromise({
+        try: async () => {
+          const secret =
+            platform === "win32"
+              ? readWindowsCliCredential(architecture)
+              : await new (
+                  requireExternal("@napi-rs/keyring") as {
+                    readonly AsyncEntry: new (
+                      service: string,
+                      user: string,
+                    ) => { getSecret(): Promise<Uint8Array | null | undefined> };
+                  }
+                ).AsyncEntry("gemini", "antigravity").getSecret();
+          return secret ? decodeGoKeyringSecret(secret) : undefined;
+        },
+        catch: (cause) => new AntigravityKeyringError({ cause }),
+      });
 
 const makeMacKeyringCache = (
   readSecret: Effect.Effect<string | undefined, AntigravityKeyringError>,
@@ -288,11 +414,6 @@ const makeMacKeyringCache = (
             : Duration.zero,
     },
   );
-
-// Every profile that uses the macOS keychain reads the same system entry.
-const macKeyringCache = Effect.runSync(
-  makeMacKeyringCache(readCliKeyringSecret("darwin", HostProcess.Architecture.defaultValue())),
-);
 
 /** Keys an account by its Google ID, which matches across machines and hubs; refresh tokens do not. */
 const antigravityAccountFingerprint = (userInfo: unknown) =>
@@ -380,10 +501,72 @@ function modelWindows(models: typeof Models.Type) {
   return [...windows.values()];
 }
 
+function normalizeCliUsageBucket(
+  bucket: typeof CliUsageBucket.Type,
+): typeof Bucket.Type | undefined {
+  const bucketId = bucket.bucketId ?? bucket.id;
+  if (!bucketId) return undefined;
+  const remainingFraction = bucket.remainingFraction ?? bucket.remaining_fraction;
+  const resetTime = bucket.resetTime ?? bucket.reset_time;
+  const displayName = bucket.displayName ?? bucket.name;
+  return {
+    bucketId,
+    ...(remainingFraction === undefined ? {} : { remainingFraction }),
+    ...(resetTime === undefined ? {} : { resetTime }),
+    ...(bucket.window === undefined ? {} : { window: bucket.window }),
+    ...(displayName === undefined ? {} : { displayName }),
+    ...(bucket.description === undefined ? {} : { description: bucket.description }),
+    ...(bucket.disabled === undefined ? {} : { disabled: bucket.disabled }),
+  };
+}
+
+const cliUsageWindows = (stdout: string, requestedAt: number) =>
+  decodeCliUsageOutput(stdout).pipe(
+    Effect.flatMap((output) => {
+      if (output.status !== undefined && output.status !== "SUCCESS") {
+        return Effect.fail(
+          new AntigravityCliUsageError({
+            detail: "Antigravity CLI usage check did not succeed.",
+          }),
+        );
+      }
+      const data = output.command?.data;
+      const summary: typeof Summary.Type = {
+        ...(data?.groups
+          ? {
+              groups: data.groups.map((group) => ({
+                ...((group.displayName ?? group.name) === undefined
+                  ? {}
+                  : { displayName: group.displayName ?? group.name }),
+                ...(group.buckets
+                  ? {
+                      buckets: group.buckets.flatMap((entry) => {
+                        const normalized = normalizeCliUsageBucket(entry);
+                        return normalized ? [normalized] : [];
+                      }),
+                    }
+                  : {}),
+              })),
+            }
+          : {}),
+        ...(data?.buckets
+          ? {
+              buckets: data.buckets.flatMap((entry) => {
+                const normalized = normalizeCliUsageBucket(entry);
+                return normalized ? [normalized] : [];
+              }),
+            }
+          : {}),
+      };
+      return Effect.succeed(summaryWindows(summary, requestedAt).windows);
+    }),
+  );
+
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly readKeyringSecret?: Effect.Effect<string | undefined, AntigravityKeyringError>;
+  readonly runCliUsage?: Effect.Effect<AntigravityCliUsageResult, AntigravityCliUsageError>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -405,15 +588,31 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   );
   const readKeyringSecret = input.readKeyringSecret ?? readCliKeyringSecret(platform, architecture);
   const macKeyring =
-    platform !== "darwin"
+    platform !== "darwin" || input.readKeyringSecret === undefined
       ? undefined
-      : input.readKeyringSecret === undefined
-        ? macKeyringCache
-        : yield* makeMacKeyringCache(input.readKeyringSecret);
-  // A probe timing out cannot cancel the native prompt. Leave the shared read running.
+      : yield* makeMacKeyringCache(input.readKeyringSecret);
   const readMacKeyring =
     macKeyring &&
     Cache.get(macKeyring, "antigravity").pipe(Effect.forkDetach, Effect.flatMap(Fiber.join));
+  const cliUsageCache = input.runCliUsage
+    ? yield* Cache.makeWith(
+        (_key: "antigravity") =>
+          Effect.gen(function* () {
+            const requestedAt = yield* Clock.currentTimeMillis;
+            const outcome = yield* input.runCliUsage!;
+            if (outcome._tag === "signedOut") {
+              return { _tag: "signedOut" as const };
+            }
+            const windows = yield* cliUsageWindows(outcome.stdout, requestedAt);
+            return { _tag: "ok" as const, windows };
+          }),
+        {
+          capacity: 1,
+          timeToLive: (exit) =>
+            Exit.isSuccess(exit) ? Duration.seconds(45) : Duration.seconds(15),
+        },
+      )
+    : undefined;
   // On macOS, the 1.5 CLI still writes Google account sign-ins to the login keychain even when
   // SSH_CONNECTION is set. Require this profile's acp-auth-state.json to match oauth-personal so
   // signed-out Google profiles never inherit another app's keychain entry.
@@ -505,6 +704,25 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           .pipe(Effect.flatMap(decodeCliToken));
         signIn = { token, expiresAt: Date.parse(token.expiry ?? "") };
       } else if (yield* canFallbackToKeyring) {
+        if (cliUsageCache) {
+          const cliResult = yield* Cache.get(cliUsageCache, "antigravity");
+          if (cliResult._tag === "signedOut") {
+            cachedCli = undefined;
+            return makeUnavailableUsageLimits({
+              checkedAt,
+              reason: "unsupported",
+              message: "Sign in with Google to see Antigravity limits.",
+            });
+          }
+          if (cliResult.windows.length === 0) {
+            return makeUnavailableUsageLimits({
+              checkedAt,
+              reason: "probeFailed",
+              message: "Antigravity did not return usable quota information.",
+            });
+          }
+          return makeUsageLimits({ checkedAt, windows: cliResult.windows });
+        }
         if (macKeyring && readMacKeyring) {
           const entry = yield* readMacKeyring;
           signIn = entry;
@@ -699,12 +917,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     hasSavedSignIn: Effect.gen(function* () {
       if ((yield* fs.exists(tokenPath)) || (yield* fs.exists(cliTokenPath))) return true;
       if (!(yield* canFallbackToKeyring)) return false;
+      if (cliUsageCache) {
+        return (yield* Cache.get(cliUsageCache, "antigravity"))._tag === "ok";
+      }
       return (yield* readMacKeyring ?? readKeyringSecret) !== undefined;
     }).pipe(Effect.orElseSucceed(() => false)),
     clear: Effect.sync(() => {
       cached = undefined;
       cachedCli = undefined;
       generation++;
-    }),
+    }).pipe(Effect.andThen(cliUsageCache ? Cache.invalidateAll(cliUsageCache) : Effect.void)),
   };
 });

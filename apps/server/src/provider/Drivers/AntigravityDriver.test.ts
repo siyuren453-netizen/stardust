@@ -370,9 +370,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           "initialize",
           "auth/login",
           "session/new",
+          "session/set_config_option",
+          "session/set_config_option",
           "initialize",
           "auth/login",
           "session/new",
+          "session/set_config_option",
+          "session/set_config_option",
         ]);
         expect(
           requests
@@ -451,7 +455,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection,
             runtimePolicy: cliPolicy,
           });
-          expect(h.launches.at(-1)?.args).toEqual([
+          expect(
+            h.launches.filter((launch) => launch.tempDirectory !== undefined).at(-1)?.args,
+          ).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
@@ -960,6 +966,95 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         ).toEqual([
           ["gemini-5h", 25],
           ["gemini-weekly", 50],
+        ]);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "queries Antigravity usage limits on macOS through `agy usage --json` without Keychain reads",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const nodePath = yield* HostProcess.ExecutablePath;
+        const instanceId = ProviderInstanceId.make("antigravity-macos-cli-usage-probe");
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          instanceId,
+        );
+        const acpCacheDir = path.join(directories.profile, "antigravity-acp", "cache");
+        yield* fs.makeDirectory(acpCacheDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(acpCacheDir, "acp-auth-state.json"),
+          JSON.stringify({ methodId: "oauth-personal" }),
+        );
+        const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-mac-usage-" });
+        const scriptPath = path.join(binDir, "agy-usage.mjs");
+        const wrapperPath = path.join(binDir, "agy");
+        yield* fs.writeFileString(
+          scriptPath,
+          [
+            'if (process.argv[2] !== "usage" || process.argv[3] !== "--json") process.exit(2);',
+            "if (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY) process.exit(3);",
+            `if (process.env.GEMINI_HOME !== ${JSON.stringify(directories.profile)}) process.exit(4);`,
+            'if (process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== "true") process.exit(5);',
+            "process.stdout.write(JSON.stringify({",
+            '  status: "SUCCESS",',
+            "  command: {",
+            '    name: "usage",',
+            "    data: {",
+            "      groups: [{",
+            '        name: "Gemini Models",',
+            "        buckets: [",
+            '          { id: "gemini-5h", window: "5h", remaining_fraction: 0.8, reset_time: "2099-01-01T05:00:00Z", description: "active" },',
+            '          { id: "gemini-weekly", window: "weekly", remaining_fraction: 0.6, reset_time: "2099-01-07T00:00:00Z", description: "active" },',
+            "        ],",
+            "      }],",
+            "    },",
+            "  },",
+            "}));",
+            "",
+          ].join("\n"),
+        );
+        yield* fs.writeFileString(
+          wrapperPath,
+          `#!/bin/sh\nexec ${shellQuote(nodePath)} ${shellQuote(scriptPath)} "$@"\n`,
+        );
+        yield* fs.chmod(wrapperPath, 0o755);
+
+        const instance = yield* AntigravityDriver.create({
+          instanceId,
+          displayName: "macOS CLI usage probe",
+          enabled: true,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [{ name: "GEMINI_API_KEY", value: "must-be-stripped" }],
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provide(
+            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+              managedDirectory: config.stateDir,
+              resolve: () =>
+                Effect.succeed({
+                  executablePath: wrapperPath,
+                  source: "managed",
+                  version: "1.5.12",
+                  managedVersionDirectory: binDir,
+                }),
+              acquire: () => Effect.die("unused"),
+            }),
+          ),
+        );
+        const snapshot = yield* instance.snapshot.refresh;
+        expect(snapshot.usageLimits?.unavailable).toBeUndefined();
+        expect(
+          snapshot.usageLimits?.windows.map((window) => [
+            window.id,
+            Math.round(window.usedPercent),
+          ]),
+        ).toEqual([
+          ["gemini-5h", 20],
+          ["gemini-weekly", 40],
         ]);
       }),
   );
