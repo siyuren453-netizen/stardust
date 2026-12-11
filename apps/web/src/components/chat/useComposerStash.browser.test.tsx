@@ -4,7 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
-import { isMacPlatform } from "../../lib/utils";
+import { platformProfile } from "../../lib/PlatformProfile";
 import {
   PROMPT_STASH_STORAGE_KEY,
   usePromptStashStore,
@@ -77,7 +77,7 @@ it("keeps the draft when stashing while a pasted image is still compressing", as
   } satisfies StashInput;
   await using _screen = await render(<Harness input={input} />);
 
-  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const mod = platformProfile.id === "mac" ? { metaKey: true } : { ctrlKey: true };
   await act(() => {
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true }),
@@ -140,7 +140,7 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
 
   const composer = screen.container.querySelector("textarea")!;
   composer.focus();
-  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const mod = platformProfile.id === "mac" ? { metaKey: true } : { ctrlKey: true };
   const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
   await act(() => {
     composer.dispatchEvent(event);

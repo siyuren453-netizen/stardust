@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { createComposerDraftPersistence } from "./composerDraftPersistence";
+import {
+  createComposerDraftMediaStore,
+  createComposerDraftPersistence,
+} from "./composerDraftPersistence";
 
 afterEach(() => vi.useRealTimers());
 function setup() {
@@ -80,5 +83,67 @@ describe("recoverable composer persistence", () => {
     expect(() => controller.flush()).not.toThrow();
     expect(controller.getStatus()).toBe("unavailable");
     expect(JSON.parse(controller.recovery().pendingRecord!).state.prompt).toBe("keep me");
+  });
+
+  it("falls back to compact serialization on quota errors instead of staying unavailable", () => {
+    const saved = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (value.length > 200) throw new DOMException("Full", "QuotaExceededError");
+        saved.set(key, value);
+      },
+      removeItem: (key: string) => {
+        saved.delete(key);
+      },
+    };
+    const controller = createComposerDraftPersistence<{ prompt: string; dataUrl: string }>({
+      storage: () => storage,
+      serialize: (value) => JSON.stringify({ state: value }),
+      serializeFallback: (value) => JSON.stringify({ state: { prompt: value.prompt } }),
+    });
+    controller.setItem("draft", { prompt: "keep my text", dataUrl: "x".repeat(500) });
+    controller.flush();
+    expect(controller.getStatus()).toBe("saved");
+    expect(JSON.parse(saved.get("draft")!).state).toEqual({ prompt: "keep my text" });
+  });
+
+  it("stays unavailable when even the quota fallback exceeds storage", () => {
+    const storage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+      removeItem: () => {},
+    };
+    const controller = createComposerDraftPersistence<{ prompt: string; dataUrl: string }>({
+      storage: () => storage,
+      serialize: (value) => JSON.stringify({ state: value }),
+      serializeFallback: (value) => JSON.stringify({ state: { prompt: value.prompt } }),
+    });
+    controller.setItem("draft", { prompt: "keep my text", dataUrl: "x".repeat(500) });
+    controller.flush();
+    expect(controller.getStatus()).toBe("unavailable");
+  });
+
+  it("degrades safely when IndexedDB is absent or throws on access", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+    try {
+      Object.defineProperty(globalThis, "indexedDB", {
+        configurable: true,
+        get() {
+          throw new DOMException("Blocked", "SecurityError");
+        },
+      });
+      const media = createComposerDraftMediaStore("test-blocked-db");
+      expect(media.isAvailable()).toBe(false);
+      expect(await media.put("k1", "data:image/png;base64,AA==")).toBe(false);
+      expect(await media.get("k1")).toBeNull();
+      expect((await media.getMany(["k1"])).size).toBe(0);
+      await expect(media.delete("k1")).resolves.toBeUndefined();
+    } finally {
+      if (original) Object.defineProperty(globalThis, "indexedDB", original);
+      else delete (globalThis as Record<string, unknown>).indexedDB;
+    }
   });
 });

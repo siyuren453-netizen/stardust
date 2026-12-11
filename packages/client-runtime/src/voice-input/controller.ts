@@ -1,3 +1,5 @@
+// @effect-diagnostics globalTimers:off - This client voice controller runs outside an Effect runtime.
+
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import * as Schema from "effect/Schema";
 import { replaceTextRange } from "@t3tools/shared/composerTrigger";
@@ -13,6 +15,8 @@ import type { MFunctionType } from "gt-i18n/types";
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 export const VOICE_RECORDING_LIMIT_SECONDS = 5 * 60;
+export const VOICE_TRANSCRIPTION_TIMEOUT_MS = 60_000;
+export const VOICE_TRANSCRIPTION_ABORT_GRACE_MS = 5_000;
 
 export const MICROPHONE_PERMISSION_ERROR = msg(
   "Microphone access is required for voice input. Allow access in your browser or system settings and try again.",
@@ -220,6 +224,7 @@ type VoiceInputSession = {
 
 let activeSession: VoiceInputSession | null = null;
 let activeTranscriptionOperation: Promise<unknown> | null = null;
+let activeTranscriptionCleanup: (() => void) | null = null;
 
 function acquireSession(): VoiceInputSession | null {
   if (activeSession) return null;
@@ -239,17 +244,100 @@ function releaseSession(token: VoiceInputSession | null): void {
   }
 }
 
-async function runTranscriptionOperation<T>(operation: () => Promise<T>): Promise<T> {
+async function runTranscriptionOperation<T>(
+  operation: () => Promise<T>,
+  options: {
+    readonly signal?: AbortSignal;
+    readonly timeoutSignal?: AbortSignal;
+    readonly timeoutMs?: number;
+    readonly abortGraceMs?: number;
+    readonly onTimeout?: () => void;
+  } = {},
+): Promise<T> {
   if (activeTranscriptionOperation) {
     throw new Error("voice-operation-busy");
   }
 
-  const promise = operation();
-  activeTranscriptionOperation = promise;
+  const timeoutMs = options.timeoutMs ?? VOICE_TRANSCRIPTION_TIMEOUT_MS;
+  const abortGraceMs = options.abortGraceMs ?? VOICE_TRANSCRIPTION_ABORT_GRACE_MS;
+  const { signal, timeoutSignal, onTimeout } = options;
+
+  let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  let abortTimer: ReturnType<typeof setTimeout> | null = null;
+  let rejectGuard!: (error: Error) => void;
+  const guardPromise = new Promise<never>((_, reject) => {
+    rejectGuard = reject;
+  });
+
+  const triggerTimeout = () => {
+    onTimeout?.();
+    rejectGuard(new Error("voice-operation-timeout"));
+  };
+
+  const onAbort = () => {
+    if (abortTimer !== null) return;
+    abortTimer = setTimeout(() => {
+      abortTimer = null;
+      rejectGuard(new Error("voice-operation-aborted"));
+    }, abortGraceMs);
+  };
+
+  const cleanup = () => {
+    if (timeoutTimer !== null) {
+      clearTimeout(timeoutTimer);
+      timeoutTimer = null;
+    }
+    if (abortTimer !== null) {
+      clearTimeout(abortTimer);
+      abortTimer = null;
+    }
+    signal?.removeEventListener("abort", onAbort);
+    timeoutSignal?.removeEventListener("abort", triggerTimeout);
+  };
+
+  if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
+    timeoutTimer = setTimeout(() => {
+      timeoutTimer = null;
+      triggerTimeout();
+    }, timeoutMs);
+  }
+
+  if (timeoutSignal) {
+    if (timeoutSignal.aborted) {
+      cleanup();
+      onTimeout?.();
+      throw new Error("voice-operation-timeout");
+    }
+    timeoutSignal.addEventListener("abort", triggerTimeout, { once: true });
+  }
+
+  if (signal) {
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  }
+
+  let rawPromise: Promise<T>;
   try {
-    return await promise;
+    rawPromise = operation();
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+  // Suppress unhandled rejections if a wedged provider settles after timeout or abort release.
+  void rawPromise.catch(() => {});
+
+  const guarded = Promise.race([rawPromise, guardPromise]);
+  activeTranscriptionOperation = guarded;
+  activeTranscriptionCleanup = cleanup;
+  try {
+    return await guarded;
   } finally {
-    if (activeTranscriptionOperation === promise) activeTranscriptionOperation = null;
+    cleanup();
+    if (activeTranscriptionOperation === guarded) activeTranscriptionOperation = null;
+    if (activeTranscriptionCleanup === cleanup) activeTranscriptionCleanup = null;
   }
 }
 
@@ -300,6 +388,7 @@ export class VoiceInputController {
   private sessionToken: VoiceInputSession | null = null;
   private transcription: PreparedVoiceTranscription | null = null;
   private liveTranscription: Promise<{ text: string | null } | { error: unknown }> | null = null;
+  private liveTranscriptionTimeoutController: AbortController | null = null;
   private transcriptionAbortController: AbortController | null = null;
   private postProcessingAbortController: AbortController | null = null;
   private skipPostProcessingRequested = false;
@@ -397,8 +486,12 @@ export class VoiceInputController {
       }
 
       try {
-        this.transcription = await runTranscriptionOperation(() =>
-          transcriber.prepare({ signal: abortController.signal }),
+        this.transcription = await runTranscriptionOperation(
+          () => transcriber.prepare({ signal: abortController.signal }),
+          {
+            signal: abortController.signal,
+            onTimeout: () => abortController.abort(),
+          },
         );
       } catch (error) {
         if (this.isCurrent(operationToken))
@@ -428,8 +521,16 @@ export class VoiceInputController {
       if (this.transcription.start && this.recordingUri) {
         const start = this.transcription.start;
         const uri = this.recordingUri;
-        this.liveTranscription = runTranscriptionOperation(() =>
-          start(uri, { signal: abortController.signal }),
+        const liveTimeoutController = new AbortController();
+        this.liveTranscriptionTimeoutController = liveTimeoutController;
+        this.liveTranscription = runTranscriptionOperation(
+          () => start(uri, { signal: abortController.signal }),
+          {
+            signal: abortController.signal,
+            timeoutSignal: liveTimeoutController.signal,
+            timeoutMs: VOICE_RECORDING_LIMIT_SECONDS * 1_000 + VOICE_TRANSCRIPTION_TIMEOUT_MS,
+            onTimeout: () => abortController.abort(),
+          },
         ).then(
           (text) => ({ text }),
           (error: unknown) => {
@@ -595,18 +696,35 @@ export class VoiceInputController {
         return;
       }
 
-      const signal = this.transcriptionAbortController.signal;
+      const abortController = this.transcriptionAbortController;
+      const signal = abortController.signal;
       const capturedDraft = this.capturedDraft;
       let transcript: string;
       try {
-        const live = this.liveTranscription ? await this.liveTranscription : null;
+        let live: { text: string | null } | { error: unknown } | null = null;
+        if (this.liveTranscription) {
+          const liveTimeoutController = this.liveTranscriptionTimeoutController;
+          const liveStopTimer = setTimeout(() => {
+            liveTimeoutController?.abort();
+          }, VOICE_TRANSCRIPTION_TIMEOUT_MS);
+          try {
+            live = await this.liveTranscription;
+          } finally {
+            clearTimeout(liveStopTimer);
+          }
+        }
         if (live && "error" in live) throw live.error;
         transcript =
           live?.text ??
-          (await runTranscriptionOperation(() =>
-            transcription.streaming
-              ? transcription.streaming.finish({ signal })
-              : transcription.transcribe(recordingUri!, { signal }),
+          (await runTranscriptionOperation(
+            () =>
+              transcription.streaming
+                ? transcription.streaming.finish({ signal })
+                : transcription.transcribe(recordingUri!, { signal }),
+            {
+              signal,
+              onTimeout: () => abortController.abort(),
+            },
           ));
       } catch (error) {
         if (this.isCurrent(operationToken)) {
@@ -729,6 +847,7 @@ export class VoiceInputController {
     }
     await this.liveTranscription;
     this.liveTranscription = null;
+    this.liveTranscriptionTimeoutController = null;
     this.recordingUri = null;
     this.deleteOwnedRecordings();
     await this.releaseAudioSession();
@@ -798,6 +917,8 @@ export class VoiceInputController {
 }
 
 export function resetVoiceInputGlobalsForTests(): void {
+  activeTranscriptionCleanup?.();
+  activeTranscriptionCleanup = null;
   activeSession = null;
   activeTranscriptionOperation = null;
 }

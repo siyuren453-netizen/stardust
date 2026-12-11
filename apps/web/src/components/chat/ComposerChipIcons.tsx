@@ -1,5 +1,6 @@
 import { useId, type SVGProps } from "react";
 
+/* oxlint-disable shadcn/no-raw-colors -- fixed brand artwork */
 export function GeminiChipIcon(props: SVGProps<SVGSVGElement>) {
   const id = useId();
   return (
@@ -18,6 +19,7 @@ export function GeminiChipIcon(props: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+/* oxlint-enable shadcn/no-raw-colors */
 
 export function GrokChipIcon(props: SVGProps<SVGSVGElement>) {
   return (

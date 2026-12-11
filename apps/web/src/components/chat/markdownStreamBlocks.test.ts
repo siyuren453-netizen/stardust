@@ -31,6 +31,12 @@ describe("splitMarkdownBlocks", () => {
     "## Done:\n\n## Done",
     "## `Setup`\n\n## Setup",
     "## a ` x ` b\n\n## a x b",
+    "## a ` x` b\n\n## a x b",
+    "## **Setup**\n\n## _Setup_",
+    "## **`foo_bar`**\n\n## foo_bar",
+    "## Fix `Array<string>` and **bold** and _italic_\n\n```tsx\n<div>Hello</div>\nconst re = /[^a-z]/;\n```\n\nAfter code.",
+    "## `* a *`\n\n## * a *",
+    "## _foo_bar_\n\n## foo_bar",
     "# Setup\n\n# $$ Setup $$\n\n[second](#setup-1)",
     "# Setup\n\n# Setup\n\n[Second setup](#setup-1)",
     "\ufeff# Setup\n\n# Setup\n\n[second](#setup-1)",
@@ -65,6 +71,53 @@ describe("splitMarkdownBlocks", () => {
   it.each(punctuatedHeadings)("keeps splitting headings with prose punctuation: %s", (heading) => {
     expect(splitMarkdownBlocks(`## ${heading}\n\nNext paragraph.`)).toEqual([
       `## ${heading}\n\n`,
+      "Next paragraph.",
+    ]);
+  });
+
+  it.each([
+    "`Setup`",
+    "Fix `splitMarkdownBlocks` and `foo_bar`",
+    "**Bold** and *italic* and _underlined_ heading",
+    "Use **`Array<string>`** with `a[0]`",
+    "Update `composer_draft_store`",
+  ])("keeps splitting headings with inline code or simple emphasis: %s", (heading) => {
+    expect(splitMarkdownBlocks(`## ${heading}\n\nNext paragraph.`)).toEqual([
+      `## ${heading}\n\n`,
+      "Next paragraph.",
+    ]);
+  });
+
+  it("keeps splitting when JSX, HTML tags, or negated character-class regexes appear inside fenced code blocks", () => {
+    const markdown = [
+      "Intro paragraph.",
+      "",
+      "```tsx",
+      "export function Card() {",
+      "  const re = /[^a-z0-9]/;",
+      "  return <div>{re.source}</div>;",
+      "}",
+      "```",
+      "",
+      "Closing paragraph.",
+    ].join("\n");
+    expect(splitMarkdownBlocks(markdown)).toEqual([
+      "Intro paragraph.\n\n",
+      "```tsx\nexport function Card() {\n  const re = /[^a-z0-9]/;\n  return <div>{re.source}</div>;\n}\n```\n\n",
+      "Closing paragraph.",
+    ]);
+  });
+
+  it("returns null when code or emphasis headings produce duplicate slugs", () => {
+    expect(splitMarkdownBlocks("## `Setup`\n\n## Setup")).toBeNull();
+    expect(splitMarkdownBlocks("## a ` x ` b\n\n## a x b")).toBeNull();
+    expect(splitMarkdownBlocks("## **Setup**\n\n## _Setup_")).toBeNull();
+    expect(splitMarkdownBlocks("## **`foo_bar`**\n\n## foo_bar")).toBeNull();
+  });
+
+  it("does not treat a spaced [^ ...] pattern as a footnote reference", () => {
+    expect(splitMarkdownBlocks("Match [^ a] in prose.\n\nNext paragraph.")).toEqual([
+      "Match [^ a] in prose.\n\n",
       "Next paragraph.",
     ]);
   });
