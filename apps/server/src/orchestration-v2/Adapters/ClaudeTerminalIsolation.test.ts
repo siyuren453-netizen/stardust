@@ -42,7 +42,7 @@ function fixture() {
 }
 
 describe("Claude terminal account isolation", () => {
-  it("uses the selected account, preserves Keychain access, and accepts ordinary projects", () => {
+  it("uses the selected account, preserves Keychain access, and accepts ordinary projects", async () => {
     const { root, options } = fixture();
     const config = NodeFS.realpathSync(NodePath.join(root, "home/.claude"));
     const input = {
@@ -56,10 +56,10 @@ describe("Claude terminal account isolation", () => {
       { ultracode: false },
       { ultracode: true },
     ]) {
-      const configured = isolateClaudeTerminalOptions(undefined, { ...input, settings });
+      const configured = await isolateClaudeTerminalOptions(undefined, { ...input, settings });
       expect(configured.settings).toMatchObject(settings);
     }
-    const isolated = isolateClaudeTerminalOptions(undefined, input);
+    const isolated = await isolateClaudeTerminalOptions(undefined, input);
     expect(isolated.cwd).toBe(NodeFS.realpathSync(NodeOS.homedir()));
     expect(isolated.env?.CLAUDE_CONFIG_DIR).toBe(config);
     expect(isolated.env?.HOME).toBe(NodeFS.realpathSync(NodeOS.homedir()));
@@ -71,43 +71,43 @@ describe("Claude terminal account isolation", () => {
     expect(isolated.env).not.toHaveProperty("CLAUDE_CODE_OAUTH_TOKEN");
     expect(isolated.env?.T3_CLAUDE_TUI_TEST_UPSTREAM).toBe(options.env.T3_CLAUDE_TUI_TEST_UPSTREAM);
     expect(isolated.env).not.toHaveProperty("CLAUDE_SECURESTORAGE_CONFIG_DIR");
-    expect(isolateClaudeTerminalOptions(undefined, isolated)).toEqual(isolated);
+    expect(await isolateClaudeTerminalOptions(undefined, isolated)).toEqual(isolated);
     expect(input.env.HOME).toBe(NodeOS.homedir());
   });
 
-  it("refuses default and aliased accounts before launching the daily TUI", () => {
+  it("refuses default and aliased accounts before launching the daily TUI", async () => {
     const { root, options } = fixture();
-    expect(() => isolateClaudeTerminalOptions(undefined, { ...options, env: {} })).toThrow(
+    await expect(isolateClaudeTerminalOptions(undefined, { ...options, env: {} })).rejects.toThrow(
       "explicit separate",
     );
-    expect(() =>
+    await expect(
       isolateClaudeTerminalOptions(undefined, {
         ...options,
         env: { CLAUDE_CONFIG_DIR: NodeOS.homedir() },
       }),
-    ).toThrow();
+    ).rejects.toThrow();
     const config = NodeFS.realpathSync(NodePath.join(root, "home/.claude"));
     NodeFS.symlinkSync(config, NodePath.join(root, "alias"), "dir");
-    expect(() =>
+    await expect(
       isolateClaudeTerminalOptions(undefined, {
         ...options,
         env: { CLAUDE_CONFIG_DIR: NodePath.join(root, "alias") },
       }),
-    ).toThrow("path alias");
+    ).rejects.toThrow("path alias");
     NodeFS.symlinkSync(
       NodePath.join(root, "workspace"),
       NodePath.join(config, ".t3-terminal"),
       "dir",
     );
-    expect(() =>
+    await expect(
       isolateClaudeTerminalOptions(undefined, { ...options, env: { CLAUDE_CONFIG_DIR: config } }),
-    ).toThrow("symlink");
+    ).rejects.toThrow("symlink");
   });
 
-  it("uses only the sandbox home, keeps routing, and drops inherited identity and credentials", () => {
+  it("uses only the sandbox home, keeps routing, and drops inherited identity and credentials", async () => {
     const { root, options } = fixture();
     const settings = { fastMode: false, ultracode: true };
-    const isolated = isolateClaudeTerminalOptions(root, { ...options, settings });
+    const isolated = await isolateClaudeTerminalOptions(root, { ...options, settings });
     expect(isolated.settings).toMatchObject(settings);
     expect(isolated.env).toMatchObject({
       HOME: NodeFS.realpathSync(NodePath.join(root, "home")),
@@ -130,28 +130,28 @@ describe("Claude terminal account isolation", () => {
     expect(options.env.HOME).toBe(NodeOS.homedir());
   });
 
-  it("rejects a missing marker, default account, real workspace, and symlinked account directory", () => {
+  it("rejects a missing marker, default account, real workspace, and symlinked account directory", async () => {
     const { root, options } = fixture();
-    expect(() =>
+    await expect(
       isolateClaudeTerminalOptions(root, {
         ...options,
         env: { CLAUDE_CONFIG_DIR: NodePath.join(NodeOS.homedir(), ".claude") },
       }),
-    ).toThrow();
-    expect(() =>
+    ).rejects.toThrow();
+    await expect(
       isolateClaudeTerminalOptions(root, { ...options, cwd: NodeOS.homedir() }),
-    ).toThrow();
+    ).rejects.toThrow();
     const account = NodePath.join(root, "home/.claude");
     NodeFS.rmdirSync(account);
     NodeFS.symlinkSync(NodeOS.homedir(), account, "dir");
-    expect(() => isolateClaudeTerminalOptions(root, options)).toThrow();
+    await expect(isolateClaudeTerminalOptions(root, options)).rejects.toThrow();
     NodeFS.unlinkSync(account);
     NodeFS.mkdirSync(account);
     NodeFS.unlinkSync(NodePath.join(root, ".t3-claude-tui-sandbox"));
-    expect(() => isolateClaudeTerminalOptions(root, options)).toThrow();
+    await expect(isolateClaudeTerminalOptions(root, options)).rejects.toThrow();
   });
 
-  it("rejects escape options instead of silently falling back to the SDK", () => {
+  it("rejects escape options instead of silently falling back to the SDK", async () => {
     const { root, options } = fixture();
     for (const extra of [
       { extraArgs: { print: null } },
@@ -166,9 +166,9 @@ describe("Claude terminal account isolation", () => {
       { env: { ...options.env, T3_CLAUDE_TUI_TEST_UPSTREAM: "https://example.com" } },
       { env: { ...options.env, T3_CLAUDE_TUI_TEST_UPSTREAM: "http://user:pass@127.0.0.1:12345" } },
     ])
-      expect(() => isolateClaudeTerminalOptions(root, { ...options, ...extra })).toThrow();
+      await expect(isolateClaudeTerminalOptions(root, { ...options, ...extra })).rejects.toThrow();
   });
-  it("accepts pnpm links confined to the selected account cache", () => {
+  it("accepts pnpm links confined to the selected account cache", async () => {
     const { root, options } = fixture();
     const config = NodeFS.realpathSync(NodePath.join(root, "home/.claude"));
     const cache = NodePath.join(config, ".t3-terminal/home/.local/share/pnpm");
@@ -177,17 +177,17 @@ describe("Claude terminal account isolation", () => {
     NodeFS.mkdirSync(target, { recursive: true });
     NodeFS.mkdirSync(NodePath.dirname(link), { recursive: true });
     NodeFS.symlinkSync(NodePath.relative(NodePath.dirname(link), target), link);
-    const configured = isolateClaudeTerminalOptions(undefined, {
+    const configured = await isolateClaudeTerminalOptions(undefined, {
       ...options,
       env: { ...options.env, CLAUDE_CONFIG_DIR: config },
     });
     expect(configured.env?.CLAUDE_CONFIG_DIR).toBe(config);
-    expect(isolateClaudeTerminalOptions(undefined, configured)).toEqual(configured);
+    expect(await isolateClaudeTerminalOptions(undefined, configured)).toEqual(configured);
   });
 
   it.each(["escape", "prefix-sibling", "dangling", "cycle", "cache-alias", "other-link"])(
     "rejects unsafe account cache layout: %s",
-    (kind) => {
+    async (kind) => {
       const { root, options } = fixture();
       const config = NodeFS.realpathSync(NodePath.join(root, "home/.claude"));
       const home = NodePath.join(config, ".t3-terminal/home");
@@ -205,12 +205,12 @@ describe("Claude terminal account isolation", () => {
         NodeFS.symlinkSync(`${cache}-actual`, cache);
       }
       if (kind === "other-link") NodeFS.symlinkSync(cache, NodePath.join(home, "other"));
-      expect(() =>
+      await expect(
         isolateClaudeTerminalOptions(undefined, {
           ...options,
           env: { ...options.env, CLAUDE_CONFIG_DIR: config },
         }),
-      ).toThrow("Claude TUI prototype isolation:");
+      ).rejects.toThrow("Claude TUI prototype isolation:");
     },
   );
 });
@@ -220,7 +220,7 @@ describe("Claude terminal account isolation", () => {
 // instance environment carried CLAUDE_CODE_ENABLE_TODO_TOOLS, and Claude Code left TaskCreate,
 // TaskUpdate and TaskList out for models it does not know.
 describe("Claude terminal launch keeps the task-list tools", () => {
-  const launch = (isolated: ReturnType<typeof isolateClaudeTerminalOptions>) => ({
+  const launch = (isolated: Awaited<ReturnType<typeof isolateClaudeTerminalOptions>>) => ({
     args: makeTerminalArgs(
       {
         ...isolated,
@@ -232,14 +232,14 @@ describe("Claude terminal launch keeps the task-list tools", () => {
     env: isolated.env ?? {},
   });
 
-  it("turns the tools on for the selected account and the sandbox, and disables none", () => {
+  it("turns the tools on for the selected account and the sandbox, and disables none", async () => {
     const { root, options } = fixture();
     const config = NodeFS.realpathSync(NodePath.join(root, "home/.claude"));
-    const account = isolateClaudeTerminalOptions(undefined, {
+    const account = await isolateClaudeTerminalOptions(undefined, {
       ...options,
       env: { ...options.env, CLAUDE_CONFIG_DIR: config },
     });
-    const sandbox = isolateClaudeTerminalOptions(root, options);
+    const sandbox = await isolateClaudeTerminalOptions(root, options);
     for (const isolated of [account, sandbox]) {
       const { args, env } = launch(isolated);
       expect(env.CLAUDE_CODE_ENABLE_TODO_TOOLS).toBe("1");
@@ -252,19 +252,19 @@ describe("Claude terminal launch keeps the task-list tools", () => {
     }
   });
 
-  it("keeps an explicit value and stays stable when isolated twice", () => {
+  it("keeps an explicit value and stays stable when isolated twice", async () => {
     const { root, options } = fixture();
     const config = NodeFS.realpathSync(NodePath.join(root, "home/.claude"));
     const input = {
       ...options,
       env: { ...options.env, CLAUDE_CONFIG_DIR: config, CLAUDE_CODE_ENABLE_TODO_TOOLS: "0" },
     };
-    const isolated = isolateClaudeTerminalOptions(undefined, input);
+    const isolated = await isolateClaudeTerminalOptions(undefined, input);
     expect(isolated.env?.CLAUDE_CODE_ENABLE_TODO_TOOLS).toBe("0");
-    const defaulted = isolateClaudeTerminalOptions(undefined, {
+    const defaulted = await isolateClaudeTerminalOptions(undefined, {
       ...options,
       env: { ...options.env, CLAUDE_CONFIG_DIR: config },
     });
-    expect(isolateClaudeTerminalOptions(undefined, defaulted)).toEqual(defaulted);
+    expect(await isolateClaudeTerminalOptions(undefined, defaulted)).toEqual(defaulted);
   });
 });

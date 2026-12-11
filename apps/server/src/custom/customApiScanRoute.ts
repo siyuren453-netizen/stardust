@@ -1,17 +1,12 @@
 import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
-  ClaudeSettings,
-  CodexSettings,
   CustomApiProtocol,
-  CustomApiSettings,
   ProviderInstanceId,
   SettingsSecretValue,
   isSecretReference,
 } from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
@@ -23,9 +18,12 @@ import {
   validateCustomApiBaseUrl,
   type CustomApiDnsLookup,
 } from "../provider/Drivers/CustomApiClient.ts";
-import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
+import {
+  lookupSavedCustomApiSource,
+  resolveSavedCustomApiKey,
+  validateSavedCustomApiUrl,
+} from "./customApiCredentials.ts";
 
 export const CUSTOM_API_SCAN_MODELS_PATH = "/api/custom/scan-models";
 
@@ -38,10 +36,6 @@ const CustomApiScanModelsBody = Schema.Struct({
 type CustomApiScanModelsBody = typeof CustomApiScanModelsBody.Type;
 
 const decodeBody = Schema.decodeUnknownEffect(CustomApiScanModelsBody);
-const decodeCustomApiSettings = Schema.decodeUnknownOption(CustomApiSettings);
-const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
-const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
-
 const JSON_HEADERS = { "cache-control": "no-store" } as const;
 
 function jsonError(
@@ -97,80 +91,26 @@ const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(func
     };
   }
 
-  const settingsServiceOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  if (Option.isNone(settingsServiceOption)) {
+  const lookup = yield* lookupSavedCustomApiSource(instanceId);
+  if (lookup.status !== "ok") {
     return {
       ok: false as const,
       status: isRequestedSecretRef ? 403 : 400,
       code: isRequestedSecretRef ? "secret_reference_denied" : "missing_api_key",
-      error: isRequestedSecretRef
-        ? "当前无法读取已保存的配置来校验该密钥引用。"
-        : "请重新输入 API 密钥后再扫描模型。",
+      error:
+        lookup.status === "settings_unavailable"
+          ? isRequestedSecretRef
+            ? "当前无法读取已保存的配置来校验该密钥引用。"
+            : "请重新输入 API 密钥后再扫描模型。"
+          : lookup.status === "wrong_driver"
+            ? isRequestedSecretRef
+              ? "密钥引用仅限用于已保存的支持第三方 API 的供应商实例。"
+              : "未找到已保存的供应商实例，请重新输入 API 密钥。"
+            : "无法读取已保存的第三方 API 配置，请重新输入 API 密钥。",
     };
   }
-
-  const settings = yield* settingsServiceOption.value.getSettings.pipe(
-    Effect.orElseSucceed(() => undefined),
-  );
-  const savedInstance = settings?.providerInstances[instanceId];
-  const savedSource =
-    savedInstance?.driver === "customApi"
-      ? (() => {
-          const cfg = Option.getOrUndefined(decodeCustomApiSettings(savedInstance.config));
-          return cfg
-            ? { protocol: cfg.protocol, baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }
-            : undefined;
-        })()
-      : savedInstance?.driver === "claudeAgent"
-        ? (() => {
-            const cfg = Option.getOrUndefined(decodeClaudeSettings(savedInstance.config));
-            return cfg && cfg.customApiBaseUrl.trim() !== ""
-              ? {
-                  protocol: "anthropic-compatible" as const,
-                  baseUrl: cfg.customApiBaseUrl,
-                  apiKey: cfg.customApiKey,
-                }
-              : undefined;
-          })()
-        : savedInstance?.driver === "codex"
-          ? (() => {
-              const cfg = Option.getOrUndefined(decodeCodexSettings(savedInstance.config));
-              return cfg && cfg.setupMode !== "managed" && cfg.customApiBaseUrl.trim() !== ""
-                ? {
-                    protocol: "openai-compatible" as const,
-                    baseUrl: cfg.customApiBaseUrl,
-                    apiKey: cfg.customApiKey,
-                  }
-                : undefined;
-            })()
-          : undefined;
-  if (
-    !savedInstance ||
-    (savedInstance.driver !== "customApi" &&
-      savedInstance.driver !== "claudeAgent" &&
-      savedInstance.driver !== "codex")
-  ) {
-    return {
-      ok: false as const,
-      status: isRequestedSecretRef ? 403 : 400,
-      code: isRequestedSecretRef ? "secret_reference_denied" : "missing_api_key",
-      error: isRequestedSecretRef
-        ? "密钥引用仅限用于已保存的支持第三方 API 的供应商实例。"
-        : "未找到已保存的供应商实例，请重新输入 API 密钥。",
-    };
-  }
-
-  if (!savedSource) {
-    return {
-      ok: false as const,
-      status: isRequestedSecretRef ? 403 : 400,
-      code: isRequestedSecretRef ? "secret_reference_denied" : "missing_api_key",
-      error: "无法读取已保存的第三方 API 配置，请重新输入 API 密钥。",
-    };
-  }
-
-  const savedUrl = resolveEffectiveCustomApiBaseUrl(savedSource.protocol, savedSource.baseUrl);
-  const savedValidation = validateCustomApiBaseUrl(savedUrl, savedSource.protocol);
+  const savedSource = lookup.source;
+  const savedValidation = validateSavedCustomApiUrl(savedSource);
   if (!savedValidation.ok || savedValidation.normalizedUrl !== input.requestedNormalizedUrl) {
     return {
       ok: false as const,
@@ -182,46 +122,10 @@ const resolveScanApiKey = Effect.fn("CustomApiScanRoute.resolveScanApiKey")(func
     };
   }
 
-  const storedKey = savedSource.apiKey;
-  if (isRequestedSecretRef) {
-    if (
-      !isSecretReference(storedKey) ||
-      storedKey.provider !== rawKey.provider ||
-      storedKey.reference !== rawKey.reference
-    ) {
-      return {
-        ok: false as const,
-        status: 403,
-        code: "secret_reference_mismatch",
-        error: "密钥引用与该第三方 API 实例已保存的凭据不匹配。",
-      };
-    }
-  }
-
-  const secretResolverOption = yield* Effect.serviceOption(SecretResolver.SecretResolver);
-  if (isSecretReference(storedKey)) {
-    if (Option.isNone(secretResolverOption)) {
-      return {
-        ok: false as const,
-        status: 400,
-        code: "secret_unavailable",
-        error: "当前运行环境暂不支持解析密钥库引用。",
-      };
-    }
-    return yield* requireSettingsSecret(secretResolverOption.value, storedKey).pipe(
-      Effect.map((apiKey) => ({ ok: true as const, apiKey })),
-      Effect.catch((cause) =>
-        Effect.succeed({
-          ok: false as const,
-          status: 400,
-          code: "secret_unavailable",
-          error: cause.message,
-        }),
-      ),
-    );
-  }
-
-  return { ok: true as const, apiKey: storedKey.trim() };
+  return yield* resolveSavedCustomApiKey(
+    savedSource.apiKey,
+    isRequestedSecretRef ? rawKey : undefined,
+  );
 });
 
 export function makeLayerCustomApiScanRoute(options?: {

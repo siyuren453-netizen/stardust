@@ -81,12 +81,18 @@ class RuntimeError extends Schema.TaggedError<RuntimeError>()("BotGroupRuntimeEr
     "room_missing",
     "busy",
     "unavailable",
+    "approval_timeout",
+    "remote_attachments",
     "invalid_request",
     "storage",
     "request_closed",
   ]),
 }) {}
 const failure = (code: RuntimeError["code"]) => new RuntimeError({ code });
+const approvalDeadline = Effect.timeoutOrElse({
+  duration: "15 minutes",
+  orElse: () => Effect.fail(failure("approval_timeout")),
+});
 type DeliveryInput = {
   room: GroupChatRoom;
   member: GroupRoomParticipant;
@@ -144,8 +150,8 @@ export const driverLayer = Layer.effect(
             member.threadRef?.environmentId === environmentId
               ? member.threadRef.threadId
               : member.assistantRef?.threadId;
-          if (!target || !(yield* links.enabled) || attachments.length)
-            return yield* failure("unavailable");
+          if (attachments.length > 0) return yield* failure("remote_attachments");
+          if (!target || !(yield* links.enabled)) return yield* failure("unavailable");
           const threadId = ThreadId.make(target);
           const call = <S extends Schema.Decoder<unknown>>(
             tool: string,
@@ -163,14 +169,20 @@ export const driverLayer = Layer.effect(
             ),
             Effect.fn("BotGroupRuntimeService.waitForPeer")(function* ({ runId }) {
               yield* started(environmentId, threadId, runId);
-              let waited;
-              do {
-                waited = yield* call(
-                  "t3_thread_wait",
-                  { runId, timeoutMs: 30000 },
-                  OrchestratorMcpThreadWaitResult,
-                );
-              } while (waited.timedOut);
+              const waitForReply = Effect.gen(function* () {
+                let waited;
+                do {
+                  waited = yield* call(
+                    "t3_thread_wait",
+                    { runId, timeoutMs: 30000 },
+                    OrchestratorMcpThreadWaitResult,
+                  );
+                } while (waited.timedOut);
+                return waited;
+              });
+              const waited = yield* runtimeMode === "approval-required"
+                ? waitForReply.pipe(approvalDeadline)
+                : waitForReply;
               if (waited.status !== "completed") return yield* failure("unavailable");
               const completedRunId = waited.runId ?? runId;
               const pieces: string[] = [];
@@ -297,15 +309,21 @@ export const driverLayer = Layer.effect(
             .pipe(Effect.provideService(DispatchModeLimit, limits)),
           Effect.fn("BotGroupRuntimeService.waitForMember")(function* ({ run }) {
             yield* started(localId, threadId, run.id);
-            let waited;
-            do {
-              waited = yield* threads.waitForThread({
-                projectId,
-                threadId,
-                runId: run.id,
-                timeoutMs: 30000,
-              });
-            } while (waited.timedOut);
+            const waitForReply = Effect.gen(function* () {
+              let waited;
+              do {
+                waited = yield* threads.waitForThread({
+                  projectId,
+                  threadId,
+                  runId: run.id,
+                  timeoutMs: 30000,
+                });
+              } while (waited.timedOut);
+              return waited;
+            });
+            const waited = yield* runtimeMode === "approval-required"
+              ? waitForReply.pipe(approvalDeadline)
+              : waitForReply;
             if (waited.run?.status !== "completed") return yield* failure("unavailable");
             const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
               messageRunIds: [waited.run.id],
@@ -331,7 +349,7 @@ export const driverLayer = Layer.effect(
                   .pipe(Effect.ignore),
         );
       },
-      Effect.mapError(() => failure("unavailable")),
+      Effect.mapError((cause) => (cause instanceof RuntimeError ? cause : failure("unavailable"))),
     );
     return GroupTurnDriver.of({ localId, deliver });
   }),
@@ -675,6 +693,15 @@ export const layer = Layer.effect(
                   ? { threadId: reply.threadId, environmentId: reply.environmentId }
                   : undefined;
                 const remote = memberHost(member, driver.localId) !== driver.localId;
+                const errorCode = result._tag === "Failure" ? result.failure.code : undefined;
+                const error =
+                  errorCode === "approval_timeout"
+                    ? "成员等待审批超时，本次发言已结束。"
+                    : errorCode === "remote_attachments"
+                      ? "远程成员暂时无法接收附件，请改用文字提问。"
+                      : remote
+                        ? "远程成员未能回复，请检查主机连接和访问权限。"
+                        : "成员未能回复，请检查会话和模型设置。";
                 const message: GroupRoomMessage = {
                   id: job.id,
                   role: "assistant",
@@ -687,15 +714,7 @@ export const layer = Layer.effect(
                   createdAt: now,
                   updatedAt: now,
                   status: reply ? "done" : "error",
-                  ...(ref
-                    ? { threadRef: ref, sourceRunId: reply!.runId }
-                    : {
-                        error: remote
-                          ? job.kind === "turn" && job.round === 1 && input.attachments?.length
-                            ? "远程成员暂时无法接收附件，请改用文字提问。"
-                            : "远程成员未能回复，请检查主机连接和访问权限。"
-                          : "成员未能回复，请检查会话和模型设置。",
-                      }),
+                  ...(ref ? { threadRef: ref, sourceRunId: reply!.runId } : { error }),
                   ...(/^\x60?\[PASS\]\x60?[.。!！\s]*$/iu.test(reply?.text.trim() ?? "")
                     ? { isPass: true }
                     : {}),

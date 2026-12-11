@@ -7,7 +7,7 @@
  * Prompts are pasted, hooks report turns and approvals, replies come from the transcript.
  */
 import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -265,6 +265,15 @@ interface BackgroundTask {
   readonly label: string;
 }
 
+async function absentIfMissing<A>(read: Promise<A>): Promise<A | undefined> {
+  try {
+    return await read;
+  } catch (cause) {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined;
+    throw cause;
+  }
+}
+
 /** Reads the rows a JSONL transcript gained since the last read. */
 class TranscriptReader {
   readonly path: string;
@@ -273,28 +282,36 @@ class TranscriptReader {
   /** Holds the bytes of a character a read split until the next read completes it. */
   readonly #decoder = new NodeStringDecoder.StringDecoder("utf8");
 
-  constructor(path: string, startAtEnd: boolean, configDir: string) {
-    const root = NodeFS.realpathSync(configDir);
+  private constructor(path: string) {
+    this.path = path;
+  }
+
+  static async open(path: string, startAtEnd: boolean, configDir: string) {
+    const root = await NodeFSP.realpath(configDir);
     const relative = NodePath.relative(root, NodePath.resolve(path));
     if (relative.startsWith("..") || NodePath.isAbsolute(relative)) {
       throw new Error("Claude TUI transcript is outside the sandbox account.");
     }
-    if (NodeFS.existsSync(path) && NodeFS.realpathSync(path) !== NodePath.resolve(path)) {
+    const canonical = await absentIfMissing(NodeFSP.realpath(path));
+    if (canonical !== undefined && canonical !== NodePath.resolve(path)) {
       throw new Error("Claude TUI transcript aliases are not supported.");
     }
-    this.path = path;
-    if (startAtEnd) this.#offset = NodeFS.statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+    const reader = new TranscriptReader(path);
+    if (startAtEnd) {
+      reader.#offset = (await absentIfMissing(NodeFSP.stat(path)))?.size ?? 0;
+    }
+    return reader;
   }
 
-  endsWithCompletedTurn(): boolean {
+  async endsWithCompletedTurn(): Promise<boolean> {
     if (!this.#offset) return false;
     const tail = Buffer.alloc(Math.min(this.#offset, RESUME_TRANSCRIPT_TAIL_BYTES));
     const start = this.#offset - tail.length;
-    const fd = NodeFS.openSync(this.path, "r");
+    const file = await NodeFSP.open(this.path, "r");
     try {
-      if (NodeFS.readSync(fd, tail, 0, tail.length, start) !== tail.length) return false;
+      if ((await file.read(tail, 0, tail.length, start)).bytesRead !== tail.length) return false;
     } finally {
-      NodeFS.closeSync(fd);
+      await file.close();
     }
     const lines = tail.toString("utf8").split("\n");
     if (start > 0) lines.shift();
@@ -316,10 +333,10 @@ class TranscriptReader {
     return false;
   }
 
-  read(): ClaudeTranscriptEntry[] {
+  async read(): Promise<ClaudeTranscriptEntry[]> {
     if (!this.path) return [];
     // Claude Code creates the file with the first row; until then there is nothing to read.
-    const size = NodeFS.statSync(this.path, { throwIfNoEntry: false })?.size ?? 0;
+    const size = (await absentIfMissing(NodeFSP.stat(this.path)))?.size ?? 0;
     // A file that shrank was rewritten: read it again from the start.
     if (size < this.#offset) {
       this.#offset = 0;
@@ -330,11 +347,11 @@ class TranscriptReader {
     const length = size - this.#offset;
     const buffer = Buffer.alloc(length);
     let bytesRead: number;
-    const fd = NodeFS.openSync(this.path, "r");
+    const handle = await NodeFSP.open(this.path, "r");
     try {
-      bytesRead = NodeFS.readSync(fd, buffer, 0, length, this.#offset);
+      ({ bytesRead } = await handle.read(buffer, 0, length, this.#offset));
     } finally {
-      NodeFS.closeSync(fd);
+      await handle.close();
     }
     // A short read leaves the rest for the next one.
     this.#offset += bytesRead;
@@ -365,8 +382,10 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
   readonly #spawn: (input: PtySpawnInput) => Promise<PtyProcess>;
   readonly #abort = new AbortController();
   readonly #token = NodeCrypto.randomUUID();
-  readonly #workDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-claude-terminal-"));
-  readonly #imagesDir = NodePath.join(this.#workDir, "images");
+  #workDir = "";
+  #imagesDir = "";
+  #transcriptTasks = Promise.resolve();
+  #ticking = false;
 
   #hookServer: NodeHttp.Server | undefined;
   #hookPort = 0;
@@ -475,15 +494,24 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
   }
 
   async #run(prompt: AsyncIterable<SDKUserMessage>) {
+    this.#options = await isolateClaudeTerminalOptions(this.#sandbox, this.#options);
+    if (this.#closed) return;
+    this.#workDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-claude-terminal-"));
+    this.#imagesDir = NodePath.join(this.#workDir, "images");
+    if (this.#closed) {
+      void this.#removeWorkDir(0);
+      return;
+    }
     this.#hookPort = await this.#startHookServer();
     const env = this.#options.env ?? process.env;
     const tap = await startClaudeTerminalApiTap(
       env.T3_CLAUDE_TUI_TEST_UPSTREAM ?? env.ANTHROPIC_BASE_URL ?? DEFAULT_ANTHROPIC_BASE_URL,
       {
-        onMainRequest: () => this.#onMainRequest(),
-        onMainResponse: (status, headers) => this.#onMainResponse(status, headers),
-        onStreamEvent: (event) => this.#onStreamEvent(event),
-        onRateLimits: (infos) => this.#onRateLimits(infos),
+        onMainRequest: () => this.#queueApiEvent(() => this.#onMainRequest()),
+        onMainResponse: (status, headers) =>
+          this.#queueApiEvent(() => this.#onMainResponse(status, headers)),
+        onStreamEvent: (event) => this.#queueApiEvent(() => this.#onStreamEvent(event)),
+        onRateLimits: (infos) => this.#queueApiEvent(() => this.#onRateLimits(infos)),
       },
       env,
     );
@@ -493,9 +521,11 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
       return;
     }
     this.#tap = tap;
-    this.#rewindTranscript();
+    await this.#rewindTranscript();
     await this.#launch(undefined);
-    this.#pollTimer = setInterval(() => this.#tick(), POLL_INTERVAL_MS);
+    this.#pollTimer = setInterval(() => {
+      void this.#tick();
+    }, POLL_INTERVAL_MS);
     const iterator = prompt[Symbol.asyncIterator]();
     this.#promptIterator = iterator;
     // close() ran while the terminal launched; it had no iterator to end yet.
@@ -503,7 +533,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     for (;;) {
       const next = await iterator.next();
       if (next.done || this.#closed) return;
-      this.#offer(next.value);
+      await this.#offer(next.value);
     }
   }
 
@@ -525,7 +555,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
    * rollback would bring back the turns T3 dropped. The transcript is cut at
    * that message instead; the cut rows are kept in a file beside it.
    */
-  #rewindTranscript() {
+  async #rewindTranscript() {
     const sessionId = this.#options.resume;
     const at = this.#options.resumeSessionAt;
     if (!sessionId || !at) return;
@@ -534,28 +564,28 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
       env.CLAUDE_CONFIG_DIR ?? NodePath.join(NodeOS.homedir(), ".claude"),
       "projects",
     );
-    const directories = NodeFS.existsSync(projects)
-      ? NodeFS.readdirSync(projects, { withFileTypes: true }).filter((entry) => entry.isDirectory())
-      : [];
-    for (const directory of directories) {
+    const entries = await absentIfMissing(NodeFSP.readdir(projects, { withFileTypes: true }));
+    for (const directory of entries ?? []) {
+      if (!directory.isDirectory()) continue;
       const path = NodePath.join(projects, directory.name, `${sessionId}.jsonl`);
-      if (!NodeFS.existsSync(path)) continue;
-      const split = transcriptRewoundTo(NodeFS.readFileSync(path, "utf8"), at);
+      const transcript = await absentIfMissing(NodeFSP.readFile(path, "utf8"));
+      if (transcript === undefined) continue;
+      const split = transcriptRewoundTo(transcript, at);
       if (!split) return;
-      NodeFS.writeFileSync(`${path}.rewound-${Date.now()}`, split.removed);
+      await NodeFSP.writeFile(`${path}.rewound-${Date.now()}`, split.removed);
       // A crash mid-write must not leave Claude a half transcript.
-      NodeFS.writeFileSync(`${path}.t3-tmp`, split.kept);
-      NodeFS.renameSync(`${path}.t3-tmp`, path);
+      await NodeFSP.writeFile(`${path}.t3-tmp`, split.kept);
+      await NodeFSP.rename(`${path}.t3-tmp`, path);
       return;
     }
   }
 
   /** Settings given as an object, inline JSON, or the path of a JSON file. */
-  #readSettings(value: unknown): Record<string, unknown> {
+  async #readSettings(value: unknown): Promise<Record<string, unknown>> {
     if (typeof value === "object" && value !== null) return value as Record<string, unknown>;
     if (typeof value !== "string" || !value.trim()) return {};
     try {
-      const text = value.trim().startsWith("{") ? value : NodeFS.readFileSync(value, "utf8");
+      const text = value.trim().startsWith("{") ? value : await NodeFSP.readFile(value, "utf8");
       const parsed: unknown = JSON.parse(text);
       return typeof parsed === "object" && parsed !== null
         ? (parsed as Record<string, unknown>)
@@ -566,18 +596,17 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
   }
 
   async #launch(resumeSessionId: string | undefined) {
-    this.#options = isolateClaudeTerminalOptions(this.#sandbox, this.#options);
     // Pasted images are saved here and mentioned in the prompt; Claude may read the folder.
-    NodeFS.mkdirSync(this.#imagesDir, { recursive: true });
+    await NodeFSP.mkdir(this.#imagesDir, { recursive: true });
     const settingsPath = NodePath.join(this.#workDir, "settings.json");
-    NodeFS.writeFileSync(
+    await NodeFSP.writeFile(
       settingsPath,
       JSON.stringify(
         makeTerminalSettings(
           // Launch-argument settings first; the SDK lets the adapter's own override them.
           {
-            ...this.#readSettings(this.#options.extraArgs?.settings),
-            ...this.#readSettings(this.#options.settings),
+            ...(await this.#readSettings(this.#options.extraArgs?.settings)),
+            ...(await this.#readSettings(this.#options.settings)),
           },
           { port: this.#hookPort, token: this.#token },
         ),
@@ -589,9 +618,13 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     const mcpConfigPath =
       Object.keys(mcpServers).length === 0 ? undefined : NodePath.join(this.#workDir, "mcp.json");
     if (mcpConfigPath) {
-      NodeFS.writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers }), { mode: 0o600 });
+      await NodeFSP.writeFile(mcpConfigPath, JSON.stringify({ mcpServers }), { mode: 0o600 });
     }
 
+    if (this.#closed) {
+      void this.#removeWorkDir(0);
+      throw new Error("Claude terminal session closed.");
+    }
     const env: Record<string, string> = {};
     for (const [key, value] of Object.entries(this.#options.env ?? process.env)) {
       if (value !== undefined && !PARENT_SESSION_ENV_KEYS.has(key)) env[key] = value;
@@ -674,7 +707,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     const transcriptPath = started.transcript_path ?? "";
     // A resumed session already has history; only what follows is new.
     if (this.#transcript?.path !== transcriptPath) {
-      this.#transcript = new TranscriptReader(
+      this.#transcript = await TranscriptReader.open(
         transcriptPath,
         true,
         this.#options.env!.CLAUDE_CONFIG_DIR!,
@@ -711,7 +744,8 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
       previous.kill();
       await Promise.race([exited, sleep(5_000)]);
     }
-    await this.#launch(this.#sessionId);
+    this.#options = await isolateClaudeTerminalOptions(this.#sandbox, this.#options);
+    if (!this.#closed) await this.#launch(this.#sessionId);
   }
 
   /** Background work runs inside the process, so a restart would end it. */
@@ -779,7 +813,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
       if (!missing || this.#closed || Date.now() >= deadline) return;
       await sleep(25);
       try {
-        this.#pumpTranscripts();
+        await this.#pumpTranscripts();
       } catch (error) {
         this.#fail(error);
         return;
@@ -793,7 +827,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     // Rows written before the hook belong before whatever it reports. A failure
     // here must not turn the hook into a 500, which leaves an approval dialog nobody answers.
     try {
-      this.#pumpTranscripts();
+      await this.#pumpTranscripts();
     } catch (error) {
       this.#fail(error);
       return "";
@@ -805,7 +839,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     this.#notePermissionMode(input.permission_mode);
     switch (kind) {
       case "session-start":
-        this.#onSessionStarted(input);
+        await this.#queueTranscriptTask(() => this.#onSessionStarted(input));
         return "";
       case "prompt-submit":
         this.#stoppedAt = 0;
@@ -846,7 +880,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
         this.#emitSystem({ subtype: "status", status: null, compact_result: "success" });
         return "";
       case "subagent-start":
-        this.#onSubagentStarted(input);
+        await this.#queueTranscriptTask(() => this.#onSubagentStarted(input));
         return this.#options.terminalSubagentContext
           ? JSON.stringify({
               hookSpecificOutput: {
@@ -856,7 +890,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
             })
           : "";
       case "subagent-stop":
-        this.#onSubagentStopped(input);
+        await this.#queueTranscriptTask(() => this.#onSubagentStopped(input));
         return "";
       case "permission": {
         // A turn Esc stopped may still ask for one more tool; the answer ends it for good.
@@ -935,31 +969,34 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
   }
 
   /** The first SessionStart of a launch, or a new session such as one `/clear` began. */
-  #onSessionStarted(input: HookInput) {
+  async #onSessionStarted(input: HookInput) {
     if (!this.#sessionStart) {
-      this.#sessionStart = input;
       if (this.#nativeResumePending) {
         this.#sessionId = input.session_id ?? this.#options.resume ?? "";
         this.#model = input.model ?? this.#model;
         // Capture the existing history boundary before the CLI's unprompted reply can arrive.
         if (input.transcript_path) {
-          const transcript = new TranscriptReader(
+          const transcript = await TranscriptReader.open(
             input.transcript_path,
             true,
             this.#options.env!.CLAUDE_CONFIG_DIR!,
           );
-          if (transcript.endsWithCompletedTurn()) return;
+          if (await transcript.endsWithCompletedTurn()) {
+            this.#sessionStart = input;
+            return;
+          }
           this.#transcript = transcript;
         }
         this.#nativeResumePending = false;
         this.#startTurn({ echo: [], origin: undefined, command: false });
       }
+      this.#sessionStart = input;
       return;
     }
     if (!input.session_id || input.session_id === this.#sessionId) return;
     this.#sessionId = input.session_id;
     if (input.transcript_path)
-      this.#transcript = new TranscriptReader(
+      this.#transcript = await TranscriptReader.open(
         input.transcript_path,
         false,
         this.#options.env!.CLAUDE_CONFIG_DIR!,
@@ -1013,17 +1050,18 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
 
   // ── Prompts and turns ──────────────────────────────────────────────────
 
-  #offer(message: SDKUserMessage) {
+  async #offer(message: SDKUserMessage) {
     const uuid = message.uuid ?? NodeCrypto.randomUUID();
     this.#emitLifecycle(uuid, "queued");
     let text: string;
     try {
-      text = this.#withImageMentions(promptText(message), message, uuid);
+      text = await this.#withImageMentions(promptText(message), message, uuid);
     } catch {
       // An image that cannot be saved fails this prompt alone, not the session.
       this.#cancelPrompt(uuid);
       return;
     }
+    if (this.#closed) return;
     const pending: PendingPrompt = {
       uuid,
       text: normalizePromptText(text),
@@ -1045,7 +1083,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
    * Pasted images reach the terminal as `@path` mentions, which Claude Code
    * attaches as image blocks the way the SDK sends them.
    */
-  #withImageMentions(text: string, message: SDKUserMessage, uuid: string): string {
+  async #withImageMentions(text: string, message: SDKUserMessage, uuid: string): Promise<string> {
     const images = contentBlocks(message.message.content).flatMap((block) => {
       const source = block.source as
         | { readonly type?: string; readonly media_type?: string; readonly data?: string }
@@ -1053,13 +1091,15 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
       return block.type === "image" && source?.type === "base64" && source.data ? [source] : [];
     });
     if (images.length === 0) return text;
-    const mentions = images.map((image, index) => {
-      const extension = (image.media_type ?? "image/png").split("/")[1] ?? "png";
-      const path = NodePath.join(this.#imagesDir, `${uuid}-${index}.${extension}`);
-      NodeFS.writeFileSync(path, Buffer.from(image.data ?? "", "base64"));
-      const mention = path.replaceAll("\\", "/");
-      return mention.includes(" ") ? `@"${mention}"` : `@${mention}`;
-    });
+    const mentions = await Promise.all(
+      images.map(async (image, index) => {
+        const extension = (image.media_type ?? "image/png").split("/")[1] ?? "png";
+        const path = NodePath.join(this.#imagesDir, `${uuid}-${index}.${extension}`);
+        await NodeFSP.writeFile(path, Buffer.from(image.data ?? "", "base64"));
+        const mention = path.replaceAll("\\", "/");
+        return mention.includes(" ") ? `@"${mention}"` : `@${mention}`;
+      }),
+    );
     // Keep generated mentions away from a trailing standalone paste during steering.
     const files = mentions.join(" ");
     if (!text.trim()) return files;
@@ -1118,7 +1158,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
         if (this.#turn) return;
         if (this.#closed || this.#exitCode !== undefined) throw error;
         // The prompt's row may be in the transcript before its hook arrives.
-        this.#pumpTranscripts();
+        await this.#pumpTranscripts();
         if (taken()) return;
         // The user's own UserPromptSubmit hooks run before Claude reports the
         // prompt, and the terminal redraws its spinner meanwhile. They can also take
@@ -1477,7 +1517,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     const ultracode = /^Ultracode (on|off)\b/.exec(output)?.[1];
     if (ultracode) {
       this.#options.settings = {
-        ...this.#readSettings(this.#options.settings),
+        ...(await this.#readSettings(this.#options.settings)),
         ultracode: ultracode === "on",
       } as NonNullable<ClaudeQueryOptions["settings"]>;
     } else if (output.startsWith("Set effort level to")) {
@@ -1535,23 +1575,42 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
 
   // ── Transcript ─────────────────────────────────────────────────────────
 
-  #tick() {
-    if (this.#closed) return;
+  async #tick() {
+    if (this.#closed || this.#ticking) return;
+    this.#ticking = true;
     try {
-      this.#pumpTranscripts();
+      await this.#pumpTranscripts();
+      if (this.#closed) return;
       this.#checkTurnEnd();
       this.#checkCommandSettled();
       this.#checkStrandedPrompts();
       this.#reportRunningTools();
     } catch (error) {
       this.#fail(error);
+    } finally {
+      this.#ticking = false;
     }
   }
 
+  #queueTranscriptTask(task: () => void | Promise<void>) {
+    const next = this.#transcriptTasks.then(() => (this.#closed ? undefined : task()));
+    this.#transcriptTasks = next.catch(() => undefined);
+    return next;
+  }
+
+  #queueApiEvent(task: () => void | Promise<void>) {
+    void this.#queueTranscriptTask(task).catch((error) => this.#fail(error));
+  }
+
   #pumpTranscripts() {
+    return this.#queueTranscriptTask(() => this.#readTranscripts());
+  }
+
+  async #readTranscripts() {
     let failure: unknown;
     try {
-      for (const entry of this.#transcript?.read() ?? []) {
+      for (const entry of (await this.#transcript?.read()) ?? []) {
+        if (this.#closed) return;
         // The reader has moved past the whole batch; one bad row must not drop the rest.
         try {
           this.#onMainEntry(entry);
@@ -1561,7 +1620,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
       }
       for (const subagent of this.#subagents.values()) {
         try {
-          this.#pumpSubagent(subagent);
+          await this.#pumpSubagent(subagent);
         } catch (error) {
           failure ??= error;
         }
@@ -1912,7 +1971,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     }
   }
 
-  #onSubagentStarted(input: HookInput) {
+  async #onSubagentStarted(input: HookInput) {
     const agentId = input.agent_id;
     if (!agentId) return;
     // Agent-type hooks of the user's own start subagents too; only Agent calls are reported.
@@ -1936,7 +1995,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
       description: String(launch.input.description ?? ""),
       subagentType: agentType,
       startedAt: Date.now(),
-      transcript: new TranscriptReader(
+      transcript: await TranscriptReader.open(
         transcriptPath,
         false,
         this.#options.env!.CLAUDE_CONFIG_DIR!,
@@ -1971,8 +2030,9 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     }
   }
 
-  #pumpSubagent(subagent: Subagent) {
-    for (const entry of subagent.transcript.read()) {
+  async #pumpSubagent(subagent: Subagent) {
+    for (const entry of await subagent.transcript.read()) {
+      if (this.#closed || !this.#subagents.has(subagent.agentId)) return;
       for (const block of contentBlocks(entry.message?.content)) {
         if (block.type === "tool_result") this.#runningTools.delete(String(block.tool_use_id));
       }
@@ -2017,10 +2077,10 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     };
   }
 
-  #onSubagentStopped(input: HookInput) {
+  async #onSubagentStopped(input: HookInput) {
     const subagent = input.agent_id ? this.#subagents.get(input.agent_id) : undefined;
     if (!subagent) return;
-    this.#pumpSubagent(subagent);
+    await this.#pumpSubagent(subagent);
     this.#subagents.delete(subagent.agentId);
     this.#onTaskNotification(
       {
@@ -2108,10 +2168,11 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
 
   // ── API tap ────────────────────────────────────────────────────────────
 
-  #onMainRequest() {
+  async #onMainRequest() {
     // Tool results land in the transcript just before the request that sends them.
     this.#stoppedAt = 0;
-    this.#pumpTranscripts();
+    await this.#readTranscripts();
+    if (this.#closed) return;
     const turn = this.#turn;
     if (!turn || turn.command) return;
     // Claude went on after a Stop, such as when a user Stop hook asked it to.
@@ -2151,7 +2212,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     });
   }
 
-  #onStreamEvent(event: unknown) {
+  async #onStreamEvent(event: unknown) {
     this.#trackStreamedReply(event);
     this.#activityAt = Date.now();
     // After Stop, requests such as the next-prompt suggestion reuse the main
@@ -2162,7 +2223,8 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
       this.#turn.apiFailures = 0;
     }
     // The terminal saves each finished block; it goes out before the next block's deltas.
-    this.#pumpTranscripts();
+    await this.#readTranscripts();
+    if (this.#closed) return;
     this.#emit({
       type: "stream_event",
       event,
@@ -2332,13 +2394,17 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
 
   // ── Helpers ────────────────────────────────────────────────────────────
 
-  async #waitFor<T>(label: string, timeoutMs: number, check: () => T | undefined): Promise<T> {
+  async #waitFor<T>(
+    label: string,
+    timeoutMs: number,
+    check: () => T | undefined | Promise<T | undefined>,
+  ): Promise<T> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (this.#closed) throw new Error("Claude terminal session closed.");
       if (this.#exitCode !== undefined)
         throw new Error(`Claude exited while waiting for ${label}.`);
-      const value = check();
+      const value = await check();
       if (value !== undefined) return value;
       await sleep(POLL_INTERVAL_MS);
     }
@@ -2400,7 +2466,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
       this.#replayBuffered();
       return;
     }
-    this.#pumpTranscripts();
+    await this.#pumpTranscripts();
     // An interrupt before any reply hands the prompt back to the input box and writes no
     // interrupt row; the next prompt pasted over it would be sent with it as one.
     if (!stopped && this.#interruptMarks === marksBefore && turnTexts.length > 0) {
@@ -2543,8 +2609,8 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
   async #recoverQueued(waiting: PendingPrompt[]) {
     // Turns the terminal runs first, such as another queued prompt, come before the wait.
     const since = Date.now();
-    await this.#waitFor("the queued prompts", Number.POSITIVE_INFINITY, () => {
-      this.#pumpTranscripts();
+    await this.#waitFor("the queued prompts", Number.POSITIVE_INFINITY, async () => {
+      await this.#pumpTranscripts();
       if (waiting.every((prompt) => !this.#pending.includes(prompt))) return true;
       const idleSince = Math.max(this.#turnEndedAt, since);
       return !this.#turn && Date.now() - idleSince >= QUEUE_RESUME_MS ? true : undefined;
@@ -2613,7 +2679,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
       if (typeof effortLevel === "string" && effortLevel !== this.#options.effort) {
         await this.#applyEffort(effortLevel);
       }
-      const current: FlagSettings = this.#readSettings(this.#options.settings);
+      const current: FlagSettings = await this.#readSettings(this.#options.settings);
       if (ultracode !== undefined && (ultracode === true) !== (current.ultracode === true)) {
         await this.#applyEffort(`ultracode ${ultracode === true ? "on" : "off"}`);
       }
@@ -2785,7 +2851,7 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
     this.#tap?.close();
     this.#endPromptIterator();
     this.#command?.done();
-    this.#removeWorkDir(0);
+    void this.#removeWorkDir(0);
   };
 
   /**
@@ -2833,13 +2899,16 @@ class ClaudeTerminalQuery implements ClaudeTerminalQueryRuntime {
   }
 
   /** settings.json holds the hook token and mcp.json may hold credentials, so a failed delete is retried. */
-  #removeWorkDir(attempt: number) {
+  async #removeWorkDir(attempt: number) {
+    if (!this.#workDir) return;
     try {
-      NodeFS.rmSync(this.#workDir, { recursive: true, force: true });
+      await NodeFSP.rm(this.#workDir, { recursive: true, force: true });
     } catch {
       // Windows keeps the files of a process still exiting; give up to the OS's temp cleanup.
       if (attempt >= WORK_DIR_REMOVE_RETRIES) return;
-      setTimeout(() => this.#removeWorkDir(attempt + 1), WORK_DIR_REMOVE_RETRY_MS).unref();
+      setTimeout(() => {
+        void this.#removeWorkDir(attempt + 1);
+      }, WORK_DIR_REMOVE_RETRY_MS).unref();
     }
   }
 }
@@ -2854,24 +2923,21 @@ export const makeClaudeTerminalQueryFactory = Effect.gen(function* () {
     readonly sandbox?: string;
     readonly trackAgent?: () => () => void;
   }): ClaudeTerminalQueryRuntime =>
-    new ClaudeTerminalQuery(
-      { ...input, options: isolateClaudeTerminalOptions(input.sandbox, input.options) },
-      async (spawnInput) => {
-        const releaseAgent = input.trackAgent?.();
-        let released = false;
-        const release = () => {
-          if (released) return;
-          released = true;
-          releaseAgent?.();
-        };
-        try {
-          const child = await runPromise(pty.spawn(spawnInput));
-          child.onExit(release);
-          return child;
-        } catch (error) {
-          release();
-          throw error;
-        }
-      },
-    );
+    new ClaudeTerminalQuery(input, async (spawnInput) => {
+      const releaseAgent = input.trackAgent?.();
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        releaseAgent?.();
+      };
+      try {
+        const child = await runPromise(pty.spawn(spawnInput));
+        child.onExit(release);
+        return child;
+      } catch (error) {
+        release();
+        throw error;
+      }
+    });
 });

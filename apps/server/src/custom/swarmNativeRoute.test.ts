@@ -62,7 +62,7 @@ const HIVE_JS =
 
 const SIDECAR_MAIN = `import { SidecarApp, Response } from 'sidecar_sdk';
 const app = new SidecarApp();
-app.api('/api/swarm', (data) => ({
+app.api('/api/swarm', (data) => data.conversationId === 'slow' ? new Promise(() => {}) : ({
   data,
   pid: process.pid,
   dataDir: process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR,
@@ -147,11 +147,13 @@ function makeHandler(input: {
   readonly stateDir: string;
   readonly auth: { mode: "unauthenticated" | "no-scope" | "read" };
   readonly ticketTtlMs?: number;
+  readonly requestTimeoutMs?: number;
 }) {
   const layer = createSwarmNativeRouteLayer({
     scanRoots: [input.stateDir],
     appDataRoots: [],
     ...(input.ticketTtlMs !== undefined ? { ticketTtlMs: input.ticketTtlMs } : {}),
+    ...(input.requestTimeoutMs !== undefined ? { requestTimeoutMs: input.requestTimeoutMs } : {}),
   }).pipe(Layer.provideMerge(makeSwitchableAuthLayer(input.auth)));
   return HttpRouter.toWebHandler(layer, { disableLogger: true });
 }
@@ -201,6 +203,40 @@ describe("swarm native rewrites", () => {
 });
 
 describe("/api/custom/swarm-native", () => {
+  it("issues a ticket to a directly opened authenticated page and keeps the sidecar after a timeout", async () => {
+    const fixture = await writeNativeFixture();
+    const auth: Parameters<typeof makeHandler>[0]["auth"] = { mode: "read" };
+    const { handler, dispose } = makeHandler({
+      stateDir: fixture.stateDir,
+      auth,
+      requestTimeoutMs: 250,
+    });
+    const basePath = swarmNativeBasePath(fixture.rootKey);
+    const request = (path: string) => handler(new Request(`${ORIGIN}${basePath}${path}`));
+    try {
+      const index = await request("/");
+      expect(index.status).toBe(200);
+      const html = await index.text();
+      const preloadPath = /src="([^"]+\/preload\.js\?token=[^"]+)"/u.exec(html)?.[1];
+      expect(preloadPath).toBeDefined();
+      const ticket = new URL(preloadPath!, ORIGIN).searchParams.get("token");
+      expect(ticket).toBeTruthy();
+
+      auth.mode = "unauthenticated";
+      expect((await handler(new Request(new URL(preloadPath!, ORIGIN)))).status).toBe(200);
+      const getPid = async () => {
+        const result = await request(`/api/swarm?token=${ticket}`);
+        expect(result.status).toBe(200);
+        return ((await result.json()) as { pid: number }).pid;
+      };
+      const pid = await getPid();
+      expect((await request(`/api/swarm?conversationId=slow&token=${ticket}`)).status).toBe(500);
+      expect(await getPid()).toBe(pid);
+    } finally {
+      await dispose();
+    }
+  });
+
   it("issues tickets only to orchestration:read sessions and accepts them for whitelisted static files", async () => {
     const fixture = await writeNativeFixture();
     const auth = { mode: "unauthenticated" as "unauthenticated" | "no-scope" | "read" };

@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -23,6 +24,8 @@ import * as Layer from "effect/Layer";
 import { HttpRouter } from "effect/http";
 import { afterEach, describe, vi } from "vite-plus/test";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -34,8 +37,8 @@ import {
   fromBase64Url,
   generateVapidKeyPair,
   layerMilestoneDispatcher,
-  layerWithOptions,
-  makeWebPushServiceForDir,
+  layerWithOptions as serviceLayerWithOptions,
+  makeWebPushServiceForDir as makeServiceForDir,
   mapMilestoneToWebPushNotification,
   toBase64Url,
   validateWebPushSubscriptionInput,
@@ -43,6 +46,25 @@ import {
   WebPushService,
   WebPushValidationError,
 } from "./webPushService.ts";
+
+const secretLayer = (stateDir: string) =>
+  ServerSecretStore.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(ServerConfig.ServerConfig, {
+          secretsDir: NodePath.join(stateDir, "secrets"),
+        } as ServerConfig.ServerConfig["Service"]),
+        NodeServices.layer,
+        EffectNodeCrypto.layer,
+      ),
+    ),
+  );
+const layerWithOptions = (options: Parameters<typeof serviceLayerWithOptions>[0]) =>
+  serviceLayerWithOptions(options).pipe(Layer.provide(secretLayer(options.stateDir)));
+const makeWebPushServiceForDir = (
+  stateDir: string,
+  options: Parameters<typeof makeServiceForDir>[1],
+) => makeServiceForDir(stateDir, options).pipe(Effect.provide(secretLayer(stateDir)));
 
 /**
  * Independent RFC 8291 + RFC 8188 aes128gcm decryptor used to verify end-to-end interoperability.
@@ -290,6 +312,61 @@ describe("RFC 8291 aes128gcm encryption & RFC 8292 VAPID ES256 signing", () => {
 });
 
 describe("WebPushService persistence, delivery, 404/410 pruning & routes", () => {
+  it.effect("creates VAPID keys only when needed and stores them outside the legacy JSON", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* Effect.promise(() => makeTempStateDir());
+      const legacyFile = NodePath.join(stateDir, "web-push-vapid.json");
+      const secretFile = NodePath.join(stateDir, "secrets", "web-push-vapid.bin");
+      const service = yield* makeWebPushServiceForDir(stateDir, {});
+      expect(yield* Effect.promise(() => NodeFSP.stat(secretFile).catch(() => null))).toBeNull();
+
+      const config = yield* service.getConfig;
+      expect(fromBase64Url(config.vapidPublicKey)?.length).toBe(65);
+      expect(yield* Effect.promise(() => NodeFSP.stat(secretFile))).toBeDefined();
+      expect(yield* Effect.promise(() => NodeFSP.stat(legacyFile).catch(() => null))).toBeNull();
+
+      const existing = generateVapidKeyPair();
+      yield* Effect.promise(async () => {
+        await NodeFSP.unlink(secretFile);
+        await NodeFSP.writeFile(
+          legacyFile,
+          JSON.stringify({
+            publicKey: existing.publicKey,
+            privateJwk: existing.privateJwk,
+            createdAt: existing.createdAt,
+          }),
+        );
+      });
+      const migrated = yield* makeWebPushServiceForDir(stateDir, {});
+      expect((yield* migrated.getConfig).vapidPublicKey).toBe(existing.publicKey);
+      expect(yield* Effect.promise(() => NodeFSP.stat(legacyFile).catch(() => null))).toBeNull();
+    }),
+  );
+
+  it.effect("keeps subscriptions unchanged when the subscription file cannot be saved", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* Effect.promise(() => makeTempStateDir());
+      const service = yield* makeWebPushServiceForDir(stateDir, {
+        fetchImpl: async () => new Response(null, { status: 410 }),
+      });
+      const subscription = {
+        endpoint: "https://web.push.apple.com/expired",
+        keys: makeTestSubscriberKeys().keys,
+      };
+      yield* service.subscribe(subscription);
+      const file = NodePath.join(stateDir, "web-push-subscriptions.json");
+      yield* Effect.promise(async () => {
+        await NodeFSP.rename(file, file + ".backup");
+        await NodeFSP.mkdir(file);
+      });
+      expect((yield* service.unsubscribe(subscription.endpoint).pipe(Effect.flip))._tag).toBe(
+        "WebPushPersistenceError",
+      );
+      expect((yield* service.sendTest().pipe(Effect.flip))._tag).toBe("WebPushPersistenceError");
+      expect(yield* service.listSubscriptions).toMatchObject([subscription]);
+    }),
+  );
+
   it.effect(
     "persists VAPID keys and deduplicated subscriptions across restarts and prunes 410 endpoints",
     () =>

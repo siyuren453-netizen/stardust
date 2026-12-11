@@ -164,6 +164,26 @@ export function parseLinuxProcNetDev(raw: string): {
   };
 }
 
+export function parseDarwinNetstat(raw: string) {
+  const [header, ...lines] = raw.trim().split(/\r?\n/u);
+  const columns = header?.split(/\s+/u) ?? [];
+  // Address is empty for some link rows, so count from the end of the row.
+  const rxFromEnd = columns.length - columns.indexOf("Ibytes");
+  const txFromEnd = columns.length - columns.indexOf("Obytes");
+  let totalRxBytes = 0;
+  let totalTxBytes = 0;
+  if (rxFromEnd > columns.length || txFromEnd > columns.length) {
+    return { totalRxBytes, totalTxBytes };
+  }
+  for (const line of lines) {
+    const fields = line.trim().split(/\s+/u);
+    if (fields[0]?.startsWith("lo") || !/^<Link#\d+>$/u.test(fields[2] ?? "")) continue;
+    totalRxBytes += nonNegativeInt(Number(fields.at(-rxFromEnd)));
+    totalTxBytes += nonNegativeInt(Number(fields.at(-txFromEnd)));
+  }
+  return { totalRxBytes, totalTxBytes };
+}
+
 const LINUX_CPU_HWMON_CHIP_PATTERN = /(?:coretemp|k10temp|zenpower|cpu[_-]?thermal|x86_pkg_temp)/iu;
 
 const LINUX_THERMAL_HWMON_CHIP_PATTERN = /acpitz/iu;
@@ -424,11 +444,14 @@ export async function probePosixOsMetrics(
     }
   }
 
-  const [psExec, physicalCores, cpuTemp] = await Promise.all([
+  const [psExec, physicalCores, cpuTemp, netstat] = await Promise.all([
     execFileBounded("ps", ["-axo", "pid=,pcpu=,rss=,comm="], timeoutMs),
     includeMetadata ? detectPosixPhysicalCores(platform, timeoutMs) : Promise.resolve(undefined),
     platform === "linux" ? probeLinuxCpuTemperature() : Promise.resolve(null),
+    platform === "darwin" ? execFileBounded("/usr/sbin/netstat", ["-ibn"], timeoutMs) : null,
   ]);
+
+  if (netstat?.ok) ({ totalRxBytes, totalTxBytes } = parseDarwinNetstat(netstat.stdout));
 
   const psParsed = psExec.ok
     ? parsePosixPsOutput(psExec.stdout, serverPid, serverPpid)
@@ -547,8 +570,24 @@ export async function readDisksViaStatfs(input: {
     return disks;
   }
 
-  const rootDisk = await readDiskMetricViaStatfs("/", "/", "", statOptions);
-  return rootDisk ? [rootDisk] : [];
+  const mounts = new Map([["/", ""]]);
+  if (input.platform === "darwin") {
+    const result = await execFileBounded(
+      "/sbin/mount",
+      [],
+      statOptions.timeoutMs ?? SYSTEM_METRICS_DISK_STAT_TIMEOUT_MS,
+    );
+    if (result.ok) {
+      for (const line of result.stdout.split("\n")) {
+        const mount = / on (\/Volumes\/([^/]+)) \(.*\)$/u.exec(line);
+        if (mount?.[1] && mount[2]) mounts.set(mount[1], mount[2]);
+      }
+    }
+  }
+  const disks = await Promise.all(
+    [...mounts].map(([mount, label]) => readDiskMetricViaStatfs(mount, mount, label, statOptions)),
+  );
+  return disks.filter((metric) => metric !== null);
 }
 
 export function defaultReadHostBasicInfo(platform: NodeJS.Platform): HostBasicInfoSample {

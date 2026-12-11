@@ -14,6 +14,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../config.ts";
@@ -29,6 +30,11 @@ export class HeavyLoadQueueConfigValidationError extends Schema.TaggedError<Heav
   {
     message: Schema.String,
   },
+) {}
+
+class HeavyLoadQueuePersistenceError extends Schema.TaggedError<HeavyLoadQueuePersistenceError>()(
+  "HeavyLoadQueuePersistenceError",
+  { cause: Schema.Defect() },
 ) {}
 
 export interface HeavyLoadQueueConfig {
@@ -352,7 +358,10 @@ export class HeavyLoadQueueService extends Context.Service<
     readonly getConfig: Effect.Effect<HeavyLoadQueueConfig, never>;
     readonly updateConfig: (
       input: HeavyLoadQueueConfigUpdateInput,
-    ) => Effect.Effect<HeavyLoadQueueSnapshot, HeavyLoadQueueConfigValidationError>;
+    ) => Effect.Effect<
+      HeavyLoadQueueSnapshot,
+      HeavyLoadQueueConfigValidationError | HeavyLoadQueuePersistenceError
+    >;
     readonly getStatus: Effect.Effect<HeavyLoadQueueSnapshot, never>;
     readonly getStatusSync: () => HeavyLoadQueueSnapshot;
     readonly subscribe: (listener: (snapshot: HeavyLoadQueueSnapshot) => void) => () => void;
@@ -377,30 +386,16 @@ function clampSlotTtlMs(value: number | undefined): number {
   return Math.max(1_000, Math.trunc(value));
 }
 
-function isWindowsRenamePermissionError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
-    return false;
-  }
-  const code = (error as { readonly code?: unknown }).code;
-  return code === "EPERM" || code === "EACCES";
-}
-
 async function writeJsonAtomically(filePath: string, payload: unknown): Promise<void> {
   const directory = NodePath.dirname(filePath);
   await NodeFSP.mkdir(directory, { recursive: true });
   const tempPath = `${filePath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
   const serialized = `${JSON.stringify(payload, null, 2)}\n`;
-  await NodeFSP.writeFile(tempPath, serialized, { encoding: "utf8" });
   try {
+    await NodeFSP.writeFile(tempPath, serialized, { encoding: "utf8", mode: 0o600 });
     await NodeFSP.rename(tempPath, filePath);
-  } catch (error) {
+  } finally {
     await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
-    // Windows rejects rename-over-target when another handle briefly holds the file.
-    if (isWindowsRenamePermissionError(error)) {
-      await NodeFSP.writeFile(filePath, serialized, { encoding: "utf8" });
-      return;
-    }
-    throw error;
   }
 }
 
@@ -447,17 +442,7 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
   let enabled = storedConfig?.enabled ?? options?.enabled ?? true;
   let maxConcurrent = storedConfig?.maxConcurrent ?? clampMaxConcurrent(options?.maxConcurrent);
   const slotTtlMs = clampSlotTtlMs(options?.leaseTtlMs ?? options?.slotTtlMs);
-  let writeQueue: Promise<void> = Promise.resolve();
-
-  const persistConfig = (config: HeavyLoadQueueConfig): Promise<void> => {
-    if (configPath === null) {
-      return Promise.resolve();
-    }
-    writeQueue = writeQueue
-      .catch(() => undefined)
-      .then(() => writeJsonAtomically(configPath, config));
-    return writeQueue;
-  };
+  const configLock = yield* Semaphore.make(1);
 
   const activeById = new Map<string, ActiveSlotRecord>();
   const ancestorBypassedById = new Map<string, ActiveSlotRecord>();
@@ -1036,56 +1021,63 @@ export const makeHeavyLoadQueueService = Effect.fn("HeavyLoadQueueService.make")
     maxConcurrent,
   }));
 
-  const updateConfig = Effect.fn("HeavyLoadQueueService.updateConfig")(function* (
-    input: HeavyLoadQueueConfigUpdateInput,
-  ): Effect.fn.Return<HeavyLoadQueueSnapshot, HeavyLoadQueueConfigValidationError> {
-    if (input.enabled === undefined && input.maxConcurrent === undefined) {
-      return yield* new HeavyLoadQueueConfigValidationError({
-        message: "请至少提供 enabled 或 maxConcurrent 之一。",
-      });
-    }
-    if (input.enabled !== undefined && typeof input.enabled !== "boolean") {
-      return yield* new HeavyLoadQueueConfigValidationError({
-        message: "enabled 必须为布尔值。",
-      });
-    }
-    if (
-      input.maxConcurrent !== undefined &&
-      (typeof input.maxConcurrent !== "number" ||
-        !Number.isInteger(input.maxConcurrent) ||
-        input.maxConcurrent < MIN_HEAVY_CONCURRENT ||
-        input.maxConcurrent > MAX_HEAVY_CONCURRENT)
-    ) {
-      return yield* new HeavyLoadQueueConfigValidationError({
-        message: `maxConcurrent 必须为 ${MIN_HEAVY_CONCURRENT}～${MAX_HEAVY_CONCURRENT} 之间的整数。`,
-      });
-    }
+  const updateConfig = Effect.fn("HeavyLoadQueueService.updateConfig")(
+    function* (
+      input: HeavyLoadQueueConfigUpdateInput,
+    ): Effect.fn.Return<
+      HeavyLoadQueueSnapshot,
+      HeavyLoadQueueConfigValidationError | HeavyLoadQueuePersistenceError
+    > {
+      if (input.enabled === undefined && input.maxConcurrent === undefined) {
+        return yield* new HeavyLoadQueueConfigValidationError({
+          message: "请至少提供 enabled 或 maxConcurrent 之一。",
+        });
+      }
+      if (input.enabled !== undefined && typeof input.enabled !== "boolean") {
+        return yield* new HeavyLoadQueueConfigValidationError({
+          message: "enabled 必须为布尔值。",
+        });
+      }
+      if (
+        input.maxConcurrent !== undefined &&
+        (typeof input.maxConcurrent !== "number" ||
+          !Number.isInteger(input.maxConcurrent) ||
+          input.maxConcurrent < MIN_HEAVY_CONCURRENT ||
+          input.maxConcurrent > MAX_HEAVY_CONCURRENT)
+      ) {
+        return yield* new HeavyLoadQueueConfigValidationError({
+          message: `maxConcurrent 必须为 ${MIN_HEAVY_CONCURRENT}～${MAX_HEAVY_CONCURRENT} 之间的整数。`,
+        });
+      }
 
-    const nextEnabled = input.enabled ?? enabled;
-    const nextMaxConcurrent = input.maxConcurrent ?? maxConcurrent;
-    enabled = nextEnabled;
-    maxConcurrent = nextMaxConcurrent;
+      const nextEnabled = input.enabled ?? enabled;
+      const nextMaxConcurrent = input.maxConcurrent ?? maxConcurrent;
+      if (configPath !== null) {
+        yield* Effect.tryPromise({
+          try: () =>
+            writeJsonAtomically(configPath, {
+              enabled: nextEnabled,
+              maxConcurrent: nextMaxConcurrent,
+            }),
+          catch: (cause) => new HeavyLoadQueuePersistenceError({ cause }),
+        });
+      }
+      enabled = nextEnabled;
+      maxConcurrent = nextMaxConcurrent;
 
-    const nextConfig: HeavyLoadQueueConfig = {
-      enabled: nextEnabled,
-      maxConcurrent: nextMaxConcurrent,
-    };
-    yield* Effect.promise(() => persistConfig(nextConfig)).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Failed to persist heavy-load queue config.", { cause }),
-      ),
-    );
-
-    const nowMs = yield* Clock.currentTimeMillis;
-    yield* sweepExpired(nowMs);
-    if (!enabled) {
-      yield* releaseAllQueued(nowMs);
-    } else {
-      yield* promoteFromQueue(nowMs);
-    }
-    notifyListeners(nowMs);
-    return buildSnapshot(nowMs);
-  });
+      const nowMs = yield* Clock.currentTimeMillis;
+      yield* sweepExpired(nowMs);
+      if (!enabled) {
+        yield* releaseAllQueued(nowMs);
+      } else {
+        yield* promoteFromQueue(nowMs);
+      }
+      notifyListeners(nowMs);
+      return buildSnapshot(nowMs);
+    },
+    Effect.uninterruptible,
+    configLock.withPermit,
+  );
 
   const getStatus = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;

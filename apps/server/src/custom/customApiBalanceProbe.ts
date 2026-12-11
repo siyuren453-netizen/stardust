@@ -1,5 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses node:crypto SHA-256 to hash API keys for in-memory balance cache keys without retaining raw secrets.
+// @effect-diagnostics nodeBuiltinImport:off -- Balance probes use a pinned Node connection and hash cache credentials.
 import * as NodeCrypto from "node:crypto";
+import * as NodeModule from "node:module";
+import * as NodeNet from "node:net";
+import type * as Undici from "undici";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
@@ -10,6 +13,10 @@ import {
   type CustomApiDnsLookup,
 } from "../provider/Drivers/CustomApiClient.ts";
 
+import { classifyEndpointHost, isProxyFakeIpV4, lookupEgressAddresses } from "../egress.ts";
+
+const requireUndici = NodeModule.createRequire(import.meta.url);
+const MAX_PROBE_RESPONSE_BYTES = 256 * 1024;
 const DEFAULT_PROBE_TIMEOUT_MS = 4_000;
 export const DEFAULT_TOTAL_TIMEOUT_MS = 12_000;
 export const MAX_TOTAL_TIMEOUT_MS = 15_000;
@@ -493,6 +500,87 @@ function parseOpenAiCreditGrants(data: Record<string, unknown>): ParsedBalancePa
   };
 }
 
+async function resolveProbeAddresses(normalizedUrl: string, lookup: CustomApiDnsLookup) {
+  const url = new URL(normalizedUrl);
+  const { kind, host } = classifyEndpointHost(url);
+  if (kind === "public_ip" || (kind === "loopback" && NodeNet.isIP(host))) return undefined;
+  if (kind === "loopback") {
+    return {
+      hostname: url.hostname,
+      addresses: [
+        { address: "::1", family: 6 },
+        { address: "127.0.0.1", family: 4 },
+      ],
+    };
+  }
+
+  if (kind !== "dns") {
+    throw new CustomApiClientError({
+      message: "目标域名或 IP 未通过公网地址校验，已拦截请求。",
+      code: "ssrf_blocked",
+      status: 400,
+      retryable: false,
+    });
+  }
+
+  let addresses: { address: string; family: number }[] = [];
+  await verifyCustomApiDnsTarget(normalizedUrl, async (hostname) => {
+    addresses = (await lookup(hostname)).map(({ address }) => ({
+      address,
+      family: NodeNet.isIP(address),
+    }));
+    return addresses;
+  });
+  if (addresses.some(({ address }) => isProxyFakeIpV4(address))) {
+    throw new CustomApiClientError({
+      message: "余额查询要求目标域名解析到公网 IP。",
+      code: "ssrf_blocked",
+      status: 400,
+      retryable: false,
+    });
+  }
+  return { hostname: url.hostname, addresses };
+}
+
+function makeProbeDispatcher(target: Awaited<ReturnType<typeof resolveProbeAddresses>>) {
+  const { Agent } = requireUndici("undici") as typeof Undici;
+  if (!target) return new Agent({ allowH2: false });
+  const lookup: NodeNet.LookupFunction = (hostname, options, callback) => {
+    const addresses = target.addresses.filter(
+      ({ family }) => !options.family || options.family === family,
+    );
+    const first = addresses[0];
+    if (hostname !== target.hostname || first === undefined) {
+      callback(new Error("Balance probe has no validated address for this connection."), "");
+    } else if (options.all) {
+      callback(null, addresses);
+    } else {
+      callback(null, first.address, first.family);
+    }
+  };
+  return new Agent({ allowH2: false, connect: { lookup } });
+}
+
+async function readProbeBody(body: ReadableStream<Uint8Array> | null) {
+  if (!body) return "";
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      bytes += value.byteLength;
+      if (bytes > MAX_PROBE_RESPONSE_BYTES) return null;
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 type ProbeFetchOutcome =
   | { readonly kind: "json"; readonly data: Record<string, unknown> }
   | { readonly kind: "skip" }
@@ -507,6 +595,7 @@ async function fetchProbeJson(input: {
   readonly fetchFn: typeof fetch;
   readonly perProbeTimeoutMs: number;
   readonly overallSignal: AbortSignal;
+  readonly dispatcher?: Undici.Agent | undefined;
 }): Promise<ProbeFetchOutcome> {
   if (input.overallSignal.aborted) {
     return { kind: "timeout" };
@@ -517,7 +606,7 @@ async function fetchProbeJson(input: {
   ]);
   let response: Response;
   try {
-    response = await input.fetchFn(input.url, {
+    const init: RequestInit = {
       method: "GET",
       headers: {
         accept: "application/json",
@@ -525,7 +614,12 @@ async function fetchProbeJson(input: {
       },
       redirect: "error",
       signal,
-    });
+      // Node's fetch accepts the external dispatcher, whose types come from a newer undici.
+      ...(input.dispatcher === undefined
+        ? {}
+        : { dispatcher: input.dispatcher as unknown as NonNullable<RequestInit["dispatcher"]> }),
+    };
+    response = await input.fetchFn(input.url, init);
   } catch (cause) {
     if (input.overallSignal.aborted) {
       return { kind: "timeout" };
@@ -559,12 +653,13 @@ async function fetchProbeJson(input: {
     return { kind: "skip" };
   }
 
-  let text: string;
+  let text: string | null;
   try {
-    text = await response.text();
+    text = await readProbeBody(response.body);
   } catch {
-    return { kind: "skip" };
+    return signal.aborted ? { kind: "timeout" } : { kind: "skip" };
   }
+  if (text === null) return { kind: "skip" };
   const trimmed = text.trim();
   if (trimmed.length === 0 || trimmed.startsWith("<")) {
     return { kind: "skip" };
@@ -652,6 +747,7 @@ export function createCustomApiBalanceProber(options?: CustomApiBalanceProberOpt
   const runProbeSequence = async (
     input: ProbeBalanceRequest,
     nowMs: number,
+    dispatcher?: Undici.Agent,
   ): Promise<CustomApiBalanceResponse> => {
     const fetchFn = options?.fetchImpl ?? fetch;
     const perProbeTimeoutMs = Math.max(
@@ -682,6 +778,7 @@ export function createCustomApiBalanceProber(options?: CustomApiBalanceProberOpt
         fetchFn,
         perProbeTimeoutMs: effectivePerProbeTimeoutMs,
         overallSignal,
+        dispatcher,
       });
       if (outcome.kind === "json") return outcome.data;
       if (outcome.kind === "hard_network_error") {
@@ -814,7 +911,10 @@ export function createCustomApiBalanceProber(options?: CustomApiBalanceProberOpt
   };
 
   const probeBalance = async (input: ProbeBalanceRequest): Promise<CustomApiBalanceResponse> => {
-    await verifyCustomApiDnsTarget(input.normalizedUrl, options?.dnsLookup);
+    const target = await resolveProbeAddresses(
+      input.normalizedUrl,
+      options?.dnsLookup ?? lookupEgressAddresses,
+    );
 
     const nowMs = resolveNowMs(input.nowMs);
     const cacheKey = buildBalanceCacheKey(input.origin, input.apiKey);
@@ -833,7 +933,8 @@ export function createCustomApiBalanceProber(options?: CustomApiBalanceProberOpt
       return existingFlight;
     }
 
-    const flight = runProbeSequence(input, nowMs)
+    const dispatcher = options?.fetchImpl ? undefined : makeProbeDispatcher(target);
+    const flight = runProbeSequence(input, nowMs, dispatcher)
       .then((response) => {
         if (cacheTtlMs > 0) {
           const completedAtMs = resolveNowMs(nowMs);
@@ -849,6 +950,7 @@ export function createCustomApiBalanceProber(options?: CustomApiBalanceProberOpt
       })
       .finally(() => {
         inFlightProbes.delete(cacheKey);
+        void dispatcher?.destroy().catch(() => {});
       });
 
     inFlightProbes.set(cacheKey, flight);

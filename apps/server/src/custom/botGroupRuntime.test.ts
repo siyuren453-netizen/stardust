@@ -11,9 +11,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  ChatAttachmentId,
   ThreadId,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts";
@@ -30,6 +32,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { createPendingAttachmentId } from "../attachmentStore.ts";
 import migration from "../persistence/Migrations/123_GroupRooms.ts";
 import * as Homes from "./botHomeService.ts";
 import * as Driver from "./botGroupRuntimeService.ts";
@@ -47,6 +51,7 @@ const decodeReplies: Record<string, (value: unknown) => unknown> = {
   t3_thread_read: Schema.decodeUnknownSync(OrchestratorMcpThreadReadResult),
   t3_thread_send: Schema.decodeUnknownSync(OrchestratorMcpThreadSendResult),
   t3_thread_wait: Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult),
+  t3_thread_interrupt: Schema.decodeUnknownSync(OrchestratorMcpThreadInterruptResult),
 };
 const localId = EnvironmentId.make("local");
 const room = {
@@ -510,6 +515,7 @@ test("persisted group deliveries", (it) => {
     () =>
       Effect.gen(function* () {
         const calls: string[] = [];
+        const waitingForApproval = yield* Deferred.make<void>();
         let waits = 0;
         const network = Layer.mock(Peers.PeerMcpClient)({
           call: (args) => {
@@ -520,6 +526,18 @@ test("persisted group deliveries", (it) => {
                 new OrchestratorMcpFailure({ code: "orchestration_error", message: "offline" }),
               );
             const threadId = args.arguments.threadId;
+            if (args.tool === "t3_thread_wait" && remote === "waiting") {
+              const result = decodeReplies.t3_thread_wait!({
+                threadId,
+                runId: "remote-run",
+                status: "running",
+                timedOut: true,
+              }) as typeof args.success.Type;
+              return Deferred.succeed(waitingForApproval, undefined).pipe(
+                Effect.andThen(Effect.sleep("30 seconds")),
+                Effect.as(result),
+              );
+            }
             if (args.tool === "t3_thread_wait") waits++;
             const values: Record<string, unknown> = {
               t3_thread_send: {
@@ -529,6 +547,7 @@ test("persisted group deliveries", (it) => {
                 delivery: "started",
                 status: "running",
               },
+              t3_thread_interrupt: { threadId, runId: "remote-run", status: "interrupt_requested" },
               t3_thread_wait: {
                 threadId,
                 runId: waits === 1 ? "remote-run" : "replacement-run",
@@ -633,6 +652,51 @@ test("persisted group deliveries", (it) => {
           { status: "error", error: expect.stringContaining("远程") },
           { status: "done", text: "Remote answer", sourceRunId: "replacement-run" },
         ]);
+
+        yield* service.dispatch("with-attachment", {
+          ...input,
+          room: { ...room, id: "with-attachment", participants: [members[1]!] },
+          messageId: "file-test",
+          attachments: [
+            {
+              id: ChatAttachmentId.make(createPendingAttachmentId()),
+              type: "image",
+              name: "figure.png",
+              mimeType: "image/png",
+              sizeBytes: 1,
+            },
+          ],
+        });
+        const withAttachment = yield* waitFor(
+          (r) => r.id === "with-attachment" && r.runtime?.status === "completed",
+        );
+        expect(withAttachment.messages.find((m) => m.status === "error")?.error).toContain("附件");
+        expect(calls.filter((call) => call === "online:t3_thread_send")).toHaveLength(1);
+
+        yield* service.dispatch("approval", {
+          ...input,
+          room: {
+            ...room,
+            id: "approval",
+            executionMode: "readonly",
+            participants: [
+              {
+                id: "waiting",
+                name: "Waiting",
+                environmentId: "waiting",
+                assistantRef: { environmentId: "waiting", threadId: "waiting" },
+              },
+            ],
+          },
+          messageId: "approval-test",
+        });
+        yield* Deferred.await(waitingForApproval);
+        yield* TestClock.adjust("15 minutes");
+        const timedOut = yield* waitFor(
+          (r) => r.id === "approval" && r.runtime?.status === "completed",
+        );
+        expect(timedOut.messages.find((m) => m.status === "error")?.error).toContain("审批超时");
+        expect(calls.filter((call) => call === "waiting:t3_thread_interrupt")).toHaveLength(1);
       }),
   );
 });

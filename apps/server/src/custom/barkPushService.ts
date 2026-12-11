@@ -13,9 +13,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { checkEndpointDns, classifyEndpointHost, type EgressDnsLookup } from "../egress.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -30,8 +32,12 @@ const BARK_GROUP_NAME = "微光";
 const MAX_BARK_URL_LENGTH = 2048;
 const BARK_ICON_PATH = "/apple-touch-icon.png";
 const BARK_TAILSCALE_PROBE_TIMEOUT = Duration.seconds(2);
-export const DEFAULT_BARK_ICON_URL =
-  "https://raw.githubusercontent.com/siyuren453-netizen/stardust/my-custom/apps/web/public/apple-touch-icon.png";
+const BARK_URL_SECRET_NAME = "bark-push-url";
+
+class BarkPushPersistenceError extends Schema.TaggedError<BarkPushPersistenceError>()(
+  "BarkPushPersistenceError",
+  { cause: Schema.Defect() },
+) {}
 
 export class BarkPushValidationError extends Schema.TaggedError<BarkPushValidationError>()(
   "BarkPushValidationError",
@@ -361,14 +367,6 @@ export function mapMilestoneToBarkNotification(
   return { title, body, url };
 }
 
-function isWindowsRenamePermissionError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
-    return false;
-  }
-  const code = (error as { readonly code?: unknown }).code;
-  return code === "EPERM" || code === "EACCES";
-}
-
 async function writeJsonAtomically(
   filePath: string,
   payload: unknown,
@@ -378,26 +376,14 @@ async function writeJsonAtomically(
   await NodeFSP.mkdir(directory, { recursive: true });
   const tempPath = `${filePath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
   const serialized = `${JSON.stringify(payload, null, 2)}\n`;
-  await NodeFSP.writeFile(tempPath, serialized, {
-    encoding: "utf8",
-    ...(mode === undefined ? {} : { mode }),
-  });
-  if (mode !== undefined) {
-    await NodeFSP.chmod(tempPath, mode).catch(() => undefined);
-  }
   try {
+    await NodeFSP.writeFile(tempPath, serialized, {
+      encoding: "utf8",
+      ...(mode === undefined ? {} : { mode }),
+    });
     await NodeFSP.rename(tempPath, filePath);
-  } catch (error) {
+  } finally {
     await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
-    // Windows rejects rename-over-target when another handle briefly holds the file.
-    if (isWindowsRenamePermissionError(error)) {
-      await NodeFSP.writeFile(filePath, serialized, {
-        encoding: "utf8",
-        ...(mode === undefined ? {} : { mode }),
-      });
-      return;
-    }
-    throw error;
   }
 }
 
@@ -446,23 +432,23 @@ export function buildGlimmerBarkIconUrlFromOrigin(
   }
 }
 
-async function loadStoredBarkConfig(configPath: string): Promise<BarkConfig> {
+async function loadStoredBarkConfig(
+  configPath: string,
+): Promise<(Omit<BarkConfig, "serverUrl"> & { readonly legacyUrl?: string }) | null> {
   try {
     const raw = await NodeFSP.readFile(configPath, "utf8");
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return { enabled: false, serverUrl: "", updatedAt: nowIsoString() };
+      return null;
     }
     const record = parsed as Record<string, unknown>;
-    const serverUrl = typeof record.serverUrl === "string" ? record.serverUrl.trim() : "";
-    const validated = serverUrl.length > 0 ? tryValidateBarkServerUrl(serverUrl) : null;
-    const normalizedUrl = validated?.ok ? validated.url : "";
+    const legacyUrl = typeof record.serverUrl === "string" ? record.serverUrl.trim() : undefined;
     const iconUrl = normalizeBarkIconUrl(
       typeof record.iconUrl === "string" ? record.iconUrl : undefined,
     );
     return {
-      enabled: record.enabled === true && normalizedUrl.length > 0,
-      serverUrl: normalizedUrl,
+      enabled: record.enabled === true,
+      ...(legacyUrl === undefined ? {} : { legacyUrl }),
       updatedAt:
         typeof record.updatedAt === "string" && record.updatedAt.length > 0
           ? record.updatedAt
@@ -470,7 +456,7 @@ async function loadStoredBarkConfig(configPath: string): Promise<BarkConfig> {
       ...(iconUrl === undefined ? {} : { iconUrl }),
     };
   } catch {
-    return { enabled: false, serverUrl: "", updatedAt: nowIsoString() };
+    return null;
   }
 }
 
@@ -685,7 +671,7 @@ export class BarkPushService extends Context.Service<
     readonly saveConfig: (input: {
       readonly enabled: boolean;
       readonly serverUrl: string;
-    }) => Effect.Effect<BarkPublicConfig, BarkPushValidationError>;
+    }) => Effect.Effect<BarkPublicConfig, BarkPushValidationError | BarkPushPersistenceError>;
     readonly send: (notification: BarkNotification) => Effect.Effect<BarkDeliveryResult>;
     readonly sendTest: Effect.Effect<BarkDeliveryResult>;
   }
@@ -700,8 +686,39 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
   const timeoutMs = Math.max(50, options.timeoutMs ?? DEFAULT_BARK_TIMEOUT_MS);
   const configPath = NodePath.join(stateDir, BARK_CONFIG_FILE_NAME);
 
-  let currentConfig: BarkConfig = yield* Effect.promise(() => loadStoredBarkConfig(configPath));
-  let writeQueue: Promise<void> = Promise.resolve();
+  const secretStore = yield* ServerSecretStore.ServerSecretStore;
+  const mutationLock = yield* Semaphore.make(1);
+  const writeUrl = (url: string) =>
+    url
+      ? secretStore.set(BARK_URL_SECRET_NAME, Buffer.from(url, "utf8"))
+      : secretStore.remove(BARK_URL_SECRET_NAME);
+  const persistConfig = ({ serverUrl: _serverUrl, ...snapshot }: BarkConfig) =>
+    Effect.tryPromise({
+      try: () => writeJsonAtomically(configPath, snapshot, 0o600),
+      catch: (cause) => new BarkPushPersistenceError({ cause }),
+    });
+
+  const stored = yield* Effect.promise(() => loadStoredBarkConfig(configPath));
+  const { legacyUrl, ...metadata } = stored ?? { enabled: false, updatedAt: nowIsoString() };
+  const savedUrl = Option.map(yield* secretStore.get(BARK_URL_SECRET_NAME), (bytes) =>
+    Buffer.from(bytes).toString("utf8"),
+  );
+  const candidate = legacyUrl ?? Option.getOrElse(savedUrl, () => "");
+  const validated = tryValidateBarkServerUrl(candidate);
+  const serverUrl = validated.ok && stored !== null ? validated.url : "";
+  let currentConfig: BarkConfig = {
+    ...metadata,
+    enabled: metadata.enabled && serverUrl !== "",
+    serverUrl,
+  };
+  if (legacyUrl !== undefined) {
+    yield* writeUrl(serverUrl).pipe(
+      Effect.mapError((cause) => new BarkPushPersistenceError({ cause })),
+      Effect.andThen(persistConfig(currentConfig)),
+      Effect.uninterruptible,
+    );
+  }
+
   let cachedDefaultIconUrl: string | null | undefined =
     options.iconUrl !== undefined ? (normalizeBarkIconUrl(options.iconUrl) ?? null) : undefined;
 
@@ -723,21 +740,14 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
           const dynamicUrl = yield* options
             .resolveDefaultIconUrl()
             .pipe(Effect.orElseSucceed(() => null));
-          cachedDefaultIconUrl = normalizeBarkIconUrl(dynamicUrl) ?? DEFAULT_BARK_ICON_URL;
+          cachedDefaultIconUrl = normalizeBarkIconUrl(dynamicUrl) ?? null;
         } else {
-          cachedDefaultIconUrl = DEFAULT_BARK_ICON_URL;
+          cachedDefaultIconUrl = null;
         }
       }
       return cachedDefaultIconUrl ?? undefined;
     },
   );
-
-  const persistConfig = (snapshot: BarkConfig): Promise<void> => {
-    writeQueue = writeQueue
-      .catch(() => undefined)
-      .then(() => writeJsonAtomically(configPath, snapshot, 0o600));
-    return writeQueue;
-  };
 
   const getConfig: BarkPushService["Service"]["getConfig"] = Effect.sync(() =>
     toPublicConfig(currentConfig),
@@ -745,42 +755,56 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
 
   const saveConfig: BarkPushService["Service"]["saveConfig"] = Effect.fn(
     "BarkPushService.saveConfig",
-  )(function* (input) {
-    const trimmedUrl = input.serverUrl.trim();
-    if (input.enabled && trimmedUrl.length === 0) {
-      return yield* new BarkPushValidationError({
-        message: "启用 Bark 推送前请先填写 Bark 推送地址。",
-      });
-    }
+  )(
+    function* (input) {
+      const trimmedUrl = input.serverUrl.trim();
+      if (input.enabled && trimmedUrl.length === 0) {
+        return yield* new BarkPushValidationError({
+          message: "启用 Bark 推送前请先填写 Bark 推送地址。",
+        });
+      }
 
-    let normalizedUrl = "";
-    if (trimmedUrl.length > 0) {
-      normalizedUrl = yield* Effect.try({
-        try: () => validateBarkServerUrl(trimmedUrl),
-        catch: (error) =>
-          isBarkPushValidationError(error)
-            ? error
-            : new BarkPushValidationError({
-                message: error instanceof Error ? error.message : "Bark 推送地址无效。",
-              }),
-      });
-    }
+      let normalizedUrl = "";
+      if (trimmedUrl.length > 0) {
+        normalizedUrl = yield* Effect.try({
+          try: () => validateBarkServerUrl(trimmedUrl),
+          catch: (error) =>
+            isBarkPushValidationError(error)
+              ? error
+              : new BarkPushValidationError({
+                  message: error instanceof Error ? error.message : "Bark 推送地址无效。",
+                }),
+        });
+      }
 
-    const nextConfig: BarkConfig = {
-      enabled: input.enabled,
-      serverUrl: normalizedUrl,
-      updatedAt: DateTime.formatIso(yield* DateTime.now),
-      ...(currentConfig.iconUrl === undefined ? {} : { iconUrl: currentConfig.iconUrl }),
-    };
-    currentConfig = nextConfig;
-
-    yield* Effect.promise(() => persistConfig(nextConfig)).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Failed to persist Bark push config.", { cause }),
-      ),
-    );
-    return toPublicConfig(nextConfig);
-  });
+      const nextConfig: BarkConfig = {
+        enabled: input.enabled,
+        serverUrl: normalizedUrl,
+        updatedAt: DateTime.formatIso(yield* DateTime.now),
+        ...(currentConfig.iconUrl === undefined ? {} : { iconUrl: currentConfig.iconUrl }),
+      };
+      const previous = yield* secretStore
+        .get(BARK_URL_SECRET_NAME)
+        .pipe(Effect.mapError((cause) => new BarkPushPersistenceError({ cause })));
+      yield* writeUrl(nextConfig.serverUrl).pipe(
+        Effect.andThen(persistConfig(nextConfig)),
+        Effect.tapError(() =>
+          Option.isSome(previous)
+            ? secretStore.set(BARK_URL_SECRET_NAME, previous.value)
+            : secretStore.remove(BARK_URL_SECRET_NAME),
+        ),
+        Effect.mapError((cause) =>
+          cause instanceof BarkPushPersistenceError
+            ? cause
+            : new BarkPushPersistenceError({ cause }),
+        ),
+      );
+      currentConfig = nextConfig;
+      return toPublicConfig(nextConfig);
+    },
+    Effect.uninterruptible,
+    mutationLock.withPermit,
+  );
 
   const deliverNotification = Effect.fn("BarkPushService.deliver")(function* (
     notification: BarkNotification,

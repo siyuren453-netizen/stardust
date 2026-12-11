@@ -105,94 +105,74 @@ describe("buildProgressService & buildProgressRoute", () => {
     ),
   );
 
-  it.effect.each([false, true])(
-    "wakes an idle service for a fallback report (legacy: %s)",
-    (legacy) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const stateDir = yield* fs.makeTempDirectoryScoped({
-            prefix: "t3-build-progress-watch-",
-          });
-          const service = yield* BuildProgressService.make(stateDir, () => true);
-          const observed = yield* Deferred.make<void>();
-          const job = {
-            jobId: "fallback-build",
-            project: "Glimmer",
-            platform: "windows",
-            version: "2.7.8",
-            stage: "building",
-            percent: 10,
-            status: "running",
-            updatedAtMs: yield* Clock.currentTimeMillis,
-          };
-          yield* Effect.acquireRelease(
-            Effect.sync(() =>
-              service.subscribe((snapshot) => {
-                if (snapshot.jobs.some(({ jobId }) => jobId === job.jobId)) {
-                  Deferred.doneUnsafe(observed, Effect.void);
-                }
-              }, job.updatedAtMs),
-            ),
-            (unsubscribe) => Effect.sync(unsubscribe),
-          );
-          const reportDir = legacy ? stateDir : NodePath.join(stateDir, "build-progress");
-          const temp = NodePath.join(reportDir, "new-progress.json");
-          yield* fs.writeFileString(temp, JSON.stringify(job));
-          yield* fs.rename(temp, NodePath.join(reportDir, "build-progress.json"));
-          yield* Deferred.await(observed);
-        }),
-      ).pipe(Effect.provide(NodeServices.layer)),
+  it.effect("wakes an idle service for a fallback report", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-build-progress-watch-",
+        });
+        const service = yield* BuildProgressService.make(stateDir, () => true);
+        const observed = yield* Deferred.make<void>();
+        const job = {
+          jobId: "fallback-build",
+          project: "Glimmer",
+          platform: "windows",
+          version: "2.7.8",
+          stage: "building",
+          percent: 10,
+          status: "running",
+          updatedAtMs: yield* Clock.currentTimeMillis,
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            service.subscribe((snapshot) => {
+              if (snapshot.jobs.some(({ jobId }) => jobId === job.jobId)) {
+                Deferred.doneUnsafe(observed, Effect.void);
+              }
+            }, job.updatedAtMs),
+          ),
+          (unsubscribe) => Effect.sync(unsubscribe),
+        );
+        const reportDir = NodePath.join(stateDir, "build-progress");
+        const temp = NodePath.join(reportDir, "new-progress.json");
+        yield* fs.writeFileString(temp, JSON.stringify(job));
+        yield* fs.rename(temp, NodePath.join(reportDir, "build-progress.json"));
+        yield* Deferred.await(observed);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "ignores unrelated files in stateDir while watching legacy build-progress.json via directory watch",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const stateDir = yield* fs.makeTempDirectoryScoped({
-            prefix: "t3-build-progress-ignore-unrelated-",
-          });
-          const observed = yield* Deferred.make<void>();
-          const jobCounts: number[] = [];
-          const service = yield* BuildProgressService.make(stateDir, () => true);
-          const now = yield* Clock.currentTimeMillis;
-          yield* Effect.acquireRelease(
-            Effect.sync(() =>
-              service.subscribe((snapshot) => {
-                jobCounts.push(snapshot.jobs.length);
-                if (snapshot.jobs.some((item) => item.jobId === "legacy-watch-job")) {
-                  Deferred.doneUnsafe(observed, Effect.void);
-                }
-              }, now),
-            ),
-            (unsubscribe) => Effect.sync(unsubscribe),
-          );
-          yield* fs.writeFileString(NodePath.join(stateDir, "unrelated-state.tmp"), "noise");
-          const temp = NodePath.join(stateDir, "new-legacy-progress.json");
-          yield* fs.writeFileString(
-            temp,
-            JSON.stringify({
-              jobId: "legacy-watch-job",
-              project: "微光",
-              platform: "windows",
-              version: "2.6.2",
-              stage: "building",
-              percent: 45,
-              status: "running",
-              startedAtMs: now,
-              updatedAtMs: now,
-            }),
-          );
-          yield* fs.rename(temp, NodePath.join(stateDir, "build-progress.json"));
-          yield* Deferred.await(observed);
-          const status = yield* service.getStatus;
-          assert.equal(status.jobs.length, 1);
-          assert.equal(status.jobs[0]?.jobId, "legacy-watch-job");
-          assert.deepEqual(jobCounts, [0, 1]);
-        }),
-      ).pipe(Effect.provide(NodeServices.layer)),
+  it.effect("moves the legacy fallback report at startup", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-build-progress-migration-",
+        });
+        const legacy = NodePath.join(stateDir, "build-progress.json");
+        const raw = JSON.stringify({
+          jobId: "legacy-job",
+          project: "微光",
+          platform: "macos",
+          version: "2.6.2",
+          stage: "building",
+          percent: 45,
+          status: "running",
+          updatedAtMs: yield* Clock.currentTimeMillis,
+        });
+        yield* fs.writeFileString(legacy, raw);
+        const service = yield* BuildProgressService.make(stateDir, () => true);
+        assert.isFalse(yield* fs.exists(legacy));
+        assert.equal(
+          yield* fs.readFileString(
+            NodePath.join(stateDir, "build-progress", "build-progress.json"),
+          ),
+          raw,
+        );
+        assert.equal((yield* service.getStatus).jobs[0]?.jobId, "legacy-job");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("keeps same-millisecond progress and excludes sleep from the idle timeout", () =>

@@ -1,18 +1,13 @@
 import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
-  ClaudeSettings,
-  CodexSettings,
   CustomApiProtocol,
-  CustomApiSettings,
   ProviderInstanceId,
   SettingsSecretValue,
   isSecretReference,
 } from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
@@ -23,10 +18,13 @@ import {
   validateCustomApiBaseUrl,
   type CustomApiDnsLookup,
 } from "../provider/Drivers/CustomApiClient.ts";
-import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import { createCustomApiBalanceProber } from "./customApiBalanceProbe.ts";
+import {
+  lookupSavedCustomApiSource,
+  resolveSavedCustomApiKey,
+  validateSavedCustomApiUrl,
+} from "./customApiCredentials.ts";
 
 export const CUSTOM_API_BALANCE_PATH = "/api/custom/custom-api-balance";
 
@@ -39,10 +37,6 @@ const CustomApiBalanceBody = Schema.Struct({
 type CustomApiBalanceBody = typeof CustomApiBalanceBody.Type;
 
 const decodeBody = Schema.decodeUnknownEffect(CustomApiBalanceBody);
-const decodeCustomApiSettings = Schema.decodeUnknownOption(CustomApiSettings);
-const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
-const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
-
 const JSON_HEADERS = { "cache-control": "no-store" } as const;
 
 function jsonError(
@@ -59,71 +53,6 @@ function jsonError(
     { status, headers: JSON_HEADERS },
   );
 }
-
-interface SavedCustomApiSource {
-  readonly protocol: CustomApiProtocol;
-  readonly baseUrl: string;
-  readonly apiKey: SettingsSecretValue;
-}
-
-type SavedInstanceLookup =
-  | { readonly status: "ok"; readonly source: SavedCustomApiSource }
-  | { readonly status: "settings_unavailable" | "wrong_driver" | "unconfigured" };
-
-const lookupSavedCustomApiSource = Effect.fn("CustomApiBalanceRoute.lookupSavedCustomApiSource")(
-  function* (instanceId: ProviderInstanceId): Effect.fn.Return<SavedInstanceLookup> {
-    const settingsServiceOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-    if (Option.isNone(settingsServiceOption)) {
-      return { status: "settings_unavailable" };
-    }
-    const settings = yield* settingsServiceOption.value.getSettings.pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
-    const savedInstance = settings?.providerInstances[instanceId];
-    if (
-      !savedInstance ||
-      (savedInstance.driver !== "customApi" &&
-        savedInstance.driver !== "claudeAgent" &&
-        savedInstance.driver !== "codex")
-    ) {
-      return { status: "wrong_driver" };
-    }
-
-    if (savedInstance.driver === "customApi") {
-      const cfg = Option.getOrUndefined(decodeCustomApiSettings(savedInstance.config));
-      return cfg
-        ? {
-            status: "ok",
-            source: { protocol: cfg.protocol, baseUrl: cfg.baseUrl, apiKey: cfg.apiKey },
-          }
-        : { status: "unconfigured" };
-    }
-    if (savedInstance.driver === "claudeAgent") {
-      const cfg = Option.getOrUndefined(decodeClaudeSettings(savedInstance.config));
-      return cfg && cfg.customApiBaseUrl.trim() !== ""
-        ? {
-            status: "ok",
-            source: {
-              protocol: "anthropic-compatible",
-              baseUrl: cfg.customApiBaseUrl,
-              apiKey: cfg.customApiKey,
-            },
-          }
-        : { status: "unconfigured" };
-    }
-    const cfg = Option.getOrUndefined(decodeCodexSettings(savedInstance.config));
-    return cfg && cfg.setupMode !== "managed" && cfg.customApiBaseUrl.trim() !== ""
-      ? {
-          status: "ok",
-          source: {
-            protocol: "openai-compatible",
-            baseUrl: cfg.customApiBaseUrl,
-            apiKey: cfg.customApiKey,
-          },
-        }
-      : { status: "unconfigured" };
-  },
-);
 
 type BalanceTargetResolution =
   | {
@@ -215,11 +144,7 @@ const resolveBalanceTarget = Effect.fn("CustomApiBalanceRoute.resolveBalanceTarg
     }
 
     const savedSource = lookup.source;
-    const savedEffectiveUrl = resolveEffectiveCustomApiBaseUrl(
-      savedSource.protocol,
-      savedSource.baseUrl,
-    );
-    const savedValidation = validateCustomApiBaseUrl(savedEffectiveUrl, savedSource.protocol);
+    const savedValidation = validateSavedCustomApiUrl(savedSource);
     if (!savedValidation.ok) {
       return {
         ok: false,
@@ -259,54 +184,12 @@ const resolveBalanceTarget = Effect.fn("CustomApiBalanceRoute.resolveBalanceTarg
       }
     }
 
-    const storedKey = savedSource.apiKey;
-    if (isRequestedSecretRef) {
-      if (
-        !isSecretReference(storedKey) ||
-        storedKey.provider !== rawKey.provider ||
-        storedKey.reference !== rawKey.reference
-      ) {
-        return {
-          ok: false,
-          status: 403,
-          code: "secret_reference_mismatch",
-          error: "密钥引用与该第三方 API 实例已保存的凭据不匹配。",
-        };
-      }
-    }
-
-    let resolvedKey: string;
-    if (isSecretReference(storedKey)) {
-      const secretResolverOption = yield* Effect.serviceOption(SecretResolver.SecretResolver);
-      if (Option.isNone(secretResolverOption)) {
-        return {
-          ok: false,
-          status: 400,
-          code: "secret_unavailable",
-          error: "当前运行环境暂不支持解析密钥库引用。",
-        };
-      }
-      const secretResult = yield* requireSettingsSecret(secretResolverOption.value, storedKey).pipe(
-        Effect.map((apiKey) => ({ ok: true as const, apiKey })),
-        Effect.catch((cause) =>
-          Effect.succeed({
-            ok: false as const,
-            error: cause.message,
-          }),
-        ),
-      );
-      if (!secretResult.ok) {
-        return {
-          ok: false,
-          status: 400,
-          code: "secret_unavailable",
-          error: secretResult.error,
-        };
-      }
-      resolvedKey = secretResult.apiKey.trim();
-    } else {
-      resolvedKey = storedKey.trim();
-    }
+    const key = yield* resolveSavedCustomApiKey(
+      savedSource.apiKey,
+      isRequestedSecretRef ? rawKey : undefined,
+    );
+    if (!key.ok) return key;
+    const resolvedKey = key.apiKey.trim();
 
     if (resolvedKey.length === 0) {
       return {
