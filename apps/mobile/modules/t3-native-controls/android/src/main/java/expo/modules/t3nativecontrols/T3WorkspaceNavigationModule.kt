@@ -140,7 +140,7 @@ class T3WorkspaceNavigationView(
   private val onTabSelected by EventDispatcher()
   private val onNewThread by EventDispatcher()
   private val onOverlayChange by EventDispatcher()
-  var tabs by mutableStateOf(listOf("threads", "assistants", "board", "usage", "settings"))
+  var tabs by mutableStateOf(listOf("threads", "assistants", "fileTransfer", "usage", "settings"))
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
@@ -433,7 +433,7 @@ class T3WorkspaceNavigationView(
   private fun tabTitle(tab: String) = tabTitles[tab] ?: when (tab) {
     "threads" -> "Chats"
     "assistants" -> "助手"
-    "board" -> "看板"
+    "fileTransfer" -> "File Transfer"
     "pullRequests" -> "Pulls"
     "issues" -> "Issues"
     "workflows" -> "Workflows"
@@ -447,7 +447,7 @@ class T3WorkspaceNavigationView(
   @Composable
   private fun destinationIcon(tab: String, tint: Color = androidx.compose.material3.LocalContentColor.current, modifier: Modifier = Modifier) {
     androidx.compose.material3.BadgedBox(badge = {
-      if (tab == "board" && attentionCount > 0) {
+      if (tab == "threads" && attentionCount > 0) {
         androidx.compose.material3.Badge { Text(attentionCount.toString()) }
       }
     }) { Icon(tabIconPainter(tab), contentDescription = null, modifier = modifier, tint = tint) }
@@ -458,7 +458,7 @@ class T3WorkspaceNavigationView(
     when (tab) {
       "threads" -> R.drawable.t3_chats
       "assistants" -> R.drawable.t3_assistants
-      "board" -> R.drawable.t3_board
+      "fileTransfer" -> R.drawable.t3_file_transfer
       "pullRequests" -> R.drawable.t3_pull_requests
       "issues" -> R.drawable.t3_issues
       "workflows" -> R.drawable.t3_workflows

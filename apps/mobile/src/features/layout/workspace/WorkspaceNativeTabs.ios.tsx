@@ -237,7 +237,7 @@ export function WorkspaceNativeTabs(props: {
                 screenKey={slot}
                 title={settings ? gt("More") : m(WORKSPACE_TAB_LABELS[tab])}
                 badgeValue={
-                  !settings && tab === "board" && pendingCount > 0
+                  !settings && tab === "threads" && pendingCount > 0
                     ? String(pendingCount)
                     : undefined
                 }
@@ -267,23 +267,21 @@ export function WorkspaceNativeTabs(props: {
                       ? { type: "sfSymbol", name: "text.bubble.fill" }
                       : tab === "assistants"
                         ? { type: "sfSymbol", name: "star.fill" }
-                        : tab === "board"
-                          ? { type: "sfSymbol", name: "square.grid.2x2.fill" }
-                          : tab === "usage"
-                            ? { type: "sfSymbol", name: "chart.bar.fill" }
-                            : tab === "fileTransfer"
-                              ? {
-                                  type: "sfSymbol",
-                                  name: "arrow.left.arrow.right.circle.fill",
-                                }
-                              : tab === "systemMetrics"
-                                ? { type: "sfSymbol", name: "cpu.fill" }
-                                : tab === "workflows"
-                                  ? {
-                                      type: "sfSymbol",
-                                      name: "point.3.filled.connected.trianglepath.dotted",
-                                    }
-                                  : undefined,
+                        : tab === "usage"
+                          ? { type: "sfSymbol", name: "chart.bar.fill" }
+                          : tab === "fileTransfer"
+                            ? {
+                                type: "sfSymbol",
+                                name: "arrow.left.arrow.right.circle.fill",
+                              }
+                            : tab === "systemMetrics"
+                              ? { type: "sfSymbol", name: "cpu.fill" }
+                              : tab === "workflows"
+                                ? {
+                                    type: "sfSymbol",
+                                    name: "point.3.filled.connected.trianglepath.dotted",
+                                  }
+                                : undefined,
                   overrideScrollViewContentInsetAdjustmentBehavior: false,
                 }}
               >

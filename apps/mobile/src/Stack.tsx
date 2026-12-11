@@ -54,7 +54,6 @@ import {
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { AssistantChatRouteScreen } from "./features/assistants/AssistantChatRouteScreen";
-import { OverviewScreen } from "./features/home/OverviewScreen";
 import { AssistantHubRouteScreen } from "./features/assistants/AssistantHubRouteScreen";
 import { FileTransferRouteScreen } from "./features/transfer/FileTransferRouteScreen";
 import { SystemMetricsRouteScreen } from "./features/metrics/SystemMetricsRouteScreen";
@@ -221,8 +220,6 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   ComponentCatalog: msg("UI components"),
   AssistantSettings: msg("Bot settings"),
   DiscussionRoom: msg("Group chat"),
-  Overview: msg("Overview"),
-  TaskBoard: msg("Board"),
   AssistantHub: msg("Assistants", { $context: "navigation tab, AI assistants" }),
   AssistantChat: msg("Assistants", { $context: "navigation tab, AI assistants" }),
   FileTransfer: msg("File Transfer"),
@@ -599,14 +596,6 @@ function NotFoundScreen() {
   );
 }
 
-function OverviewRouteScreen() {
-  return <OverviewScreen />;
-}
-
-function TaskBoardRouteScreen() {
-  return <OverviewScreen initialViewMode="board" />;
-}
-
 const RootStackConfig = createWorkspaceStackNavigator({
   initialRouteName: "Home",
   UNSTABLE_router: workspaceDetailRouter,
@@ -721,16 +710,6 @@ const RootStackConfig = createWorkspaceStackNavigator({
     AssistantSettings: createNativeStackScreen({
       screen: AssistantSettingsScreen,
       linking: "assistants/settings/:environmentId/:threadId",
-      options: pageRoute(),
-    }),
-    Overview: createNativeStackScreen({
-      screen: OverviewRouteScreen,
-      linking: "overview",
-      options: pageRoute(),
-    }),
-    TaskBoard: createNativeStackScreen({
-      screen: TaskBoardRouteScreen,
-      linking: "overview/board",
       options: pageRoute(),
     }),
     AssistantHub: createNativeStackScreen({

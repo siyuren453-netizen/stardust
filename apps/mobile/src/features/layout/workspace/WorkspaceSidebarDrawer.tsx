@@ -59,6 +59,7 @@ import {
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { openSettings } from "../../settings/settings-navigation";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
+import { WORKSPACE_TAB_LABELS } from "./navigation-tabs";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import {
@@ -269,6 +270,7 @@ export function WorkspaceSidebarContent(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const threadsLabel = m(WORKSPACE_TAB_LABELS.threads);
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { startNewTask, layout, setPrimarySidebarVisible } = useAdaptiveWorkspaceLayout();
@@ -371,7 +373,7 @@ export function WorkspaceSidebarContent(props: {
     action();
   };
 
-  const handleOpenOverview = () => {
+  const handleOpenThreads = () => {
     navigateAndClose(() => {
       selectTab("threads");
     });
@@ -757,10 +759,10 @@ export function WorkspaceSidebarContent(props: {
             accessibilityRole="button"
             accessibilityLabel={
               summary.approvalCount > 0
-                ? gt("Overview, {count} waiting for approval", { count: summary.approvalCount })
-                : gt("Overview")
+                ? gt("Threads, {count} waiting for approval", { count: summary.approvalCount })
+                : threadsLabel
             }
-            onPress={handleOpenOverview}
+            onPress={handleOpenThreads}
             style={({ pressed }) => ({
               minHeight: 44,
               paddingHorizontal: 10,
@@ -812,7 +814,7 @@ export function WorkspaceSidebarContent(props: {
                 />
               </Svg>
               <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
-                {gt("Overview")}
+                {threadsLabel}
               </Text>
             </View>
             {summary.approvalCount > 0 ? (

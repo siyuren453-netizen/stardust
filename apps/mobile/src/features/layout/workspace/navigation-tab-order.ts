@@ -3,11 +3,10 @@ import { msg } from "gt-react-native";
 export const NAVIGATION_TAB_ORDER = [
   "threads",
   "assistants",
-  "board",
+  "fileTransfer",
   "usage",
   "pullRequests",
   "issues",
-  "fileTransfer",
   "systemMetrics",
 ] as const;
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
@@ -16,7 +15,6 @@ export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
 
 /** Optional utility sections kept hidden by default so the 5-tab bar stays clean until enabled. */
 export const DEFAULT_HIDDEN_NAVIGATION_TABS = [
-  "fileTransfer",
   "systemMetrics",
 ] as const satisfies readonly NavigationTab[];
 
@@ -55,7 +53,6 @@ export function navigationCustomizationAvailable(
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
   threads: msg("Threads", { $context: "navigation tab, list of chat threads" }),
   assistants: msg("Assistants", { $context: "navigation tab, AI assistants" }),
-  board: msg("Board", { $context: "navigation tab, panoramic task board" }),
   pullRequests: msg("Pulls", { $context: "navigation tab, pull requests" }),
   issues: msg("Issues", { $context: "navigation tab, issues from an issue tracker" }),
   workflows: msg("Workflows", { $context: "navigation tab, durable workflow runs" }),

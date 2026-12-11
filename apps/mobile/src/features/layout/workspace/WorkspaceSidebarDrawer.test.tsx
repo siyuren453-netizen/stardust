@@ -298,6 +298,10 @@ vi.mock("../../../state/environments", () => ({
 vi.mock("./WorkspaceTabsContext", () => ({
   useWorkspaceTabs: () => null,
 }));
+vi.mock("./navigation-tabs", async () => {
+  const { NAVIGATION_TAB_LABELS } = await import("./navigation-tab-order");
+  return { WORKSPACE_TAB_LABELS: NAVIGATION_TAB_LABELS };
+});
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light" }),
 }));
@@ -371,10 +375,13 @@ describe("WorkspaceSidebarDrawer", () => {
       panProbe.finish({ translationX: -180, velocityX: -700 }, false);
       expect(panProbe.translation.value).toBe(0);
 
-      // Top navigation: Overview (with pending badge "1"), Assistants, More toggle
-      const overviewBtn = container.querySelector('[data-testid="drawer-nav-overview"]')!;
-      expect(overviewBtn).not.toBeNull();
-      expect(overviewBtn.textContent).toContain("1");
+      // Top navigation: Threads (with pending badge "1"), Assistants, More toggle
+      const threadsBtn = container.querySelector('[data-testid="drawer-nav-overview"]')!;
+      expect(threadsBtn).not.toBeNull();
+      expect(threadsBtn.textContent).toContain("Threads");
+      expect(threadsBtn.textContent).not.toContain("Overview");
+      expect(threadsBtn.textContent).toContain("1");
+      expect(threadsBtn.getAttribute("aria-label")).toBe("Threads, 1 waiting for approval");
       expect(container.querySelector('[data-testid="drawer-nav-assistants"]')).not.toBeNull();
 
       // Expand More -> exact 2x4 8 destinations

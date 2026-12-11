@@ -53,7 +53,7 @@ import { pushSettings } from "../../settings/push-settings";
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 
 const TAB_TITLES = WORKSPACE_TAB_LABELS;
-const RAINY_WINDOW_OWNED_HEADER_TABS = new Set(["threads", "assistants", "board"]);
+const RAINY_WINDOW_OWNED_HEADER_TABS = new Set(["threads", "assistants"]);
 
 function WorkspaceRootTitle(props: {
   readonly columnWidth: number;

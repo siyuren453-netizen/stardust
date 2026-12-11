@@ -87,7 +87,10 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     const home = read("../../home/HomeRouteScreen.tsx");
     expect(home).toContain("<HomeScreen");
     expect(home).not.toContain("<OverviewScreen");
-    expect(read("WorkspaceExtraTab.tsx")).toMatch(/props\.tab === "board" \? \(\s*<OverviewScreen/);
+    const extraTab = read("WorkspaceExtraTab.tsx");
+    expect(extraTab).not.toContain("<OverviewScreen");
+    expect(extraTab).not.toContain('"board"');
+    expect(read("WorkspaceRootScreen.android.tsx")).not.toContain("<OverviewScreen");
   });
 
   it("shows one active conversation by default and keeps recent conversations below the command deck", () => {

@@ -40,7 +40,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   private let composeButton = UIButton(type: .system)
   private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor)
   private var itemsByTab: [String: UITabBarItem] = [:]
-  var tabs = ["threads", "assistants", "board", "usage", "settings"] {
+  var tabs = ["threads", "assistants", "fileTransfer", "usage", "settings"] {
     didSet { if tabs != oldValue { updateItems() } }
   }
   var selectedTab = "threads" { didSet { updateSelection() } }
@@ -162,12 +162,12 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     let iconBundle = Bundle(for: Self.self).url(forResource: "T3NativeControlIcons", withExtension: "bundle").flatMap(Bundle.init(url:))
     let pullRequestIcon = UIImage(named: "pull-request", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let labels = [
-      "threads": "Chats", "assistants": "助手", "board": "看板", "pullRequests": "PRs",
+      "threads": "Chats", "assistants": "助手", "fileTransfer": "File Transfer", "pullRequests": "PRs",
       "issues": "Issues", "workflows": "Workflows", "usage": "Usage", "settings": "Settings",
     ]
     let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let symbols = [
-      "threads": "text.bubble", "assistants": "sparkles", "board": "square.grid.2x2",
+      "threads": "text.bubble", "assistants": "sparkles", "fileTransfer": "arrow.left.arrow.right",
       "workflows": "point.3.connected.trianglepath.dotted", "usage": "chart.bar.xaxis",
       "settings": "gearshape",
     ]
@@ -177,7 +177,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       item.accessibilityLabel = label
       item.accessibilityIdentifier = "workspace-tab-\(tab)"
       if tab == "threads" { item.selectedImage = tabIcon(UIImage(systemName: "text.bubble.fill")) }
-      if tab == "board" { item.selectedImage = tabIcon(UIImage(systemName: "square.grid.2x2.fill")) }
+      if tab == "fileTransfer" { item.selectedImage = tabIcon(UIImage(systemName: "arrow.left.arrow.right.circle.fill")) }
       if tab == "settings" { item.selectedImage = tabIcon(UIImage(systemName: "gearshape.fill")) }
       itemsByTab[tab] = item
     }

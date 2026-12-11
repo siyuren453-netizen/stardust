@@ -12,7 +12,6 @@ function isAssistantOwnedThreadShell(thread: EnvironmentThreadShell): boolean {
 
 export type DrawerFilterId = "approval" | "all" | "running" | "subtasks" | "archived";
 export type DrawerGroupMode = "project" | "time";
-export type OverviewViewMode = "list" | "board";
 
 export type DrawerMoreEntryId =
   | "discussionRoom"
@@ -163,7 +162,7 @@ export function resolveDrawerTimeBucket(timestampMs: number, nowMs: number): Dra
 }
 
 /**
- * Unified counting and grouping model shared by the Sidebar Drawer, Overview list, and Board view:
+ * Unified counting and grouping model for the Sidebar Drawer:
  * every main session counts as 1 item with subtasks attached underneath it.
  */
 export function buildDrawerThreadSummary(input: {

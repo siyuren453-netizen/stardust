@@ -4,7 +4,6 @@ import { SystemMetricsTool } from "../../metrics/SystemMetricsRouteScreen";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 import { AssistantHubWorkspaceView } from "../../assistants/AssistantHubWorkspaceView";
-import { OverviewScreen } from "../../home/OverviewScreen";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
 import { WorkflowsScreen } from "../../workflows/WorkflowsScreen";
 import type { SinglePageWorkspaceTab } from "./workspace-tabs-state";
@@ -16,8 +15,6 @@ export function WorkspaceExtraTab(props: { tab: SinglePageWorkspaceTab }) {
       <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
       {props.tab === "assistants" ? (
         <AssistantHubWorkspaceView mode="workspace" />
-      ) : props.tab === "board" ? (
-        <OverviewScreen initialViewMode="board" />
       ) : props.tab === "fileTransfer" ? (
         <Activity mode={active ? "visible" : "hidden"}>
           <FileTransferTool />

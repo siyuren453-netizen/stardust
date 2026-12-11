@@ -57,12 +57,11 @@ describe("Duo list clearance", () => {
 describe("workspace root navigation", () => {
   it("pairs Settings, chats and pull requests with a detail column, and keeps single-page tabs full-width", () => {
     expect(workspaceUsesColumns("assistants")).toBe(false);
-    expect(workspaceUsesColumns("board")).toBe(false);
     expect(workspaceUsesColumns("usage")).toBe(false);
     expect(workspaceUsesColumns("workflows")).toBe(false);
     expect(workspaceUsesColumns("fileTransfer")).toBe(false);
     expect(workspaceUsesColumns("systemMetrics")).toBe(false);
-    expect(workspaceUsesColumns("board", true)).toBe(true);
+    expect(workspaceUsesColumns("assistants", true)).toBe(true);
     expect(workspaceUsesColumns("usage", true)).toBe(true);
     expect(workspaceUsesColumns("fileTransfer", true)).toBe(true);
     expect(workspaceUsesColumns("systemMetrics", true)).toBe(true);
@@ -74,21 +73,19 @@ describe("workspace root navigation", () => {
     expect(resolveWorkspaceTabOrder(undefined)).toEqual([
       "threads",
       "assistants",
-      "board",
+      "fileTransfer",
       "usage",
       "pullRequests",
       "issues",
-      "fileTransfer",
       "systemMetrics",
     ]);
-    expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual([
+    expect(resolveWorkspaceTabOrder(["home", "board", "usage", "issues", "threads"])).toEqual([
       "usage",
       "issues",
       "threads",
       "assistants",
-      "board",
-      "pullRequests",
       "fileTransfer",
+      "pullRequests",
       "systemMetrics",
     ]);
   });
@@ -203,7 +200,7 @@ describe("workspace root navigation", () => {
       query: "retained",
       tab: "threads",
     });
-    for (const tab of ["assistants", "board", "usage", "fileTransfer", "systemMetrics"] as const) {
+    for (const tab of ["assistants", "usage", "fileTransfer", "systemMetrics"] as const) {
       state = workspaceTabsReducer(state, { type: "select", tab });
       expect(state.selectedTab).toBe(tab);
       expect(workspaceTabsReducer(state, { type: "search" })).toBe(state);
@@ -278,8 +275,9 @@ vi.mock("../../../components/ui/ScreenContent", () => ({
 vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ fabClearance: 64, scale: 1, fabSize: 56 }),
 }));
-vi.mock("../../home/OverviewScreen", () => ({ OverviewScreen: () => null }));
-vi.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => null }));
+vi.mock("../../home/HomeRouteScreen", () => ({
+  HomeRouteScreen: () => createElement("div", { "data-testid": "android-home-route" }),
+}));
 vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
   PullRequestFilterMenuProvider: ({ children }: { children: ReactNode }) =>
     createElement("div", null, children),
@@ -316,6 +314,16 @@ function selected(tab: WorkspaceTab) {
 function pressBack() {
   return [...mocks.backListeners].reverse().some((listener) => listener());
 }
+
+it("renders HomeRouteScreen for Android threads tab even outside split view", async () => {
+  using _actEnvironment = setup(false, false, selected("threads"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () => root.render(createElement(WorkspaceRootScreen)));
+
+  expect(container.querySelector('[data-testid="android-home-route"]')).not.toBeNull();
+});
 
 it("Back from the Pulls tab returns to Threads instead of leaving the app", async () => {
   using _actEnvironment = setup(false, false, selected("pullRequests"));
