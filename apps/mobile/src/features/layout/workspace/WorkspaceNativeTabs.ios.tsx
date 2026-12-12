@@ -1,5 +1,4 @@
-import { useThreadShells } from "../../../state/entities";
-import { overviewActivity } from "../../home/overviewActivity";
+import { useWorkspaceTabBadges } from "./useWorkspaceTabBadges";
 import { useGT, useMessages } from "gt-react-native";
 import {
   WORKSPACE_TAB_LABELS,
@@ -9,7 +8,6 @@ import {
 import {
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -150,9 +148,9 @@ export function WorkspaceNativeTabs(props: {
   const m = useMessages();
   const workspace = useWorkspaceTabs()!;
   const order = useEnabledNavigationTabs();
-  const shells = useThreadShells();
-  const pendingCount = useMemo(() => overviewActivity(shells).waiting.length, [shells]);
   const primaryTabs = order.slice(0, 4);
+  const { threads: pendingCount, fileTransfer: transferUnread } =
+    useWorkspaceTabBadges(primaryTabs);
   const overflow = order[4];
   const selectTab = useSelectWorkspaceTab();
   const [provenance, setProvenance] = useState(0);
@@ -239,7 +237,9 @@ export function WorkspaceNativeTabs(props: {
                 badgeValue={
                   !settings && tab === "threads" && pendingCount > 0
                     ? String(pendingCount)
-                    : undefined
+                    : !settings && tab === "fileTransfer" && transferUnread > 0
+                      ? String(transferUnread)
+                      : undefined
                 }
                 tabBarItemAccessibilityLabel={settings ? gt("More") : m(WORKSPACE_TAB_LABELS[tab])}
                 ios={{

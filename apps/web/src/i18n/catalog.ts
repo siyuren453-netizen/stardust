@@ -579,7 +579,6 @@ export const zhCN: Record<string, string> = {
   "Color scheme": "配色方案",
   Themes: "主题",
   Contrast: "界面对比度",
-  "Interface style": "界面风格",
   "Glass opacity": "玻璃效果透明度",
   "Environment identification": "环境标识",
   "Interface font": "界面字体",

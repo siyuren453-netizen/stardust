@@ -659,11 +659,11 @@ function SidebarTypographyRows() {
         );
       })}
       <SettingsRow
-        title={uiText("Restore sidebar defaults")}
+        title={uiText("Sidebar")}
         description={uiText("Reset the font, size, and light and dark text colors.")}
         control={
           <SettingResetButton
-            ariaLabel={uiText("Sidebar.")}
+            ariaLabel={uiText("Reset sidebar appearance")}
             onClick={() => updateSettings(DEFAULT_SIDEBAR_APPEARANCE)}
           />
         }

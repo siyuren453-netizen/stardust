@@ -35,8 +35,8 @@ export function DiscussionStarterScreen(props: {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const { environments } = useEnvironments();
   const projects = useProjects();
   const threads = useThreadShells();

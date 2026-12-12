@@ -204,7 +204,7 @@ describe("fileTransferManager", () => {
       direction: "upload",
       scope: "dropbox",
       fileName: "demo-video.mp4",
-      message: "已发送「demo-video.mp4」。",
+      message: "Uploaded “demo-video.mp4” to the inbox.",
     });
 
     // Dismissing notice cleans up lastNotice.
@@ -361,7 +361,7 @@ describe("fileTransferManager", () => {
     expect(outcome.status).toBe("cancelled");
     expect(outcome.refreshHostDir).toBe("D:\\Uploads");
     expect(outcome.notice.tone).toBe("default");
-    expect(outcome.notice.message).toBe("已上传 1 个文件，其余已取消。");
+    expect(outcome.notice.message).toBe("Uploaded 1 file to D:\\Uploads. The rest were cancelled.");
     expect(completions).toHaveLength(1);
     expect(getFileTransferManagerSnapshot().activeTask).toBeNull();
     expect(cancelActiveFileTransfer()).toBe(false);
@@ -847,6 +847,7 @@ describe("fileTransferManager", () => {
 
     const outcomeA = await startedA!.promise;
     expect(outcomeA.refreshHostDir).toBe("D:\\Downloads");
+    expect(outcomeA.notice.message).toBe("Uploaded “a.bin” to D:\\Downloads.");
     expect(outcomeA.environmentId).toBe(envA);
     expect(doesFileTransferCompletionMatchHost(outcomeA, hostKeyB, envB)).toBe(false);
     // Host B transfer remains active and untouched.

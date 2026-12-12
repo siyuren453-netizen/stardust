@@ -78,6 +78,7 @@ import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
 import { openMobileReleaseNotes } from "../updates/mobileReleaseNotes";
+import { usePrimaryWorkspaceTabs } from "../layout/workspace/navigation-tabs";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
@@ -231,6 +232,7 @@ export function CommandPalette(props: {
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
+  const primaryTabs = usePrimaryWorkspaceTabs();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -356,7 +358,10 @@ export function CommandPalette(props: {
         kind: "action",
         title: gt("Usage", { $context: "command, opens usage settings" }),
         searchTerms: ["limits", "accounts", "quota"],
-        run: () => openSettings(navigation, "SettingsUsage"),
+        run: () =>
+          primaryTabs.includes("usage")
+            ? selectTab("usage")
+            : openSettings(navigation, "SettingsUsage"),
       },
       {
         key: "archive",
@@ -522,6 +527,7 @@ export function CommandPalette(props: {
     return [...actions, ...projectItems, ...threadItems];
   }, [
     selectTab,
+    primaryTabs,
     activeThread,
     activeThreadRef,
     environments.length,

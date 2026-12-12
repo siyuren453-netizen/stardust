@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildDrawerThreadSummary,
+  pendingApprovalSessionKeys,
   DRAWER_FILTER_ORDER,
   DRAWER_MORE_ENTRIES,
 } from "./workspace-drawer-model";
@@ -95,6 +96,7 @@ describe("workspace drawer model", () => {
       } as EnvironmentThreadShell["delegatedFrom"],
     });
     const completed = makeThread("main-2", {
+      hasPendingUserInput: true,
       projectId: PROJ_THESIS,
       title: "Ablation table",
       updatedAt: "2026-12-08T10:00:00.000Z",
@@ -124,6 +126,14 @@ describe("workspace drawer model", () => {
     expect(summary.mainThreads).toHaveLength(2);
     expect(summary.subtaskThreads).toHaveLength(1);
     expect(summary.approvalCount).toBe(1);
+    expect(
+      pendingApprovalSessionKeys([
+        { ...parent, hasPendingApprovals: true },
+        child,
+        completed,
+        makeThread("error", { runtime: { ...parent.runtime!, status: "failed" } }),
+      ]),
+    ).toEqual(new Set([`${ENV_ID}:main-1`]));
     expect(summary.mainThreads[0]?.subtaskCount).toBe(1);
     expect(summary.mainThreads[0]?.statusKind).toBe("approval");
     expect(summary.groups.map((g) => g.title)).toEqual(["stardust", "毕设"]);

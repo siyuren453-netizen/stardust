@@ -25,10 +25,7 @@ export function fileTransferHostSectionContent({
   hostParentPath,
   hostListLoading,
   surface,
-  transferBusy,
   hostCurrentPath,
-  handleHostUploadDocuments,
-  handleHostUploadMedia,
   hostSearchDraft,
   setHostSearchDraft,
   hostQueryRef,
@@ -46,7 +43,6 @@ export function fileTransferHostSectionContent({
   ReturnType<typeof useFileTransferScreenData>,
   | "currentHost"
   | "surface"
-  | "transferBusy"
   | "hostSearchDraft"
   | "setHostSearchDraft"
   | "hostQueryRef"
@@ -67,8 +63,6 @@ export function fileTransferHostSectionContent({
     | "hostParentPath"
     | "hostListLoading"
     | "hostCurrentPath"
-    | "handleHostUploadDocuments"
-    | "handleHostUploadMedia"
     | "loadHostDirectoryNow"
     | "handleHostSortChange"
     | "hostTotalCount"
@@ -122,7 +116,6 @@ export function fileTransferHostSectionContent({
             </ScrollView>
           ) : null}
 
-          {/* Breadcrumb, parent folder & upload to current dir */}
           <View
             className={cn(
               "gap-2.5",
@@ -192,7 +185,7 @@ export function fileTransferHostSectionContent({
               </ScrollView>
             ) : null}
 
-            <View className="flex-row flex-wrap items-center justify-between gap-2">
+            <View className="flex-row">
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="返回上级目录"
@@ -223,62 +216,6 @@ export function fileTransferHostSectionContent({
                   返回上级
                 </AppText>
               </Pressable>
-
-              <View className="flex-row items-center gap-1.5">
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="上传文件到此目录"
-                  disabled={transferBusy || !hostCurrentPath}
-                  onPress={() => void handleHostUploadDocuments()}
-                  className={cn(
-                    "flex-row items-center gap-1.5 rounded-full px-3.5 py-1.5 active:opacity-75",
-                    !tokens && "rounded-xl bg-primary",
-                    (transferBusy || !hostCurrentPath) && "opacity-50",
-                  )}
-                  style={tokens ? surface.invertedButtonStyle : undefined}
-                >
-                  <SymbolView
-                    name="tray.and.arrow.up"
-                    size={13}
-                    tintColor={tokens?.invInk}
-                    tintColorClassName={tokens ? undefined : "accent-primary-foreground"}
-                  />
-                  <AppText
-                    textRole="micro"
-                    className={cn("font-t3-semibold", !tokens && "text-primary-foreground")}
-                    style={tokens ? { color: tokens.invInk } : undefined}
-                  >
-                    上传文件
-                  </AppText>
-                </Pressable>
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="上传照片或视频到此目录"
-                  disabled={transferBusy || !hostCurrentPath}
-                  onPress={() => void handleHostUploadMedia()}
-                  className={cn(
-                    "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
-                    !tokens && "rounded-xl border border-border-subtle bg-subtle px-2.5",
-                    (transferBusy || !hostCurrentPath) && "opacity-50",
-                  )}
-                  style={tokens ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }}
-                >
-                  <SymbolView
-                    name="photo"
-                    size={13}
-                    tintColor={tokens?.t2}
-                    tintColorClassName={tokens ? undefined : "accent-primary"}
-                  />
-                  <AppText
-                    textRole="micro"
-                    className={cn("font-t3-medium", !tokens && "text-primary-text")}
-                    style={tokens ? { color: tokens.t1 } : undefined}
-                  >
-                    传相册
-                  </AppText>
-                </Pressable>
-              </View>
             </View>
 
             {/* Search & sort */}

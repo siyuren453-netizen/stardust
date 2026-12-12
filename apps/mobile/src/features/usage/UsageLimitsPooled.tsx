@@ -338,8 +338,8 @@ export function UsageLimitsSection({
     isLocalUsageAddress(label) ? gt("External limits source") : label;
   const rawNotices = collectLimitNotices(selected, m, showEnvironmentNames, sourceName);
   const externalLinks = collectExternalUsageLinks(selected, m, showEnvironmentNames);
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
 
   const codexPoolEntries: Array<{
     readonly environmentId: EnvironmentId;
@@ -570,9 +570,9 @@ type AccountScreenProps = StaticScreenProps<{
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const locale = useFormattingLocale();
   const insets = useSafeAreaInsets();
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
-  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
+  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const { accountKey, windowId, windowKind, environmentIds } = route.params;
   const t = useCodexQuotaPoolText();

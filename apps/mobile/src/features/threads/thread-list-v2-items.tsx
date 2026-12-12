@@ -465,9 +465,9 @@ function ThreadListV2Section(props: {
     readonly accessibilityHint: string;
   };
 }) {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const sidebarPane = props.pane === "sidebar";
-  const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
+  const glimmerTokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
 
   const working = props.tone === "working";
   const snoozed = props.tone === "snoozed";
@@ -722,7 +722,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   const machineIconSize = metadataTypography.fontSize * fontScale;
   const dormant = useSwipeRowDormant(props.activationKey);
   const theme = useUniwindTheme();
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const isDark = themeAppearance === "dark";
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected ?? false;
@@ -784,7 +784,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     [onDeletePendingTask, pendingTask],
   );
 
-  const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
+  const glimmerTokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const hasRealProject = !isScratchOrNoProject(props.project);
   const projectLabel =
     hasRealProject && props.project !== null ? props.project.title : gt("No project");
@@ -1130,8 +1130,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   }, [onOpenThreadPullRequests, pr, thread]);
 
   const theme = useUniwindTheme();
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const glimmerTokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
+  const glimmerTokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
 

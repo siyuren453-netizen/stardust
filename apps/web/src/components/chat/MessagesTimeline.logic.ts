@@ -863,22 +863,30 @@ function retainedAssistantReplyEntryIds(
 ): ReadonlySet<string> {
   const replyEntryIds = new Set<string>();
   const lastOutputByAttemptId = new Map<RunAttemptId, TimelineEntry>();
-  for (const [index, entry] of timelineEntries.entries()) {
+  let pendingEmbeddedRunId: RunId | null = null;
+  for (const entry of timelineEntries) {
     if (entry.kind === "message" && entry.message.role === "assistant") {
       const item = entry.projectedItem?.item;
       const phase = item?.type === "assistant_message" ? item.phase : undefined;
-      const previous = timelineEntries[index - 1];
       if (
         phase === "final_answer" ||
-        ((previous?.kind === "html-render" || previous?.kind === "mcp-app") &&
-          previous.runId !== null &&
-          previous.runId === entry.message.runId &&
+        (pendingEmbeddedRunId !== null &&
+          pendingEmbeddedRunId === entry.message.runId &&
           phase === undefined &&
           !entry.message.streaming &&
           entry.message.text.trim() !== "")
       ) {
         replyEntryIds.add(entry.id);
       }
+    }
+    if (entry.kind === "html-render" || entry.kind === "mcp-app") {
+      pendingEmbeddedRunId = entry.runId;
+    } else if (
+      entry.kind !== "work" ||
+      entry.entry.itemType !== "reasoning" ||
+      entry.entry.runId !== pendingEmbeddedRunId
+    ) {
+      pendingEmbeddedRunId = null;
     }
 
     if (

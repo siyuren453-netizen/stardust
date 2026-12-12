@@ -463,8 +463,8 @@ export function SettingsScheduledTasksRouteScreen() {
   const { startEditor, resetEditor } = useScheduledTaskEditor();
   const navigation = useNavigation<NativeStackNavigationProp<ScheduledTaskRoutes>>();
   const insets = useSafeAreaInsets();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const newTask = () => {
     if (visibleEnvironments.length === 0) return;
     resetEditor();

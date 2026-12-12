@@ -69,8 +69,8 @@ export function DiscussionMemberStrip(props: {
   readonly members: readonly DiscussionMemberChipModel[];
   readonly onMention: (mentionText: string) => void;
 }) {
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
 
   return (
     <View
@@ -140,8 +140,8 @@ export function DiscussionStarterTemplatesBody(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const castProviders =
     props.memberProviders.length > 0
       ? [...new Set(props.memberProviders)].slice(0, 4)
@@ -263,8 +263,8 @@ export function DiscussionComposerPill(props: {
   readonly bottomMargin: number;
 }) {
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
 
   return (
     <View style={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: props.bottomMargin }}>

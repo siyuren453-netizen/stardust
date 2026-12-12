@@ -60,8 +60,8 @@ export function UsageDualRingSummaryCard(props: {
   readonly onRevealCard: (id: string) => void;
 }) {
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const openDetail = useOpenUsageAccount(props.environmentIds, props.onOpenDetail);
   const entries = props.cards
     .flatMap((card) => {

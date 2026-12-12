@@ -56,6 +56,7 @@ import {
 } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
 import { useThreadListActions } from "./useThreadListActions";
+import { usePrimaryWorkspaceTabs } from "../layout/workspace/navigation-tabs";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { pushSettings } from "../settings/push-settings";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
@@ -80,6 +81,7 @@ export function HomeRouteScreen() {
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const navigation = useNavigation();
+  const primaryTabs = usePrimaryWorkspaceTabs();
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabs();
   const [localSearchQuery, setLocalSearchQuery] = useState("");
@@ -291,7 +293,9 @@ export function HomeRouteScreen() {
         <WorkspaceListHeader
           accessibilityLabel={gt("Glimmer, Threads")}
           onOpenEnvironments={() => pushSettings(navigation, "SettingsEnvironments")}
-          onOpenFileTransfer={handleOpenFileTransfer}
+          {...(!primaryTabs.includes("fileTransfer") && {
+            onOpenFileTransfer: handleOpenFileTransfer,
+          })}
           search={{
             value: searchQuery,
             onChangeText: setSearchQuery,
@@ -313,7 +317,11 @@ export function HomeRouteScreen() {
           onOpenAssistants={handleOpenAssistants}
           onOpenPhoneLocalControl={handleOpenPhoneLocalControl}
           onStartPhoneLocalChat={handleStartPhoneLocalChat}
-          onOpenUsage={() => selectTab("usage")}
+          onOpenUsage={() =>
+            primaryTabs.includes("usage")
+              ? selectTab("usage")
+              : pushSettings(navigation, "SettingsUsage")
+          }
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
           onSettleThread={settleThread}

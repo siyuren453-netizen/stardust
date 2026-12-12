@@ -47,13 +47,13 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import {
   DisclosureRow,
   PerfContentMark,
-  ThreadFeedLoadEarlierControl,
   ThreadFeedPlaceholder,
   ThreadFeedScrollView,
   ThreadMediaVisibility,
 } from "./feed/FeedChrome";
 import { renderFeedEntry } from "./feed/FeedRowRenderers";
 import { MessageImageGalleryScope } from "./feed/MessageAttachments";
+import { ThreadFeedLoadEarlierControl } from "./feed/ThreadFeedLoadEarlierControl";
 import {
   deriveRunMetricsByRunId,
   resolveCollapsedCompletedRunIds,

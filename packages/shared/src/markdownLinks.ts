@@ -221,7 +221,12 @@ function isBareHostPort(value: string): boolean {
   if (dot < 0) return false;
   const suffix = host.slice(dot + 1);
   // Bare C++ and Perl filenames also end in country-code domains.
-  if (suffix === "cc" || suffix === "pl") return false;
+  if (suffix === "cc" || suffix === "pl") {
+    if (host.indexOf(".") === dot) return false;
+    if (/\.(?:android|ios|linux|mac|macos|win|win32|windows|test|spec)\.(?:cc|pl)$/.test(host)) {
+      return false;
+    }
+  }
   return (
     GENERIC_HOSTNAME_TLDS.has(suffix) ||
     COUNTRY_HOSTNAME_TLDS.has(suffix) ||

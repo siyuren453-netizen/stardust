@@ -113,9 +113,39 @@ function parentKeyOf(thread: EnvironmentThreadShell): string | null {
   return null;
 }
 
+function hasApproval(thread: EnvironmentThreadShell) {
+  return thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval";
+}
+
+function isVisibleSession(thread: EnvironmentThreadShell) {
+  return (
+    thread.archivedAt == null && thread.deletedAt == null && !isAssistantOwnedThreadShell(thread)
+  );
+}
+
+export function pendingApprovalSessionKeys(threads: readonly EnvironmentThreadShell[]) {
+  const visibleByKey = new Map(
+    threads.filter(isVisibleSession).map((thread) => [threadKeyOf(thread), thread]),
+  );
+  const keys = new Set<string>();
+  for (const thread of visibleByKey.values()) {
+    if (!hasApproval(thread)) continue;
+    let root: EnvironmentThreadShell | undefined = thread;
+    const visited = new Set<string>();
+    while (root && isDrawerSubtaskThread(root)) {
+      const parent = parentKeyOf(root);
+      if (!parent || visited.has(parent)) break;
+      visited.add(parent);
+      root = visibleByKey.get(parent);
+    }
+    if (root) keys.add(threadKeyOf(root));
+  }
+  return keys;
+}
+
 export function classifyDrawerThreadStatus(thread: EnvironmentThreadShell): DrawerThreadStatusKind {
   const boardStatus = classifyBoardStatus(thread).status;
-  if (thread.hasPendingApprovals || thread.hasPendingUserInput || boardStatus === "needs_you") {
+  if (hasApproval(thread)) {
     return "approval";
   }
   if (boardStatus === "running") {
@@ -179,10 +209,8 @@ export function buildDrawerThreadSummary(input: {
   readonly query: string;
   readonly nowMs: number;
 }): DrawerThreadSummary {
-  const visible = input.threads.filter(
-    (thread) =>
-      thread.archivedAt == null && thread.deletedAt == null && !isAssistantOwnedThreadShell(thread),
-  );
+  const visible = input.threads.filter(isVisibleSession);
+  const approvalSessions = pendingApprovalSessionKeys(visible);
   const archivedByKey = new Map<string, EnvironmentThreadShell>();
   for (const thread of input.threads) {
     if (
@@ -229,7 +257,9 @@ export function buildDrawerThreadSummary(input: {
 
   const toItem = (thread: EnvironmentThreadShell, isSubtask: boolean): DrawerThreadItem => {
     const key = threadKeyOf(thread);
-    let statusKind = classifyDrawerThreadStatus(thread);
+    let statusKind: DrawerThreadStatusKind = approvalSessions.has(key)
+      ? "approval"
+      : classifyDrawerThreadStatus(thread);
     const attachedSubtasks = isSubtask ? [] : (subtasksByParent.get(key) ?? []);
     let latestMs = Date.parse(thread.updatedAt) || 0;
     for (const child of attachedSubtasks) {
@@ -269,7 +299,7 @@ export function buildDrawerThreadSummary(input: {
     })
     .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
 
-  const approvalCount = mainThreads.filter((item) => item.statusKind === "approval").length;
+  const approvalCount = approvalSessions.size;
   const runningCount = mainThreads.filter((item) => item.statusKind === "running").length;
   const archivedCount = archivedThreads.length;
 

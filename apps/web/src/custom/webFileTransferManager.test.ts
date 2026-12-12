@@ -360,6 +360,7 @@ describe("webFileTransferManager", () => {
 
     // Dismissing the failed upload clears hasError cleanly.
     cancelOrDismissWebDropboxUpload(dropboxTasks[0]!.id);
+    expect(dropbox.handles[0]!.cancelSpy).toHaveBeenCalledTimes(1);
     expect(getWebFileTransferBadgeSnapshot()).toEqual({
       activeCount: 0,
       progressPercent: null,

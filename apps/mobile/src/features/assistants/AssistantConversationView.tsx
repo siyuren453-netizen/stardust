@@ -51,6 +51,7 @@ import { ThreadHtmlRender } from "../threads/HtmlRenderWebView";
 import { ThreadMcpApp } from "../threads/McpAppWebView";
 import { PendingApprovalCard } from "../threads/PendingApprovalCard";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
+import { ThreadFeedLoadEarlierControl } from "../threads/feed/ThreadFeedLoadEarlierControl";
 
 import type { ComponentProps } from "react";
 import {
@@ -105,6 +106,7 @@ export function AssistantConversationView({
     runtimeStatusIndicatorColor,
     runtimeStatusTextClassName,
     chatBubbles,
+    historyControls,
     handleRespondToApproval,
     activeUserInputDraftMap,
     activeUserInputAnswers,
@@ -292,6 +294,7 @@ export function AssistantConversationView({
           estimatedItemSize={120}
           drawDistance={500}
           alignItemsAtEnd={false}
+          maintainVisibleContentPosition
           ItemSeparatorComponent={AssistantChatBubbleSeparator}
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           keyboardShouldPersistTaps="handled"
@@ -311,6 +314,11 @@ export function AssistantConversationView({
             paddingTop: props.topOverlap + 12,
             paddingBottom: 16,
           }}
+          ListHeaderComponent={
+            historyControls ? (
+              <ThreadFeedLoadEarlierControl {...historyControls} mutedColor={iconColor} />
+            ) : null
+          }
           ListEmptyComponent={
             <Pressable
               accessible={false}

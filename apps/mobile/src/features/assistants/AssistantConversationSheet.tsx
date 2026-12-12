@@ -83,8 +83,8 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
   const gt = useGT();
   if (!props.open) return null;
 
-  const depthTokens = getGlimmerDepthTokens(props.appearance);
-  const vars = props.isRainyWindow ? undefined : props.themeVariables;
+  const depthTokens = getGlimmerDepthTokens(props.appearance, props.themeVariables);
+  const vars = props.themeVariables;
   const primaryText = vars?.["--color-foreground"] ?? depthTokens.t1;
   const secondaryText = vars?.["--color-foreground-secondary"] ?? depthTokens.t2;
   const mutedText = vars?.["--color-foreground-muted"] ?? depthTokens.t3;

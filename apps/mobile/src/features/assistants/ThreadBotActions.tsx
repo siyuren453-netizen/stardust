@@ -180,7 +180,7 @@ export function ThreadBotActions(props: {
   const focused = useIsFocused();
   const bots = useMobileBotDirectory(botClient, focused);
   const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [historyOpened] = useState(() => Date.now());

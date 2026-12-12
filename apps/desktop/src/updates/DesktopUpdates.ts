@@ -1761,6 +1761,9 @@ export const make = Effect.gen(function* () {
     ),
     prepareInstallOnQuit: electronUpdater.prepareInstallOnQuit
       ? electronUpdater.prepareInstallOnQuit.pipe(
+          Effect.tap((targetVersion) =>
+            targetVersion === null ? Effect.void : writeInstallRecord(targetVersion),
+          ),
           Effect.as(true),
           Effect.catch((error) =>
             Effect.gen(function* () {

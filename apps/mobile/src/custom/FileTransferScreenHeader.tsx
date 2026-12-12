@@ -6,6 +6,7 @@ import { AppText, AppTextInput } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Chip } from "../components/ui/Chip";
 import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { formatFileTransferSize } from "./fileTransfer";
 import { retryFailedFileTransfer, dismissFailedFileTransfer } from "./fileTransferManager";
 import { ActiveTransferProgressCard } from "./FileTransferScreenOverlays";
@@ -59,9 +60,30 @@ export function useFileTransferScreenHeaderContent({
   >) {
   const gt = useGT();
   const m = useMessages();
-  const depthTokens = getGlimmerDepthTokens(props.appearance);
+  const { themeVariables } = useAppearancePreferences();
+  const depthTokens = getGlimmerDepthTokens(props.appearance, themeVariables);
   const maxSizeCopy = formatFileTransferSize(maxFileBytes);
   const canSendPaste = isConnected && textDraft.trim().length > 0 && !sendingText;
+  const computerSelector =
+    props.environments &&
+    props.environments.length > 0 &&
+    (props.environments.length > 1 || !props.selectedEnvironmentId) &&
+    props.onSelectEnvironment ? (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+      >
+        {props.environments.map((env) => (
+          <Chip
+            key={env.environmentId}
+            label={env.label}
+            selected={env.environmentId === props.selectedEnvironmentId}
+            onPress={() => props.onSelectEnvironment?.(env.environmentId)}
+          />
+        ))}
+      </ScrollView>
+    ) : null;
 
   const sharedTopHeader = (
     <View style={{ gap: 12, paddingBottom: 10 }}>
@@ -159,12 +181,12 @@ export function useFileTransferScreenHeaderContent({
           })}
         </View>
 
-        {activeTab === "dropbox" ? (
+        {activeTab === "dropbox" && isConnected ? (
           <Pressable
             testID="file-transfer-clear-expired"
             accessibilityRole="button"
             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            disabled={!isConnected || clearing}
+            disabled={clearing}
             onPress={() => {
               void Haptics.selectionAsync().catch(() => undefined);
               handleClear("expired");
@@ -173,7 +195,7 @@ export function useFileTransferScreenHeaderContent({
               minHeight: 34,
               paddingHorizontal: 6,
               justifyContent: "center",
-              opacity: !isConnected || clearing ? 0.45 : pressed ? 0.65 : 1,
+              opacity: clearing ? 0.45 : pressed ? 0.65 : 1,
             })}
           >
             <AppText maxFontSizeMultiplier={1.25} style={{ fontSize: 13, color: depthTokens.t2 }}>
@@ -183,34 +205,9 @@ export function useFileTransferScreenHeaderContent({
         ) : null}
       </View>
 
-      {!isConnected && activeTab !== "downloads" && (
-        <AppText className="text-foreground-muted">
-          {props.selectedEnvironmentId && props.environmentLabel
-            ? gt("{name} offline", { name: props.environmentLabel })
-            : gt("Select a connected environment.")}
-        </AppText>
-      )}
-      {props.environments &&
-      props.environments.length > 0 &&
-      (props.environments.length > 1 || !props.selectedEnvironmentId) &&
-      props.onSelectEnvironment ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 6 }}
-        >
-          {props.environments.map((env) => (
-            <Chip
-              key={env.environmentId}
-              label={env.label}
-              selected={env.environmentId === props.selectedEnvironmentId}
-              onPress={() => props.onSelectEnvironment?.(env.environmentId)}
-            />
-          ))}
-        </ScrollView>
-      ) : null}
+      {isConnected ? computerSelector : null}
 
-      {activeTab === "dropbox" ? (
+      {activeTab === "dropbox" && isConnected ? (
         <>
           <View
             testID="file-transfer-paste-bar"
@@ -353,5 +350,5 @@ export function useFileTransferScreenHeaderContent({
     </View>
   );
 
-  return { sharedTopHeader };
+  return { sharedTopHeader, computerSelector };
 }

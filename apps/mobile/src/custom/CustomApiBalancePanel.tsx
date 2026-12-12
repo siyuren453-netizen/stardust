@@ -290,10 +290,10 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
   const formattingLocale = useFormattingLocale();
   const gt = useGT();
   const nowMs = useNowMinuteMs();
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const rainyTokens =
     props.flatRainySurface && themeId === "rainy-window"
-      ? getGlimmerDepthTokens(themeAppearance)
+      ? getGlimmerDepthTokens(themeAppearance, themeVariables)
       : null;
 
   useSyncExternalStore(

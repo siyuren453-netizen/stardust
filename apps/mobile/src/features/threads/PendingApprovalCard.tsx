@@ -40,8 +40,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const formattingLocale = useFormattingLocale();
   const gt = useGT();
   const m = useMessages();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
 
   const command = props.approval.requestKind === "command" && !props.approval.pushHooks;
   const defaultOptions = [
@@ -259,8 +259,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
 }
 
 function ApprovalTextParts(props: { readonly parts: ReadonlyArray<ApprovalTextPart> }) {
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   return (
     <Text className="font-mono" style={{ fontSize: 13.5, lineHeight: 19, color: tokens.t1 }}>
       {props.parts.map((part, index) =>

@@ -1,5 +1,6 @@
 import { useGT } from "gt-react-native";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
+import { AndroidWorkspaceNavigation } from "./AndroidWorkspaceNavigation.android";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
 import type { ReactNode } from "react";
 import { View } from "react-native";
@@ -29,7 +30,7 @@ export function WorkspaceRootScreen() {
 
 function WorkspaceRoot() {
   const gt = useGT();
-  const { layout, workspacePageWidth } = useAdaptiveWorkspaceLayout();
+  const { layout, workspacePageWidth, startNewTask } = useAdaptiveWorkspaceLayout();
   const workspace = useWorkspaceTabs()!;
   const insets = useSafeAreaInsets();
   const context = {
@@ -86,6 +87,7 @@ function WorkspaceRoot() {
             />
           </WorkspaceAppBarScope>
         </SafeAreaInsetsContext>
+        {!layout.usesSplitView && <AndroidWorkspaceNavigation onNewThread={startNewTask} />}
       </View>
     </WorkspaceTabsContext>
   );

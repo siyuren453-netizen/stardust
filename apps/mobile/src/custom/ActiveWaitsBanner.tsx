@@ -51,29 +51,9 @@ interface WaitBannerPalette {
 
 function resolveWaitBannerPalette(
   appearance: MobileThemeAppearance,
-  isRainyWindow: boolean,
   themeVariables: MobileThemeVariables,
 ): WaitBannerPalette {
-  if (isRainyWindow) {
-    return getGlimmerDepthTokens(appearance);
-  }
-  return {
-    sheet: themeVariables["--color-card"],
-    activeCardBg: themeVariables["--color-card"],
-    activeCardSubtleBorder: themeVariables["--color-border-subtle"],
-    line: themeVariables["--color-border-subtle"],
-    t1: themeVariables["--color-foreground"],
-    t2: themeVariables["--color-foreground-secondary"],
-    t3: themeVariables["--color-foreground-muted"],
-    accent: themeVariables["--color-primary"],
-    ok: appearance === "dark" ? "#4CC38A" : "#157A42",
-    warn: themeVariables["--color-warning-foreground"],
-    bad: themeVariables["--color-danger-foreground"],
-    statusAccentBg: themeVariables["--color-inline-skill-background"],
-    statusAccentColor: themeVariables["--color-primary-text"],
-    statusErrorBg: themeVariables["--color-danger"],
-    statusErrorColor: themeVariables["--color-danger-foreground"],
-  };
+  return getGlimmerDepthTokens(appearance, themeVariables);
 }
 
 type ActiveWaitsBannerProps = {
@@ -440,7 +420,7 @@ function ActiveWaitsStrip({
 export function ActiveWaitsBanner(props: ActiveWaitsBannerProps) {
   const { environmentId } = props;
   const gt = useGT();
-  const { themeId, themeVariables } = useAppearancePreferences();
+  const { themeVariables } = useAppearancePreferences();
   const appActive = useAppActive();
   const focused = useIsFocused();
   const navigation = useNavigation();
@@ -504,11 +484,7 @@ export function ActiveWaitsBanner(props: ActiveWaitsBannerProps) {
       ? clockNowMs - snapshot.fetchedAtMs
       : 0;
   const referenceNowMs = snapshot.serverNowMs > 0 ? snapshot.serverNowMs + driftMs : clockNowMs;
-  const tokens = resolveWaitBannerPalette(
-    props.appearance,
-    themeId === "rainy-window",
-    themeVariables,
-  );
+  const tokens = resolveWaitBannerPalette(props.appearance, themeVariables);
   const onUnwatchTask = operateDenied
     ? undefined
     : (taskId: string) => mobilePeerWaitsStore.unwatch(environmentId, taskId);

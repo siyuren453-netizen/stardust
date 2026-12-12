@@ -180,20 +180,14 @@ async function readWindowsInstallErrorFile(
     raw = await NodeFS.promises.readFile(errorPath, "utf8");
   } catch {
     return null;
-  } finally {
-    await NodeFS.promises.rm(errorPath, { force: true }).catch(() => {});
   }
+  await NodeFS.promises.rm(errorPath, { force: true }).catch(() => {});
+  if (expectedVersion === undefined) return null;
   try {
     const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ""));
     if (!parsed || typeof parsed !== "object") return null;
     const record = parsed as Record<string, unknown>;
-    if (
-      expectedVersion !== undefined &&
-      typeof record.targetVersion === "string" &&
-      record.targetVersion !== expectedVersion
-    ) {
-      return null;
-    }
+    if (record.targetVersion !== expectedVersion) return null;
     const reason = typeof record.reason === "string" ? record.reason.trim() : "";
     if (!reason) return null;
     const formatted =

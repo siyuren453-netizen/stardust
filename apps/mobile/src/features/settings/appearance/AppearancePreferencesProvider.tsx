@@ -29,6 +29,8 @@ import {
 } from "../../../lib/materialYouPalette";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme";
 import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
+import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
+import { GlimmerDepthContext } from "../../../lib/useGlimmerDepthTokens";
 import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
   createMobileThemePairPatch,
@@ -240,11 +242,15 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const themeId = themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
-  const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
-    themeIds,
-    systemColorPalettes,
+  const themeVariablesByAppearance = useMemo(
+    () => resolveThemeVariablesByAppearance(themeIds, systemColorPalettes),
+    [themeIds, systemColorPalettes],
   );
   const themeVariables = themeVariablesByAppearance[themeAppearance];
+  const depthTokens = useMemo(
+    () => getGlimmerDepthTokens(themeAppearance, themeVariables),
+    [themeAppearance, themeVariables],
+  );
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
   const { baseFontSize, codeFontSize, codeWordBreak, terminalFontSize } = preferences;
   const appearance = useMemo(
@@ -402,7 +408,11 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   return (
     <AppearancePreferencesContext.Provider value={value}>
       <ScopedTheme theme={activeThemeName}>
-        <ScopedVariables variables={themeVariables}>{props.children}</ScopedVariables>
+        <ScopedVariables variables={themeVariables}>
+          <GlimmerDepthContext.Provider value={depthTokens}>
+            {props.children}
+          </GlimmerDepthContext.Provider>
+        </ScopedVariables>
       </ScopedTheme>
     </AppearancePreferencesContext.Provider>
   );

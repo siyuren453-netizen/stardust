@@ -10,8 +10,10 @@ import {
 } from "@t3tools/client-runtime/file-transfer/state";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer manager intentionally uses concise Chinese status and error copy */
 import type { EnvironmentId } from "@t3tools/contracts";
+import { msg } from "gt-react-native";
 import { useCallback, useSyncExternalStore } from "react";
 
+import { m } from "../i18n/messages";
 import type { CustomServerConnection } from "./customHttp";
 import { inferDownloadedFileMimeType } from "./downloadedFiles";
 import {
@@ -1006,7 +1008,14 @@ export function startDropboxUploadBatch(input: {
         status: "cancelled",
         tone: "default",
         message:
-          successCount > 0 ? `已上传 ${successCount} 个文件，其余已取消。` : "已取消文件上传。",
+          successCount > 0
+            ? m(
+                msg(
+                  "Uploaded {count, plural, one {{count} file} other {{count} files}} to the inbox. The rest were cancelled.",
+                  { count: successCount },
+                ),
+              )
+            : "已取消文件上传。",
         fileName: lastUploadedName,
         refreshDropbox: successCount > 0,
         addedDropboxItems: addedItems,
@@ -1037,7 +1046,9 @@ export function startDropboxUploadBatch(input: {
       status: "completed",
       tone: "default",
       message:
-        successCount === 1 ? `已发送「${lastUploadedName}」。` : `已发送 ${successCount} 个文件。`,
+        successCount === 1
+          ? m(msg("Uploaded “{name}” to the inbox.", { name: lastUploadedName }))
+          : m(msg("Uploaded {count} files to the inbox.", { count: successCount })),
       fileName: lastUploadedName,
       refreshDropbox: successCount > 0,
       addedDropboxItems: addedItems,
@@ -1197,7 +1208,14 @@ export function startHostFsUploadBatch(input: {
         status: "cancelled",
         tone: "default",
         message:
-          successCount > 0 ? `已上传 ${successCount} 个文件，其余已取消。` : "已取消文件上传。",
+          successCount > 0
+            ? m(
+                msg(
+                  "Uploaded {count, plural, one {{count} file} other {{count} files}} to {path}. The rest were cancelled.",
+                  { count: successCount, path: targetDir },
+                ),
+              )
+            : "已取消文件上传。",
         fileName: lastSavedName,
         refreshHostDir,
         failures,
@@ -1228,9 +1246,14 @@ export function startHostFsUploadBatch(input: {
       message:
         successCount === 1
           ? lastRenamedFrom
-            ? `已保存为「${lastSavedName}」（避免覆盖同名文件）。`
-            : `已上传「${lastSavedName}」到当前目录。`
-          : `已上传 ${successCount} 个文件到当前目录。`,
+            ? m(
+                msg("Saved as “{name}” in {path} to avoid replacing an existing file.", {
+                  name: lastSavedName,
+                  path: targetDir,
+                }),
+              )
+            : m(msg("Uploaded “{name}” to {path}.", { name: lastSavedName, path: targetDir }))
+          : m(msg("Uploaded {count} files to {path}.", { count: successCount, path: targetDir })),
       fileName: lastSavedName,
       refreshHostDir,
     });

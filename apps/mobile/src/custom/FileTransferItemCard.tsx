@@ -247,8 +247,8 @@ export function TransferItemCard(props: {
   readonly onDelete: (item: FileTransferItem) => void;
 }) {
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const { item } = props;
   const text = item.kind === "text";
   const rawText = item.textContent ?? item.textPreview ?? item.name;

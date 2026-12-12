@@ -1,6 +1,4 @@
-import { useMemo } from "react";
-import { overviewActivity } from "../../home/overviewActivity";
-import { useThreadShells } from "../../../state/entities";
+import { useWorkspaceTabBadges } from "./useWorkspaceTabBadges";
 import {
   NAVIGATION_TAB_LABELS,
   selectedNavigationTab,
@@ -44,6 +42,7 @@ interface NativeNavigationProps extends ViewProps {
   readonly floating: boolean;
   readonly tabs: readonly string[];
   readonly attentionCount: number;
+  readonly transferUnread: number;
   readonly tabTitles: Readonly<Record<string, string>>;
   readonly expandedTabTitles: Readonly<Record<string, string>>;
   readonly newThreadTitle: string;
@@ -108,9 +107,8 @@ export function AndroidWorkspaceNavigation(props: {
   const window = useWindowDimensions();
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
-  const shells = useThreadShells();
-  const attentionCount = useMemo(() => overviewActivity(shells).waiting.length, [shells]);
   const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
+  const { threads: attentionCount, fileTransfer: transferUnread } = useWorkspaceTabBadges(tabs);
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating, themeId);
   const actionBgColor = colors["--color-primary"];
@@ -147,6 +145,7 @@ export function AndroidWorkspaceNavigation(props: {
         floating={floating}
         tabs={tabs}
         attentionCount={attentionCount}
+        transferUnread={transferUnread}
         tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
         expandedTabTitles={{ pullRequests: gt("Pull requests") }}
         newThreadTitle={gt("New thread")}

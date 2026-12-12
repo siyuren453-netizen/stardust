@@ -11,8 +11,8 @@ import type { useFileTransferScreenData } from "./useFileTransferScreenData";
 
 function InboxEmpty({ loading }: { loading: boolean }) {
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
 
   if (loading) {
     return (

@@ -421,12 +421,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "appearance",
   },
   {
-    id: "interface-style",
-    title: msg("Interface style"),
-    to: "/settings/appearance",
-    searchTerms: ["macOS Mac Apple current standard appearance 界面 风格 苹果 毛玻璃"],
-  },
-  {
     // Prefixed because the slider control already owns the `appearance-contrast` id.
     id: "setting-appearance-contrast",
     title: msg("Contrast"),
@@ -503,7 +497,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "sidebar-font",
     get title() {
-      return uiText("Sidebar.");
+      return uiText("Sidebar");
     },
     to: "/settings/appearance",
     searchTerms: ["sidebar font family size color 侧边栏 字体 字号 颜色"],

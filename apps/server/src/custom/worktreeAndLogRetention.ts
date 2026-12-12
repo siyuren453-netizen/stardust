@@ -106,8 +106,6 @@ export const cleanMergedWorktrees = Effect.fn("WorktreeAndLogRetention.cleanMerg
         const repository = yield* fs.realPath(commonPath);
         const repoGit = (args: ReadonlyArray<string>) =>
           git(repository, [`--git-dir=${repository}`, ...args]);
-        const status = yield* git(worktree, ["status", "--porcelain", "--untracked-files=normal"]);
-        if (status.exitCode !== 0 || status.stdout !== "") return;
         const head = yield* git(worktree, ["rev-parse", "HEAD"]);
         const commit = head.stdout.trim();
         if (head.exitCode !== 0 || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit)) return;
@@ -122,6 +120,13 @@ export const cleanMergedWorktrees = Effect.fn("WorktreeAndLogRetention.cleanMerg
         if (currentHead.exitCode !== 0 || currentHead.stdout !== head.stdout) return;
         if (yield* isWorktreeInUse(worktree)) return;
         if (!(yield* isOldWorktree(worktree))) return;
+        const status = yield* git(worktree, [
+          "status",
+          "--porcelain",
+          "--untracked-files=normal",
+          "--ignored",
+        ]);
+        if (status.exitCode !== 0 || status.stdout !== "" || status.stderr !== "") return;
         const result = yield* repoGit(["worktree", "remove", "--", worktree]);
         if (result.exitCode === 0) {
           modifiedRepositories.add(repository);
@@ -161,6 +166,7 @@ export const rotateRuntimeLogs = Effect.fn("WorktreeAndLogRetention.rotateRuntim
     directory: string,
   ): Effect.fn.Return<void, never, FileSystem.FileSystem> {
     for (const name of yield* readDirectory(directory)) {
+      if (directory === canonicalRoot && name.toLowerCase() === "terminals") continue;
       const target = path.join(directory, name);
       const info = yield* fs.lstat(target).pipe(Effect.orElseSucceed(() => null));
       if (info?.type === "Directory") {

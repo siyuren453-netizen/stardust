@@ -1,4 +1,5 @@
 import { useGT } from "gt-react-native";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 
 import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
@@ -22,7 +23,10 @@ import {
 import { DownloadedFileCard } from "./FileTransferDownloadedCard";
 import { HostFsEntryRow } from "./FileTransferHostRow";
 import { TransferItemCard } from "./FileTransferItemCard";
-import { type FileTransferScreenProps } from "./fileTransferScreenPresentation";
+import {
+  resolveFileTransferConnectionStatus,
+  type FileTransferScreenProps,
+} from "./fileTransferScreenPresentation";
 import { useFileTransferScreenData } from "./useFileTransferScreenData";
 import { createFileTransferScreenActions } from "./createFileTransferScreenActions";
 import { useFileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
@@ -39,9 +43,11 @@ export type {
 export function FileTransferScreen(props: FileTransferScreenProps) {
   const gt = useGT();
   const data = useFileTransferScreenData(props);
+  const connectionStatus = resolveFileTransferConnectionStatus(props);
   const actions = createFileTransferScreenActions(data);
-  const depthTokens = getGlimmerDepthTokens(props.appearance);
-  const { sharedTopHeader } = useFileTransferScreenHeaderContent({
+  const { themeVariables } = useAppearancePreferences();
+  const depthTokens = getGlimmerDepthTokens(props.appearance, themeVariables);
+  const { sharedTopHeader, computerSelector } = useFileTransferScreenHeaderContent({
     ...data,
     ...actions,
   });
@@ -106,6 +112,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     handleDownloadAndShare,
     handleDeleteItem,
     handleCopyPreviewText,
+    canUpload,
     handlePickDocuments,
     handlePickMedia,
     handleTakePhoto,
@@ -159,9 +166,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   );
 
   const uploadMenu: AppBarMenu = {
-    title: gt("Upload"),
+    title: activeTab === "dropbox" ? gt("Upload to inbox") : gt("Upload to this folder"),
     icon: "square.and.arrow.up",
-    disabled: !isConnected || transferBusy,
+    disabled: !canUpload,
     items: [
       { id: "files", title: gt("Choose files"), onPress: () => void handlePickDocuments() },
       { id: "photos", title: gt("Choose photos"), onPress: () => void handlePickMedia() },
@@ -171,7 +178,11 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
 
   return (
     <View collapsable={false} style={{ flex: 1, backgroundColor: depthTokens.bgCanvas }}>
-      <WorkspacePageBar onBack={props.onBack} title={gt("File Transfer")} menus={[uploadMenu]} />
+      <WorkspacePageBar
+        onBack={props.onBack}
+        title={gt("File Transfer")}
+        menus={activeTab === "downloads" ? undefined : [uploadMenu]}
+      />
 
       {activeTab === "downloads" ? (
         <LegendList
@@ -250,7 +261,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
           >
             <SymbolView
-              name="wifi.slash"
+              name={connectionStatus === "offline" ? "wifi.slash" : "desktopcomputer"}
               size={26}
               tintColor={tokens?.t3}
               tintColorClassName={tokens ? undefined : "accent-icon-muted"}
@@ -260,15 +271,25 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               className={cn("font-t3-semibold text-base", !tokens && "text-foreground")}
               style={tokens ? { color: tokens.t1 } : undefined}
             >
-              {gt("No computer connected")}
+              {connectionStatus === "select-computer"
+                ? gt("Select a computer first")
+                : connectionStatus === "connecting"
+                  ? gt("Connecting to computer…")
+                  : props.selectedEnvironmentId && props.environmentLabel
+                    ? gt("{name} offline", { name: props.environmentLabel })
+                    : gt("No computer connected")}
             </AppText>
-            <AppText
-              textRole="caption"
-              className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
-              style={tokens ? { color: tokens.t3 } : undefined}
-            >
-              {gt("Connect a computer to transfer files. Downloads are available offline.")}
-            </AppText>
+            {connectionStatus === "offline" &&
+            !props.environments?.some((environment) => environment.connected) ? (
+              <AppText
+                textRole="caption"
+                className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
+                style={tokens ? { color: tokens.t3 } : undefined}
+              >
+                {gt("Connect a computer to transfer files. Downloads are available offline.")}
+              </AppText>
+            ) : null}
+            {computerSelector ? <View className="self-stretch">{computerSelector}</View> : null}
             {tokens ? (
               <Pressable
                 accessibilityRole="button"

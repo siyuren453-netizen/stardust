@@ -69,6 +69,7 @@ class T3WorkspaceNavigationModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3WorkspaceNavigation")
     View(T3WorkspaceNavigationView::class) {
+      Prop("transferUnread") { view: T3WorkspaceNavigationView, value: Int -> view.transferUnread = value }
       Prop("attentionCount") { view: T3WorkspaceNavigationView, value: Int -> view.attentionCount = value }
       Prop("tabs") { view: T3WorkspaceNavigationView, value: List<String> -> view.tabs = value }
       Prop("tabTitles") { view: T3WorkspaceNavigationView, value: Map<String, String> ->
@@ -144,6 +145,7 @@ class T3WorkspaceNavigationView(
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
+  var transferUnread by mutableStateOf(0)
   var attentionCount by mutableStateOf(0)
   var selectedTab by mutableStateOf("threads")
   var rail by mutableStateOf(false)
@@ -449,6 +451,8 @@ class T3WorkspaceNavigationView(
     androidx.compose.material3.BadgedBox(badge = {
       if (tab == "threads" && attentionCount > 0) {
         androidx.compose.material3.Badge { Text(attentionCount.toString()) }
+      } else if (tab == "fileTransfer" && transferUnread > 0) {
+        androidx.compose.material3.Badge { Text(transferUnread.toString()) }
       }
     }) { Icon(tabIconPainter(tab), contentDescription = null, modifier = modifier, tint = tint) }
   }

@@ -64,7 +64,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     return () => subscription.remove();
   }, [closeSearch, searching, listFocused, navigation, isTabActive]);
 
-  const fileTransfer = useFileTransferActionState(listFocused);
+  const fileTransfer = useFileTransferActionState(listFocused && !!props.onOpenFileTransfer);
   const actions = props.onOpenFileTransfer
     ? [
         {

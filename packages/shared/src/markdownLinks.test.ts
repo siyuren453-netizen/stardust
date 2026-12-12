@@ -82,6 +82,9 @@ describe("inlineCodeFilePathCandidate", () => {
     "example.io:443",
     "example.cn:443",
     "api.example.co.uk:8443",
+    "api.example.cc:8443",
+    "api.example.pl:8443",
+    "Docs.Example.PL.:443",
     "api.example.technology:8080",
     "Node-1.Example.NET.:5432",
     "server.local:3000",
@@ -102,6 +105,8 @@ describe("inlineCodeFilePathCandidate", () => {
     ["allocator.cc:217", { path: "allocator.cc", line: 217 }],
     ["script.pl:42", { path: "script.pl", line: 42 }],
     ["allocator.android.cc:217", { path: "allocator.android.cc", line: 217 }],
+    ["src/allocator.example.cc:217", { path: "src/allocator.example.cc", line: 217 }],
+    ["./script.example.pl:42", { path: "./script.example.pl", line: 42 }],
     ["./example.cn:443", { path: "./example.cn", line: 443 }],
     ["src/example.app:80", { path: "src/example.app", line: 80 }],
   ])("keeps the file position in %s", (source, position) => {

@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/file-transfer/queue";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
+import { readPrimaryEnvironmentId } from "../state/environments";
 
 import {
   DEFAULT_HOST_FS_MAX_UPLOAD_BYTES,
@@ -121,6 +122,7 @@ export interface WebFileTransferNotice {
 export type WebFileTransferNotifier = (notice: WebFileTransferNotice) => void;
 
 interface PendingDropboxUpload {
+  readonly cancelInterrupted?: () => void;
   readonly id: string;
   readonly file: File;
   readonly maxFileBytes: number;
@@ -130,6 +132,7 @@ interface PendingDropboxUpload {
 }
 
 interface PendingHostUpload {
+  readonly cancelInterrupted?: () => void;
   readonly id: string;
   readonly file: File;
   readonly targetDir: string;
@@ -308,7 +311,7 @@ function pumpDropboxUploadQueue(): void {
           fileName: nextEntry.file.name || "file",
         });
       } else {
-        failedDropboxEntries.set(nextEntry.id, nextEntry);
+        failedDropboxEntries.set(nextEntry.id, { ...nextEntry, cancelInterrupted: handle.cancel });
         setSnapshot({
           ...currentSnapshot,
           dropboxUploads: currentSnapshot.dropboxUploads.map((task) =>
@@ -425,7 +428,7 @@ function pumpHostUploadQueue(): void {
           targetDir: nextEntry.targetDir,
         });
       } else {
-        failedHostEntries.set(nextEntry.id, nextEntry);
+        failedHostEntries.set(nextEntry.id, { ...nextEntry, cancelInterrupted: handle.cancel });
         setSnapshot({
           ...currentSnapshot,
           hostUploads: currentSnapshot.hostUploads.map((task) =>
@@ -493,12 +496,13 @@ export function enqueueWebDropboxUploads(
   if (incomingFiles.length === 0) return [];
   const limit = options?.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const uploadImpl = options?.uploadImpl ?? uploadFileTransferFile;
+  const environmentId = options?.environmentId ?? readPrimaryEnvironmentId();
   const nextTasks: WebUploadQueueTask[] = [];
 
   for (const file of incomingFiles) {
     if (file.size > limit) {
       emitNotice({
-        environmentId: options?.environmentId,
+        environmentId,
         type: "error",
         title: fileTransferText("File too large", {
           name: file.name,
@@ -512,13 +516,13 @@ export function enqueueWebDropboxUploads(
       id,
       file,
       maxFileBytes: limit,
-      environmentId: options?.environmentId,
+      environmentId,
       sourceClient: options?.sourceClient,
       uploadImpl,
     });
     nextTasks.push({
       id,
-      environmentId: options?.environmentId,
+      environmentId,
       fileName: file.name || "file",
       sizeBytes: file.size,
       loadedBytes: 0,
@@ -557,6 +561,9 @@ export function retryWebDropboxUpload(taskId: string): boolean {
 
 export function cancelOrDismissWebDropboxUpload(taskId: string): void {
   const existingTask = currentSnapshot.dropboxUploads.find((task) => task.id === taskId);
+  const interrupted =
+    failedDropboxEntries.get(taskId) ?? pendingDropboxQueue.find((entry) => entry.id === taskId);
+  interrupted?.cancelInterrupted?.();
   pendingDropboxQueue = pendingDropboxQueue.filter((entry) => entry.id !== taskId);
   failedDropboxEntries.delete(taskId);
   clearTaskProgressThrottle(dropboxProgressThrottles, taskId);
@@ -598,12 +605,13 @@ export function enqueueWebHostUploads(
   if (incomingFiles.length === 0 || !options.targetDir) return [];
   const limit = options.maxFileBytes ?? DEFAULT_HOST_FS_MAX_UPLOAD_BYTES;
   const uploadImpl = options.uploadImpl ?? uploadHostFsFile;
+  const environmentId = options.environmentId ?? readPrimaryEnvironmentId();
   const nextTasks: WebUploadQueueTask[] = [];
 
   for (const file of incomingFiles) {
     if (file.size > limit) {
       emitNotice({
-        environmentId: options.environmentId,
+        environmentId,
         type: "error",
         title: fileTransferText("File too large", {
           name: file.name,
@@ -618,12 +626,12 @@ export function enqueueWebHostUploads(
       file,
       targetDir: options.targetDir,
       maxFileBytes: limit,
-      environmentId: options.environmentId,
+      environmentId,
       uploadImpl,
     });
     nextTasks.push({
       id,
-      environmentId: options.environmentId,
+      environmentId,
       fileName: file.name || "file",
       sizeBytes: file.size,
       loadedBytes: 0,
@@ -663,6 +671,9 @@ export function retryWebHostUpload(taskId: string): boolean {
 
 export function cancelOrDismissWebHostUpload(taskId: string): void {
   const existingTask = currentSnapshot.hostUploads.find((task) => task.id === taskId);
+  const interrupted =
+    failedHostEntries.get(taskId) ?? pendingHostQueue.find((entry) => entry.id === taskId);
+  interrupted?.cancelInterrupted?.();
   pendingHostQueue = pendingHostQueue.filter((entry) => entry.id !== taskId);
   failedHostEntries.delete(taskId);
   clearTaskProgressThrottle(hostProgressThrottles, taskId);

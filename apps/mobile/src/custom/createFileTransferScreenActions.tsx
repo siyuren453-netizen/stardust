@@ -4,9 +4,11 @@ import { shouldApplyTransferList } from "@t3tools/client-runtime/file-transfer/s
 
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
+import { msg } from "gt-react-native";
 import { Keyboard, type ViewStyle, Platform } from "react-native";
 import * as Dialog from "../components/ui/Dialog";
 import { RefreshControl } from "../components/ui/RefreshControl";
+import { m } from "../i18n/messages";
 import {
   listDownloadedMobileFiles,
   inferDownloadedFileMimeType,
@@ -15,9 +17,7 @@ import {
 } from "./downloadedFiles";
 import {
   type HostFsSort,
-  startMobileHostFsRead,
   listMobileHostFsDirectory,
-  fetchMobileHostFsRoots,
   listMobileFileTransferItems,
   type FileTransferItem,
   MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
@@ -32,7 +32,6 @@ import {
 import {
   clearFileTransferNotice,
   mergeDropboxItemsForHost,
-  type FileTransferUploadEntry,
   startHostFsUploadBatch,
   startHostFsDownload,
   startDropboxUploadBatch,
@@ -45,6 +44,7 @@ import {
   mergeHostFsEntries,
   type TextPreviewPayload,
   normalizePathForCompare,
+  resolveFileTransferUploadDestination,
 } from "./fileTransferScreenPresentation";
 import {
   pickTransferDocumentsAsync,
@@ -60,8 +60,8 @@ export function createFileTransferScreenActions({
   setFeedback,
   connection,
   connectionKey,
+  hostDirectoryVisible,
   hostLoadMoreControllerRef,
-  hostListControllerRef,
   setHostVisibleLimit,
   setHostState,
   setNowMs,
@@ -75,7 +75,8 @@ export function createFileTransferScreenActions({
   setHostSearchQuery,
   hostSort,
   setHostSort,
-  connectionKeyRef,
+  loadHostDirectoryNow,
+  refreshHostDirectory,
   downloadsSeqRef,
   setDownloadsLoading,
   setDownloadedFiles,
@@ -137,73 +138,16 @@ export function createFileTransferScreenActions({
     setFeedback(next);
   };
 
-  const loadHostDirectoryNow = async (
-    targetPath: string,
-    query: string,
-    sort: HostFsSort,
-  ): Promise<void> => {
-    if (!connection || !connectionKey || !targetPath) return;
-    hostLoadMoreControllerRef.current?.abort();
-    const signal = startMobileHostFsRead(hostListControllerRef);
-    setHostVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
-
-    setHostState((prev) =>
-      prev && prev.connectionKey === connectionKey
-        ? {
-            ...prev,
-            currentPath: targetPath,
-            loadingMore: false,
-            listLoading: true,
-            listError: null,
-          }
-        : prev,
-    );
-
-    const listRes = await listMobileHostFsDirectory({
-      connection,
-      path: targetPath,
-      q: query,
-      sort,
-      limit: FILE_TRANSFER_LIST_PAGE_SIZE,
-      offset: 0,
-      signal,
-    });
-    if (signal.aborted) return;
-
-    setNowMs(Date.now());
-    if (listRes.ok) {
-      hostPathRef.current = listRes.path;
-      setHostState((prev) =>
-        prev && prev.connectionKey === connectionKey
-          ? {
-              ...prev,
-              currentPath: listRes.path,
-              parentPath: listRes.parentPath,
-              breadcrumbs: listRes.breadcrumbs,
-              entries: listRes.entries,
-              totalCount: listRes.totalCount,
-              nextCursor: listRes.nextCursor,
-              effectiveSort: listRes.effectiveSort,
-              skippedCount: listRes.skippedCount,
-              hasMore: listRes.hasMore ?? listRes.entries.length < listRes.totalCount,
-              loadingMore: false,
-              listLoading: false,
-              listError: null,
-            }
-          : prev,
-      );
-    } else {
-      setHostState((prev) =>
-        prev && prev.connectionKey === connectionKey
-          ? { ...prev, loadingMore: false, listLoading: false, listError: listRes.error }
-          : prev,
-      );
-    }
-  };
-
   const loadMoreHostFsEntries = () => {
-    if (!currentHost || currentHost.listLoading || currentHost.loadingMore || currentHost.listError)
+    if (
+      !hostDirectoryVisible ||
+      !currentHost ||
+      currentHost.listLoading ||
+      currentHost.loadingMore ||
+      currentHost.listError
+    ) {
       return;
+    }
     if (hostVisibleLimit < currentHost.entries.length) {
       setHostVisibleLimit((prev) => prev + FILE_TRANSFER_LIST_PAGE_SIZE);
       return;
@@ -270,7 +214,6 @@ export function createFileTransferScreenActions({
   const navigateHostDirectory = (nextPath: string) => {
     if (!nextPath) return;
     void Haptics.selectionAsync();
-    hostPathRef.current = nextPath;
     hostQueryRef.current = "";
     setHostSearchDraft("");
     setHostSearchQuery("");
@@ -285,56 +228,6 @@ export function createFileTransferScreenActions({
     setHostSort(nextSort);
     if (hostPathRef.current) {
       void loadHostDirectoryNow(hostPathRef.current, hostQueryRef.current, nextSort);
-    }
-  };
-
-  const reloadHostRootsAndDirectory = async () => {
-    if (!connection || !connectionKey) return;
-    const targetConnectionKey = connectionKey;
-    const signal = startMobileHostFsRead(hostListControllerRef);
-    const rootsRes = await fetchMobileHostFsRoots({ connection, signal });
-    if (signal.aborted || !mountedRef.current || connectionKeyRef.current !== targetConnectionKey) {
-      return;
-    }
-    if (!rootsRes.ok) {
-      setHostState({
-        connectionKey: targetConnectionKey,
-        roots: [],
-        rootsLoaded: true,
-        rootsError: rootsRes.error,
-        currentPath: "",
-        parentPath: null,
-        breadcrumbs: [],
-        entries: [],
-        totalCount: 0,
-        skippedCount: 0,
-        hasMore: false,
-        loadingMore: false,
-        listLoading: false,
-        listError: null,
-      });
-      return;
-    }
-    const targetPath = hostPathRef.current || rootsRes.defaultPath;
-    hostPathRef.current = targetPath;
-    setHostState((prev) => ({
-      connectionKey: targetConnectionKey,
-      roots: rootsRes.roots,
-      rootsLoaded: true,
-      rootsError: null,
-      currentPath: targetPath,
-      parentPath: prev?.connectionKey === targetConnectionKey ? prev.parentPath : null,
-      breadcrumbs: prev?.connectionKey === targetConnectionKey ? prev.breadcrumbs : [],
-      entries: prev?.connectionKey === targetConnectionKey ? prev.entries : [],
-      totalCount: prev?.connectionKey === targetConnectionKey ? prev.totalCount : 0,
-      skippedCount: prev?.connectionKey === targetConnectionKey ? prev.skippedCount : 0,
-      hasMore: prev?.connectionKey === targetConnectionKey ? prev.hasMore : false,
-      loadingMore: false,
-      listLoading: targetPath.length > 0,
-      listError: null,
-    }));
-    if (targetPath) {
-      await loadHostDirectoryNow(targetPath, hostQueryRef.current, hostSortRef.current);
     }
   };
 
@@ -363,11 +256,7 @@ export function createFileTransferScreenActions({
     const targetEnvironmentId = activeEnvironmentId;
     setManualRefreshing(true);
     if (activeTab === "host-fs") {
-      if (hostPathRef.current) {
-        await loadHostDirectoryNow(hostPathRef.current, hostQueryRef.current, hostSortRef.current);
-      } else {
-        await reloadHostRootsAndDirectory();
-      }
+      await refreshHostDirectory();
       setManualRefreshing(false);
       return;
     }
@@ -427,48 +316,37 @@ export function createFileTransferScreenActions({
     );
   };
 
-  const uploadBatchToHostDir = (
-    targetDir: string,
-    entries: ReadonlyArray<FileTransferUploadEntry>,
-  ) => {
-    if (!connection || !targetDir || entries.length === 0 || transferBusy) return;
+  const uploadDestination = resolveFileTransferUploadDestination(activeTab, currentHost);
+  const canUpload = connection !== null && !transferBusy && uploadDestination !== null;
+
+  const pickUpload = async (pick: typeof pickTransferDocumentsAsync) => {
+    if (!connection || transferBusy || !uploadDestination) return;
+    Keyboard.dismiss();
+    void Haptics.selectionAsync();
+    const { assets, error } = await pick();
+    if (error) {
+      showFeedback({ tone: "danger", message: error });
+      return;
+    }
+    if (assets.length === 0) return;
+
     setFeedback(null);
-    startHostFsUploadBatch({
-      connection,
-      environmentId: activeEnvironmentId,
-      targetDir,
-      entries,
-      maxFileBytes: MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
-    });
-  };
-
-  const handleHostUploadDocuments = async () => {
-    const targetDir = currentHost?.currentPath;
-    if (!isConnected || transferBusy || !targetDir) return;
-    Keyboard.dismiss();
-    void Haptics.selectionAsync();
-    const { assets, error } = await pickTransferDocumentsAsync();
-    if (error) {
-      showFeedback({ tone: "danger", message: error });
-      return;
-    }
-    if (assets.length > 0) {
-      uploadBatchToHostDir(targetDir, assets);
-    }
-  };
-
-  const handleHostUploadMedia = async () => {
-    const targetDir = currentHost?.currentPath;
-    if (!isConnected || transferBusy || !targetDir) return;
-    Keyboard.dismiss();
-    void Haptics.selectionAsync();
-    const { assets, error } = await pickTransferMediaAsync();
-    if (error) {
-      showFeedback({ tone: "danger", message: error });
-      return;
-    }
-    if (assets.length > 0) {
-      uploadBatchToHostDir(targetDir, assets);
+    if (uploadDestination.scope === "host-fs") {
+      startHostFsUploadBatch({
+        connection,
+        environmentId: activeEnvironmentId,
+        targetDir: uploadDestination.path,
+        entries: assets,
+        maxFileBytes: MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
+      });
+    } else {
+      startDropboxUploadBatch({
+        connection,
+        environmentId: activeEnvironmentId,
+        entries: assets,
+        maxFileBytes,
+        sourceClient,
+      });
     }
   };
 
@@ -482,60 +360,6 @@ export function createFileTransferScreenActions({
       entry,
       mimeType: inferDownloadedFileMimeType(entry.name),
     });
-  };
-
-  const uploadBatch = (entries: ReadonlyArray<FileTransferUploadEntry>) => {
-    if (!connection || entries.length === 0 || transferBusy) return;
-    setFeedback(null);
-    startDropboxUploadBatch({
-      connection,
-      environmentId: activeEnvironmentId,
-      entries,
-      maxFileBytes,
-      sourceClient,
-    });
-  };
-
-  const handlePickDocuments = async () => {
-    if (!isConnected || transferBusy) return;
-    Keyboard.dismiss();
-    void Haptics.selectionAsync();
-    const { assets, error } = await pickTransferDocumentsAsync();
-    if (error) {
-      showFeedback({ tone: "danger", message: error });
-      return;
-    }
-    if (assets.length > 0) {
-      uploadBatch(assets);
-    }
-  };
-
-  const handlePickMedia = async () => {
-    if (!isConnected || transferBusy) return;
-    Keyboard.dismiss();
-    void Haptics.selectionAsync();
-    const { assets, error } = await pickTransferMediaAsync();
-    if (error) {
-      showFeedback({ tone: "danger", message: error });
-      return;
-    }
-    if (assets.length > 0) {
-      uploadBatch(assets);
-    }
-  };
-
-  const handleTakePhoto = async () => {
-    if (!isConnected || transferBusy) return;
-    Keyboard.dismiss();
-    void Haptics.selectionAsync();
-    const { assets, error } = await takeTransferPhotoAsync();
-    if (error) {
-      showFeedback({ tone: "danger", message: error });
-      return;
-    }
-    if (assets.length > 0) {
-      uploadBatch(assets);
-    }
   };
 
   const handlePasteText = async () => {
@@ -578,7 +402,7 @@ export function createFileTransferScreenActions({
     if (hostKeyRef.current === targetHostKey) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
-    showFeedback({ tone: "default", message: "文字已发送，已同步到其他设备。" });
+    showFeedback({ tone: "default", message: m(msg("Sent text to the inbox.")) });
     return true;
   };
 
@@ -911,16 +735,15 @@ export function createFileTransferScreenActions({
     hostParentPath,
     hostListLoading,
     hostCurrentPath,
-    handleHostUploadDocuments,
-    handleHostUploadMedia,
+    canUpload,
     loadHostDirectoryNow,
     handleHostSortChange,
     hostTotalCount,
     visibleHostEntries,
     hostSkippedCount,
-    handleTakePhoto,
-    handlePickMedia,
-    handlePickDocuments,
+    handleTakePhoto: () => pickUpload(takeTransferPhotoAsync),
+    handlePickMedia: () => pickUpload(pickTransferMediaAsync),
+    handlePickDocuments: () => pickUpload(pickTransferDocumentsAsync),
     handlePasteText,
     handleSendText,
     activeDownloadHostPath,

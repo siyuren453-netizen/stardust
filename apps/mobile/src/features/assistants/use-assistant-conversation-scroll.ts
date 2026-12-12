@@ -38,6 +38,7 @@ export function useAssistantConversationScroll(enabled: boolean) {
   const viewportHeight = useRef(0);
   const contentHeight = useRef(0);
   const stickToBottom = useRef(true);
+  const readingHistory = useRef(false);
   const isDragging = useRef(false);
   const lastOffsetY = useRef(0);
 
@@ -58,6 +59,10 @@ export function useAssistantConversationScroll(enabled: boolean) {
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, layoutMeasurement, contentSize } = event.nativeEvent;
+    if (readingHistory.current) {
+      lastOffsetY.current = contentOffset.y;
+      return;
+    }
     const nearBottom = isAssistantScrollNearBottom({
       contentOffsetY: contentOffset.y,
       layoutHeight: layoutMeasurement.height,
@@ -85,6 +90,7 @@ export function useAssistantConversationScroll(enabled: boolean) {
       scheduleScrollToBottom(false);
     },
     handleScrollBeginDrag() {
+      readingHistory.current = false;
       isDragging.current = true;
     },
     handleScroll,
@@ -93,8 +99,13 @@ export function useAssistantConversationScroll(enabled: boolean) {
       isDragging.current = false;
     },
     followLatestMessage() {
+      readingHistory.current = false;
       stickToBottom.current = true;
       scheduleScrollToBottom(true);
+    },
+    preserveReadingPosition() {
+      readingHistory.current = true;
+      stickToBottom.current = false;
     },
   };
 }

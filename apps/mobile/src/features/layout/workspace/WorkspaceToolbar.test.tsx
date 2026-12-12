@@ -9,6 +9,7 @@ import { WorkspaceToolbar } from "./WorkspaceToolbar";
 
 const harness = vi.hoisted(() => ({
   activeTask: null as { percent: number | null } | null,
+  transferInBar: false,
   hasUnread: false,
   items: [] as NativeStackHeaderItem[],
 }));
@@ -59,6 +60,9 @@ vi.mock("../AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
   useWorkspacePaneState: () => ({ panes: { primarySidebarVisible: false } }),
 }));
+vi.mock("./navigation-tabs", () => ({
+  usePrimaryWorkspaceTabs: () => (harness.transferInBar ? ["fileTransfer"] : []),
+}));
 vi.mock("./WorkspaceTabsContext", () => ({
   useWorkspaceTabs: () => ({
     settingsOpen: false,
@@ -81,6 +85,7 @@ it.each([
 ])(
   "keeps all three phone header actions native with $label",
   ({ hasUnread, activeTask, label }) => {
+    harness.transferInBar = false;
     harness.hasUnread = hasUnread;
     harness.activeTask = activeTask;
     harness.items = [];
@@ -103,5 +108,10 @@ it.each([
       { type: "button", identifier: "workspace-search", sharesBackground: true },
       { type: "button", identifier: "workspace-compose", sharesBackground: true },
     ]);
+    harness.transferInBar = true;
+    renderToStaticMarkup(<WorkspaceToolbar onNewTask={vi.fn()} />);
+    expect(harness.items).not.toContainEqual(
+      expect.objectContaining({ identifier: "workspace-file-transfer" }),
+    );
   },
 );

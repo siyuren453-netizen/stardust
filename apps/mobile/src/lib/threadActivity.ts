@@ -1270,17 +1270,29 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
 
 function retainedAssistantReplyIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
   const ids = new Set<MessageId>();
-  for (const [index, entry] of feed.entries()) {
+  let pendingEmbeddedRunId: RunId | null = null;
+  for (const entry of feed) {
+    if (entry.type === "html-render" || entry.type === "mcp-app") {
+      pendingEmbeddedRunId = entry.runId;
+      continue;
+    }
+    if (
+      entry.type === "activity-group" &&
+      entry.runId === pendingEmbeddedRunId &&
+      entry.activities.every((activity) => activity.workEntry.itemType === "reasoning")
+    ) {
+      continue;
+    }
+    const embeddedRunId = pendingEmbeddedRunId;
+    pendingEmbeddedRunId = null;
     if (entry.type !== "message" || entry.message.role !== "assistant") continue;
     const { message } = entry;
     const item = message.projectedItem?.item;
     const phase = item?.type === "assistant_message" ? item.phase : undefined;
-    const previous = feed[index - 1];
     if (
       phase === "final_answer" ||
-      ((previous?.type === "html-render" || previous?.type === "mcp-app") &&
-        previous.runId !== null &&
-        previous.runId === message.runId &&
+      (embeddedRunId !== null &&
+        embeddedRunId === message.runId &&
         phase === undefined &&
         !message.streaming &&
         message.text.trim() !== "")

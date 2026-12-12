@@ -19,7 +19,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { cn } from "../lib/utils";
 import { HeavyLoadQueueMetricsCard } from "./HeavyLoadQueueSettingsCard";
 import { useSystemMetricsText } from "./i18n/systemMetricsText";
-import { useMultiHostEnvironments } from "./multiHostEnvironments";
+import { useMultiHostEnvironments, type MultiHostEnvironmentTarget } from "./multiHostEnvironments";
 import {
   buildSparklinePaths,
   fetchSystemMetrics,
@@ -719,38 +719,60 @@ function ProcessRow({
 }
 
 export function SystemMetricsPage() {
+  const { allTargets, primaryEnvironmentId } = useMultiHostEnvironments();
+  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
+  const [paused, setPaused] = useState(false);
+
+  const selectedHost = allTargets.find((target) => target.environmentId === selectedEnvironmentId);
+  const environmentId =
+    selectedHost?.environmentId ?? primaryEnvironmentId ?? allTargets[0]?.environmentId ?? null;
+  const host = allTargets.find((target) => target.environmentId === environmentId);
+  const hostAvailable = !host || host.isPrimary || host.connected;
+
+  return (
+    <SystemMetricsHost
+      key={`${environmentId ?? ""}:${hostAvailable}`}
+      effectiveEnvironmentId={environmentId}
+      hostLabel={host?.label}
+      hostAvailable={hostAvailable}
+      allTargets={allTargets}
+      selectHost={setSelectedEnvironmentId}
+      paused={paused}
+      setPaused={setPaused}
+    />
+  );
+}
+
+function SystemMetricsHost({
+  effectiveEnvironmentId,
+  hostLabel,
+  hostAvailable,
+  allTargets,
+  selectHost,
+  paused,
+  setPaused,
+}: {
+  readonly effectiveEnvironmentId: EnvironmentId | null;
+  readonly hostLabel: string | undefined;
+  readonly hostAvailable: boolean;
+  readonly allTargets: readonly MultiHostEnvironmentTarget[];
+  readonly selectHost: (environmentId: EnvironmentId) => void;
+  readonly paused: boolean;
+  readonly setPaused: (paused: boolean) => void;
+}) {
   const keepAliveHidden = use(KeepAliveHiddenContext);
   const { locale, t } = useSystemMetricsText();
-  const { allTargets, primaryEnvironmentId, labelById } = useMultiHostEnvironments();
-  const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
-
-  const effectiveEnvironmentId: EnvironmentId | null =
-    selectedEnvironmentId &&
-    allTargets.some((target) => target.environmentId === selectedEnvironmentId)
-      ? selectedEnvironmentId
-      : (primaryEnvironmentId ?? allTargets[0]?.environmentId ?? null);
-
   const [payload, setPayload] = useState<SystemMetricsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [paused, setPaused] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [connectionState, setConnectionState] =
     useState<SystemMetricsConnectionState>("connecting");
 
   const manualAbortRef = useRef<AbortController | null>(null);
 
-  const handleSelectHost = (nextId: EnvironmentId) => {
-    if (nextId === effectiveEnvironmentId) return;
-    manualAbortRef.current?.abort();
-    setSelectedEnvironmentId(nextId);
-    setPayload(null);
-    setErrorMessage(null);
-    setLoading(true);
-    setConnectionState("connecting");
-  };
-
   const handleManualRefresh = useStableCallback(async () => {
+    if (!hostAvailable) return;
     manualAbortRef.current?.abort();
     const controller = new AbortController();
     manualAbortRef.current = controller;
@@ -761,6 +783,9 @@ export function SystemMetricsPage() {
       forceRefresh: true,
       signal: controller.signal,
     });
+    if (manualAbortRef.current !== controller) return;
+    manualAbortRef.current = null;
+    setRefreshing(false);
     if (controller.signal.aborted) return;
 
     if (result.ok) {
@@ -771,14 +796,11 @@ export function SystemMetricsPage() {
       setErrorMessage(result.error);
       setLoading(false);
     }
-    if (manualAbortRef.current === controller) {
-      setRefreshing(false);
-    }
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribes to authenticated on-demand SSE metrics stream when active and tears down immediately when paused, keep-alive hidden, or unmounted so the server stops sampling.
   useEffect(() => {
-    if (paused || keepAliveHidden) {
+    if (!hostAvailable || paused || keepAliveHidden) {
       manualAbortRef.current?.abort();
       return;
     }
@@ -790,8 +812,12 @@ export function SystemMetricsPage() {
         setErrorMessage(null);
         setLoading(false);
       },
-      onStateChange: setConnectionState,
+      onStateChange: (next) => {
+        setConnectionState(next);
+        if (next === "reconnecting") setPayload(null);
+      },
       onError: (message) => {
+        setPayload(null);
         setErrorMessage(message);
         setLoading(false);
       },
@@ -800,12 +826,13 @@ export function SystemMetricsPage() {
     return () => {
       unsubscribe();
     };
-  }, [paused, keepAliveHidden, effectiveEnvironmentId]);
+  }, [paused, keepAliveHidden, effectiveEnvironmentId, hostAvailable]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Aborts any pending manual refresh request when leaving the page.
   useEffect(() => {
     return () => {
       manualAbortRef.current?.abort();
+      manualAbortRef.current = null;
     };
   }, []);
 
@@ -815,7 +842,9 @@ export function SystemMetricsPage() {
     ? "paused"
     : keepAliveHidden
       ? "hidden"
-      : connectionState;
+      : hostAvailable
+        ? connectionState
+        : "reconnecting";
 
   const statusLabel =
     effectiveConnectionState === "live"
@@ -886,14 +915,12 @@ export function SystemMetricsPage() {
               <Select
                 value={effectiveEnvironmentId}
                 onValueChange={(value) => {
-                  if (value) handleSelectHost(value as EnvironmentId);
+                  if (value) selectHost(value as EnvironmentId);
                 }}
               >
                 <SelectTrigger size="compact" variant="ghost" aria-label={t("Select host")}>
                   <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
-                  <SelectValue>
-                    {labelById.get(effectiveEnvironmentId) ?? effectiveEnvironmentId}
-                  </SelectValue>
+                  <SelectValue>{hostLabel ?? effectiveEnvironmentId}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {allTargets.map((target) => (
@@ -908,7 +935,7 @@ export function SystemMetricsPage() {
               size="xs"
               variant={paused ? "secondary" : "ghost-muted"}
               aria-label={paused ? t("Resume") : t("Pause")}
-              onClick={() => setPaused((current) => !current)}
+              onClick={() => setPaused(!paused)}
             >
               {paused ? <PlayIcon aria-hidden /> : <PauseIcon aria-hidden />}
               <span className="hidden sm:inline">{paused ? t("Resume") : t("Pause")}</span>
@@ -917,7 +944,7 @@ export function SystemMetricsPage() {
             <Button
               size="icon-sm"
               variant="ghost-muted"
-              disabled={refreshing}
+              disabled={!hostAvailable || refreshing}
               aria-label={t("Refresh")}
               onClick={() => void handleManualRefresh()}
             >
@@ -947,7 +974,7 @@ export function SystemMetricsPage() {
               </div>
             ) : null}
 
-            {loading && !snapshot ? (
+            {hostAvailable && loading && !snapshot ? (
               <div className="flex min-h-60 flex-col items-center justify-center gap-3 py-12 text-center">
                 <Spinner size="md" tone="muted" />
                 <p className="text-sm text-muted-foreground">{t("Loading metrics")}</p>

@@ -353,8 +353,8 @@ export function UsageV3LimitsCard(props: {
   readonly onOpenDetail: (target: UnifiedQuotaDetailTarget) => void;
 }) {
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const [expanded, setExpanded] = useState(false);
   const openDetail = useOpenUsageAccount(props.environmentIds, props.onOpenDetail);
   const { card } = props;

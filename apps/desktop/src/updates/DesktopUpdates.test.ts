@@ -1740,7 +1740,12 @@ describe("DesktopUpdates with the T3 Stardust macOS updater", () => {
 
   it.effect("downloads in the background and installs on quit once auto-install is on", () => {
     const autoInstallOnAppQuit: Array<boolean> = [];
-    const harness = makeHarness({ stardustFeed, autoInstallOnAppQuit });
+    let installVersion: string | null = null;
+    const harness = makeHarness({
+      stardustFeed,
+      autoInstallOnAppQuit,
+      prepareInstallOnQuit: Effect.sync(() => installVersion),
+    });
 
     return Effect.scoped(
       Effect.gen(function* () {
@@ -1755,6 +1760,16 @@ describe("DesktopUpdates with the T3 Stardust macOS updater", () => {
         for (let i = 0; i < 5; i += 1) yield* flushCallbacks;
         assert.deepEqual(autoInstallOnAppQuit, [false, true]);
         assert.equal(harness.downloadCount(), 1);
+
+        assert.isTrue(yield* updates.prepareInstallOnQuit);
+        assert.equal(harness.installRecords.size, 0);
+
+        installVersion = "1.2.2";
+        assert.isTrue(yield* updates.prepareInstallOnQuit);
+        assert.deepEqual(
+          [...harness.installRecords.values()].map((record) => JSON.parse(record)),
+          [{ fromVersion: "1.2.1", targetVersion: "1.2.2" }],
+        );
 
         yield* updates.setAutoInstall(false);
         assert.deepEqual(autoInstallOnAppQuit, [false, true, false]);

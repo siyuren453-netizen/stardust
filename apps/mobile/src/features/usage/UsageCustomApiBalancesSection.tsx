@@ -181,8 +181,8 @@ export function UsageCustomApiBalancesSection(props: {
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
 
   const selected =
     props.selectedEnvironmentIds === null

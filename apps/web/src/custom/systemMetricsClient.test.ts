@@ -17,6 +17,8 @@ vi.mock("./customHttpClient", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./customHttpClient")>();
   return {
     ...actual,
+    resolveWebCustomApiTarget: (environmentId?: EnvironmentId | null) =>
+      actual.resolveWebCustomApiTarget(environmentId, customApiHarness.overrides ?? undefined),
     fetchWebCustomApi: vi.fn((path: string, options?: FetchWebCustomApiOptions) => {
       customApiHarness.calls.push({ path, options });
       return actual.fetchWebCustomApi(path, {

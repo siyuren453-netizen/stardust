@@ -54,15 +54,32 @@ it("keeps short content at the top and only follows overflowing messages at the 
   flushFrame();
   expect(scrollToEnd).toHaveBeenCalledTimes(3);
 
+  scroll.handleContentSizeChange(300, 820);
+  scroll.preserveReadingPosition();
+  scroll.handleScroll({
+    nativeEvent: {
+      contentOffset: { y: 420 },
+      layoutMeasurement: { height: 400 },
+      contentSize: { height: 820 },
+    },
+  } as NativeSyntheticEvent<NativeScrollEvent>);
+  scroll.handleContentSizeChange(300, 1_500);
+  flushFrame();
+  expect(scrollToEnd).toHaveBeenCalledTimes(3);
+
+  scroll.followLatestMessage();
+  flushFrame();
+  expect(scrollToEnd).toHaveBeenCalledTimes(4);
+
   scroll.handleScrollBeginDrag();
   scroll.handleScrollEndDrag({
     nativeEvent: {
       contentOffset: { y: 20 },
       layoutMeasurement: { height: 400 },
-      contentSize: { height: 810 },
+      contentSize: { height: 1_500 },
     },
   } as NativeSyntheticEvent<NativeScrollEvent>);
-  scroll.handleContentSizeChange(300, 820);
+  scroll.handleContentSizeChange(300, 1_510);
   flushFrame();
-  expect(scrollToEnd).toHaveBeenCalledTimes(3);
+  expect(scrollToEnd).toHaveBeenCalledTimes(4);
 });

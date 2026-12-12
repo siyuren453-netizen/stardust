@@ -1,8 +1,47 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildFileTransferStatusHeader } from "./fileTransferScreenPresentation";
+import {
+  buildFileTransferStatusHeader,
+  resolveFileTransferConnectionStatus,
+  resolveFileTransferUploadDestination,
+} from "./fileTransferScreenPresentation";
+
+it("only offers uploads to the inbox or a loaded computer directory", () => {
+  const directory = { currentPath: "/Users/Projects", listLoading: false, listError: null };
+  expect(resolveFileTransferUploadDestination("dropbox", directory)).toEqual({ scope: "dropbox" });
+  expect(resolveFileTransferUploadDestination("host-fs", directory)).toEqual({
+    scope: "host-fs",
+    path: "/Users/Projects",
+  });
+  expect(resolveFileTransferUploadDestination("host-fs", null)).toBeNull();
+  expect(
+    resolveFileTransferUploadDestination("host-fs", { ...directory, listLoading: true }),
+  ).toBeNull();
+  expect(
+    resolveFileTransferUploadDestination("host-fs", { ...directory, listError: "Missing folder" }),
+  ).toBeNull();
+  expect(resolveFileTransferUploadDestination("downloads", directory)).toBeNull();
+});
+
+it("distinguishes an unselected online computer from an offline or preparing connection", () => {
+  const online = { environmentId: EnvironmentId.make("mac"), label: "Mac", connected: true };
+  const offline = { environmentId: EnvironmentId.make("pc"), label: "PC", connected: false };
+  const environments = [online, offline, { ...online, environmentId: EnvironmentId.make("mac-2") }];
+  const status = (selectedEnvironmentId: EnvironmentId | null, choices = environments) =>
+    resolveFileTransferConnectionStatus({
+      connection: null,
+      selectedEnvironmentId,
+      environments: choices,
+    });
+
+  expect(status(null)).toBe("select-computer");
+  expect(status(null, [offline])).toBe("offline");
+  expect(status(offline.environmentId)).toBe("offline");
+  expect(status(online.environmentId)).toBe("connecting");
+});
 
 describe("buildFileTransferStatusHeader", () => {
   it("formats connection, policy, and live-sync badge without leading dots or double spaces", () => {

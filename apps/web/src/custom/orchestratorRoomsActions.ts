@@ -604,7 +604,7 @@ function compareIsoTimestampDesc(left: string, right: string): number {
 
 /**
  * Merges rooms received from the server `/api/custom/group-rooms` snapshot with local rooms.
- * Newer `updatedAt` wins per room id while preserving local unsynced rooms and active selection.
+ * Newer `updatedAt` wins per room id. Equal timestamps keep the server's version.
  */
 export function mergeGroupRoomsFromRemoteSnapshot(
   rawRemoteRooms: readonly unknown[],
@@ -624,11 +624,11 @@ export function mergeGroupRoomsFromRemoteSnapshot(
     }
     const localMs = Date.parse(localRoom.updatedAt);
     const remoteMs = Date.parse(remoteRoom.updatedAt);
-    const remoteIsNewer =
+    const remoteIsCurrent =
       Number.isFinite(remoteMs) && Number.isFinite(localMs)
-        ? remoteMs > localMs
-        : remoteRoom.updatedAt > localRoom.updatedAt;
-    if (remoteIsNewer) {
+        ? remoteMs >= localMs
+        : remoteRoom.updatedAt >= localRoom.updatedAt;
+    if (remoteIsCurrent) {
       mergedById.set(remoteRoom.id, remoteRoom);
     }
   }

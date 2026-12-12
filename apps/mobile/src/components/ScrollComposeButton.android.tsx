@@ -24,19 +24,10 @@ export function ScrollComposeButton(props: {
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const gt = useGT();
-  const {
-    appearance,
-    themeId,
-    themeAppearance,
-    themeVariables: colors,
-  } = useAppearancePreferences();
-  const glimmerTokens = themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance) : null;
-  const containerColor = glimmerTokens ? glimmerTokens.accent : colors["--color-primary"];
-  const contentColor = glimmerTokens
-    ? themeAppearance === "dark"
-      ? "#08111F"
-      : "#FFFFFF"
-    : colors["--color-primary-foreground"];
+  const { appearance, themeAppearance, themeVariables: colors } = useAppearancePreferences();
+  const glimmerTokens = getGlimmerDepthTokens(themeAppearance, colors);
+  const containerColor = glimmerTokens.accent;
+  const contentColor = glimmerTokens.accentFg;
   const typography = resolveScaledTextRole("footnote", appearance.baseFontSize);
   const { iconSize, fabSize: scaledFabSize } = useAndroidControlSizing();
   const fabSize = props.size ?? scaledFabSize;

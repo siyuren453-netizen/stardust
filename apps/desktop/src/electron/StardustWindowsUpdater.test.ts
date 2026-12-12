@@ -188,28 +188,61 @@ it.effect("stays open and can retry when the installer helper fails to start", (
   }),
 );
 
-it.effect("reads and clears the last Windows installer failure details including UTF-8 BOM", () =>
+it.effect("records the Windows installer target on quit only when the helper starts", () =>
+  Effect.gen(function* () {
+    let attempts = 0;
+    const fixture = yield* withFixture(false, async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("spawn EACCES");
+    });
+    const prepare = fixture.service.prepareInstallOnQuit!;
+    yield* fixture.service.checkForUpdates;
+    yield* fixture.service.downloadUpdate;
+    yield* prepare;
+    expect(fixture.scripts).toHaveLength(0);
+
+    yield* fixture.service.setAutoInstallOnAppQuit(true);
+    expect(Exit.isFailure(yield* prepare.pipe(Effect.exit))).toBe(true);
+    expect(yield* prepare).toBe("1.3.1");
+    expect(fixture.scripts[1]).toContain("$relaunch = $false");
+    expect(yield* prepare).toBeNull();
+    expect(fixture.scripts).toHaveLength(2);
+  }),
+);
+
+it.effect("only reports the matching Windows install failure and consumes each report", () =>
   Effect.gen(function* () {
     const fixture = yield* withFixture(false);
     const cache = updateCache(fixture.localAppData);
     NodeFS.mkdirSync(cache, { recursive: true });
     const errorPath = NodePath.join(cache, WINDOWS_INSTALL_ERROR_FILE);
-    NodeFS.writeFileSync(
-      errorPath,
-      `\uFEFF${JSON.stringify({
-        targetVersion: "1.3.1",
-        reason: "Installer timed out after 300 seconds (blocked by antivirus or locked files).",
-        rolledBack: true,
-        backupPath: null,
-      })}`,
-      "utf8",
-    );
+    const writeReport = (targetVersion?: string) =>
+      NodeFS.writeFileSync(
+        errorPath,
+        `\uFEFF${JSON.stringify({
+          targetVersion,
+          reason: "Installer timed out after 300 seconds (blocked by antivirus or locked files).",
+          rolledBack: true,
+          backupPath: null,
+        })}`,
+        "utf8",
+      );
 
+    writeReport("1.3.1");
     const message = yield* fixture.service.readLastInstallError!("1.3.1");
     expect(message).toBe(
       "Installer timed out after 300 seconds (blocked by antivirus or locked files). Previous version was restored.",
     );
     expect(NodeFS.existsSync(errorPath)).toBe(false);
+    expect(yield* fixture.service.readLastInstallError!("1.3.1")).toBeNull();
+
+    writeReport("1.3.1");
+    expect(yield* fixture.service.readLastInstallError!("1.3.2")).toBeNull();
+    expect(NodeFS.existsSync(errorPath)).toBe(false);
+    writeReport("1.3.1");
+    expect(yield* fixture.service.readLastInstallError!()).toBeNull();
+    expect(NodeFS.existsSync(errorPath)).toBe(false);
+    writeReport();
     expect(yield* fixture.service.readLastInstallError!("1.3.1")).toBeNull();
   }),
 );

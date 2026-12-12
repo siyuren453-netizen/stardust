@@ -29,10 +29,11 @@ export function WorkspaceTabToolbarButtons() {
     workspace.settingsOpen,
     hidden,
   );
+  const tabs = visibleNavigationTabs(order, hidden);
   const selectedTint = useControlTheme().colors["--color-primary"];
   return (
     <>
-      {visibleNavigationTabs(order, hidden).map((tab) => (
+      {tabs.map((tab) => (
         <Toolbar.Button
           key={tab}
           identifier={`workspace-tab-${tab}`}

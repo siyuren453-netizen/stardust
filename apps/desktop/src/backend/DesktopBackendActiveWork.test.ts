@@ -11,7 +11,7 @@ import * as ActiveWork from "./DesktopBackendActiveWork.ts";
 import * as Pool from "./DesktopBackendPool.ts";
 import * as Auth from "./DesktopLocalEnvironmentAuth.ts";
 
-it.effect("counts active work on each ready backend using that backend's token", () =>
+it.effect("counts live runs and background work on each authenticated ready backend", () =>
   Effect.gen(function* () {
     const requests: string[] = [];
     const createBackend = (id: Pool.BackendInstanceId, port: number, ready: boolean) =>
@@ -59,8 +59,47 @@ it.effect("counts active work on each ready backend using that backend's token",
                     requests.push(`${url.port} ${request.headers.authorization}`);
                     const result = url.pathname.endsWith("/shell")
                       ? {
-                          threads: [{ status: "running", activeRunId: null }],
-                          archivedThreads: [{ status: "idle", activeRunId: "archived" }],
+                          threads: [
+                            { status: "running", activeRunId: null },
+                            {
+                              status: "completed",
+                              activeRunId: null,
+                              pendingBackgroundTasks: [
+                                { kind: "command", taskId: "shell" },
+                                { kind: "command", taskId: "another-shell" },
+                              ],
+                            },
+                            {
+                              status: "completed",
+                              activeRunId: null,
+                              pendingBackgroundTasks: [{ kind: "monitor", taskId: "log-monitor" }],
+                            },
+                            { status: "completed", activeRunId: null, pendingBackgroundTasks: [] },
+                            {
+                              status: "completed",
+                              activeRunId: null,
+                              pendingBackgroundTasks: [
+                                {
+                                  kind: "monitor",
+                                  taskId: "pull-request-watch:host/repo#1",
+                                },
+                              ],
+                            },
+                          ],
+                          archivedThreads: [
+                            { status: "idle", activeRunId: "archived" },
+                            {
+                              status: "completed",
+                              activeRunId: null,
+                              pendingBackgroundTasks: [
+                                {
+                                  kind: "monitor",
+                                  taskId: "pull-request-watch:host/repo#2",
+                                  awaited: true,
+                                },
+                              ],
+                            },
+                          ],
                         }
                       : {
                           jobs: [
@@ -85,7 +124,7 @@ it.effect("counts active work on each ready backend using that backend's token",
       "4102 Bearer second",
     ]);
     expect(report).toEqual({
-      activeTaskCount: 4,
+      activeTaskCount: 10,
       activeBuildCount: 2,
       activeBuildLabels: ["Build 4101", "Build 4102"],
     });

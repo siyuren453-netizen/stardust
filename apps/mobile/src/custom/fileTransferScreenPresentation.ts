@@ -37,6 +37,22 @@ export interface FileTransferScreenProps {
   readonly onBack?: (() => void) | undefined;
 }
 
+export function resolveFileTransferConnectionStatus({
+  connection,
+  environments,
+  selectedEnvironmentId,
+}: Pick<FileTransferScreenProps, "connection" | "environments" | "selectedEnvironmentId">) {
+  if (connection) return "connected";
+  if (selectedEnvironmentId) {
+    return environments?.some(
+      (host) => host.environmentId === selectedEnvironmentId && host.connected,
+    )
+      ? "connecting"
+      : "offline";
+  }
+  return environments?.some((host) => host.connected) ? "select-computer" : "offline";
+}
+
 export interface StatusBanner {
   readonly tone: "default" | "danger";
   readonly message: string;
@@ -53,7 +69,6 @@ export interface TextPreviewPayload {
 export interface HostFsState {
   readonly connectionKey: string;
   readonly roots: ReadonlyArray<HostFsRoot>;
-  readonly rootsLoaded: boolean;
   readonly rootsError: string | null;
   readonly currentPath: string;
   readonly parentPath: string | null;
@@ -67,6 +82,22 @@ export interface HostFsState {
   readonly loadingMore: boolean;
   readonly listLoading: boolean;
   readonly listError: string | null;
+}
+
+export function resolveFileTransferUploadDestination(
+  tab: ActiveTab,
+  directory: Pick<HostFsState, "currentPath" | "listLoading" | "listError"> | null,
+) {
+  if (tab === "dropbox") return { scope: "dropbox" } as const;
+  if (
+    tab === "host-fs" &&
+    directory?.currentPath &&
+    !directory.listLoading &&
+    !directory.listError
+  ) {
+    return { scope: "host-fs", path: directory.currentPath } as const;
+  }
+  return null;
 }
 
 export function mergeHostFsEntries(

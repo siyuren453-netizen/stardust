@@ -1,6 +1,12 @@
 import type { TextStyle, ViewStyle } from "react-native";
 
-import type { MobileThemeAppearance } from "./mobileTheme";
+import {
+  flattenThemeColor,
+  themeColorWithAlpha,
+  themeColorWithContrast,
+  type MobileThemeAppearance,
+  type MobileThemeVariables,
+} from "./mobileTheme";
 
 export interface GlimmerDepthTokens {
   readonly isDark: boolean;
@@ -298,8 +304,118 @@ const LIGHT_TEAL_GLIMMER: GlimmerDepthTokens = {
   },
 };
 
-export function getGlimmerDepthTokens(appearance: MobileThemeAppearance): GlimmerDepthTokens {
-  return appearance === "dark" ? DARK_TEAL_GLIMMER : LIGHT_TEAL_GLIMMER;
+export function getGlimmerDepthTokens(
+  appearance: MobileThemeAppearance,
+  variables?: MobileThemeVariables,
+): GlimmerDepthTokens {
+  const base = appearance === "dark" ? DARK_TEAL_GLIMMER : LIGHT_TEAL_GLIMMER;
+  if (!variables) return base;
+  const color = (name: keyof MobileThemeVariables, fallback: string) => variables[name] ?? fallback;
+  const bg = color("--color-screen", base.bg);
+  const sheet = flattenThemeColor(color("--color-card", base.sheet), bg);
+  const group = flattenThemeColor(color("--color-grouped-card", base.groupCardBg), bg);
+  const subtle = color("--color-subtle", base.sheet2);
+  const line = color("--color-border", base.line);
+  const selected = color("--color-thread-selected", base.selectedBg);
+  const surfaces = [bg, sheet, group];
+  const t1 = themeColorWithContrast(color("--color-foreground", base.t1), surfaces);
+  const t2 = themeColorWithContrast(color("--color-foreground-secondary", base.t2), surfaces);
+  const t3 = themeColorWithContrast(color("--color-foreground-muted", base.t3), surfaces);
+  const accent = color("--color-primary", base.accent);
+  const accentText = themeColorWithContrast(
+    color("--color-primary-text", base.accentText),
+    surfaces,
+  );
+  const soft = flattenThemeColor(color("--color-inline-skill-background", base.accentSoft), sheet);
+  const chipText = themeColorWithContrast(
+    color("--color-inline-skill-foreground", base.chipActiveFg),
+    soft,
+  );
+  const bad = themeColorWithContrast(color("--color-danger-foreground", base.bad), surfaces);
+  return {
+    ...base,
+    bg,
+    bgCanvas: bg,
+    drawerBg: color("--color-drawer", base.drawerBg),
+    raise: sheet,
+    sheet,
+    surfaceCard: sheet,
+    surfaceCardSolid: sheet,
+    pillBg: sheet,
+    surfacePill: color("--color-glass-fallback", base.surfacePill),
+    pillEdge: line,
+    sheet2: subtle,
+    surfaceSubtle: subtle,
+    bubble: color("--color-user-bubble", base.bubble),
+    selectedBg: selected,
+    scrim: color("--color-backdrop", base.scrim),
+    seg: subtle,
+    segOn: sheet,
+    line,
+    hairline: color("--color-separator", base.hairline),
+    hairlineStrong: color("--color-input-border", base.hairlineStrong),
+    t1,
+    t2,
+    t3,
+    t4: themeColorWithContrast(color("--color-foreground-tertiary", base.t4), surfaces),
+    numColor: t1,
+    accent,
+    accentText,
+    accentSoft: soft,
+    accentFg: themeColorWithContrast(color("--color-primary-foreground", base.accentFg), accent),
+    chipActiveBg: soft,
+    chipActiveFg: chipText,
+    delText: bad,
+    quotaFill: t2,
+    paceOver: bad,
+    paceOverText: bad,
+    paceLine: t1,
+    quotaPace: t1,
+    trackBg: color("--color-switch-inactive-track", base.trackBg),
+    dispatchTray: subtle,
+    dispatchSlotIdle: sheet,
+    dispatchSlotActiveBg: soft,
+    dispatchSlotActiveBorder: accentText,
+    agentMono: t1,
+    ok: themeColorWithContrast(color("--color-update-foreground", base.ok), surfaces),
+    warn: themeColorWithContrast(color("--color-warning-foreground", base.warn), surfaces),
+    lamp: accentText,
+    lampRing: soft,
+    lampGlow: themeColorWithAlpha(accent, 0.24),
+    lampText: accentText,
+    inv: t1,
+    invInk: bg,
+    invInk2: themeColorWithAlpha(bg, 0.8),
+    bad,
+    heroGradient: [sheet, sheet],
+    skyStops: [bg, bg, bg, bg],
+    avatarEye: sheet,
+    activeCardBg: sheet,
+    activeCardTopHighlight: line,
+    activeCardSubtleBorder: line,
+    heroCardBg: sheet,
+    heroCardTopHighlight: line,
+    groupCardBg: group,
+    groupCardTopHighlight: line,
+    groupCardSubtleBorder: line,
+    insetDividerColor: color("--color-separator", base.insetDividerColor),
+    statusLiveColor: t2,
+    statusLiveBg: subtle,
+    statusWarnColor: color("--color-warning-foreground", base.statusWarnColor),
+    statusWarnBg: color("--color-warning", base.statusWarnBg),
+    statusErrorColor: color("--color-danger-foreground", base.statusErrorColor),
+    statusErrorBg: color("--color-danger", base.statusErrorBg),
+    statusAccentColor: chipText,
+    statusAccentBg: soft,
+    iconButtonBg: sheet,
+    iconButtonTopHighlight: line,
+    sectionTitleColor: t3,
+    subtleChipBg: subtle,
+    cardShadow: {
+      ...base.cardShadow,
+      shadowColor: color("--color-primary-shadow", base.cardShadow.shadowColor as string),
+    },
+  };
 }
 
 /**

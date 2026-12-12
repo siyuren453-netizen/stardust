@@ -105,7 +105,7 @@ export function getChangedTypographySettingLabels(
     settings.fontSizeSidebar !== DEFAULT_UNIFIED_SETTINGS.fontSizeSidebar ||
     settings.sidebarTextColorLight !== DEFAULT_UNIFIED_SETTINGS.sidebarTextColorLight ||
     settings.sidebarTextColorDark !== DEFAULT_UNIFIED_SETTINGS.sidebarTextColorDark
-      ? [uiText("Sidebar.")]
+      ? [uiText("Sidebar")]
       : []),
     ...(settings.fontFamilySans !== DEFAULT_UNIFIED_SETTINGS.fontFamilySans ||
     settings.fontSizeInterface !== DEFAULT_UNIFIED_SETTINGS.fontSizeInterface

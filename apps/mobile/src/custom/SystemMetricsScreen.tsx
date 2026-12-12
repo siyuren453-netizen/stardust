@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsContext";
-import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import {
   MOBILE_SYSTEM_METRICS_POLL_INTERVAL_MS,
   createMobileSystemMetricsPoller,
@@ -24,7 +24,7 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
   const insets = useSafeAreaInsets();
   const workspace = useWorkspaceTabs();
   const isFocused = useIsFocused();
-  const depthTokens = getGlimmerDepthTokens(props.appearance);
+  const depthTokens = useGlimmerDepthTokens(props.appearance);
   const colors = resolveChartColors(props.appearance, props.isRainyWindow);
   const bottomPadding = Math.max(insets.bottom + 28, (workspace?.bottomClearance ?? 0) + 24, 36);
 

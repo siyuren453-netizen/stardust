@@ -69,6 +69,7 @@ export function ThemeAppearanceSection() {
     themeAppearance,
     themeId,
     themeMode,
+    themeVariables,
     keepScreenAwake,
     setKeepScreenAwake,
     statusFoxEnabled,
@@ -77,7 +78,7 @@ export function ThemeAppearanceSection() {
     setReduceMotionMode,
   } = useAppearancePreferences();
 
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const themes = MOBILE_THEME_OPTIONS;
   const swatchBorderColor =
     themeAppearance === "dark" ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 36, 0.14)";
@@ -321,14 +322,8 @@ export function ThemeAppearanceSection() {
             />
           </View>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Status fox")}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setStatusFoxEnabled(!statusFoxEnabled);
-            }}
-            style={({ pressed }) => ({
+          <View
+            style={{
               minHeight: 46,
               paddingVertical: 6,
               borderTopWidth: 1,
@@ -337,20 +332,23 @@ export function ThemeAppearanceSection() {
               alignItems: "center",
               justifyContent: "space-between",
               gap: 10,
-              opacity: pressed ? 0.72 : 1,
-            })}
+            }}
           >
             <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "500", color: tokens.t1 }}>
               {gt("Status fox")}
             </Text>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
               <GlimmerPixelFox pose="idle" scale={2} />
-              <Text style={{ fontSize: 13.5, lineHeight: 18, color: tokens.t2 }}>
-                {statusFoxEnabled ? gt("Enabled") : gt("Off")}
-              </Text>
-              <SymbolView name="chevron.right" size={14} tintColor={tokens.t3} />
+              <ThemedSwitch
+                accessibilityLabel={gt("Status fox")}
+                value={statusFoxEnabled}
+                onValueChange={(next) => {
+                  void Haptics.selectionAsync();
+                  setStatusFoxEnabled(next);
+                }}
+              />
             </View>
-          </Pressable>
+          </View>
 
           <Pressable
             accessibilityRole="button"

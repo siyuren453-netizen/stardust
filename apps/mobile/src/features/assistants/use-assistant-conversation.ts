@@ -8,6 +8,7 @@ import { useAssistantConversationScroll } from "./use-assistant-conversation-scr
 
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import {
   buildPendingUserInputAnswers,
   togglePendingUserInputOptionSelection,
@@ -165,6 +166,9 @@ export function useAssistantConversation(
   const dismissUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
     reportFailure: false,
   });
+  const loadEarlierHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
+    reportFailure: false,
+  });
   const draftKey = scopedThreadKey(environmentId, threadId);
   const draft = useComposerDraft(draftKey);
   const serverConfig = useServerConfigs().get(environmentId);
@@ -201,6 +205,20 @@ export function useAssistantConversation(
   const [feedCache] = useState(() => createThreadFeedCache());
   const projection = Option.getOrNull(threadState.data);
   const scroll = useAssistantConversationScroll(isFocused && projection !== null);
+  const history = threadState.history;
+  const historyControls =
+    projection !== null && (history.hasMoreHistory || history.error !== null)
+      ? {
+          hasMoreHistory: history.hasMoreHistory,
+          loading: history.loading,
+          error: history.error === null ? null : threadErrorText(history.error, messages),
+          onLoadEarlier: () => {
+            if (!history.hasMoreHistory || history.loading) return;
+            scroll.preserveReadingPosition();
+            void loadEarlierHistory({ environmentId, input: { threadId } });
+          },
+        }
+      : undefined;
 
   const feed = projection
     ? buildThreadFeed(projection.visibleTurnItems, {
@@ -893,6 +911,7 @@ export function useAssistantConversation(
     runtimeStatusIndicatorColor,
     runtimeStatusTextClassName,
     chatBubbles,
+    historyControls,
     composerMenu,
     showSlashCommandPopover,
     handleSend,

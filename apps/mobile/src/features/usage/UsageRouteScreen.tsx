@@ -146,9 +146,9 @@ function UsageScreen(props: {
   const workspaceBottomClearance = useWorkspaceTabs()?.bottomClearance ?? 0;
   const scrollContent = useRef<ComponentRef<typeof View>>(null);
   const usageScroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const rainyTokens = isRainyWindow ? tokens : null;
   const viewOptions = VIEW_OPTIONS.map((option) => ({
     ...option,
@@ -827,9 +827,9 @@ function ChartCard(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const locale = useFormattingLocale();
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
-  const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
+  const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
@@ -944,8 +944,9 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
   const gt = useGT();
   const formattingLocale = useFormattingLocale();
   const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const tokens = themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance) : null;
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens =
+    themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   return (
     <View className="gap-0.5">
       <Text
@@ -991,7 +992,7 @@ function ProviderSection(props: {
   const gt = useGT();
   const formattingLocale = useFormattingLocale();
   const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   if (merged.providers.length === 0) return null;
 
@@ -1001,7 +1002,7 @@ function ProviderSection(props: {
   );
 
   if (isRainyWindow) {
-    const tokens = getGlimmerDepthTokens(themeAppearance);
+    const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
     return (
       <RainyUsageFlatSection title={gt("Providers")} tokens={tokens}>
         {ordered.map((provider, index) => {
@@ -1165,7 +1166,7 @@ function TotalsSection(props: {
   const gt = useGT();
   const formattingLocale = useFormattingLocale();
   const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   const activePeriods = (props.isPast24Hours ? merged.hourly : merged.daily).filter(
     (period) => period.totalTokens > 0,
@@ -1237,7 +1238,7 @@ function TotalsSection(props: {
   );
 
   if (isRainyWindow) {
-    const tokens = getGlimmerDepthTokens(themeAppearance);
+    const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
     return (
       <RainyUsageFlatSection title={gt("Totals")} tokens={tokens}>
         {cells}
@@ -1253,9 +1254,9 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
   const { categoryCost, speedCost } = props.merged;
   const colors = useUsageMixColors();
   const gt = useGT();
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
-  const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
+  const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   const byType = [
     {
       label: gt("Input", { $context: "input tokens" }),
@@ -1345,8 +1346,9 @@ function ShareBar(props: {
   readonly aside?: string;
 }) {
   const locale = useFormattingLocale();
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const tokens = themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance) : null;
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens =
+    themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   const visible = props.segments.filter((segment) => segment.value > 0);
   if (visible.length === 0) return null;
 
@@ -1420,8 +1422,9 @@ function MetricCell(props: {
   readonly detail: string;
   readonly columns: number;
 }) {
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const tokens = themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance) : null;
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens =
+    themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   return (
     <View
       className={cn("gap-0.5", !tokens && "p-4")}
@@ -1469,9 +1472,9 @@ function ModelsSection(props: {
   const gt = useGT();
   const formattingLocale = useFormattingLocale();
   const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
-  const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
+  const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   if (merged.models.length === 0) return null;
 
   // Hermes lacks toSorted.

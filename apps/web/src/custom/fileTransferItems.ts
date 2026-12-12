@@ -3,7 +3,6 @@ import {
   DEFAULT_MAX_FILE_BYTES,
   requestFileTransferList,
   readFileTransferResponse,
-  isAuthFailureStatus,
   parseFileTransferItem,
   readServerErrorMessage,
   isAbortLikeError,
@@ -23,17 +22,14 @@ import {
   buildFileTransferTextUrl,
 } from "./fileTransferUrls";
 import { notifyAuthRecoveredSubscriptions } from "./fileTransferEvents";
-import {
-  detectFileTransferSourceClient,
-  formatFileTransferBytes,
-} from "./fileTransferPresentation";
+import { detectFileTransferSourceClient } from "./fileTransferPresentation";
 import {
   type FileTransferUploadProgress,
   resolveDirectCookieUrl,
-  createXhrUploadFetchImpl,
   requestFileTransferDownloadTicket,
   triggerAnchorDownload,
 } from "./fileTransferTransport";
+import { startFileUpload } from "./fileTransferUpload";
 
 const DEFAULT_RETENTION_DAYS = 7;
 
@@ -148,95 +144,31 @@ export function uploadFileTransferFile(
     readonly onProgress?: ((progress: FileTransferUploadProgress) => void) | undefined;
   },
 ): FileTransferUploadHandle {
-  const maxFileBytes = options?.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
-  if (file.size > maxFileBytes) {
-    return {
-      promise: Promise.resolve({
-        ok: false,
-        status: 413,
-        error: fileTransferText("File too large", {
-          name: file.name,
-          limit: formatFileTransferBytes(maxFileBytes),
-        }),
-      }),
-      cancel: () => {},
-    };
-  }
-
-  const controller = new AbortController();
-  const cancel = () => {
-    controller.abort();
-  };
-
-  const promise = (async (): Promise<FileTransferUploadResult> => {
-    try {
-      const sourceClient = options?.sourceClient ?? detectFileTransferSourceClient();
-      const pathname = buildFileTransferUploadUrl({
-        fileName: file.name || "file",
-        mimeType: file.type || "application/octet-stream",
-        sourceClient,
-      });
-      const response = await fetchWebCustomApi(pathname, {
-        method: "POST",
-        environmentId: options?.environmentId,
-        headers: {
-          "Content-Type": "application/octet-stream",
-          Accept: "application/json",
-        },
-        body: file,
-        timeoutMs: 0,
-        signal: controller.signal,
-        fetchImpl: createXhrUploadFetchImpl(file, options?.onProgress),
-      });
-      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-
-      if (response.status === 413) {
-        return {
-          ok: false,
-          status: 413,
-          error: readServerErrorMessage(
-            payload,
-            fileTransferText("File too large", {
-              name: file.name,
-              limit: formatFileTransferBytes(maxFileBytes),
-            }),
-          ),
-        };
-      }
-
-      if (isAuthFailureStatus(response.status)) {
-        return {
-          ok: false,
-          status: response.status,
-          error: readServerErrorMessage(payload, fileTransferText("Upload auth error")),
-        };
-      }
-
-      const item = payload ? parseFileTransferItem(payload.item) : null;
-      if (response.ok && payload?.ok === true && item) {
-        options?.onProgress?.({ loaded: file.size, total: file.size, percent: 100 });
-        notifyAuthRecoveredSubscriptions(options?.environmentId ?? null);
-        return {
-          ok: true,
-          version: typeof payload.version === "number" ? payload.version : 0,
-          item,
-        };
-      }
-
+  const sourceClient = options?.sourceClient ?? detectFileTransferSourceClient();
+  return startFileUpload(file, {
+    environmentId: options?.environmentId,
+    maxFileBytes: options?.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES,
+    onProgress: options?.onProgress,
+    base: FILE_TRANSFER_API_BASE + "/upload",
+    directPath: buildFileTransferUploadUrl({
+      fileName: file.name || "file",
+      mimeType: file.type || "application/octet-stream",
+      sourceClient,
+    }),
+    metadata: {
+      mimeType: file.type || "application/octet-stream",
+      sourceClient,
+    },
+    parseComplete: (payload) => {
+      const item = parseFileTransferItem(payload.item);
+      if (!item) return null;
       return {
-        ok: false,
-        status: response.status,
-        error: readServerErrorMessage(payload, fileTransferText("Upload server error")),
+        ok: true as const,
+        version: typeof payload.version === "number" ? payload.version : 0,
+        item,
       };
-    } catch (error) {
-      if (isAbortLikeError(error, controller.signal)) {
-        return { ok: false, aborted: true, error: fileTransferText("Upload canceled") };
-      }
-      return { ok: false, error: fileTransferText("Upload network error") };
-    }
-  })();
-
-  return { promise, cancel };
+    },
+  });
 }
 
 export async function sendFileTransferText(input: {

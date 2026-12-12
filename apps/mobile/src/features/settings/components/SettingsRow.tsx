@@ -27,7 +27,7 @@ export function SettingsRow(props: {
 }) {
   const navigation = useNavigation();
   const sidebar = use(SettingsSidebarContext);
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
   // The Settings list opens pages in place of the detail column; a page's own rows push below.
   const inList = ["Home", "Settings"].includes(useRoute().name);
   const valueBelow =
@@ -38,7 +38,9 @@ export function SettingsRow(props: {
     label: props.label,
     description: valueBelow ? props.value : undefined,
     detail: valueBelow ? undefined : props.value,
-    detailDotColor: props.showOnlineDot ? getGlimmerDepthTokens(themeAppearance).ok : undefined,
+    detailDotColor: props.showOnlineDot
+      ? getGlimmerDepthTokens(themeAppearance, themeVariables).ok
+      : undefined,
     disabled: props.disabled,
   };
   const onPress = () => {

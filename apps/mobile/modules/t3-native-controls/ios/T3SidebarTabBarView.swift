@@ -40,6 +40,14 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   private let composeButton = UIButton(type: .system)
   private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor)
   private var itemsByTab: [String: UITabBarItem] = [:]
+  var badges: [String: Int] = [:] {
+    didSet {
+      for (tab, item) in itemsByTab {
+        let count = badges[tab] ?? 0
+        item.badgeValue = count > 0 ? String(count) : nil
+      }
+    }
+  }
   var tabs = ["threads", "assistants", "fileTransfer", "usage", "settings"] {
     didSet { if tabs != oldValue { updateItems() } }
   }
@@ -188,6 +196,10 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       guard let item = itemsByTab[tab] else { return nil }
       item.tag = index
       return item
+    }
+    for (tab, item) in itemsByTab {
+      let count = badges[tab] ?? 0
+      item.badgeValue = count > 0 ? String(count) : nil
     }
     updateSelection()
   }

@@ -43,7 +43,9 @@ it.live("removes only old, merged, clean Git worktrees that are no longer in use
     yield* git(repository, ["config", "user.email", "test@example.invalid"]);
     yield* git(repository, ["config", "commit.gpgsign", "false"]);
     yield* fs.writeFileString(path.join(repository, "tracked.txt"), "base");
-    yield* git(repository, ["add", "tracked.txt"]);
+    yield* fs.writeFileString(path.join(repository, ".gitignore"), "/release/\n");
+    yield* fs.writeFileString(path.join(repository, ".git", "info", "exclude"), "/.env\n");
+    yield* git(repository, ["add", "tracked.txt", ".gitignore"]);
     yield* git(repository, ["commit", "-m", "base"]);
 
     const addWorktree = Effect.fnUntraced(function* (name: string) {
@@ -73,6 +75,17 @@ it.live("removes only old, merged, clean Git worktrees that are no longer in use
     yield* fs.writeFileString(path.join(tracked, "tracked.txt"), "changed");
     const untracked = yield* addWorktree("dirty-untracked");
     yield* fs.writeFileString(path.join(untracked, "untracked.txt"), "keep");
+    const ignoredDirectory = yield* addWorktree("ignored-directory");
+    yield* fs.makeDirectory(path.join(ignoredDirectory, "release"));
+    const releaseFile = path.join(ignoredDirectory, "release", "sample-output.txt");
+    yield* fs.writeFileString(releaseFile, "local build output");
+    const locallyExcluded = yield* addWorktree("locally-excluded");
+    const envFile = path.join(locallyExcluded, ".env");
+    yield* fs.writeFileString(envFile, "LOCAL_SETTING=example");
+    for (const worktree of [ignoredDirectory, locallyExcluded]) {
+      const status = yield* git(worktree, ["status", "--porcelain", "--untracked-files=normal"]);
+      assert.equal(status.stdout, "");
+    }
     const unmerged = yield* addWorktree("unmerged");
     yield* git(unmerged, ["commit", "--allow-empty", "-m", "keep this"]);
     const youngDirectory = yield* addWorktree("young-directory");
@@ -101,6 +114,8 @@ it.live("removes only old, merged, clean Git worktrees that are no longer in use
     const kept = [
       tracked,
       untracked,
+      ignoredDirectory,
+      locallyExcluded,
       unmerged,
       youngDirectory,
       youngGitFile,
@@ -136,16 +151,19 @@ it.live("removes only old, merged, clean Git worktrees that are no longer in use
     assert.equal(yield* cleanMergedWorktrees(stateDir, now, HOUR_MS / 2), 2);
     assert.isFalse(yield* fs.exists(youngDirectory));
     assert.isFalse(yield* fs.exists(youngGitFile));
+    assert.equal(yield* fs.readFileString(releaseFile), "local build output");
+    assert.equal(yield* fs.readFileString(envFile), "LOCAL_SETTING=example");
   }).pipe(Effect.provide(worktreeLayer)),
 );
 
-it.effect("expires historical logs and evicts the oldest cold logs over quota", () =>
+it.effect("expires and evicts runtime logs while keeping terminal history", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const stateDir = yield* fs.makeTempDirectoryScoped();
     const root = path.join(stateDir, "logs");
     yield* fs.makeDirectory(path.join(root, "provider"), { recursive: true });
+    yield* fs.makeDirectory(path.join(root, "terminals"), { recursive: true });
     const createLog = Effect.fnUntraced(function* (name: string, hours: number, size: number) {
       const filename = path.join(root, name);
       const mtime = hoursAgo(hours);
@@ -161,6 +179,8 @@ it.effect("expires historical logs and evicts the oldest cold logs over quota", 
     const newestCold = yield* createLog("server.txt", 1, 12 * MIB);
     const active = yield* createLog("active.log", 0.2, 40 * MIB);
     const other = yield* createLog("other.json", 15 * 24, 64);
+    const terminalHistory = yield* createLog("terminals/terminal_dGhyZWFk.log", 1, 33 * MIB);
+    const legacyTerminalHistory = yield* createLog("terminals/legacy-thread.log", 15 * 24, 64);
     const sibling = path.join(stateDir, "outside");
     yield* fs.makeDirectory(sibling);
     const outside = path.join(sibling, "keep.log");
@@ -172,7 +192,15 @@ it.effect("expires historical logs and evicts the oldest cold logs over quota", 
     for (const filename of [expired, oldestCold]) {
       assert.isFalse(yield* fs.exists(filename));
     }
-    for (const filename of [newerCold, newestCold, active, other, outside]) {
+    for (const filename of [
+      newerCold,
+      newestCold,
+      active,
+      other,
+      outside,
+      terminalHistory,
+      legacyTerminalHistory,
+    ]) {
       assert.isTrue(yield* fs.exists(filename), filename);
     }
     assert.equal(Number((yield* fs.stat(active)).size), 40 * MIB);

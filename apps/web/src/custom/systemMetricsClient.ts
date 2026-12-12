@@ -7,7 +7,12 @@ import { subscribeAtomChanges } from "../rpc/atomRegistry";
 import { readPrimaryEnvironmentId } from "../state/environments";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentSession, readPreparedConnection, sessionHasScope } from "../state/session";
-import { buildWebCustomApiUrl, fetchWebCustomApi } from "./customHttpClient";
+import {
+  buildWebCustomApiUrl,
+  fetchWebCustomApi,
+  resolveWebCustomApiTarget,
+  type FetchWebCustomApiOptions,
+} from "./customHttpClient";
 import { consumeSseStream, SseStatusError } from "@t3tools/shared/custom/sse-client";
 import { systemMetricsText } from "./i18n/systemMetricsText";
 
@@ -235,6 +240,15 @@ function readServerError(payload: Record<string, unknown> | null, status: number
   return readCustomServerError(payload) ?? systemMetricsText("Load error");
 }
 
+async function fetchMetricsApi(path: string, options: FetchWebCustomApiOptions) {
+  options.signal?.throwIfAborted();
+  const target = resolveWebCustomApiTarget(options.environmentId);
+  if (!target.isPrimaryTarget && !target.httpBaseUrl?.trim()) {
+    throw new Error("Remote metrics endpoint unavailable");
+  }
+  return fetchWebCustomApi(path, { ...options, target });
+}
+
 export async function fetchSystemMetrics(options?: {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly forceRefresh?: boolean | undefined;
@@ -243,7 +257,7 @@ export async function fetchSystemMetrics(options?: {
 }): Promise<SystemMetricsFetchResult> {
   try {
     const pathname = systemMetricsPath(options);
-    const response = await fetchWebCustomApi(pathname, {
+    const response = await fetchMetricsApi(pathname, {
       method: "GET",
       environmentId: options?.environmentId,
       headers: { Accept: "application/json" },
@@ -396,7 +410,7 @@ export function subscribeSystemMetrics(input: {
         requireEventStream: true,
         allowLoneCarriageReturn: true,
         open: (signal) =>
-          fetchWebCustomApi(SYSTEM_METRICS_EVENTS_PATH, {
+          fetchMetricsApi(SYSTEM_METRICS_EVENTS_PATH, {
             environmentId: input.environmentId,
             signal,
             timeoutMs: 0,

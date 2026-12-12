@@ -7,7 +7,19 @@ vi.mock("../state/environments", () => ({
   useEnvironments: () => ({ environments: [] }),
 }));
 vi.mock("../state/session", () => ({
+  environmentSession: {
+    preparedConnectionValueAtom: vi.fn(),
+  },
   usePreparedConnection: () => ({ _tag: "None" }),
+}));
+vi.mock("../state/presentation", () => ({
+  environmentPresentations: {
+    presentationsAtom: {},
+  },
+}));
+vi.mock("./fileTransferManager", () => ({
+  resolveFileTransferHostKey: (environmentId: string, connection: { httpBaseUrl: string }) =>
+    `${environmentId}:${connection.httpBaseUrl}`,
 }));
 
 import {
@@ -35,6 +47,33 @@ function makeItem(id: string, createdAt: string): FileTransferItem {
     expiresAt: "2026-12-07T00:00:00.000Z",
   };
 }
+
+it("keeps unread state isolated for each connected host", () => {
+  vi.mocked(subscribeTransferList).mockReturnValue(vi.fn());
+  const releaseOne = acquireFileTransferBadgeSubscription("host-one", {
+    httpBaseUrl: "https://one.test",
+  });
+  const receiveOne = vi.mocked(subscribeTransferList).mock.lastCall![1];
+  const releaseTwo = acquireFileTransferBadgeSubscription("host-two", {
+    httpBaseUrl: "https://two.test",
+  });
+  const receiveTwo = vi.mocked(subscribeTransferList).mock.lastCall![1];
+  const itemOne = makeItem("one", "2026-12-01T00:00:00Z");
+  const itemTwo = makeItem("two", "2026-12-01T01:00:00Z");
+  receiveOne({ ok: true, items: [itemOne], version: 1, retentionDays: 7, maxFileBytes: 1000 });
+  receiveTwo({ ok: true, items: [itemTwo], version: 1, retentionDays: 7, maxFileBytes: 1000 });
+  receiveOne({
+    ok: true,
+    items: [itemOne, itemTwo],
+    version: 2,
+    retentionDays: 7,
+    maxFileBytes: 1000,
+  });
+  expect(getUnreadFileTransferCountSnapshot("host-one")).toBe(1);
+  expect(getUnreadFileTransferCountSnapshot("host-two")).toBe(0);
+  releaseOne();
+  releaseTwo();
+});
 
 it("counts only items newer than the host's seen watermark", () => {
   const stop = vi.fn();

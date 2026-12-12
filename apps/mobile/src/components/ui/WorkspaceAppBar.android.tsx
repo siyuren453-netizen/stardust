@@ -147,9 +147,9 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: b
   const { search, filter } = props;
   const searching = search?.active === true;
   const { colors } = useControlTheme();
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
-  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance) : null;
+  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   const tint = colors["--color-header-foreground"];
   const filterTint = filter
     ? filter.customized && rainyTokens

@@ -471,7 +471,7 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
   let latest: StardustRelease | null = null;
   let prepared: PreparedUpdate | null = null;
   let autoInstallOnAppQuit = false;
-  let installerLaunch: Promise<void> | undefined;
+  let installerLaunch: Promise<string> | undefined;
 
   const updateInfo = (release: StardustRelease) => ({
     version: release.version,
@@ -626,6 +626,7 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
         throw new StardustUpdateError("no-download");
       }
       await installer.start(update, relaunch);
+      return update.release.version;
     })().catch((error) => {
       installerLaunch = undefined;
       throw error;
@@ -676,9 +677,9 @@ export function makeStardustUpdater(deps: StardustUpdaterDeps, installer: Stardu
       ? {
           prepareInstallOnQuit: Effect.tryPromise({
             try: async () => {
-              if (!autoInstallOnAppQuit || !prepared) return;
-              if (deps.checkActiveWork && hasActiveWork(await deps.checkActiveWork())) return;
-              await startInstaller(false);
+              if (!autoInstallOnAppQuit || !prepared || installerLaunch) return null;
+              if (deps.checkActiveWork && hasActiveWork(await deps.checkActiveWork())) return null;
+              return startInstaller(false);
             },
             catch: (cause) =>
               new ElectronUpdaterQuitAndInstallError({

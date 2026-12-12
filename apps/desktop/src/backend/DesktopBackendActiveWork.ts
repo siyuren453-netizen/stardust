@@ -3,6 +3,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
+import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,6 +21,11 @@ const ThreadActivity = Schema.Struct({
   status: Schema.String,
   activityRunStatus: Schema.optional(Schema.NullOr(Schema.String)),
   activeRunId: Schema.NullOr(Schema.String),
+  pendingBackgroundTasks: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ taskId: Schema.String, awaited: Schema.optional(Schema.Boolean) }),
+    ),
+  ),
 });
 const decodeShell = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -80,7 +86,10 @@ export const layer = Layer.effect(
                     (thread) =>
                       activityStatuses.has(thread.status) ||
                       activityStatuses.has(thread.activityRunStatus ?? "") ||
-                      thread.activeRunId !== null,
+                      thread.activeRunId !== null ||
+                      thread.pendingBackgroundTasks?.some(
+                        (task) => task.awaited === true || !isPullRequestWatchTask(task),
+                      ),
                   ).length,
               ),
               Effect.orElseSucceed(() => 0),

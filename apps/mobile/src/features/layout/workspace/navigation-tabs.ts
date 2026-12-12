@@ -14,6 +14,7 @@ import {
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import { mobilePreferencesAtom } from "../../../state/preferences";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
+import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { resolveWorkspaceTabOrder } from "./workspace-tabs-state";
 
@@ -62,6 +63,15 @@ export function useEnabledNavigationTabs() {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   return enabledNavigationTabs(order, hidden);
+}
+
+export function usePrimaryWorkspaceTabs() {
+  const workspace = useWorkspaceTabs();
+  const { layout } = useAdaptiveWorkspaceLayout();
+  const enabled = useEnabledNavigationTabs();
+  return workspace && (Platform.OS !== "android" || !layout.usesSplitView)
+    ? enabled.slice(0, 4)
+    : [];
 }
 
 export function useHasJsOnlyPrimaryNavigationTab() {

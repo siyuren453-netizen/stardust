@@ -59,7 +59,7 @@ import {
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { openSettings } from "../../settings/settings-navigation";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
-import { WORKSPACE_TAB_LABELS } from "./navigation-tabs";
+import { WORKSPACE_TAB_LABELS, usePrimaryWorkspaceTabs } from "./navigation-tabs";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import {
@@ -173,8 +173,8 @@ function WorkspaceSidebarDrawerOverlay(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const translateX = useSharedValue(0);
   const { drawerWidth, onClose } = props;
 
@@ -274,10 +274,11 @@ export function WorkspaceSidebarContent(props: {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { startNewTask, layout, setPrimarySidebarVisible } = useAdaptiveWorkspaceLayout();
+  const primaryTabs = usePrimaryWorkspaceTabs();
   const selectTab = useSelectWorkspaceTab();
   const selectDetail = useSelectWorkspaceDetail();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
 
   const [moreExpanded, setMoreExpanded] = useState(false);
   const [query, setQuery] = useState("");
@@ -395,9 +396,14 @@ export function WorkspaceSidebarContent(props: {
           );
           return;
         case "usage":
-          openSettings(navigation, "SettingsUsage");
+          if (primaryTabs.includes("usage")) selectTab("usage");
+          else openSettings(navigation, "SettingsUsage");
           return;
         case "fileTransfer":
+          if (primaryTabs.includes("fileTransfer")) {
+            selectTab("fileTransfer");
+            return;
+          }
           navigation.navigate(
             "FileTransfer",
             primaryEnvironmentId ? { environmentId: String(primaryEnvironmentId) } : undefined,

@@ -314,7 +314,8 @@ type AssistantFeedTestItem =
   | Pick<
       Extract<OrchestrationV2TurnItem, { type: "notification" }>,
       "type" | "source" | "outcome" | "summary"
-    >;
+    >
+  | Pick<Extract<OrchestrationV2TurnItem, { type: "reasoning" }>, "type" | "text" | "streaming">;
 
 const assistantCommand = {
   type: "command_execution",
@@ -1144,20 +1145,20 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
                 },
               },
             };
+      const intro = assistantMessage("intro", "报告放在下面。", "commentary");
+      const report = { type: "dynamic_tool", input: {}, ...tool } as const;
+      const thought = { type: "reasoning", text: "检查报告里的数字。", streaming: false } as const;
+      const reportReply = assistantMessage("assistant:14", "主要结论。".repeat(164) + "核实完毕");
+      const wake = {
+        type: "notification",
+        source: { kind: "background_task" },
+        outcome: "completed",
+        summary: "后台命令已完成",
+      } as const;
+      const followUp = assistantMessage("assistant:15", "后台命令已完成。");
       const feed = buildAssistantFeed(
-        [
-          assistantMessage("intro", "报告放在下面。", "commentary"),
-          { type: "dynamic_tool", input: {}, ...tool },
-          assistantMessage("assistant:14", "主要结论。".repeat(164) + "核实完毕"),
-          {
-            type: "notification",
-            source: { kind: "background_task" },
-            outcome: "completed",
-            summary: "后台命令已完成",
-          },
-          assistantMessage("assistant:15", "后台命令已完成。"),
-        ],
-        ["01:06:55", "01:07:00", "01:07:05", "01:14:00", "01:14:05"],
+        [intro, report, thought, reportReply, wake, followUp],
+        ["01:06:55", "01:07:00", "01:07:02", "01:07:05", "01:14:00", "01:14:05"],
       );
 
       expect(
@@ -1166,24 +1167,17 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         ),
       ).toEqual(["intro", card, "assistant:14", "assistant:15"]);
 
-      const rows = deriveThreadFeedPresentation(
-        feed,
-        null,
-        new Set(),
-        undefined,
-        null,
-        false,
-        undefined,
-        {
+      const zenRows = (entries: ReadonlyArray<ThreadFeedEntry>) =>
+        deriveThreadFeedPresentation(entries, null, new Set(), undefined, null, false, undefined, {
           toolCallVisibility: "zen",
           revealedMessageId: null,
-        },
-      );
-      expect(
-        rows
+        })
           .filter((entry) => entry.type === card || entry.type === "message")
-          .map((entry) => (entry.type === "message" ? entry.id : entry.type)),
-      ).toEqual([card, "assistant:14", "assistant:15"]);
+          .map((entry) => (entry.type === "message" ? entry.id : entry.type));
+      expect(zenRows(feed)).toEqual([card, "assistant:14", "assistant:15"]);
+      expect(
+        zenRows(buildAssistantFeed([intro, report, wake, thought, reportReply, followUp])),
+      ).toEqual([card, "assistant:15"]);
     },
   );
 

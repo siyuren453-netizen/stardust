@@ -35,6 +35,7 @@ export interface UpdatesHarnessOptions {
   readonly setDisableDifferentialDownload?: Effect.Effect<void>;
   readonly downloadUpdate?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterDownloadUpdateError>;
   readonly quitAndInstall?: Effect.Effect<void, ElectronUpdater.ElectronUpdaterQuitAndInstallError>;
+  readonly prepareInstallOnQuit?: ElectronUpdater.ElectronUpdater["Service"]["prepareInstallOnQuit"];
   readonly checkActiveWork?: Effect.Effect<ActiveWorkSummary>;
   readonly readLastInstallError?: (expectedVersion?: string) => Effect.Effect<string | null>;
   readonly awaitFirstReveal?: Effect.Effect<void>;
@@ -130,6 +131,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         installSteps.push("quitAndInstall");
       }).pipe(Effect.andThen(options.quitAndInstall ?? Effect.void)),
     ...(options.checkActiveWork ? { checkActiveWork: options.checkActiveWork } : {}),
+    ...(options.prepareInstallOnQuit ? { prepareInstallOnQuit: options.prepareInstallOnQuit } : {}),
     ...(options.readLastInstallError ? { readLastInstallError: options.readLastInstallError } : {}),
     on: (eventName, listener) =>
       Effect.acquireRelease(

@@ -23,7 +23,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { NeutralStatusMark } from "../../../components/ui/NeutralStatusMark";
 import { RunningStatusRing } from "../../../components/ui/RunningStatusRing";
 import { cn } from "../../../lib/cn";
-import { getGlimmerDepthTokens } from "../../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../../lib/useGlimmerDepthTokens";
 import type { deriveThreadWorkLogSizing } from "../../../lib/layout";
 import {
   isContextCompactionActivityGroup,
@@ -148,7 +148,7 @@ function RunFoldButton({
   completedSummary?: string | null | undefined;
 }) {
   const gt = useGT();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const tokens = useGlimmerDepthTokens(themeAppearance);
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
   const anchorsKey = entry.deferredWorkItemIds?.join("\n") ?? "";
   const [failed, setFailed] = useState(false);
@@ -489,9 +489,6 @@ export function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
-    if (entry.workingSince && entry.expanded) {
-      return null;
-    }
     if (entry.workingSince && entry.livePlaceholder && props.hasPendingApproval) {
       return null;
     }

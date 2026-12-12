@@ -39,9 +39,6 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
-import { ErgonomicsSettingsCard } from "../../custom/ErgonomicsSettingsCard";
-import { PersonalBackupCard } from "../../custom/PersonalBackupCard";
-import { ThoughtTranslatorSettingsCard } from "../../custom/ThoughtTranslatorSettingsCard";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 
@@ -573,9 +570,6 @@ export function AppearanceSettingsPanel() {
         </AdvancedSettings>
       </SettingsSection>
       <TypographySection />
-      <ErgonomicsSettingsCard />
-      <ThoughtTranslatorSettingsCard />
-      <PersonalBackupCard />
     </SettingsPageContainer>
   );
 }

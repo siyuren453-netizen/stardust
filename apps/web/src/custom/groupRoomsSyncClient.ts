@@ -1,14 +1,12 @@
 import {
   GROUP_ROOMS_API_PATH as API_BASE,
   buildGroupRoomsPutPayload,
+  normalizeWebGroupRoom,
   parseGroupRoomsSnapshotRecord,
   parseGroupRoomsConflictPayload,
   serializeWebGroupRoom,
-  type GroupRoomsRemoteSnapshot as ParsedGroupRoomsSnapshot,
+  type GroupRoomsRemoteSnapshot,
 } from "@t3tools/shared/custom/group-rooms";
-export type RemoteGroupRoomsSnapshot = Omit<ParsedGroupRoomsSnapshot, "rooms"> & {
-  readonly rooms: readonly unknown[];
-};
 import { AuthOrchestrationReadScope, type EnvironmentId } from "@t3tools/contracts";
 import { useEffect } from "react";
 
@@ -30,8 +28,20 @@ const AUTH_RETRY_MAX_MS = 60_000;
 const RECOVERY_DEBOUNCE_MS = 250;
 const PUSH_DEBOUNCE_MS = 500;
 
-function roomsSyncFingerprint(rooms: readonly GroupChatRoom[]): string {
-  return JSON.stringify(rooms);
+interface RemoteRoom {
+  readonly raw: Record<string, unknown>;
+  readonly fingerprint: string;
+}
+
+function roomSyncFingerprint(room: GroupChatRoom): string {
+  return JSON.stringify(normalizeWebGroupRoom(room));
+}
+
+function roomsMatchRemote(state: SyncHostState, rooms: readonly GroupChatRoom[]): boolean {
+  return (
+    rooms.length === state.remoteRooms.size &&
+    rooms.every((room) => state.remoteRooms.get(room.id)?.fingerprint === roomSyncFingerprint(room))
+  );
 }
 
 interface SyncHostState {
@@ -49,7 +59,7 @@ interface SyncHostState {
   pushTimer: ReturnType<typeof setTimeout> | undefined;
   pushInFlight: boolean;
   pendingPushAfterInFlight: boolean;
-  lastSyncedFingerprint: string | null;
+  remoteRooms: ReadonlyMap<string, RemoteRoom>;
   unsubscribeSession: () => void;
   unsubscribeRooms: () => void;
   flushOnUnload: () => void;
@@ -57,15 +67,32 @@ interface SyncHostState {
 
 const activeSyncHosts = new Map<EnvironmentId, SyncHostState>();
 
+function recordRemoteSnapshot(state: SyncHostState, snapshot: GroupRoomsRemoteSnapshot): boolean {
+  if (state.controller.signal.aborted) return false;
+  if (state.version !== null && snapshot.version < state.version) return false;
+  state.version = snapshot.version;
+  const remoteRooms = new Map<string, RemoteRoom>();
+  snapshot.rooms.forEach((raw, index) => {
+    const room = normalizeWebGroupRoom(raw, index);
+    if (room) remoteRooms.set(room.id, { raw, fingerprint: JSON.stringify(room) });
+  });
+  state.remoteRooms = remoteRooms;
+  return true;
+}
+
 async function pushRoomsOnce(
   state: SyncHostState,
   rooms: readonly GroupChatRoom[],
   allowConflictRetry: boolean,
 ): Promise<void> {
-  if (state.controller.signal.aborted || state.endpointMissing) return;
-  const payload = rooms.map(serializeWebGroupRoom);
-  const fingerprint = roomsSyncFingerprint(rooms);
-  if (fingerprint === state.lastSyncedFingerprint) return;
+  if (state.controller.signal.aborted || state.endpointMissing || roomsMatchRemote(state, rooms))
+    return;
+  const payload = rooms.map((room) => {
+    const remote = state.remoteRooms.get(room.id);
+    return remote?.fingerprint === roomSyncFingerprint(room)
+      ? remote.raw
+      : serializeWebGroupRoom(room);
+  });
 
   try {
     const response = await fetchWebCustomApi(API_BASE, {
@@ -78,6 +105,7 @@ async function pushRoomsOnce(
       body: JSON.stringify(buildGroupRoomsPutPayload(payload, state.version)),
       signal: state.controller.signal,
     });
+    if (state.controller.signal.aborted) return;
     if (response.status === 404) {
       state.endpointMissing = true;
       return;
@@ -85,17 +113,13 @@ async function pushRoomsOnce(
     const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (response.ok) {
       const snapshot = parseGroupRoomsSnapshotRecord(raw);
-      if (snapshot) {
-        state.version = snapshot.version;
-      }
-      state.lastSyncedFingerprint = fingerprint;
+      if (snapshot) recordRemoteSnapshot(state, snapshot);
       return;
     }
     if (response.status === 409 && allowConflictRetry && raw && typeof raw === "object") {
       const conflictSnapshot =
         parseGroupRoomsConflictPayload(raw) ?? parseGroupRoomsSnapshotRecord(raw.snapshot);
-      if (conflictSnapshot) {
-        state.version = conflictSnapshot.version;
+      if (conflictSnapshot && recordRemoteSnapshot(state, conflictSnapshot)) {
         const merged = mergeGroupRoomsFromRemoteSnapshot(conflictSnapshot.rooms);
         await pushRoomsOnce(state, merged.rooms, false);
       }
@@ -116,7 +140,7 @@ function flushSyncPush(state: SyncHostState): void {
     return;
   }
   const currentRooms = getGroupRoomsSnapshot().rooms;
-  if (roomsSyncFingerprint(currentRooms) === state.lastSyncedFingerprint) return;
+  if (roomsMatchRemote(state, currentRooms)) return;
 
   state.pushInFlight = true;
   void pushRoomsOnce(state, currentRooms, true).finally(() => {
@@ -158,30 +182,10 @@ function createSyncHostState(environmentId: EnvironmentId): SyncHostState {
     pushTimer: undefined,
     pushInFlight: false,
     pendingPushAfterInFlight: false,
-    lastSyncedFingerprint: null,
+    remoteRooms: new Map(),
     unsubscribeSession: () => undefined,
     unsubscribeRooms: () => undefined,
     flushOnUnload: () => undefined,
-  };
-
-  const applyRemoteSnapshot = (snapshot: RemoteGroupRoomsSnapshot) => {
-    if (signal.aborted) return;
-    if (state.version !== null && snapshot.version < state.version) return;
-    state.version = snapshot.version;
-    const beforeFingerprint = roomsSyncFingerprint(getGroupRoomsSnapshot().rooms);
-    const merged = mergeGroupRoomsFromRemoteSnapshot(snapshot.rooms);
-    const afterFingerprint = roomsSyncFingerprint(merged.rooms);
-    const remoteNormalizedFingerprint =
-      snapshot.rooms.length === merged.rooms.length ? afterFingerprint : null;
-    if (remoteNormalizedFingerprint !== null) {
-      state.lastSyncedFingerprint = remoteNormalizedFingerprint;
-    }
-    // If local had unsynced rooms that the server lacks, push the merged result back up once.
-    if (merged.rooms.length > snapshot.rooms.length || beforeFingerprint !== afterFingerprint) {
-      if (state.lastSyncedFingerprint !== afterFingerprint) {
-        scheduleSyncPush(state);
-      }
-    }
   };
 
   const scheduleReconnect = (delayMs: number) => {
@@ -208,7 +212,11 @@ function createSyncHostState(environmentId: EnvironmentId): SyncHostState {
           state.authBlocked = false;
           state.authFailureCount = 0;
           state.lastAuthFailureAtMs = null;
-          applyRemoteSnapshot(snapshot);
+          if (!recordRemoteSnapshot(state, snapshot)) return;
+          const merged = mergeGroupRoomsFromRemoteSnapshot(snapshot.rooms);
+          if (!roomsMatchRemote(state, merged.rooms)) {
+            scheduleSyncPush(state);
+          }
         },
       });
       if (!signal.aborted) {
@@ -256,8 +264,7 @@ function createSyncHostState(environmentId: EnvironmentId): SyncHostState {
 
   state.unsubscribeRooms = subscribeGroupRooms(() => {
     if (signal.aborted || state.endpointMissing || state.version === null) return;
-    const currentFingerprint = roomsSyncFingerprint(getGroupRoomsSnapshot().rooms);
-    if (currentFingerprint === state.lastSyncedFingerprint) return;
+    if (roomsMatchRemote(state, getGroupRoomsSnapshot().rooms)) return;
     scheduleSyncPush(state);
   });
 

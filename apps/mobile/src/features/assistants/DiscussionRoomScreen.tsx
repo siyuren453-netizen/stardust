@@ -661,8 +661,8 @@ function Discussion({
     };
   }, [canOperate, resultReady, relayReady, active, busy, completed]);
 
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const { environments } = useEnvironments();
   const projects = useProjects();
   const project = threads.find(

@@ -173,8 +173,37 @@ describe("deriveMessagesTimelineRows", () => {
           updatedAt: "2026-11-06T01:14:00Z",
         },
       };
-      const timelineEntries = [...embedded, reportReply, wakeReply];
-      const deriveRows = (toolCallVisibility: "showAll" | "zen") =>
+      const thought: TimelineEntry = {
+        kind: "work",
+        id: "report-thought",
+        createdAt: at,
+        entry: {
+          id: "report-thought",
+          runId,
+          createdAt: at,
+          itemType: "reasoning",
+          tone: "info",
+          label: "Thinking",
+          detail: "Checking the report before sending it.",
+        },
+      };
+      const wake: TimelineEntry = {
+        kind: "work",
+        id: "wake",
+        createdAt: wakeReply.createdAt,
+        entry: {
+          id: "wake",
+          runId,
+          createdAt: wakeReply.createdAt,
+          itemType: "notification",
+          tone: "info",
+          label: "Background task finished",
+        },
+      };
+      const deriveRows = (
+        timelineEntries: TimelineEntry[],
+        toolCallVisibility: "showAll" | "zen",
+      ) =>
         deriveMessagesTimelineRows({
           timelineEntries,
           isWorking: false,
@@ -185,10 +214,31 @@ describe("deriveMessagesTimelineRows", () => {
           .filter((row) => row.kind === "message")
           .map((row) => row.id);
 
-      expect(deriveRows("zen")).toEqual(
-        expected ? ["assistant:14", "assistant:15"] : ["assistant:15"],
-      );
-      if (expected) expect(deriveRows("showAll")).toEqual(["assistant:14", "assistant:15"]);
+      for (const between of [[], [thought]]) {
+        const entries = [...embedded, ...between, reportReply, wake, wakeReply];
+        expect(deriveRows(entries, "zen")).toEqual(
+          expected ? ["assistant:14", "assistant:15"] : ["assistant:15"],
+        );
+        if (expected) {
+          expect(deriveRows(entries, "showAll")).toEqual(["assistant:14", "assistant:15"]);
+        }
+      }
+      if (expected) {
+        expect(deriveRows([...embedded, wake, thought, reportReply, wakeReply], "zen")).toEqual([
+          "assistant:15",
+        ]);
+        expect(
+          deriveRows(
+            [
+              ...embedded,
+              { ...thought, entry: { ...thought.entry, runId: RunId.make("other-run") } },
+              reportReply,
+              wakeReply,
+            ],
+            "zen",
+          ),
+        ).toEqual(["assistant:15"]);
+      }
     },
   );
 

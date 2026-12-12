@@ -10,6 +10,7 @@ import {
   NAVIGATION_TAB_ICONS,
   WORKSPACE_TAB_LABELS,
   useNavigationTabOrder,
+  usePrimaryWorkspaceTabs,
   useHiddenNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
@@ -315,10 +316,17 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const navigation = useNavigation();
   const { themeAppearance } = useAppearancePreferences();
   const screenActive = useTabScreenActive();
+  const primaryTabs = usePrimaryWorkspaceTabs();
+  const selectTab = useSelectWorkspaceTab();
+  const usageInBar = primaryTabs.includes("usage");
+  const openUsage = () =>
+    usageInBar ? selectTab("usage") : pushSettings(navigation, "SettingsUsage");
   const trimmedQuery = query.trim();
   const visibleSections = filterSettingsSections(
     buildSettingsListSections({
-      connections: props.connections,
+      connections: primaryTabs.includes("fileTransfer")
+        ? props.connections.filter((row) => row.id !== "FileTransfer")
+        : props.connections,
       overflowRows,
       indexSections,
       titles: {
@@ -370,24 +378,30 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                 <Text className="font-t3-semibold text-sm text-foreground-secondary">
                   {gt("Accounts and quota")}
                 </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  hitSlop={6}
-                  onPress={() => pushSettings(navigation, "SettingsUsage")}
-                  className="min-h-10 flex-row items-center gap-1 px-1 active:opacity-70"
-                >
-                  <Text className="text-sm text-primary-text">
-                    {gt("Usage", { $context: "screen title" })}
-                  </Text>
-                  <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
-                </Pressable>
+                {!usageInBar && (
+                  <Pressable
+                    accessibilityRole="button"
+                    hitSlop={6}
+                    onPress={openUsage}
+                    className="min-h-10 flex-row items-center gap-1 px-1 active:opacity-70"
+                  >
+                    <Text className="text-sm text-primary-text">
+                      {gt("Usage", { $context: "screen title" })}
+                    </Text>
+                    <SymbolView
+                      name="chevron.right"
+                      size={12}
+                      tintColorClassName="accent-primary"
+                    />
+                  </Pressable>
+                )}
               </View>
               <HomeGlimmerQuotaSummary
                 accounts
                 visible={screenActive}
                 appearance={themeAppearance}
                 selectedEnvironmentId={null}
-                onOpenUsage={() => pushSettings(navigation, "SettingsUsage")}
+                onOpenUsage={openUsage}
               />
             </View>
           </>
@@ -540,7 +554,7 @@ function useOverflowRows(): SettingsListRow[] {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   const tabs = overflowNavigationTabs(order, hidden).filter(
-    (tab) => tab !== "fileTransfer" && tab !== "systemMetrics",
+    (tab) => tab !== "fileTransfer" && tab !== "systemMetrics" && tab !== "usage",
   );
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({

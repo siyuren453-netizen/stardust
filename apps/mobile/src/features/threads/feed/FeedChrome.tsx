@@ -1,5 +1,4 @@
 import { useViewabilityAmount } from "@legendapp/list/react-native";
-import { useGT } from "gt-react-native";
 import {
   useCallback,
   useLayoutEffect,
@@ -10,11 +9,10 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { type ColorValue, View } from "react-native";
+import { View } from "react-native";
 import Animated from "react-native-reanimated";
 
 import { AppText as Text } from "../../../components/ui/AppText";
-import { Button } from "../../../components/ui/Button";
 import type { ThreadFeedEntry } from "../../../lib/threadActivity";
 import { NativeScrollViewMarker } from "../../../native/NativeScrollViewMarker";
 import type { PerfProbe } from "../../development/perf-probe-hooks";
@@ -25,7 +23,6 @@ import {
   DISCLOSURE_DETAIL_DELAY_MS,
   DISCLOSURE_DETAIL_FADE_MS,
   type DisclosureLayout,
-  type ThreadFeedHistoryControls,
 } from "./types";
 
 const unsubscribeNothing = () => {};
@@ -39,7 +36,6 @@ export function ThreadFeedScrollView(props: ComponentPropsWithRef<typeof Animate
     </NativeScrollViewMarker>
   );
 }
-
 export function ThreadMediaVisibility(props: {
   readonly rowId: string;
   readonly setRetainedRowId: Dispatch<SetStateAction<string | null>>;
@@ -61,7 +57,6 @@ export function ThreadMediaVisibility(props: {
     </ThreadMediaRetainContext>
   );
 }
-
 export function DisclosureRow(props: {
   itemKey: string;
   index: number;
@@ -160,37 +155,6 @@ export function ThreadFeedPlaceholder(props: {
           {props.detail}
         </Text>
       </View>
-    </View>
-  );
-}
-
-export function ThreadFeedLoadEarlierControl(
-  props: ThreadFeedHistoryControls & { readonly mutedColor: ColorValue },
-) {
-  const gt = useGT();
-  if (!props.hasMoreHistory && props.error === null) {
-    return null;
-  }
-  return (
-    <View className="mb-3 items-center gap-1.5 px-2">
-      {props.hasMoreHistory ? (
-        <View className="self-center">
-          <Button
-            label={props.loading ? gt("Loading earlier activity…") : gt("Load earlier activity")}
-            tone="secondary"
-            accessibilityLabel={gt("Load earlier activity")}
-            disabled={props.loading}
-            onPress={props.onLoadEarlier}
-            icon="chevron.up"
-            loading={props.loading}
-          />
-        </View>
-      ) : null}
-      {props.error !== null ? (
-        <Text className="text-center text-xs" style={{ color: props.mutedColor }}>
-          {props.error}
-        </Text>
-      ) : null}
     </View>
   );
 }

@@ -103,6 +103,9 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 import { HeavyLoadQueueSettingsSection } from "../../custom/HeavyLoadQueueSettingsCard";
+import { ErgonomicsSettingsCard } from "../../custom/ErgonomicsSettingsCard";
+import { PersonalBackupCard } from "../../custom/PersonalBackupCard";
+import { ThoughtTranslatorSettingsCard } from "../../custom/ThoughtTranslatorSettingsCard";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
   turn: msg("Wait for the full response"),
@@ -893,6 +896,7 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
 
       <HeavyLoadQueueSettingsSection />
+      <ErgonomicsSettingsCard />
     </SettingsPageContainer>
   );
 }
@@ -1157,6 +1161,7 @@ export function ChatSettingsPanel() {
         <ScreenReaderAnnouncementsRow />
         <ScreenReaderWindowTitleRow />
       </SettingsSection>
+      <ThoughtTranslatorSettingsCard />
     </SettingsPageContainer>
   );
 }
@@ -2178,6 +2183,7 @@ export function MaintenanceSettingsPanel() {
       </SettingsSection>
 
       <StorageCleanupSections />
+      <PersonalBackupCard />
 
       <SettingsSection id="diagnostics-section" title={gt("Diagnostics")}>
         <SettingsRow

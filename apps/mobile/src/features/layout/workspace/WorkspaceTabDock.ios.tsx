@@ -8,12 +8,14 @@ import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tab
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import { useFloatingWorkspaceTabs } from "./useSystemWorkspaceTabBar";
+import { useWorkspaceTabBadges } from "./useWorkspaceTabBadges";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 
 const NativeSidebarTabBar = requireNativeView<
   ViewProps & {
     tabs: readonly string[];
+    badges: Readonly<Record<string, number>>;
     selectedTab: string;
     selectedColor: string;
     unselectedColor?: string;
@@ -38,6 +40,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   const tabs = [...visibleNavigationTabs(order, hidden), "settings" as const];
+  const badges = useWorkspaceTabBadges(tabs);
   const selectTab = useSelectWorkspaceTab();
   const { colors, colorScheme } = useControlTheme();
   const selectedColor = colors["--color-primary"];
@@ -72,6 +75,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
       <NativeSidebarTabBar
         key={tabBarKey}
         tabs={tabs}
+        badges={badges}
         selectedTab={selectedNavigationTab(
           order,
           workspace.state.selectedTab,

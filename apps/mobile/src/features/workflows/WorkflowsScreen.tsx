@@ -460,8 +460,8 @@ export function WorkflowsDisabledCard(props: {
 export function WorkflowsScreen() {
   const { environments, isReady } = useEnvironments();
   const serverConfigs = useServerConfigs();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const isDark = themeAppearance === "dark";
   const navigation = useNavigation();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);

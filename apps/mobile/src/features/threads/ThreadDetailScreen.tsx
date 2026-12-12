@@ -1618,10 +1618,10 @@ function ThreadDetailBody(
   };
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
-  const { themeAppearance, themeId } = useAppearancePreferences();
+  const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
   const isRainyWindow = themeId === "rainy-window";
-  const depthTokens = getGlimmerDepthTokens(themeAppearance);
+  const depthTokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const isPhoneLocalSession = String(props.environmentId) === PHONE_LOCAL_ENV_ID;
   const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);

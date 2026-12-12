@@ -71,8 +71,8 @@ export function DrawerMenuButton(props: {
   const workspace = useWorkspaceTabs();
   const { layout, togglePrimarySidebar } = useAdaptiveWorkspaceLayout();
   const { sidebarToggleable } = useWorkspacePaneState();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
 
   // Only hide the drawer trigger when the unified v3 thread sidebar is permanently pinned alongside.
   const hasPinnedThreadSidebar =
@@ -142,8 +142,8 @@ export function V3PageTopBar(props: {
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const { themeAppearance } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance);
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const topPad = props.safeTop === false ? 4 : Math.max(insets.top, 12) + 4;
   return (
     <View

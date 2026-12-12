@@ -1,9 +1,11 @@
 import * as Option from "effect/Option";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import { isPhoneLocalEnvironmentId, type EnvironmentId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 
 import { useAppActive } from "../lib/appState";
-import { useEnvironments } from "../state/environments";
-import { usePreparedConnection } from "../state/session";
+import { environmentPresentations } from "../state/presentation";
+import { environmentSession } from "../state/session";
 import type { CustomServerConnection } from "./customHttp";
 import {
   subscribeTransferList,
@@ -78,29 +80,34 @@ function subscribeHostBadgeCount(hostKey: string | null, listener: () => void): 
   };
 }
 
+const hostUnreadCount = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const prepared = get(environmentSession.preparedConnectionValueAtom(environmentId));
+    const connection = resolveMobileFileTransferConnection(Option.getOrNull(prepared));
+    const key = resolveFileTransferHostKey(environmentId, connection);
+    if (!connection || !key) return 0;
+    get.addFinalizer(acquireFileTransferBadgeSubscription(key, connection));
+    get.addFinalizer(
+      subscribeHostBadgeCount(key, () => get.setSelf(getUnreadFileTransferCountSnapshot(key))),
+    );
+    return getUnreadFileTransferCountSnapshot(key);
+  }).pipe(Atom.setIdleTTL(0)),
+);
+
+export const unreadFileTransferCountAtom = Atom.make((get) => {
+  let total = 0;
+  for (const [id, entry] of get(environmentPresentations.presentationsAtom)) {
+    if (!isPhoneLocalEnvironmentId(id) && entry.connection.phase === "connected")
+      total += get(hostUnreadCount(id));
+  }
+  return total;
+}).pipe(Atom.setIdleTTL(0));
+
+const inactiveCount = Atom.make(0);
+
 export function useUnreadFileTransferCount(visible: boolean): number {
-  const { environments } = useEnvironments();
-  const host = environments.find((entry) => entry.connection.phase === "connected");
-  const environmentId = host?.environmentId ?? null;
-  const prepared = usePreparedConnection(environmentId);
-  const connection = useMemo(
-    () => resolveMobileFileTransferConnection(Option.getOrNull(prepared)),
-    [prepared],
-  );
-  const hostKey = resolveFileTransferHostKey(environmentId, connection);
   const active = useAppActive();
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the shared file list while visible and foregrounded
-  useEffect(() => {
-    if (!visible || !active || !connection || !hostKey) return;
-    return acquireFileTransferBadgeSubscription(hostKey, connection);
-  }, [active, connection, hostKey, visible]);
-
-  return useSyncExternalStore(
-    (listener) => subscribeHostBadgeCount(hostKey, listener),
-    () => getUnreadFileTransferCountSnapshot(hostKey),
-    () => 0,
-  );
+  return useAtomValue(visible && active ? unreadFileTransferCountAtom : inactiveCount);
 }
 
 export function useFileTransferBadge(visible: boolean) {

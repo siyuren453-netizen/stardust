@@ -28,6 +28,7 @@ import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { isSinglePageWorkspaceTab, shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
+import { usePrimaryWorkspaceTabs } from "./navigation-tabs";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 
 const SEARCH_LABELS = {
@@ -68,9 +69,9 @@ export function WorkspaceToolbar(props: {
   const settingsMenu = useSettingsEnvironmentMenu();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
-  const fileTransfer = useFileTransferActionState(
-    selectedTab === "threads" && tabActive && focused,
-  );
+  const primaryTabs = usePrimaryWorkspaceTabs();
+  const showTransferShortcut = selectedTab === "threads" && !primaryTabs.includes("fileTransfer");
+  const fileTransfer = useFileTransferActionState(showTransferShortcut && tabActive && focused);
   const tab = workspace.state.tabs[selectedTab];
   const searchLabel = m(
     SEARCH_LABELS[
@@ -227,7 +228,7 @@ export function WorkspaceToolbar(props: {
         </Toolbar>
       ) : (
         <Toolbar placement="right">
-          {selectedTab === "threads" && tab.searchMode === "resting" ? (
+          {showTransferShortcut && tab.searchMode === "resting" ? (
             <Toolbar.Button
               identifier="workspace-file-transfer"
               accessibilityLabel={fileTransfer.accessibilityLabel}

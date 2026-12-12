@@ -37,7 +37,7 @@ export function AssistantChatRouteScreen({ route }: StaticScreenProps<AssistantC
   const gt = useGT();
   const navigation = useNavigation();
   const barOverlap = useBarOverlap();
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const { environments } = useEnvironments();
 
   const environmentId = EnvironmentId.make(route.params.environmentId);
@@ -66,7 +66,7 @@ export function AssistantChatRouteScreen({ route }: StaticScreenProps<AssistantC
   };
 
   const isRainyWindow = themeId === "rainy-window";
-  const depthTokens = getGlimmerDepthTokens(themeAppearance);
+  const depthTokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const chatSurfaceStyle: ViewStyle | undefined = isRainyWindow
     ? {
         backgroundColor: depthTokens.raise,

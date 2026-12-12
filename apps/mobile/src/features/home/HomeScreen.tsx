@@ -71,7 +71,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 import type { WorkspaceState } from "../../state/workspaceModel";
@@ -364,11 +364,14 @@ function HomeGlimmerThreadsSectionHeader(
     readonly selectedProjectLabel: string | null;
     readonly onResetFilters: () => void;
     readonly appearance: MobileThemeAppearance;
+    readonly themeVariables: MobileThemeVariables;
     readonly isRainyWindow: boolean;
   },
 ) {
   const gt = useGT();
-  const tokens = props.isRainyWindow ? getGlimmerDepthTokens(props.appearance) : null;
+  const tokens = props.isRainyWindow
+    ? getGlimmerDepthTokens(props.appearance, props.themeVariables)
+    : null;
   const hasAnyFilter = props.selectedEnvironmentId !== null || props.selectedProjectKey !== null;
   const showFilterMenu =
     props.environments.length > 1 ||
@@ -570,7 +573,7 @@ function renderHomeScrollView(props: ScrollViewProps) {
 export function HomeScreen(props: HomeScreenProps) {
   const gt = useGT();
   const m = useMessages();
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const workspace = useWorkspaceTabs();
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
@@ -1328,6 +1331,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onProjectChange={props.onProjectChange}
         onResetFilters={resetAllFilters}
         appearance={themeAppearance}
+        themeVariables={themeVariables}
         isRainyWindow={isRainyWindow}
       />
     </>
@@ -1520,7 +1524,7 @@ export function HomeScreen(props: HomeScreenProps) {
           </SwipeableScrollGateProvider>
           {isRainyWindow && !sidebarSurface ? (
             <HomeBottomFeatherFade
-              color={getGlimmerDepthTokens(themeAppearance).bg}
+              color={getGlimmerDepthTokens(themeAppearance, themeVariables).bg}
               height={Math.max(84, (workspace?.bottomClearance ?? insets.bottom + 72) * 0.9)}
             />
           ) : null}

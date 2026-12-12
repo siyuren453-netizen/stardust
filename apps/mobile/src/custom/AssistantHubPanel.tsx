@@ -19,11 +19,8 @@ import { Menu } from "../components/ui/Menu";
 import type { MenuProps } from "../components/ui/Menu.types";
 import { NeutralStatusMark } from "../components/ui/NeutralStatusMark";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
-import {
-  getGlimmerDepthTokens,
-  GLIMMER_TABULAR_NUM_STYLE,
-  type GlimmerDepthTokens,
-} from "../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import {
   AssistantAvatarBadge,
@@ -312,7 +309,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
   const colorScheme = useColorScheme();
   const resolvedAppearance: MobileThemeAppearance =
     props.appearance ?? (colorScheme === "light" ? "light" : "dark");
-  const tokens = getGlimmerDepthTokens(resolvedAppearance);
+  const tokens = useGlimmerDepthTokens(resolvedAppearance);
   const [filter, setFilter] = useState<"all" | "specialists" | "delegated">("all");
   const [query, setQuery] = useState("");
   const [clock] = useState(() => Date.now());

@@ -300,7 +300,10 @@ vi.mock("./WorkspaceTabsContext", () => ({
 }));
 vi.mock("./navigation-tabs", async () => {
   const { NAVIGATION_TAB_LABELS } = await import("./navigation-tab-order");
-  return { WORKSPACE_TAB_LABELS: NAVIGATION_TAB_LABELS };
+  return {
+    WORKSPACE_TAB_LABELS: NAVIGATION_TAB_LABELS,
+    usePrimaryWorkspaceTabs: () => ["fileTransfer", "usage"],
+  };
 });
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light" }),
@@ -444,6 +447,20 @@ describe("WorkspaceSidebarDrawer", () => {
       expect(container.querySelector('[data-testid="drawer-nav-assistants"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="drawer-nav-more-toggle"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="drawer-settings-button"]')).not.toBeNull();
+
+      act(() => {
+        (
+          container.querySelector('[data-testid="drawer-nav-more-toggle"]') as HTMLButtonElement
+        ).click();
+      });
+      for (const tab of ["fileTransfer", "usage"]) {
+        act(() =>
+          (
+            container.querySelector(`[data-testid="drawer-more-${tab}"]`) as HTMLButtonElement
+          ).click(),
+        );
+        expect(mockSelectTab).toHaveBeenLastCalledWith(tab);
+      }
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();

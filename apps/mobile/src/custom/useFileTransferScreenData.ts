@@ -4,13 +4,11 @@ import { shouldApplyTransferList } from "@t3tools/client-runtime/file-transfer/s
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
-import { useGT } from "gt-react-native";
-import { use, useState, useRef, useEffect } from "react";
+import { use, useState, useRef, useEffect, useEffectEvent } from "react";
 import { Platform, AppState } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenScrollViewBottomInset } from "../components/ui/ScreenScrollView";
 import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsContext";
-import type { CustomServerConnection } from "./customHttp";
 import {
   type DownloadedMobileFile,
   type DownloadedFileCategory,
@@ -54,7 +52,6 @@ import { openOrShareTransferLocalFileAsync } from "./fileTransferScreenPlatform"
 let lastSelectedFileTransferTab: ActiveTab = "dropbox";
 
 export function useFileTransferScreenData(props: FileTransferScreenProps) {
-  const gt = useGT();
   const isFocused = useIsFocused();
   const insets = useSafeAreaInsets();
   const workspace = useWorkspaceTabs();
@@ -122,13 +119,12 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
   const latestVersionByHostRef = useRef<Map<string, number>>(new Map());
   const manualRefreshRef = useRef<(() => Promise<void>) | null>(null);
   const hostPathRef = useRef("");
+  const hostPathOwnerRef = useRef(hostKey);
   const hostSortRef = useRef<HostFsSort>("mtime");
   const hostQueryRef = useRef("");
   const downloadsSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const isFocusedRef = useRef(false);
-  const connectionRef = useRef<CustomServerConnection | null>(null);
-  const connectionKeyRef = useRef<string | null>(null);
   const hostKeyRef = useRef<string | null>(null);
   const environmentIdRef = useRef<EnvironmentId | null>(null);
 
@@ -160,56 +156,93 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     };
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads host PC roots and initial directory when connected
-  useEffect(() => {
-    hostPathRef.current = "";
-    hostQueryRef.current = "";
-    if (!connection || !connectionKey) {
-      return;
-    }
+  const hostDirectoryVisible = activeTab === "host-fs" && isFocused;
+  const currentHost =
+    hostState !== null && connectionKey !== null && hostState.connectionKey === connectionKey
+      ? hostState
+      : null;
+  const hostRootsReady = currentHost !== null && !currentHost.rootsError;
 
+  const loadHostDirectoryNow = async (
+    targetPath: string,
+    query: string,
+    sort: HostFsSort,
+  ): Promise<void> => {
+    if (!hostDirectoryVisible || !connection || !connectionKey || !targetPath) return;
+    hostPathRef.current = targetPath;
+    hostLoadMoreControllerRef.current?.abort();
     const signal = startMobileHostFsRead(hostListControllerRef);
+    setHostVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
 
-    const loadInitialHostFs = async () => {
-      const rootsRes = await fetchMobileHostFsRoots({
-        connection,
-        signal,
-      });
-      if (signal.aborted) return;
+    setHostState((prev) =>
+      prev && prev.connectionKey === connectionKey
+        ? {
+            ...prev,
+            currentPath: targetPath,
+            ...(prev.currentPath !== targetPath
+              ? { entries: [], parentPath: null, breadcrumbs: [], totalCount: 0, skippedCount: 0 }
+              : {}),
+            loadingMore: false,
+            listLoading: true,
+            listError: null,
+          }
+        : prev,
+    );
 
-      if (!rootsRes.ok) {
-        setHostState({
-          connectionKey,
-          roots: [],
-          rootsLoaded: true,
-          rootsError: rootsRes.error,
-          currentPath: "",
-          parentPath: null,
-          breadcrumbs: [],
-          entries: [],
-          totalCount: 0,
-          skippedCount: 0,
-          hasMore: false,
-          loadingMore: false,
-          listLoading: false,
-          listError: null,
-        });
-        return;
-      }
+    const listRes = await listMobileHostFsDirectory({
+      connection,
+      path: targetPath,
+      q: query,
+      sort,
+      limit: FILE_TRANSFER_LIST_PAGE_SIZE,
+      offset: 0,
+      signal,
+    });
+    if (signal.aborted) return;
 
-      const defaultPath = rootsRes.defaultPath;
-      hostPathRef.current = defaultPath;
-      hostQueryRef.current = "";
-      setHostSearchDraft("");
-      setHostSearchQuery("");
-      setHostVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
-      setDropboxVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
+    setNowMs(Date.now());
+    if (listRes.ok) {
+      hostPathRef.current = listRes.path;
+      setHostState((prev) =>
+        prev && prev.connectionKey === connectionKey
+          ? {
+              ...prev,
+              currentPath: listRes.path,
+              parentPath: listRes.parentPath,
+              breadcrumbs: listRes.breadcrumbs,
+              entries: listRes.entries,
+              totalCount: listRes.totalCount,
+              nextCursor: listRes.nextCursor,
+              effectiveSort: listRes.effectiveSort,
+              skippedCount: listRes.skippedCount,
+              hasMore: listRes.hasMore ?? listRes.entries.length < listRes.totalCount,
+              loadingMore: false,
+              listLoading: false,
+              listError: null,
+            }
+          : prev,
+      );
+    } else {
+      setHostState((prev) =>
+        prev && prev.connectionKey === connectionKey
+          ? { ...prev, loadingMore: false, listLoading: false, listError: listRes.error }
+          : prev,
+      );
+    }
+  };
+
+  const reloadHostRootsAndDirectory = async () => {
+    if (!hostDirectoryVisible || !connection || !connectionKey) return;
+    const targetConnectionKey = connectionKey;
+    const signal = startMobileHostFsRead(hostListControllerRef);
+    const rootsRes = await fetchMobileHostFsRoots({ connection, signal });
+    if (signal.aborted) return;
+    if (!rootsRes.ok) {
       setHostState({
-        connectionKey,
-        roots: rootsRes.roots,
-        rootsLoaded: true,
-        rootsError: null,
-        currentPath: defaultPath,
+        connectionKey: targetConnectionKey,
+        roots: [],
+        rootsError: rootsRes.error,
+        currentPath: "",
         parentPath: null,
         breadcrumbs: [],
         entries: [],
@@ -217,133 +250,90 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
         skippedCount: 0,
         hasMore: false,
         loadingMore: false,
-        listLoading: defaultPath.length > 0,
+        listLoading: false,
         listError: null,
       });
+      return;
+    }
+    const targetPath = hostPathRef.current || rootsRes.defaultPath;
+    hostPathRef.current = targetPath;
+    setHostState((prev) => ({
+      connectionKey: targetConnectionKey,
+      roots: rootsRes.roots,
+      rootsError: null,
+      currentPath: targetPath,
+      parentPath: prev?.connectionKey === targetConnectionKey ? prev.parentPath : null,
+      breadcrumbs: prev?.connectionKey === targetConnectionKey ? prev.breadcrumbs : [],
+      entries: prev?.connectionKey === targetConnectionKey ? prev.entries : [],
+      totalCount: prev?.connectionKey === targetConnectionKey ? prev.totalCount : 0,
+      skippedCount: prev?.connectionKey === targetConnectionKey ? prev.skippedCount : 0,
+      hasMore: prev?.connectionKey === targetConnectionKey ? prev.hasMore : false,
+      loadingMore: false,
+      listLoading: targetPath.length > 0,
+      listError: null,
+    }));
+    if (targetPath) {
+      await loadHostDirectoryNow(targetPath, hostQueryRef.current, hostSortRef.current);
+    }
+  };
 
-      if (!defaultPath) return;
+  const refreshHostDirectory = async () => {
+    if (hostRootsReady && hostPathRef.current) {
+      await loadHostDirectoryNow(hostPathRef.current, hostQueryRef.current, hostSortRef.current);
+    } else {
+      await reloadHostRootsAndDirectory();
+    }
+  };
 
-      const listRes = await listMobileHostFsDirectory({
-        connection,
-        path: defaultPath,
-        sort: hostSortRef.current,
-        limit: FILE_TRANSFER_LIST_PAGE_SIZE,
-        offset: 0,
-        signal,
-      });
-      if (signal.aborted) return;
-      setNowMs(Date.now());
-      if (listRes.ok) {
-        hostPathRef.current = listRes.path;
-        setHostState((prev) =>
-          prev && prev.connectionKey === connectionKey
-            ? {
-                ...prev,
-                currentPath: listRes.path,
-                parentPath: listRes.parentPath,
-                breadcrumbs: listRes.breadcrumbs,
-                entries: listRes.entries,
-                totalCount: listRes.totalCount,
-                nextCursor: listRes.nextCursor,
-                effectiveSort: listRes.effectiveSort,
-                skippedCount: listRes.skippedCount,
-                hasMore: listRes.hasMore ?? listRes.entries.length < listRes.totalCount,
-                loadingMore: false,
-                listLoading: false,
-                listError: null,
-              }
-            : prev,
-        );
-      } else {
-        setHostState((prev) =>
-          prev && prev.connectionKey === connectionKey
-            ? {
-                ...prev,
-                loadingMore: false,
-                listLoading: false,
-                listError: listRes.error,
-              }
-            : prev,
-        );
-      }
-    };
+  const enterHostDirectory = useEffectEvent(() => {
+    if (hostPathOwnerRef.current !== hostKey) {
+      hostPathOwnerRef.current = hostKey;
+      hostPathRef.current = "";
+      hostQueryRef.current = "";
+      setHostSearchDraft("");
+      setHostSearchQuery("");
+      setHostVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
+      setDropboxVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
+    }
+    if (hostDirectoryVisible && connectionKey) {
+      void refreshHostDirectory();
+    }
+  });
 
-    void loadInitialHostFs();
-
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads computer files only while their tab is visible and cancels reads when leaving or switching hosts
+  useEffect(() => {
+    if (hostDirectoryVisible && connectionKey !== null && hostKey !== null) {
+      enterHostDirectory();
+    }
     return () => {
       hostListControllerRef.current?.abort();
       hostListControllerRef.current = null;
       hostLoadMoreControllerRef.current?.abort();
       hostLoadMoreControllerRef.current = null;
     };
-  }, [connection, connectionKey]);
+  }, [connectionKey, hostDirectoryVisible, hostKey]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounces host directory search queries before querying server
+  const searchHostDirectory = useEffectEvent((query: string) => {
+    if (!hostPathRef.current) return;
+    hostQueryRef.current = query;
+    setHostSearchQuery(query);
+    void loadHostDirectoryNow(hostPathRef.current, query, hostSortRef.current);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounces directory searches only while browsing computer files
   useEffect(() => {
     const trimmed = hostSearchDraft.trim();
-    if (trimmed === hostQueryRef.current) return;
-    if (!connection || !connectionKey || !hostPathRef.current) return;
-
-    const timer = setTimeout(() => {
-      hostQueryRef.current = trimmed;
-      setHostSearchQuery(trimmed);
-      setHostVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
-
-      hostLoadMoreControllerRef.current?.abort();
-      const signal = startMobileHostFsRead(hostListControllerRef);
-
-      setHostState((prev) =>
-        prev && prev.connectionKey === connectionKey
-          ? { ...prev, listLoading: true, loadingMore: false, listError: null }
-          : prev,
-      );
-
-      void listMobileHostFsDirectory({
-        connection,
-        path: hostPathRef.current,
-        q: trimmed,
-        sort: hostSortRef.current,
-        limit: FILE_TRANSFER_LIST_PAGE_SIZE,
-        offset: 0,
-        signal,
-      }).then((listRes) => {
-        if (signal.aborted) return;
-        setNowMs(Date.now());
-        if (listRes.ok) {
-          hostPathRef.current = listRes.path;
-          setHostState((prev) =>
-            prev && prev.connectionKey === connectionKey
-              ? {
-                  ...prev,
-                  currentPath: listRes.path,
-                  parentPath: listRes.parentPath,
-                  breadcrumbs: listRes.breadcrumbs,
-                  entries: listRes.entries,
-                  totalCount: listRes.totalCount,
-                  nextCursor: listRes.nextCursor,
-                  effectiveSort: listRes.effectiveSort,
-                  skippedCount: listRes.skippedCount,
-                  hasMore: listRes.hasMore ?? listRes.entries.length < listRes.totalCount,
-                  loadingMore: false,
-                  listLoading: false,
-                  listError: null,
-                }
-              : prev,
-          );
-        } else {
-          setHostState((prev) =>
-            prev && prev.connectionKey === connectionKey
-              ? { ...prev, loadingMore: false, listLoading: false, listError: listRes.error }
-              : prev,
-          );
-        }
-      });
-    }, HOST_SEARCH_DEBOUNCE_MS);
-
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [connection, connectionKey, hostSearchDraft]);
+    if (
+      !hostDirectoryVisible ||
+      !connectionKey ||
+      !hostRootsReady ||
+      trimmed === hostQueryRef.current
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => searchHostDirectory(trimmed), HOST_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [connectionKey, hostDirectoryVisible, hostRootsReady, hostSearchDraft]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to dropbox items while the screen is focused and the dropbox tab is open
   useEffect(() => {
@@ -461,10 +451,6 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
   }, [appActive, isFocused]);
 
   const currentSync = hostKey !== null ? (syncStateByHost[hostKey] ?? null) : null;
-  const currentHost =
-    hostState !== null && connectionKey !== null && hostState.connectionKey === connectionKey
-      ? hostState
-      : null;
 
   const items = currentSync?.items ?? [];
   const retentionDays = currentSync?.retentionDays ?? 7;
@@ -484,11 +470,15 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors latest focus and connection metadata into refs for module-level transfer completion subscribers
   useEffect(() => {
     isFocusedRef.current = isFocused;
-    connectionRef.current = connection;
-    connectionKeyRef.current = connectionKey;
     hostKeyRef.current = hostKey;
     environmentIdRef.current = activeEnvironmentId;
-  }, [activeEnvironmentId, connection, connectionKey, hostKey, isFocused]);
+  }, [activeEnvironmentId, hostKey, isFocused]);
+
+  const refreshUploadedHostDirectory = useEffectEvent((path: string) => {
+    if (hostDirectoryVisible && hostRootsReady && hostPathRef.current === path) {
+      void loadHostDirectoryNow(path, hostQueryRef.current, hostSortRef.current);
+    }
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to module-level transfer completions so lists refresh and focused downloads open cleanly
   useEffect(() => {
@@ -501,7 +491,6 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
       );
       setFeedbackForHost(event.hostKey, null);
 
-      const activeConnectionKey = connectionKeyRef.current;
       if (event.addedDropboxItems.length > 0) {
         let maxVersion = latestVersionByHostRef.current.get(event.hostKey) ?? 0;
         for (const record of event.addedDropboxItems) {
@@ -522,69 +511,8 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
         void manualRefreshRef.current?.();
       }
 
-      if (
-        isCurrentHost &&
-        event.refreshHostDir &&
-        hostPathRef.current === event.refreshHostDir &&
-        connectionRef.current &&
-        activeConnectionKey
-      ) {
-        const activeConnection = connectionRef.current;
-        const targetDir = event.refreshHostDir;
-        hostLoadMoreControllerRef.current?.abort();
-        const signal = startMobileHostFsRead(hostListControllerRef);
-        setHostVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
-        setHostState((prev) =>
-          prev && prev.connectionKey === activeConnectionKey
-            ? {
-                ...prev,
-                currentPath: targetDir,
-                loadingMore: false,
-                listLoading: true,
-                listError: null,
-              }
-            : prev,
-        );
-        void listMobileHostFsDirectory({
-          connection: activeConnection,
-          path: targetDir,
-          q: hostQueryRef.current,
-          sort: hostSortRef.current,
-          limit: FILE_TRANSFER_LIST_PAGE_SIZE,
-          offset: 0,
-          signal,
-        }).then((listRes) => {
-          if (!mountedRef.current || signal.aborted) return;
-          setNowMs(Date.now());
-          if (listRes.ok) {
-            hostPathRef.current = listRes.path;
-            setHostState((prev) =>
-              prev && prev.connectionKey === activeConnectionKey
-                ? {
-                    ...prev,
-                    currentPath: listRes.path,
-                    parentPath: listRes.parentPath,
-                    breadcrumbs: listRes.breadcrumbs,
-                    entries: listRes.entries,
-                    totalCount: listRes.totalCount,
-                    nextCursor: listRes.nextCursor,
-                    effectiveSort: listRes.effectiveSort,
-                    skippedCount: listRes.skippedCount,
-                    hasMore: listRes.hasMore ?? listRes.entries.length < listRes.totalCount,
-                    loadingMore: false,
-                    listLoading: false,
-                    listError: null,
-                  }
-                : prev,
-            );
-          } else {
-            setHostState((prev) =>
-              prev && prev.connectionKey === activeConnectionKey
-                ? { ...prev, loadingMore: false, listLoading: false, listError: listRes.error }
-                : prev,
-            );
-          }
-        });
+      if (isCurrentHost && event.refreshHostDir) {
+        refreshUploadedHostDirectory(event.refreshHostDir);
       }
 
       if (event.refreshDownloads) {
@@ -639,6 +567,7 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     setFeedback,
     connection,
     connectionKey,
+    hostDirectoryVisible,
     hostLoadMoreControllerRef,
     hostListControllerRef,
     setHostVisibleLimit,
@@ -654,7 +583,8 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     setHostSearchQuery,
     hostSort,
     setHostSort,
-    connectionKeyRef,
+    loadHostDirectoryNow,
+    refreshHostDirectory,
     downloadsSeqRef,
     setDownloadsLoading,
     setDownloadedFiles,
@@ -713,7 +643,6 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     surface,
     props,
     setActiveTab,
-    gt,
     downloadsLoading,
     downloadsLoaded,
     hostSearchDraft,

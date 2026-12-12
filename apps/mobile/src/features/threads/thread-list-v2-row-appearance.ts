@@ -122,7 +122,7 @@ export function getThreadListV2RowAppearance(
   const isWorking = options?.isWorking === true;
   const isSlim = options?.variant === "slim";
   const selectedBackgroundColor = theme["--color-thread-selected"];
-  const glimmerTokens = getGlimmerDepthTokens(appearance);
+  const glimmerTokens = getGlimmerDepthTokens(appearance, theme);
 
   if (sidebarPane) {
     const sidebarBg = theme["--color-drawer"];
