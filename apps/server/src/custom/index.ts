@@ -17,6 +17,7 @@ import * as BuildProgressService from "./buildProgressService.ts";
 import * as CustomApiBalanceRoute from "./customApiBalanceRoute.ts";
 import * as CustomApiBridgeRoute from "./customApiBridgeRoute.ts";
 import * as CustomApiScanRoute from "./customApiScanRoute.ts";
+import * as AiGuardRoute from "./aiGuardRoute.ts";
 import * as FileTransferRoute from "./fileTransferRoute.ts";
 import * as FileTransferService from "./fileTransferService.ts";
 import * as GroupRoomsRoute from "./groupRoomsRoute.ts";
@@ -56,6 +57,7 @@ export const customRoutes = Layer.mergeAll(
   BarkPushRoute.layerBarkPushRoute,
   BotHomeRoute.layer.pipe(HttpRouter.provideRequest(ProjectionStore.layer)),
   BuildProgressRoute.layer,
+  AiGuardRoute.layer,
   FileTransferRoute.layerFileTransferRoute,
   GroupRoomsRoute.layer.pipe(HttpRouter.provideRequest(Runtime.clientEditsLayer)),
   RuntimeRoute.layer,

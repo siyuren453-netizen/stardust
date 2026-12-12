@@ -317,11 +317,7 @@ export function HomeRouteScreen() {
           onOpenAssistants={handleOpenAssistants}
           onOpenPhoneLocalControl={handleOpenPhoneLocalControl}
           onStartPhoneLocalChat={handleStartPhoneLocalChat}
-          onOpenUsage={() =>
-            primaryTabs.includes("usage")
-              ? selectTab("usage")
-              : pushSettings(navigation, "SettingsUsage")
-          }
+          onOpenUsage={() => selectTab("aiGuard")}
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
           onSettleThread={settleThread}

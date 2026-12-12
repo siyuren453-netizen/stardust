@@ -1,4 +1,5 @@
 import { Activity, use } from "react";
+import { AiGuardTool } from "../../../custom/AiGuardTool";
 import { FileTransferTool } from "../../transfer/FileTransferRouteScreen";
 import { SystemMetricsTool } from "../../metrics/SystemMetricsRouteScreen";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
@@ -15,6 +16,10 @@ export function WorkspaceExtraTab(props: { tab: SinglePageWorkspaceTab }) {
       <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
       {props.tab === "assistants" ? (
         <AssistantHubWorkspaceView mode="workspace" />
+      ) : props.tab === "aiGuard" ? (
+        active ? (
+          <AiGuardTool />
+        ) : null
       ) : props.tab === "fileTransfer" ? (
         <Activity mode={active ? "visible" : "hidden"}>
           <FileTransferTool />

@@ -13,6 +13,7 @@ import {
   MessagesSquareIcon,
   PanelLeftOpenIcon,
   SettingsIcon,
+  ShieldCheckIcon,
 } from "lucide-react";
 import { memo } from "react";
 
@@ -30,6 +31,7 @@ import { cn } from "../lib/utils";
 import { useEnvironments } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { usePrimaryNavigationState } from "./AssistantSidebarEntry";
+import { isGuardHost } from "./AiGuardPage";
 import { useCustomText } from "./i18n/customText";
 import { QuickPromptsPopoverHost as QuickPromptsPopover } from "./QuickPromptsPopoverHost";
 
@@ -319,6 +321,25 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         <ChartNoAxesColumnIcon aria-hidden="true" />
         <span className="sr-only">{nav.usageLabel}</span>
       </SharedTooltipTrigger>
+      {isGuardHost() ? (
+        <SharedTooltipTrigger
+          side="right"
+          label={customT("AI Guard")}
+          render={
+            <Link
+              to="/guard"
+              draggable={false}
+              onClick={closeDrawer}
+              aria-label={customT("AI Guard")}
+              data-activity-rail-item="guard"
+              data-mode-dock-item="guard"
+            />
+          }
+        >
+          <ShieldCheckIcon aria-hidden="true" />
+          <span className="sr-only">{customT("AI Guard")}</span>
+        </SharedTooltipTrigger>
+      ) : null}
     </>
   );
 

@@ -3,8 +3,9 @@ import { msg } from "gt-react-native";
 export const NAVIGATION_TAB_ORDER = [
   "threads",
   "assistants",
-  "fileTransfer",
+  "aiGuard",
   "usage",
+  "fileTransfer",
   "pullRequests",
   "issues",
   "systemMetrics",
@@ -18,7 +19,11 @@ export const DEFAULT_HIDDEN_NAVIGATION_TABS = [
   "systemMetrics",
 ] as const satisfies readonly NavigationTab[];
 
-const JS_ONLY_NATIVE_DOCK_TABS = new Set<NavigationTab>(["fileTransfer", "systemMetrics"]);
+const JS_ONLY_NATIVE_DOCK_TABS = new Set<NavigationTab>([
+  "aiGuard",
+  "fileTransfer",
+  "systemMetrics",
+]);
 
 /**
  * True when any tab in the visible primary bar is absent from the prebuilt iOS `SidebarTabBar`
@@ -57,6 +62,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
   issues: msg("Issues", { $context: "navigation tab, issues from an issue tracker" }),
   workflows: msg("Workflows", { $context: "navigation tab, durable workflow runs" }),
   usage: msg("Usage", { $context: "navigation tab, provider usage limits" }),
+  aiGuard: msg("Guard", { $context: "AI account guard navigation tab" }),
   fileTransfer: msg("Transfer", {
     $context: "navigation tab, phone and computer file transfer",
   }),
@@ -70,7 +76,16 @@ function isNavigationTab(value: unknown): value is NavigationTab {
 /** Complete older preferences without losing their order or retaining removed sections. */
 export function resolveNavigationTabOrder(saved?: readonly unknown[]): readonly NavigationTab[] {
   if (!saved?.length) return NAVIGATION_TAB_ORDER;
-  return [...new Set([...saved.filter(isNavigationTab), ...NAVIGATION_TAB_ORDER])];
+  const order = [...new Set(saved.filter(isNavigationTab))];
+  // Migrate a previously pinned transfer slot once. Later custom orders stay intact.
+  if (!order.includes("aiGuard")) {
+    const previous = order.indexOf("fileTransfer");
+    if (previous >= 0 && previous < 4) {
+      order.splice(previous, 1, "aiGuard");
+      order.splice(4, 0, "fileTransfer");
+    } else if (order.length >= 4) order.splice(2, 0, "aiGuard");
+  }
+  return [...new Set([...order, ...NAVIGATION_TAB_ORDER])];
 }
 
 export function moveNavigationTab(

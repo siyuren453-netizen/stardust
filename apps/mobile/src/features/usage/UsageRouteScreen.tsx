@@ -1,4 +1,6 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { AiGuardTool } from "../../custom/AiGuardTool";
+import { UsageCustomApiBalancesSection } from "./UsageCustomApiBalancesSection";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
@@ -13,7 +15,6 @@ import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { pushSettings } from "../settings/push-settings";
 import Svg, { Path } from "react-native-svg";
 import { Pressable } from "react-native";
-import { useBarOverlap } from "../../components/ui/useBarInset";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
   updatingProvidersLabel,
@@ -42,13 +43,12 @@ import {
 } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import * as Haptics from "expo-haptics";
-import { use, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { use, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { resolveAgentProductName } from "../../components/ProviderIcon";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
@@ -70,16 +70,11 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
-import { useRefreshLimits } from "./UsageLimitsSection";
-import { UsageLimitsSection } from "./UsageLimitsPooled";
-import { UsageAccountNavigationContext } from "./UsageV3LimitsCard";
-import { UsageCustomApiBalancesSection } from "./UsageCustomApiBalancesSection";
 import type { UsageChartMetric } from "./usageChartData";
 import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
 
-type UsageView = UsageChartMetric | "limits";
+type UsageView = UsageChartMetric;
 const VIEW_OPTIONS = [
-  { value: "limits", label: msg("Limits", { $context: "usage view tab, subscription limits" }) },
   { value: "tokens", label: msg("Text usage", { $context: "usage view tab, tokens" }) },
   { value: "cost", label: msg("Cost", { $context: "usage view tab" }) },
 ] as const satisfies readonly { value: UsageView; label: string }[];
@@ -123,6 +118,7 @@ export function UsageRouteScreen(
   props: StaticScreenProps<UsageRouteParams | undefined> | { readonly workspace: true },
 ) {
   const route = useRoute<RouteProp<{ Usage: UsageRouteParams | undefined }, "Usage">>();
+  if (route.params?.tab === "limits") return <AiGuardTool />;
   return (
     <UsageScreen
       workspace={"workspace" in props && props.workspace}
@@ -141,11 +137,7 @@ function UsageScreen(props: {
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const reduceMotion = useReduceMotionEnabled();
-  const headerOverlap = useBarOverlap();
   const workspaceBottomClearance = useWorkspaceTabs()?.bottomClearance ?? 0;
-  const scrollContent = useRef<ComponentRef<typeof View>>(null);
-  const usageScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const isRainyWindow = themeId === "rainy-window";
   const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
@@ -161,15 +153,14 @@ function UsageScreen(props: {
   }));
   const largeTitle = gt("Usage", { $context: "screen title" });
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
-  const [providerFilter, setProviderFilter] = useState<string>("all");
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
-    view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
+    view: (props.tabParam === "usage" ? "cost" : "tokens") as UsageView,
   }));
   if (selection.params !== props.tabParam) {
     setSelection({
       params: props.tabParam,
-      view: props.tabParam === "usage" ? "cost" : "limits",
+      view: props.tabParam === "usage" ? "cost" : "tokens",
     });
   }
   const { view } = selection;
@@ -196,7 +187,6 @@ function UsageScreen(props: {
   );
   const effectiveEnvironmentIds =
     selectedEnvironmentIds ?? new Set(environments.map((environment) => environment.environmentId));
-  const limits = useRefreshLimits(effectiveEnvironmentIds, screenActive && view === "limits");
   const showEnvironmentNames =
     environments.filter((environment) => environment.isConnected).length > 1;
   const sourceMessages = usageSourceMessages(
@@ -223,7 +213,6 @@ function UsageScreen(props: {
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
-  const showingLimits = view === "limits";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
@@ -302,10 +291,8 @@ function UsageScreen(props: {
     ],
   };
 
-  const canRefreshCurrentView = showingLimits
-    ? limits.hasConnectedEnvironments
-    : canReadDiagnostics;
-  const isRefreshingCurrentView = showingLimits ? limits.refreshing : refreshingUsage;
+  const canRefreshCurrentView = canReadDiagnostics;
+  const isRefreshingCurrentView = refreshingUsage;
 
   const selectedEnvLabel =
     selectedEnvironmentIds === null
@@ -315,35 +302,16 @@ function UsageScreen(props: {
           gt("1 computer"))
         : gt("{count} computers", { count: selectedEnvironmentIds.size });
 
-  const providerFilterOptions = [
-    { id: "all", label: gt("All providers") },
-    { id: "claudeAgent", label: resolveAgentProductName({ provider: "claudeAgent" }) },
-    { id: "antigravity", label: resolveAgentProductName({ provider: "antigravity" }) },
-    { id: "codex", label: resolveAgentProductName({ provider: "codex" }) },
-  ] as const;
-  const selectedProviderLabel =
-    providerFilterOptions.find((entry) => entry.id === providerFilter)?.label ??
-    gt("All providers");
-
   const bottomPadding = Math.max(Math.max(insets.bottom, 20) + 28, workspaceBottomClearance);
   const refreshAction = {
-    accessibilityLabel: showingLimits ? gt("Refresh limits") : gt("Refresh usage"),
+    accessibilityLabel: gt("Refresh usage"),
     icon: "arrow.clockwise" as const,
     disabled: !canRefreshCurrentView || isRefreshingCurrentView,
     loading: isRefreshingCurrentView,
     onPress: () => {
       void Haptics.selectionAsync().catch(() => undefined);
-      if (showingLimits) void limits.refresh();
-      else refreshWindow();
+      refreshWindow();
     },
-  };
-
-  const revealQuotaCard = (node: ComponentRef<typeof View>) => {
-    const content = scrollContent.current;
-    if (!content) return;
-    node.measureLayout(content, (_x, y) => {
-      usageScroll.current?.scrollTo({ y: Math.max(0, y - headerOverlap), animated: !reduceMotion });
-    });
   };
 
   const usageControls = (
@@ -397,53 +365,6 @@ function UsageScreen(props: {
             </Svg>
           </Pressable>
         </Menu>
-
-        {showingLimits ? (
-          <Menu
-            actions={providerFilterOptions.map((option) => ({
-              id: option.id,
-              title: option.label,
-              state: providerFilter === option.id ? "on" : "off",
-            }))}
-            onPressAction={({ nativeEvent }) => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              setProviderFilter(nativeEvent.event);
-            }}
-          >
-            <Pressable
-              accessibilityRole="button"
-              hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
-              style={({ pressed }) => ({
-                minHeight: 34,
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                borderRadius: 9999,
-                backgroundColor: tokens.surfaceCard,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 4,
-                opacity: pressed ? 0.78 : 1,
-              })}
-            >
-              <Text
-                numberOfLines={1}
-                maxFontSizeMultiplier={1.25}
-                style={{ fontSize: 13, color: tokens.t1 }}
-              >
-                {selectedProviderLabel}
-              </Text>
-              <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
-                <Path
-                  d="M3 4.5 6 7.5l3-3"
-                  stroke={tokens.t2}
-                  strokeWidth={1.5}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </Svg>
-            </Pressable>
-          </Menu>
-        ) : null}
       </View>
 
       <Pressable
@@ -473,7 +394,6 @@ function UsageScreen(props: {
       <WorkspacePageBar title={largeTitle} actions={[refreshAction]} />
       {headerOnly ? null : (
         <ScrollView
-          ref={usageScroll}
           contentInsetAdjustmentBehavior="automatic"
           maxContentWidth={null}
           showsVerticalScrollIndicator={false}
@@ -486,21 +406,16 @@ function UsageScreen(props: {
           }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
-            showingLimits || canReadDiagnostics ? (
-              <RefreshControl
-                refreshing={showingLimits ? limits.refreshing : refreshingUsage}
-                onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
-              />
+            canReadDiagnostics ? (
+              <RefreshControl refreshing={refreshingUsage} onRefresh={refreshWindow} />
             ) : undefined
           }
         >
           <View
-            ref={scrollContent}
             collapsable={false}
             className="w-full self-center"
             style={{ maxWidth: MAX_CONTENT_WIDTH, gap: 12 }}
           >
-            {/* 3-segment switcher matching 手机-10-用量.html (m-seg): 限额 / 文本用量 / 费用 */}
             <View
               testID="usage-v3-segment-control"
               style={{
@@ -565,159 +480,136 @@ function UsageScreen(props: {
               })}
             </View>
 
-            {showingLimits ? null : usageControls}
+            {usageControls}
 
             <Animated.View
-              key={showingLimits ? "limits" : view}
+              key={view}
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               style={{ gap: 12 }}
             >
-              {showingLimits ? (
-                <UsageAccountNavigationContext.Provider
-                  value={(target, environmentIds) =>
-                    pushSettings(navigation, "SettingsUsageAccount", { ...target, environmentIds })
-                  }
-                >
-                  <UsageLimitsSection
-                    now={limits.now}
-                    failedLabels={limits.failedLabels}
-                    selectedEnvironmentIds={effectiveEnvironmentIds}
-                    providerFilter={providerFilter}
-                    controls={usageControls}
-                    onRevealCard={revealQuotaCard}
+              {wide ? null : (
+                <View style={isRainyWindow ? { marginHorizontal: 16 } : undefined}>
+                  <SegmentedControl
+                    options={windowOptions}
+                    selected={windowDays}
+                    onSelect={selectWindow}
+                    size="compact"
                   />
-                </UsageAccountNavigationContext.Provider>
+                </View>
+              )}
+              <View style={isRainyWindow ? { paddingHorizontal: 16 } : undefined}>
+                <ChatGptUsageSummary selectedEnvironmentIds={effectiveEnvironmentIds} />
+              </View>
+              {merged.duplicateSources.length > 0 ? (
+                <Text
+                  className="text-sm text-foreground-muted"
+                  style={rainyTokens ? { paddingHorizontal: 16, color: rainyTokens.t3 } : undefined}
+                >
+                  <T>
+                    Counted once across environments sharing a transcript directory:{" "}
+                    <Var>{merged.duplicateSources.join(", ")}</Var>
+                  </T>
+                </Text>
+              ) : null}
+              {isPending ? (
+                <Text
+                  className="py-16 text-center text-base text-foreground-muted"
+                  style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
+                >
+                  <T>Scanning provider transcripts…</T>
+                </Text>
+              ) : selectedEnvironments.length === 0 ? (
+                <Text
+                  className="py-16 text-center text-base text-foreground-muted"
+                  style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
+                >
+                  {environments.length === 0
+                    ? gt("Connect an environment to see usage.")
+                    : gt("Select an environment to see usage.")}
+                </Text>
+              ) : !canReadDiagnostics ? (
+                <View className="gap-2 px-5 py-16">
+                  {selectedEnvironments.map((environment) => (
+                    <Text
+                      key={environment.environmentId}
+                      className="text-center text-base text-foreground-muted"
+                      style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
+                    >
+                      {showEnvironmentNames ? `${environment.label}: ` : null}
+                      {environment.error ? formatUsageErrorForClient(environment.error, m) : null}
+                    </Text>
+                  ))}
+                </View>
               ) : (
                 <>
-                  {wide ? null : (
-                    <View style={isRainyWindow ? { marginHorizontal: 16 } : undefined}>
-                      <SegmentedControl
-                        options={windowOptions}
-                        selected={windowDays}
-                        onSelect={selectWindow}
-                        size="compact"
-                      />
-                    </View>
-                  )}
-                  <View style={isRainyWindow ? { paddingHorizontal: 16 } : undefined}>
-                    <ChatGptUsageSummary selectedEnvironmentIds={effectiveEnvironmentIds} />
-                  </View>
-                  {merged.duplicateSources.length > 0 ? (
+                  {sourceMessages.map((message) => (
                     <Text
+                      key={message}
                       className="text-sm text-foreground-muted"
                       style={
                         rainyTokens ? { paddingHorizontal: 16, color: rainyTokens.t3 } : undefined
                       }
                     >
-                      <T>
-                        Counted once across environments sharing a transcript directory:{" "}
-                        <Var>{merged.duplicateSources.join(", ")}</Var>
-                      </T>
+                      {message}
                     </Text>
-                  ) : null}
-                  {isPending ? (
-                    <Text
-                      className="py-16 text-center text-base text-foreground-muted"
-                      style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
-                    >
-                      <T>Scanning provider transcripts…</T>
-                    </Text>
-                  ) : selectedEnvironments.length === 0 ? (
-                    <Text
-                      className="py-16 text-center text-base text-foreground-muted"
-                      style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
-                    >
-                      {environments.length === 0
-                        ? gt("Connect an environment to see usage.")
-                        : gt("Select an environment to see usage.")}
-                    </Text>
-                  ) : !canReadDiagnostics ? (
-                    <View className="gap-2 px-5 py-16">
-                      {selectedEnvironments.map((environment) => (
-                        <Text
-                          key={environment.environmentId}
-                          className="text-center text-base text-foreground-muted"
-                          style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
-                        >
-                          {showEnvironmentNames ? `${environment.label}: ` : null}
-                          {environment.error
-                            ? formatUsageErrorForClient(environment.error, m)
-                            : null}
-                        </Text>
-                      ))}
-                    </View>
-                  ) : (
-                    <>
-                      {sourceMessages.map((message) => (
-                        <Text
-                          key={message}
-                          className="text-sm text-foreground-muted"
-                          style={
-                            rainyTokens
-                              ? { paddingHorizontal: 16, color: rainyTokens.t3 }
-                              : undefined
-                          }
-                        >
-                          {message}
-                        </Text>
-                      ))}
-                      <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
-                        {wide ? (
+                  ))}
+                  <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
+                    {wide ? (
+                      <View
+                        className="flex-row gap-6"
+                        style={isRainyWindow ? { paddingHorizontal: 16 } : undefined}
+                      >
+                        <View className="w-72 gap-6">
                           <View
-                            className="flex-row gap-6"
-                            style={isRainyWindow ? { paddingHorizontal: 16 } : undefined}
+                            className={cn(
+                              !isRainyWindow &&
+                                "rounded-[20px] border-continuous bg-grouped-card p-4",
+                            )}
                           >
-                            <View className="w-72 gap-6">
-                              <View
-                                className={cn(
-                                  !isRainyWindow &&
-                                    "rounded-[20px] border-continuous bg-grouped-card p-4",
-                                )}
-                              >
-                                <UsageSummary merged={merged} metric={metric} />
-                              </View>
-                              {providers}
-                            </View>
-                            <View className="min-w-0 flex-1">
-                              <ChartCard
-                                {...chart}
-                                height={WIDE_CHART_HEIGHT}
-                                fill
-                                title={
-                                  isPast24Hours
-                                    ? metric === "cost"
-                                      ? gt("Hourly cost")
-                                      : gt("Hourly processed tokens")
-                                    : metric === "cost"
-                                      ? gt("Daily cost")
-                                      : gt("Daily processed tokens")
-                                }
-                              />
-                            </View>
+                            <UsageSummary merged={merged} metric={metric} />
                           </View>
-                        ) : (
-                          <>
-                            <ChartCard {...chart} height={CHART_HEIGHT} />
-                            {providers}
-                          </>
-                        )}
-                        <TotalsSection
-                          merged={merged}
-                          isPast24Hours={isPast24Hours}
-                          columns={width >= 900 ? 6 : wide ? 3 : 2}
-                        />
-                        <CostSection merged={merged} wide={wide} />
-                        <ModelsSection merged={merged} metric={metric} columns={wide ? 2 : 1} />
-                      </UsageUpdating>
-                    </>
-                  )}
+                          {providers}
+                        </View>
+                        <View className="min-w-0 flex-1">
+                          <ChartCard
+                            {...chart}
+                            height={WIDE_CHART_HEIGHT}
+                            fill
+                            title={
+                              isPast24Hours
+                                ? metric === "cost"
+                                  ? gt("Hourly cost")
+                                  : gt("Hourly processed tokens")
+                                : metric === "cost"
+                                  ? gt("Daily cost")
+                                  : gt("Daily processed tokens")
+                            }
+                          />
+                        </View>
+                      </View>
+                    ) : (
+                      <>
+                        <ChartCard {...chart} height={CHART_HEIGHT} />
+                        {providers}
+                      </>
+                    )}
+                    <TotalsSection
+                      merged={merged}
+                      isPast24Hours={isPast24Hours}
+                      columns={width >= 900 ? 6 : wide ? 3 : 2}
+                    />
+                    <CostSection merged={merged} wide={wide} />
+                    <ModelsSection merged={merged} metric={metric} columns={wide ? 2 : 1} />
+                  </UsageUpdating>
                 </>
               )}
             </Animated.View>
-            <UsageCustomApiBalancesSection
-              selectedEnvironmentIds={effectiveEnvironmentIds}
-              active={screenActive}
-            />
+            {metric === "cost" ? (
+              <UsageCustomApiBalancesSection
+                selectedEnvironmentIds={effectiveEnvironmentIds}
+                active={screenActive}
+              />
+            ) : null}
           </View>
         </ScrollView>
       )}

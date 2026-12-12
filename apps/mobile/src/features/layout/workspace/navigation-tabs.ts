@@ -35,6 +35,7 @@ export const NAVIGATION_TAB_ICONS = {
   issues: "git.issue",
   workflows: "point.3.connected.trianglepath.dotted",
   usage: "chart.bar.xaxis",
+  aiGuard: "checkmark.shield",
   fileTransfer: "arrow.left.arrow.right",
   systemMetrics: "desktopcomputer",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;

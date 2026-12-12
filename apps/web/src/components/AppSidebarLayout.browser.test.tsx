@@ -236,11 +236,14 @@ describe("shared desktop shell", () => {
     expect(rail.getBoundingClientRect().bottom).toBe(footer.getBoundingClientRect().top);
     expect(sidebar.getBoundingClientRect().left).toBe(48);
     expect(sidebar.getBoundingClientRect().width).toBe(236);
-    expect(rail.querySelectorAll("nav a, nav button")).toHaveLength(8);
+    expect(rail.querySelectorAll("nav a, nav button")).toHaveLength(9);
+    expect(rail.querySelector('[data-activity-rail-item="guard"]')?.getAttribute("href")).toBe(
+      "/guard",
+    );
     expect(footer.getBoundingClientRect().width).toBe(906);
     expect(footer.getBoundingClientRect().top).toBe(782);
 
-    for (const path of ["/overview", "/transfer", "/metrics", "/usage"]) {
+    for (const path of ["/overview", "/transfer", "/metrics", "/usage", "/guard"]) {
       await act(() => router.navigate({ to: path as never }));
       expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
       expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
@@ -402,6 +405,7 @@ describe("shared desktop shell", () => {
     await expect.element(page.getByRole("heading", { name: "Usage" })).toBeVisible();
     await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
     const usagePage = wrapper.querySelector<HTMLElement>("[data-usage-page]")!;
+    expect(usagePage.textContent).not.toContain("Limits");
     expect(usagePage.getBoundingClientRect().width).toBe(858);
     expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(780);
     await act(async () => {

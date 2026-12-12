@@ -16,6 +16,7 @@ export type DrawerGroupMode = "project" | "time";
 export type DrawerMoreEntryId =
   | "discussionRoom"
   | "usage"
+  | "aiGuard"
   | "fileTransfer"
   | "scheduledTasks"
   | "workflows"
@@ -30,11 +31,12 @@ export interface DrawerMoreEntry {
 }
 
 /**
- * 2×4 "More" destinations: 群聊、用量、互传、定时、工作流、性能、拉取请求、议题.
+ * Destinations available to the workspace drawer.
  */
 export const DRAWER_MORE_ENTRIES: readonly DrawerMoreEntry[] = [
   { id: "discussionRoom", icon: "bubble.left.and.bubble.right", primaryInMore: true },
   { id: "usage", icon: "chart.bar.xaxis", primaryInMore: true },
+  { id: "aiGuard", icon: "checkmark.shield", primaryInMore: true },
   { id: "fileTransfer", icon: "arrow.left.arrow.right", primaryInMore: true },
   { id: "scheduledTasks", icon: "clock", primaryInMore: true },
   { id: "workflows", icon: "point.3.connected.trianglepath.dotted", primaryInMore: true },

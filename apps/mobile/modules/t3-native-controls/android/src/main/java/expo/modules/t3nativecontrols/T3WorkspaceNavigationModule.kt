@@ -141,7 +141,7 @@ class T3WorkspaceNavigationView(
   private val onTabSelected by EventDispatcher()
   private val onNewThread by EventDispatcher()
   private val onOverlayChange by EventDispatcher()
-  var tabs by mutableStateOf(listOf("threads", "assistants", "fileTransfer", "usage", "settings"))
+  var tabs by mutableStateOf(listOf("threads", "assistants", "aiGuard", "usage", "settings"))
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
@@ -435,6 +435,7 @@ class T3WorkspaceNavigationView(
   private fun tabTitle(tab: String) = tabTitles[tab] ?: when (tab) {
     "threads" -> "Chats"
     "assistants" -> "助手"
+    "aiGuard" -> "守卫"
     "fileTransfer" -> "Transfer"
     "pullRequests" -> "Pulls"
     "issues" -> "Issues"
@@ -462,6 +463,7 @@ class T3WorkspaceNavigationView(
     when (tab) {
       "threads" -> R.drawable.t3_chats
       "assistants" -> R.drawable.t3_assistants
+      "aiGuard" -> R.drawable.t3_ai_guard
       "fileTransfer" -> R.drawable.t3_file_transfer
       "pullRequests" -> R.drawable.t3_pull_requests
       "issues" -> R.drawable.t3_issues

@@ -71,6 +71,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
     issues: 0,
     workflows: 0,
     usage: 0,
+    aiGuard: 0,
     fileTransfer: 0,
     systemMetrics: 0,
     settings: 0,

@@ -269,19 +269,21 @@ export function WorkspaceNativeTabs(props: {
                         ? { type: "sfSymbol", name: "star.fill" }
                         : tab === "usage"
                           ? { type: "sfSymbol", name: "chart.bar.fill" }
-                          : tab === "fileTransfer"
-                            ? {
-                                type: "sfSymbol",
-                                name: "arrow.left.arrow.right.circle.fill",
-                              }
-                            : tab === "systemMetrics"
-                              ? { type: "sfSymbol", name: "cpu.fill" }
-                              : tab === "workflows"
-                                ? {
-                                    type: "sfSymbol",
-                                    name: "point.3.filled.connected.trianglepath.dotted",
-                                  }
-                                : undefined,
+                          : tab === "aiGuard"
+                            ? { type: "sfSymbol", name: "checkmark.shield.fill" }
+                            : tab === "fileTransfer"
+                              ? {
+                                  type: "sfSymbol",
+                                  name: "arrow.left.arrow.right.circle.fill",
+                                }
+                              : tab === "systemMetrics"
+                                ? { type: "sfSymbol", name: "cpu.fill" }
+                                : tab === "workflows"
+                                  ? {
+                                      type: "sfSymbol",
+                                      name: "point.3.filled.connected.trianglepath.dotted",
+                                    }
+                                  : undefined,
                   overrideScrollViewContentInsetAdjustmentBehavior: false,
                 }}
               >

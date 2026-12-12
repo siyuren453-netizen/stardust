@@ -34,6 +34,7 @@ const usageCommandOrder = new Map<KeybindingCommand, number>(
     "usage.open" as const,
     ...METRIC_OPTIONS.map((option) => option.command),
     // Opens Settings → Storage & cleanup; it no longer selects a usage metric.
+    "usage.limits" as const,
     "usage.disk" as const,
     ...WINDOW_OPTIONS.map((option) => option.command),
   ].map((command, index) => [command, index]),
@@ -527,13 +528,14 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
 const USAGE_COMMAND_LABELS: Record<
   | (typeof METRIC_OPTIONS)[number]["command"]
   | (typeof WINDOW_OPTIONS)[number]["command"]
+  | "usage.limits"
   | "usage.disk",
   string
 > = {
   "usage.cost": msg("Usage: Cost"),
   "usage.disk": msg("Usage: Cleanup"),
   "usage.tokens": msg("Usage: Tokens"),
-  "usage.limits": msg("Usage: Limits"),
+  "usage.limits": msg("AI Guard"),
   "usage.period.day": msg("Usage: Period: Past 24h"),
   "usage.period.week": msg("Usage: Period: 7 days"),
   "usage.period.month": msg("Usage: Period: 30 days"),

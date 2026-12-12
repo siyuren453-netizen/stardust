@@ -4,8 +4,7 @@ import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/cont
 import type { UsageChartMetric } from "./UsageProviderChart";
 import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybindings";
 
-/** "disk" survives only so an old saved choice still reads; the tab itself moved to Settings → Storage & cleanup. */
-export type UsageMetric = UsageChartMetric | "limits" | "disk";
+export type UsageMetric = UsageChartMetric;
 export const METRIC_OPTIONS = [
   {
     value: "cost",
@@ -20,13 +19,6 @@ export const METRIC_OPTIONS = [
       return quotaPanelText("Tokens");
     },
     command: "usage.tokens",
-  },
-  {
-    value: "limits",
-    get label() {
-      return uiText("Limits");
-    },
-    command: "usage.limits",
   },
 ] as const satisfies readonly { value: UsageMetric; label: string; command: KeybindingCommand }[];
 

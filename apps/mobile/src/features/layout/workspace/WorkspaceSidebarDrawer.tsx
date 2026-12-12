@@ -399,6 +399,9 @@ export function WorkspaceSidebarContent(props: {
           if (primaryTabs.includes("usage")) selectTab("usage");
           else openSettings(navigation, "SettingsUsage");
           return;
+        case "aiGuard":
+          selectTab("aiGuard");
+          return;
         case "fileTransfer":
           if (primaryTabs.includes("fileTransfer")) {
             selectTab("fileTransfer");
@@ -453,6 +456,8 @@ export function WorkspaceSidebarContent(props: {
         return gt("Group chat", { $context: "mobile drawer more tile" });
       case "usage":
         return gt("Usage", { $context: "mobile drawer more tile" });
+      case "aiGuard":
+        return gt("Guard", { $context: "AI account guard navigation tab" });
       case "fileTransfer":
         return gt("Transfer", { $context: "mobile drawer more tile" });
       case "scheduledTasks":

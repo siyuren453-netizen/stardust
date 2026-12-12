@@ -18,7 +18,7 @@ export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
 export type SinglePageWorkspaceTab = Extract<
   WorkspaceTab,
-  "assistants" | "usage" | "workflows" | "fileTransfer" | "systemMetrics"
+  "assistants" | "usage" | "workflows" | "aiGuard" | "fileTransfer" | "systemMetrics"
 >;
 
 export function isSinglePageWorkspaceTab(tab: WorkspaceTab): tab is SinglePageWorkspaceTab {
@@ -26,6 +26,7 @@ export function isSinglePageWorkspaceTab(tab: WorkspaceTab): tab is SinglePageWo
     tab === "assistants" ||
     tab === "usage" ||
     tab === "workflows" ||
+    tab === "aiGuard" ||
     tab === "fileTransfer" ||
     tab === "systemMetrics"
   );
@@ -73,6 +74,7 @@ export function initialWorkspaceTabsState(
       issues: emptyTab(),
       workflows: emptyTab(),
       usage: emptyTab(),
+      aiGuard: emptyTab(),
       fileTransfer: emptyTab(),
       systemMetrics: emptyTab(),
       settings: emptyTab(),

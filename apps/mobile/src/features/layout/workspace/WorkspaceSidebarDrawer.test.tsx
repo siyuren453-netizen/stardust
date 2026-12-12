@@ -353,7 +353,7 @@ import { DrawerMenuButton, WorkspaceDrawerProvider } from "./WorkspaceDrawerCont
 import { WorkspaceSidebarContent, WorkspaceSidebarDrawer } from "./WorkspaceSidebarDrawer";
 
 describe("WorkspaceSidebarDrawer", () => {
-  it("renders all top nav entries, expands the 2x4 More grid (8 tools incl. PRs & Issues), supports archived filter, and renders pinned sidebar mode", () => {
+  it("renders all top nav entries, expands More including guard and transfer, supports archived filter, and renders pinned sidebar mode", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -387,7 +387,7 @@ describe("WorkspaceSidebarDrawer", () => {
       expect(threadsBtn.getAttribute("aria-label")).toBe("Threads, 1 waiting for approval");
       expect(container.querySelector('[data-testid="drawer-nav-assistants"]')).not.toBeNull();
 
-      // Expand More -> exact 2x4 8 destinations
+      // Expand More -> all destinations
       const moreToggle = container.querySelector('[data-testid="drawer-nav-more-toggle"]')!;
       expect(container.querySelector('[data-testid="drawer-more-entries"]')).toBeNull();
       act(() => {
@@ -397,6 +397,7 @@ describe("WorkspaceSidebarDrawer", () => {
       const moreIds = [
         "drawer-more-discussionRoom",
         "drawer-more-usage",
+        "drawer-more-aiGuard",
         "drawer-more-fileTransfer",
         "drawer-more-scheduledTasks",
         "drawer-more-workflows",
@@ -417,7 +418,7 @@ describe("WorkspaceSidebarDrawer", () => {
       expect(
         container.querySelector('[data-testid="drawer-more-entries"]')?.querySelectorAll("button")
           .length,
-      ).toBe(8);
+      ).toBe(moreIds.length);
 
       // Switch filter to Archived -> displays archived sessions
       const archivedBtn = container.querySelector('[data-testid="drawer-filter-archived"]')!;

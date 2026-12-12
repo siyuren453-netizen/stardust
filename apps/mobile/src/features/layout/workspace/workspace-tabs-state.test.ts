@@ -73,8 +73,9 @@ describe("workspace root navigation", () => {
     expect(resolveWorkspaceTabOrder(undefined)).toEqual([
       "threads",
       "assistants",
-      "fileTransfer",
+      "aiGuard",
       "usage",
+      "fileTransfer",
       "pullRequests",
       "issues",
       "systemMetrics",
@@ -84,6 +85,7 @@ describe("workspace root navigation", () => {
       "issues",
       "threads",
       "assistants",
+      "aiGuard",
       "fileTransfer",
       "pullRequests",
       "systemMetrics",
@@ -200,7 +202,13 @@ describe("workspace root navigation", () => {
       query: "retained",
       tab: "threads",
     });
-    for (const tab of ["assistants", "usage", "fileTransfer", "systemMetrics"] as const) {
+    for (const tab of [
+      "assistants",
+      "usage",
+      "aiGuard",
+      "fileTransfer",
+      "systemMetrics",
+    ] as const) {
       state = workspaceTabsReducer(state, { type: "select", tab });
       expect(state.selectedTab).toBe(tab);
       expect(workspaceTabsReducer(state, { type: "search" })).toBe(state);
@@ -285,7 +293,7 @@ vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
 vi.mock("../../pull-requests/PullRequestsScreen", () => ({ PullRequestsScreen: () => null }));
 vi.mock("../../issues/IssuesScreen", () => ({ IssuesScreen: () => null }));
 vi.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null }));
-vi.mock("./AndroidWorkspaceNavigation", () => ({
+vi.mock("./AndroidWorkspaceNavigation.android", () => ({
   AndroidWorkspaceNavigation: () => null,
   FloatingWorkspaceTabs: () => null,
 }));

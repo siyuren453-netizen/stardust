@@ -3,6 +3,9 @@ import * as DateTime from "effect/DateTime";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { buildProjectActionItems } from "./CommandPalette.logic";
 import { useAssistantText } from "../custom/i18n/assistantText";
+import { ShieldCheckIcon } from "lucide-react";
+import { isGuardHost } from "../custom/AiGuardPage";
+import { useCustomText } from "../custom/i18n/customText";
 import { useFileTransferText } from "../custom/i18n/fileTransferText";
 import { useOrchestratorRoomsText } from "../custom/i18n/orchestratorRoomsText";
 import { useOverviewText } from "../custom/i18n/overviewText";
@@ -493,6 +496,7 @@ function OpenCommandPaletteDialog(props: {
 }) {
   const gt = useGT();
   const assistantText = useAssistantText();
+  const guardText = useCustomText();
   const { t: fileTransferText } = useFileTransferText();
   const { t: systemMetricsText } = useSystemMetricsText();
   const { t: orchestratorRoomsText } = useOrchestratorRoomsText();
@@ -2009,6 +2013,17 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  if (isGuardHost())
+    actionItems.push({
+      kind: "action",
+      value: "action:ai-guard",
+      searchTerms: ["guard", "magpie", "2FA", guardText("AI Guard")],
+      title: guardText("AI Guard"),
+      icon: <ShieldCheckIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/guard" });
+      },
+    });
   actionItems.push({
     kind: "action",
     value: "action:file-transfer",

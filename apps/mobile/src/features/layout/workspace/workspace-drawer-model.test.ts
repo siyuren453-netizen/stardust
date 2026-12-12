@@ -61,11 +61,12 @@ function makeThread(
 }
 
 describe("workspace drawer model", () => {
-  it("exposes the exact 2×4 More destinations and 5 filters including archived", () => {
+  it("exposes the More destinations and 5 filters including archived", () => {
     const ids = DRAWER_MORE_ENTRIES.map((entry) => entry.id);
     expect(ids).toEqual([
       "discussionRoom",
       "usage",
+      "aiGuard",
       "fileTransfer",
       "scheduledTasks",
       "workflows",
