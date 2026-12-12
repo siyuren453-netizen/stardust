@@ -6,6 +6,7 @@ import "vite-plus/test/config";
 const reactTests = [
   "src/custom/ThreadQuotaBar.test.tsx",
   "src/custom/useFileTransferTextDraft.test.tsx",
+  "src/custom/useFileTransferScreenData.react.test.tsx",
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/layout/workspace/WorkspaceSidebarDrawer.test.tsx",
   "src/features/layout/workspace/WorkspacePageBar.android.test.tsx",
