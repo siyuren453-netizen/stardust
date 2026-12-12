@@ -101,7 +101,6 @@ function GuardClient({
 }) {
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
   const { themeAppearance } = useAppearancePreferences();
-  const top = useBarOverlap();
   const bottom = useWorkspaceTabs()?.bottomClearance ?? 0;
   const web = useRef<WebView<object>>(null);
   const active = useRef<AbortController | null>(null);
@@ -172,7 +171,7 @@ function GuardClient({
   }
 
   return (
-    <View className="flex-1 bg-screen" style={{ paddingTop: top, paddingBottom: bottom }}>
+    <View className="flex-1 bg-screen" style={{ paddingBottom: bottom }}>
       {prepared && html && !error ? (
         <WebView<object>
           ref={web}
