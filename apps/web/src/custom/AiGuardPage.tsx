@@ -51,6 +51,8 @@ import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
+  DialogHeader,
+  DialogPanel,
   DialogPopup,
   DialogTitle,
   DialogDescription,
@@ -612,100 +614,107 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
     >
       <DialogPopup {...(passwordOnly ? { initialFocus: passwordRef } : {})}>
         <form
-          className="grid gap-4"
+          className="flex min-h-0 flex-col"
           autoComplete={form.kind === "saveLogin" ? "on" : "off"}
           onSubmit={(e) => {
             e.preventDefault();
             c.submit(fields, backup);
           }}
         >
-          <DialogTitle>{guardFormTitle(form, text)}</DialogTitle>
-          {formDescription(form, text) ? (
-            <DialogDescription>{formDescription(form, text)}</DialogDescription>
-          ) : null}
-          {form.kind === "importLogins" ? (
-            <>
-              <label className={line + " text-sm"}>
-                {text("Choose CSV file")}
-                <input
-                  type="file"
-                  className="max-w-56"
-                  accept=".csv,text/csv"
-                  disabled={state.busy || form.reading}
-                  onChange={(e) => {
-                    const file = e.currentTarget.files?.[0];
-                    e.currentTarget.value = "";
-                    void c.pickLogins(async () => {
-                      if (!file) return null;
-                      if (file.size > guardImportFileLimit) throw Error();
-                      return file.text();
-                    });
-                  }}
-                />
+          <DialogHeader>
+            <DialogTitle>{guardFormTitle(form, text)}</DialogTitle>
+            {formDescription(form, text) ? (
+              <DialogDescription>{formDescription(form, text)}</DialogDescription>
+            ) : null}
+          </DialogHeader>
+          <DialogPanel scrollFade={false}>
+            {form.kind === "importLogins" ? (
+              <>
+                <label className={line + " text-sm"}>
+                  {text("Choose CSV file")}
+                  <input
+                    type="file"
+                    className="max-w-56"
+                    accept=".csv,text/csv"
+                    disabled={state.busy || form.reading}
+                    onChange={(e) => {
+                      const file = e.currentTarget.files?.[0];
+                      e.currentTarget.value = "";
+                      void c.pickLogins(async () => {
+                        if (!file) return null;
+                        if (file.size > guardImportFileLimit) throw Error();
+                        return file.text();
+                      });
+                    }}
+                  />
+                </label>
+                {form.count ? (
+                  <div role="status" className="text-sm">
+                    {text(
+                      "Matched {count} accounts. Skipped {skipped} rows. Matches will be checked again on import.",
+                      {
+                        count: form.count,
+                        skipped: form.skipped ?? 0,
+                      },
+                    )}
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+            {guardFields(form, fields).map((f) => (
+              <label
+                key={f.key}
+                className={form.kind === "saveLogin" ? "grid gap-1.5 text-sm" : line + " text-sm"}
+              >
+                {f.label}
+                {f.type === "file" ? (
+                  <input
+                    type="file"
+                    className="max-w-56"
+                    accept=".json"
+                    onChange={(e) => {
+                      saveBackup(undefined);
+                      void read(e.target.files?.[0]).catch(() =>
+                        c.fail(Error(text("Could not read the backup."))),
+                      );
+                    }}
+                  />
+                ) : f.type === "toggle" ? (
+                  <input
+                    type="checkbox"
+                    checked={fields[f.key] === "true"}
+                    onChange={(e) => update(f.key, String(e.target.checked))}
+                  />
+                ) : f.options ? (
+                  <select
+                    className={fieldClass}
+                    value={fields[f.key] ?? f.options[0]}
+                    onChange={(e) => update(f.key, e.target.value)}
+                  >
+                    {f.options.map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    ref={f.autoComplete === "current-password" ? passwordRef : undefined}
+                    name={f.key}
+                    className={fieldClass}
+                    type={f.type === "secret" ? "password" : "text"}
+                    autoComplete={f.autoComplete ?? "off"}
+                    placeholder={f.placeholder}
+                    value={fields[f.key] ?? ""}
+                    onChange={(e) => update(f.key, e.target.value)}
+                  />
+                )}
               </label>
-              {form.count ? (
-                <div role="status" className="text-sm">
-                  {text(
-                    "Matched {count} accounts. Skipped {skipped} rows. Matches will be checked again on import.",
-                    {
-                      count: form.count,
-                      skipped: form.skipped ?? 0,
-                    },
-                  )}
-                </div>
-              ) : null}
-            </>
-          ) : null}
-          {guardFields(form, fields).map((f) => (
-            <label key={f.key} className={line + " text-sm"}>
-              {f.label}
-              {f.type === "file" ? (
-                <input
-                  type="file"
-                  className="max-w-56"
-                  accept=".json"
-                  onChange={(e) => {
-                    saveBackup(undefined);
-                    void read(e.target.files?.[0]).catch(() =>
-                      c.fail(Error(text("Could not read the backup."))),
-                    );
-                  }}
-                />
-              ) : f.type === "toggle" ? (
-                <input
-                  type="checkbox"
-                  checked={fields[f.key] === "true"}
-                  onChange={(e) => update(f.key, String(e.target.checked))}
-                />
-              ) : f.options ? (
-                <select
-                  className={fieldClass}
-                  value={fields[f.key] ?? f.options[0]}
-                  onChange={(e) => update(f.key, e.target.value)}
-                >
-                  {f.options.map((v) => (
-                    <option key={v}>{v}</option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  ref={f.autoComplete === "current-password" ? passwordRef : undefined}
-                  name={f.key}
-                  className={fieldClass}
-                  type={f.type === "secret" ? "password" : "text"}
-                  autoComplete={f.autoComplete ?? "off"}
-                  placeholder={f.placeholder}
-                  value={fields[f.key] ?? ""}
-                  onChange={(e) => update(f.key, e.target.value)}
-                />
-              )}
-            </label>
-          ))}
-          {state.error ? (
-            <div role="alert" className="text-destructive">
-              {state.error}
-            </div>
-          ) : null}
+            ))}
+            {state.error ? (
+              <div role="alert" className="wrap-anywhere text-sm text-destructive">
+                {state.error}
+              </div>
+            ) : null}
+          </DialogPanel>
           <DialogFooter>
             <Button
               type="button"

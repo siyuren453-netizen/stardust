@@ -92,6 +92,10 @@ it("opens just the missing password and refuses autofill for a different account
   const login = page.getByLabelText("登录账号");
   const save = page.getByRole("button", { name: "保存", exact: true });
   await expect.element(password).toHaveFocus();
+  const dialog = page.getByRole("dialog").element().getBoundingClientRect();
+  const input = password.element().getBoundingClientRect();
+  expect(input.left).toBeGreaterThan(dialog.left);
+  expect(input.right).toBeLessThan(dialog.right);
   await expect.element(login).toHaveValue("sample1@example.org");
   await expect.element(page.getByLabelText("两步验证密钥")).not.toBeInTheDocument();
   await login.fill("another@example.org");
