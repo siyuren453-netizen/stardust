@@ -1,5 +1,4 @@
 {
-  "94a14aeb5fc77a0f": "AI Guard",
   "4bcfa3b976a421cf": "Side chat",
   "23be753133ae6950": "Thread",
   "0001ae5846061bb6": "Thread on {machine}",
@@ -8789,6 +8788,7 @@
   "8f43a21871389594": "Usage: Cost",
   "f6ad6f17453f7434": "Usage: Cleanup",
   "18f76b5ef95b84ff": "Usage: Tokens",
+  "fef5235b125d7515": "Usage: Limits",
   "23048409b4d68d25": "Usage: Period: Past 24h",
   "3d020305e2e56076": "Usage: Period: 7 days",
   "1a2dc81e3dc40be8": "Usage: Period: 30 days",

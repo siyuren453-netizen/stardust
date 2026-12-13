@@ -22,7 +22,7 @@ export interface ThreadHeaderProps {
   readonly subtitle: string;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
-  readonly draft?: boolean;
+  readonly draft?: { readonly transfer: AppBarAction };
   readonly hasThreadCwd: boolean;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
@@ -158,7 +158,7 @@ export function ThreadHeader(
             }
           : undefined
       }
-      actions={actions}
+      actions={props.draft ? [props.draft.transfer, ...actions] : actions}
       menus={
         toolItems.length > 0 ? [...(useCompactToolsMenu ? [] : menus), conversationMenu] : menus
       }

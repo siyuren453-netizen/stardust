@@ -25,6 +25,8 @@ vi.mock(import("../state/server"), async (original) => {
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+b", command: "sidebar.toggle", when: "!terminalFocus" },
+    { key: "t", command: "usage.tokens", when: "usagePageOpen" },
+    { key: "l", command: "usage.limits", when: "usagePageOpen" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -405,7 +407,13 @@ describe("shared desktop shell", () => {
     await expect.element(page.getByRole("heading", { name: "Usage" })).toBeVisible();
     await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
     const usagePage = wrapper.querySelector<HTMLElement>("[data-usage-page]")!;
-    expect(usagePage.textContent).not.toContain("Limits");
+    expect(usagePage.textContent).toContain("Limits");
+    await expect.element(page.getByRole("button", { name: "Refresh limits" })).toBeVisible();
+    await userEvent.keyboard("t");
+    await expect.element(page.getByRole("button", { name: "Refresh usage" })).toBeVisible();
+    await userEvent.keyboard("l");
+    await expect.element(page.getByRole("button", { name: "Refresh limits" })).toBeVisible();
+    expect(router.state.location.pathname).toBe("/usage");
     expect(usagePage.getBoundingClientRect().width).toBe(858);
     expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(780);
     await act(async () => {

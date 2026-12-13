@@ -2,7 +2,7 @@ import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
-import { DraftThreadHeader } from "./DraftThreadHeader";
+import { DraftThreadHeader, NewTaskFallbackHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { submittedThreadParams } from "./thread-route-state";
@@ -12,7 +12,6 @@ import { useRememberThreadProject } from "./useRememberThreadProject";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
-import { AppBar } from "../../components/ui/AppBar";
 import { ThreadId } from "@t3tools/contracts";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -1124,7 +1123,14 @@ export function NewTaskDraftScreen(props: {
 
     if (isPhoneLocalEnvironment) {
       return (
-        <ThreadScreenFallback header={<AppBar title={gt("New thread")} onBack={goBack} />}>
+        <ThreadScreenFallback
+          header={
+            <NewTaskFallbackHeader
+              environmentId={selectedProject?.environmentId ?? flow.selectedEnvironmentId}
+              onBack={goBack}
+            />
+          }
+        >
           <View className="flex-1 justify-center px-5 pb-8">
             <View
               className="items-center gap-4 rounded-3xl border border-border-subtle bg-grouped-card px-6 py-7"
@@ -1171,7 +1177,14 @@ export function NewTaskDraftScreen(props: {
     }
 
     return (
-      <ThreadScreenFallback header={<AppBar title={gt("New thread")} onBack={goBack} />}>
+      <ThreadScreenFallback
+        header={
+          <NewTaskFallbackHeader
+            environmentId={selectedProject?.environmentId ?? flow.selectedEnvironmentId}
+            onBack={goBack}
+          />
+        }
+      >
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
           <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
             {environmentControl}

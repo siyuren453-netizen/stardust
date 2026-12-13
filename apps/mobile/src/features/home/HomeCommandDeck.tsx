@@ -14,7 +14,7 @@ interface HomeCommandDeckProps {
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly devices: Omit<HomeGlimmerStatusBarProps, "selectedEnvironmentId" | "appearance">;
   readonly activity: Omit<HomeGlimmerHeroSectionProps, "appearance" | "visible">;
-  readonly onOpenUsage?: (() => void) | undefined;
+  readonly onOpenUsage?: ((environmentId: EnvironmentId) => void) | undefined;
 }
 
 export function HomeCommandDeck(props: HomeCommandDeckProps) {

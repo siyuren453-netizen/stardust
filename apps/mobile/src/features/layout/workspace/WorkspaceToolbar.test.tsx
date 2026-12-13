@@ -10,6 +10,8 @@ import { WorkspaceToolbar } from "./WorkspaceToolbar";
 const harness = vi.hoisted(() => ({
   activeTask: null as { percent: number | null } | null,
   transferInBar: false,
+  searchMode: "resting",
+  query: "",
   hasUnread: false,
   items: [] as NativeStackHeaderItem[],
 }));
@@ -66,7 +68,10 @@ vi.mock("./navigation-tabs", () => ({
 vi.mock("./WorkspaceTabsContext", () => ({
   useWorkspaceTabs: () => ({
     settingsOpen: false,
-    state: { selectedTab: "threads", tabs: { threads: { searchMode: "resting" } } },
+    state: {
+      selectedTab: "threads",
+      tabs: { threads: { searchMode: harness.searchMode, query: harness.query } },
+    },
   }),
 }));
 vi.mock("./useSystemWorkspaceTabBar", () => ({
@@ -115,3 +120,23 @@ it.each([
     );
   },
 );
+
+it("restores transfer after leaving an empty search to compose, without obscuring live search", () => {
+  harness.transferInBar = false;
+  harness.searchMode = "expanded";
+  try {
+    for (const query of ["", "project"]) {
+      harness.query = query;
+      harness.items = [];
+      renderToStaticMarkup(<WorkspaceToolbar onNewTask={vi.fn()} />);
+      expect(
+        harness.items.some(
+          (item) => item.type === "button" && item.identifier === "workspace-file-transfer",
+        ),
+      ).toBe(!query);
+    }
+  } finally {
+    harness.searchMode = "resting";
+    harness.query = "";
+  }
+});

@@ -133,7 +133,7 @@ export interface HomeGlimmerQuotaSummaryProps {
   readonly appearance: MobileThemeAppearance;
   readonly isRainyWindow?: boolean | undefined;
   readonly selectedEnvironmentId: EnvironmentId | null;
-  readonly onOpenUsage?: (() => void) | undefined;
+  readonly onOpenUsage?: ((environmentId: EnvironmentId) => void) | undefined;
 }
 
 function HomeQuotaDeckBar(props: {
@@ -305,7 +305,7 @@ function useHomeQuotaSource(props: HomeQuotaSourceProps) {
 
 export function HomeCommandDeckQuota(
   props: HomeQuotaSourceProps & {
-    readonly onOpenUsage?: (() => void) | undefined;
+    readonly onOpenUsage?: ((environmentId: EnvironmentId) => void) | undefined;
   },
 ) {
   const { overview, tokens, activeEntry, connected } = useHomeQuotaSource(props);
@@ -315,7 +315,7 @@ export function HomeCommandDeckQuota(
       cards={overview.cards}
       colors={tokens}
       connected={connected}
-      onOpenUsage={props.onOpenUsage}
+      onOpenUsage={props.onOpenUsage && (() => props.onOpenUsage?.(activeEntry.environmentId))}
     />
   );
 }
@@ -369,6 +369,10 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
   const extraHttpCards = overview.cards.filter(
     (card) => card.id.startsWith("http:") && !shownCardIds.has(card.id),
   );
+  const openLimits =
+    props.onOpenUsage && activeEntry
+      ? () => props.onOpenUsage?.(activeEntry.environmentId)
+      : undefined;
   const customApiSites = balanceSummary.sites;
 
   if (props.accounts) {
@@ -435,7 +439,7 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                 quick
                   ? () => setStickyComposerModelSelection({ ...preferred, ...backup.model })
                   : choices.length < 2
-                    ? props.onOpenUsage
+                    ? openLimits
                     : undefined
               }
               accessibilityRole="button"
@@ -515,7 +519,7 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             <Pressable
               key={card.id}
               accessibilityRole="button"
-              onPress={props.onOpenUsage}
+              onPress={openLimits}
               className={`min-h-[54px] flex-row items-center gap-3 px-3.5 py-2.5 ${hasNextRow ? "border-b border-border" : ""}`}
             >
               {card.driver ? (
@@ -581,7 +585,7 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             <Pressable
               key={site.key}
               accessibilityRole="button"
-              onPress={props.onOpenUsage}
+              onPress={openLimits}
               className={`min-h-[54px] flex-row items-center gap-3 px-3.5 py-2.5 ${hasNextRow ? "border-b border-border" : ""}`}
             >
               <View className="size-[19px] items-center justify-center">
@@ -618,10 +622,10 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
-        disabled={props.onOpenUsage === undefined}
+        disabled={openLimits === undefined}
         onPress={() => {
           void Haptics.selectionAsync().catch(() => undefined);
-          props.onOpenUsage?.();
+          openLimits?.();
         }}
         className="active:opacity-80"
       >
@@ -759,10 +763,10 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
           label,
           ...summaryRings.map((item) => `${item.label} ${item.percent}%`),
         ].join(", ")}
-        disabled={props.onOpenUsage === undefined}
+        disabled={openLimits === undefined}
         onPress={() => {
           void Haptics.selectionAsync().catch(() => undefined);
-          props.onOpenUsage?.();
+          openLimits?.();
         }}
         className="min-h-[44px] shrink-0 flex-row items-center justify-end gap-1.5 active:opacity-70"
       >
@@ -806,10 +810,10 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
         label,
         ...summaryRings.map((item) => `${item.label} ${item.percent}%`),
       ].join(", ")}
-      disabled={props.onOpenUsage === undefined}
+      disabled={openLimits === undefined}
       onPress={() => {
         void Haptics.selectionAsync().catch(() => undefined);
-        props.onOpenUsage?.();
+        openLimits?.();
       }}
       className="min-h-[44px] max-w-full flex-row flex-wrap items-center justify-end gap-x-2 gap-y-1 active:opacity-70"
       style={{ flexGrow: 1 }}

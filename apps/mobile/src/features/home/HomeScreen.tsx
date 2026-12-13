@@ -163,7 +163,7 @@ interface HomeScreenProps {
   readonly onOpenAssistants?: () => void;
   readonly onOpenPhoneLocalControl?: () => void;
   readonly onStartPhoneLocalChat?: () => void;
-  readonly onOpenUsage?: () => void;
+  readonly onOpenUsage?: (environmentId: EnvironmentId) => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onQuickReplyThread?: (thread: EnvironmentThreadShell, text: string) => void;

@@ -6,7 +6,11 @@ import { vcsActionLabelText } from "@t3tools/client-runtime/state/vcs";
 import { useGT, useMessages } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
-import { AuthFilesystemReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  AuthSourceControlWriteScope,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -17,6 +21,17 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsActionManager, vcsEnvironment } from "../../state/vcs";
 import { useVcsActionState } from "../../state/use-vcs-action-state";
 import { ThreadHeader } from "./ThreadHeader";
+import { useFileTransferAction } from "../transfer/useFileTransferAction";
+import { AppBar } from "../../components/ui/AppBar";
+
+export function NewTaskFallbackHeader(props: {
+  environmentId: EnvironmentId | null;
+  onBack: () => void;
+}) {
+  const gt = useGT();
+  const transfer = useFileTransferAction(props.environmentId);
+  return <AppBar title={gt("New thread")} onBack={props.onBack} actions={[transfer]} />;
+}
 
 export function DraftThreadHeader(props: {
   readonly thread: EnvironmentThreadShell;
@@ -27,6 +42,7 @@ export function DraftThreadHeader(props: {
   const messages = useMessages();
   const navigation = useNavigation();
   const environmentId = props.thread.environmentId;
+  const transfer = useFileTransferAction(environmentId);
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canWriteGit = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const status = useEnvironmentQuery(
@@ -54,7 +70,7 @@ export function DraftThreadHeader(props: {
     Dialog.alert(gt("Available after the first message"), gt("This action needs a saved thread."));
   return (
     <ThreadHeader
-      draft
+      draft={{ transfer }}
       title={displayThreadTitle(DEFAULT_THREAD_TITLE, messages)}
       subtitle=""
       hasThreadCwd={props.cwd !== null}

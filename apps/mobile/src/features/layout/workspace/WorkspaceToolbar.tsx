@@ -83,13 +83,14 @@ export function WorkspaceToolbar(props: {
   const isTabActive = (tab: typeof selectedTab) =>
     tab === "settings" ? tabActive : isListTabActive(tab);
   const foldedSearch = deviceType === "duo-folded";
+  const searchOpen = shouldRestoreNativeSearch(tab, duoSearch);
   const compactButtonSearch =
     NATIVE_LIQUID_GLASS_SUPPORTED && !bottomSearch && (foldedSearch || !props.sidebar);
   const primaryColumn = use(NativePrimaryColumnContext);
   // UIKit hosts integrated search outside the sidebar's sliding content.
   // Mount it after native appearance so it cannot precede the pane's reveal.
   const searchVisible = compactButtonSearch
-    ? tab.searchMode !== "resting"
+    ? searchOpen
     : deviceType !== "duo-unfolded" || primaryColumn?.presented !== false;
   const enterSearch = useCallback(() => {
     workspace.dispatch({
@@ -121,12 +122,7 @@ export function WorkspaceToolbar(props: {
   const restoreSearch = () => {
     // A search cancelled while its screen was covered leaves its text in the native field.
     if (tab.searchMode === "resting") searchRef.current?.setText("");
-    if (
-      searchHostVisible &&
-      searchVisible &&
-      isTabActive(selectedTab) &&
-      shouldRestoreNativeSearch(tab, duoSearch)
-    ) {
+    if (searchHostVisible && searchVisible && isTabActive(selectedTab) && searchOpen) {
       searchRef.current?.setText(tab.query);
       // Integrated search collapses to its button when its screen reappears,
       // which would hide the query that still filters the list.
@@ -166,7 +162,7 @@ export function WorkspaceToolbar(props: {
       onPress={searchVisible ? () => searchRef.current?.cancelSearch() : focusSearch}
       separateBackground
     />
-  ) : compactButtonSearch && tab.searchMode === "resting" ? (
+  ) : compactButtonSearch && !searchOpen ? (
     <Toolbar.Button
       identifier="workspace-search"
       visibilityPriority="high"
@@ -228,7 +224,7 @@ export function WorkspaceToolbar(props: {
         </Toolbar>
       ) : (
         <Toolbar placement="right">
-          {showTransferShortcut && tab.searchMode === "resting" ? (
+          {showTransferShortcut && !searchOpen ? (
             <Toolbar.Button
               identifier="workspace-file-transfer"
               accessibilityLabel={fileTransfer.accessibilityLabel}

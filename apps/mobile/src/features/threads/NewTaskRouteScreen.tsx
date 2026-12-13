@@ -45,6 +45,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { useWorkspaceState } from "../../state/workspace";
 
 import { useIncomingShare } from "../sharing/IncomingShareProvider";
+import { useFileTransferAction } from "../transfer/useFileTransferAction";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import {
   filterProjectScopes,
@@ -139,6 +140,8 @@ function NewTaskHeader(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const { selectedEnvironmentId } = useNewTaskFlow();
+  const transfer = useFileTransferAction(selectedEnvironmentId);
   const goBack = () => {
     if (navigation.canGoBack()) navigation.goBack();
     else navigation.getParent()?.goBack();
@@ -153,13 +156,14 @@ function NewTaskHeader(props: {
         actions={
           props.canAddProject
             ? [
+                transfer,
                 {
                   accessibilityLabel: gt("Add project"),
                   icon: "plus",
                   onPress: () => navigation.dispatch(StackActions.push("AddProject")),
                 },
               ]
-            : []
+            : [transfer]
         }
         search={{
           value: props.searchText,

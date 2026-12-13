@@ -66,7 +66,7 @@ vi.mock("../../custom/customApiBalanceStore", () => ({
   useMobileCustomApiBalances: () => ({ summary: { sites: [] } }),
 }));
 describe("HomeCommandDeck quota", () => {
-  it("keeps the guard reachable without readings and only refreshes the selected online computer", () => {
+  it("opens limits for the displayed computer even without readings and refreshes only while online", () => {
     const onOpenUsage = vi.fn();
     const render = (selected: EnvironmentId | null = null, visible = true) =>
       renderToStaticMarkup(
@@ -109,6 +109,7 @@ describe("HomeCommandDeck quota", () => {
     expect(harness.refresh).toHaveBeenLastCalledWith("mac-mini");
     harness.press?.();
     expect(onOpenUsage).toHaveBeenCalledOnce();
+    expect(onOpenUsage).toHaveBeenLastCalledWith(first);
 
     render(first, false);
     expect(harness.refresh).toHaveBeenLastCalledWith("");
@@ -128,6 +129,7 @@ describe("HomeCommandDeck quota", () => {
     expect(harness.refresh).toHaveBeenLastCalledWith("second");
     harness.press?.();
     expect(onOpenUsage).toHaveBeenCalledTimes(2);
+    expect(onOpenUsage).toHaveBeenLastCalledWith(second);
 
     harness.presentations.set(first, {
       connection: { phase: "offline" },
@@ -139,6 +141,7 @@ describe("HomeCommandDeck quota", () => {
     expect(harness.refresh).toHaveBeenLastCalledWith("");
     harness.press?.();
     expect(onOpenUsage).toHaveBeenCalledTimes(3);
+    expect(onOpenUsage).toHaveBeenLastCalledWith(first);
 
     harness.presentations = new Map();
     expect(render()).not.toContain("<button");

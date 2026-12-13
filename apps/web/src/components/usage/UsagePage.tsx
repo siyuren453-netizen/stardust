@@ -22,12 +22,14 @@ import { UsageTypeRows } from "./UsageTypeRows";
 import { cacheInputRate, displayCostRows, reportedCostRows } from "./usagePresentation";
 
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
-import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
+import { usesChatGptSharing, type LimitPresentations } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import {
   USAGE_CONTRACT_VERSION,
+  AuthProvidersManageScope,
+  type ServerProvider,
   type EnvironmentId,
   type UsageProviderKind,
   type UsageSummaryInput,
@@ -40,6 +42,7 @@ import {
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useQuotaRefresh } from "./useQuotaRefresh";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -97,6 +100,8 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { useCloseUsage } from "../sidebar/mainAppLocation";
 import { isElectron } from "~/env";
 import { UsageDiskChip } from "./UsageDiskChip";
+import { UsageLimitsPooled } from "./UsageLimitsPooled";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { V9CostDashboard, V9TokensDashboard, type V9PeriodOption } from "./UsageAppleOverview";
@@ -191,6 +196,49 @@ function UsageModelDialogHost({
     />
   );
 }
+function UsageLimitsSection({
+  presentations,
+  selectedEnvironmentIds,
+  hiddenProviders,
+  now,
+}: {
+  readonly presentations: LimitPresentations;
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly now: number;
+}) {
+  const hiddenDrivers = new Set<ServerProvider["driver"]>(
+    [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
+  );
+  const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
+  const selected = new Map(
+    [...presentations].flatMap(([id, presentation]) => {
+      if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
+      const config = presentation.serverConfig;
+      if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
+      return [
+        [
+          id,
+          {
+            ...presentation,
+            serverConfig: {
+              ...config,
+              providers: config.providers.filter((provider) => isVisible(provider.driver)),
+              usageLimitSources: config.usageLimitSources?.flatMap((source) => {
+                const accounts = source.accounts.filter((account) => isVisible(account.driver));
+                return accounts.length === 0 && source.accounts.length > 0
+                  ? []
+                  : [{ ...source, accounts }];
+              }),
+            },
+          },
+        ] as const,
+      ];
+    }),
+  );
+  return <UsageLimitsPooled presentations={selected} now={now} />;
+}
+
 export function UsagePage() {
   const apple = useAppleMaterialTheme();
   const uiText = useUiText();
@@ -214,11 +262,14 @@ export function UsagePage() {
       preferences.windowDays === 1 ? "hour" : "day",
     ),
   }));
-  const metric = preferences.metric === "cost" ? "cost" : "tokens";
+  // Disk moved to Settings → Storage & cleanup; an old saved "disk" tab opens Cost.
+  const metric = preferences.metric === "disk" ? "cost" : preferences.metric;
+  const showingLimits = metric === "limits";
   const navigate = useNavigate();
   const closeUsage = useCloseUsage();
   const [motionTick, setMotionTick] = useState(0);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshingUsage, setRefreshingUsage] = useState(false);
+  const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -245,12 +296,20 @@ export function UsagePage() {
     shown,
     isPartial,
     refresh,
-  } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+  } = useUsage(window, selectedEnvironmentIds, hiddenProviders, !showingLimits);
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
+  const refreshableIds = useEnvironmentsWithScope(
+    selectedEnvironments.filter(
+      ({ environmentId, isConnected }) =>
+        isConnected && presentations.get(environmentId)?.serverConfig != null,
+    ),
+    AuthProvidersManageScope,
+  );
+  const limits = useQuotaRefresh(() => setLimitsNow(Date.now()), refreshableIds);
+  const isRefreshing = showingLimits ? limits.refreshing : refreshingUsage;
   const showingKept = shown !== null && shown.window !== window;
-
   const diskEnvironmentId =
     platformProfile.id === "mac"
       ? selectedEnvironments.find(
@@ -281,6 +340,7 @@ export function UsagePage() {
   };
   const selectMetric = (nextMetric: UsageMetric) => {
     setMotionTick((t) => t + 1);
+    if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
   const onUsageKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -299,12 +359,6 @@ export function UsagePage() {
       void closeUsage();
       return;
     }
-    if (command === "usage.limits") {
-      event.preventDefault();
-      event.stopPropagation();
-      void navigate({ to: "/guard" });
-      return;
-    }
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
     const periodOption = WINDOW_OPTIONS.find((option) => option.command === command);
     if (command === "usage.disk" && canReadDiagnostics) {
@@ -317,7 +371,7 @@ export function UsagePage() {
     event.preventDefault();
     event.stopPropagation();
     if (metricOption) selectMetric(metricOption.value);
-    if (periodOption) selectWindow(periodOption.days);
+    if (periodOption && !showingLimits) selectWindow(periodOption.days);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
@@ -326,6 +380,10 @@ export function UsagePage() {
     return () => globalThis.window.removeEventListener("keydown", onUsageKeyDown, true);
   }, []);
   const refreshWindow = () => {
+    if (showingLimits) {
+      void limits.refresh();
+      return;
+    }
     if (refreshingRef.current) return;
     setMotionTick((t) => t + 1);
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
@@ -338,12 +396,21 @@ export function UsagePage() {
       setWindowSelection({ days: windowDays, window: nextWindow });
     }
     refreshingRef.current = true;
-    setIsRefreshing(true);
+    setRefreshingUsage(true);
     void refresh(nextWindow).finally(() => {
       refreshingRef.current = false;
-      setIsRefreshing(false);
+      setRefreshingUsage(false);
     });
   };
+  const refreshDisabled =
+    isRefreshing || (showingLimits ? !limits.selectionKey : !canReadDiagnostics);
+  const autoRefreshLimits = useEffectEvent(() => {
+    void limits.refresh(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider limits from the server when the connected environment set changes
+  useEffect(() => {
+    if (showingLimits && limits.selectionKey) autoRefreshLimits();
+  }, [showingLimits, limits.selectionKey]);
   const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
   const hours =
     shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
@@ -369,8 +436,8 @@ export function UsagePage() {
             selectedEnvironments={selectedEnvironments}
             selectedEnvironmentIds={selectedEnvironmentIds}
             onSelectionChange={setSelectedEnvironmentIds}
-            showUsageStatus
-            refreshing={isRefreshing}
+            showUsageStatus={!showingLimits}
+            refreshing={refreshingUsage}
             isPartial={isPartial}
             duplicateSources={merged.duplicateSources}
             contractMismatches={merged.contractMismatches}
@@ -383,18 +450,27 @@ export function UsagePage() {
             onChange={(next) => updatePreferences({ hiddenProviders: next })}
           />
         </div>
+        {showingLimits && presentationsWithProviders.size > 0 ? (
+          <InlineButton onClick={() => void navigate({ to: "/settings/providers" })}>
+            {uiText("Manage providers")}
+          </InlineButton>
+        ) : null}
       </div>
-      <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
-        {windowLabel}
-      </span>
+      {!showingLimits ? (
+        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
+          {windowLabel}
+        </span>
+      ) : null}
       <div
         className={cn(
           "ms-auto hidden shrink-0 items-center justify-end gap-2",
-          "@4xl/usage-header:flex",
+          showingLimits ? "@lg/usage-header:flex" : "@4xl/usage-header:flex",
         )}
       >
         {canReadDiagnostics ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
-        {apple ? null : (
+        {/* Limits are always current, so they have no period. The period sits before the metric
+            tabs so dropping it never moves them. */}
+        {showingLimits || apple ? null : (
           <ToggleGroup
             aria-label={uiText("Usage period")}
             variant="segmented"
@@ -438,16 +514,16 @@ export function UsagePage() {
           <UsageRefreshButton
             iconOnly
             busy={isRefreshing}
-            disabled={isRefreshing || !canReadDiagnostics}
+            disabled={refreshDisabled}
             onClick={refreshWindow}
-            label={uiText("Refresh usage")}
+            label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
           />
         ) : (
           <Button
             onClick={refreshWindow}
-            aria-label={uiText("Refresh usage")}
+            aria-label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
             aria-busy={isRefreshing}
-            disabled={isRefreshing || !canReadDiagnostics}
+            disabled={refreshDisabled}
             size="icon-sm"
             variant="ghost"
           >
@@ -460,11 +536,11 @@ export function UsagePage() {
       <div
         className={cn(
           "ms-auto flex flex-wrap items-center justify-end gap-2",
-          "@4xl/usage-header:hidden",
+          showingLimits ? "@lg/usage-header:hidden" : "@4xl/usage-header:hidden",
         )}
       >
         {canReadDiagnostics ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
-        {apple ? null : (
+        {showingLimits || apple ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
             <SelectTrigger
               aria-label={uiText("Usage period")}
@@ -521,16 +597,16 @@ export function UsagePage() {
           <UsageRefreshButton
             iconOnly
             busy={isRefreshing}
-            disabled={isRefreshing || !canReadDiagnostics}
+            disabled={refreshDisabled}
             onClick={refreshWindow}
-            label={uiText("Refresh usage")}
+            label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
           />
         ) : (
           <Button
             onClick={refreshWindow}
-            aria-label={uiText("Refresh usage")}
+            aria-label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
             aria-busy={isRefreshing}
-            disabled={isRefreshing || !canReadDiagnostics}
+            disabled={refreshDisabled}
             size="icon-sm"
             variant="ghost"
           >
@@ -567,7 +643,7 @@ export function UsagePage() {
               <h1>{uiText("Usage")}</h1>
             </li>
           </WorkspaceBreadcrumb>
-          {isRefreshing || showingKept || (shown !== null && isPartial) ? (
+          {isRefreshing || (!showingLimits && (showingKept || (shown !== null && isPartial))) ? (
             <span className="usage-updating" role="status">
               {uiText("Updating")}
             </span>
@@ -583,9 +659,27 @@ export function UsagePage() {
               {selectedEnvironments.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   {environments.length === 0
-                    ? uiText("Connect an environment to see usage.")
-                    : uiText("Select an environment to see usage.")}
+                    ? showingLimits
+                      ? uiText("Connect an environment to see limits.")
+                      : uiText("Connect an environment to see usage.")
+                    : showingLimits
+                      ? uiText("Select an environment to see limits.")
+                      : uiText("Select an environment to see usage.")}
                 </p>
+              ) : showingLimits ? (
+                <>
+                  {limits.failed ? (
+                    <p role="status" className="text-xs text-muted-foreground">
+                      {uiText("Quota refresh failed; keeping previous data.")}
+                    </p>
+                  ) : null}
+                  <UsageLimitsSection
+                    presentations={presentationsWithProviders}
+                    selectedEnvironmentIds={selectedEnvironmentIds}
+                    hiddenProviders={hiddenProviders}
+                    now={limitsNow}
+                  />
+                </>
               ) : shown === null ? (
                 <UsageSkeleton />
               ) : !canReadDiagnostics ? (
@@ -614,7 +708,7 @@ export function UsagePage() {
                   metric={metric === "tokens" ? "tokens" : "cost"}
                   selectedEnvironments={selectedEnvironments}
                   hiddenProviders={hiddenProviders}
-                  refreshingUsage={isRefreshing}
+                  refreshingUsage={refreshingUsage}
                   showChatGptSharing={showChatGptSharing}
                   onSelectModel={selectUsageModel}
                   windowDays={windowDays}
@@ -630,7 +724,7 @@ export function UsagePage() {
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
-      {apple ? null : (
+      {showingLimits || apple ? null : (
         <UsageModelDialogHost
           models={merged.models}
           environments={selectedEnvironments}

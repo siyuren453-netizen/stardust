@@ -1,3 +1,4 @@
+import type { AppBarAction } from "../../components/ui/AppBar.types";
 import type { ReactNode } from "react";
 import { act } from "react";
 import * as React from "react";
@@ -69,7 +70,7 @@ vi.mock("gt-react-native", () => ({
   useMessages: () => (text: string) => text,
 }));
 vi.mock("@react-navigation/native", () => ({
-  StackActions: { push: (name: string) => ({ type: "PUSH", name }) },
+  StackActions: { push: (name: string, params: unknown) => ({ type: "PUSH", name, params }) },
   useFocusEffect: (effect: () => () => void) => React.useEffect(effect, [effect]),
   useIsFocused: () => true,
   useNavigation: () => harness.navigation,
@@ -83,7 +84,20 @@ vi.mock("../../components/ui/NavigationRow", () => ({
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
+vi.mock("../../custom/useFileTransferBadge", () => ({ useFileTransferBadge: () => false }));
+vi.mock("../../custom/fileTransferManager", () => ({
+  useFileTransferManagerSnapshot: () => ({ activeTask: null }),
+}));
+vi.mock("../../components/ui/AppBar", () => ({
+  AppBar: ({ actions }: { actions: readonly AppBarAction[] }) =>
+    actions.map((action) => (
+      <button
+        key={action.accessibilityLabel}
+        aria-label={action.accessibilityLabel}
+        onClick={action.onPress}
+      />
+    )),
+}));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
 vi.mock("../../components/ui/ScreenContent", () => ({
@@ -233,4 +247,19 @@ it("cancels the No project draft retarget when another project is picked", async
   await act(async () => screen.retargeting.resolve(true));
 
   expect(harness.selectDetail.mock.calls).toEqual(appDraftSelection);
+});
+
+it("opens transfer over the project picker without replacing the draft", () => {
+  using screen = renderWithSavedDraft();
+  harness.navigation.dispatch.mockClear();
+  harness.navigation.goBack.mockClear();
+  act(() => screen.row("File Transfer").click());
+  expect(harness.navigation.dispatch).toHaveBeenCalledExactlyOnceWith({
+    type: "PUSH",
+    name: "FileTransfer",
+    params: { environmentId },
+  });
+  expect(harness.navigation.goBack).not.toHaveBeenCalled();
+  expect(harness.selectDetail).not.toHaveBeenCalled();
+  expect(retargetSavedNewTaskDraft).not.toHaveBeenCalled();
 });

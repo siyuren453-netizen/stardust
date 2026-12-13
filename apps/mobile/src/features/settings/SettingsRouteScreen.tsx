@@ -401,7 +401,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                 visible={screenActive}
                 appearance={themeAppearance}
                 selectedEnvironmentId={null}
-                onOpenUsage={openUsage}
+                onOpenUsage={(environmentId) =>
+                  pushSettings(navigation, "SettingsUsage", { tab: "limits", environmentId })
+                }
               />
             </View>
           </>

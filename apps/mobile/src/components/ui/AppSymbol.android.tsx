@@ -159,6 +159,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "arrow.left": IconArrowLeft,
   "arrow.right": IconArrowRight,
   "arrow.left.arrow.right": IconArrowsLeftRight,
+  "arrow.left.arrow.right.circle.fill": IconArrowsLeftRight,
   "arrow.clockwise": IconRefresh,
   "arrow.down": IconArrowDown,
   "arrow.down.circle": IconArrowDownCircle,
