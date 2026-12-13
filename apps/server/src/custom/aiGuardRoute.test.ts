@@ -11,7 +11,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { layer } from "./aiGuardRoute.ts";
 
 const stub = vi.hoisted(() => vi.fn());
-vi.mock("undici", async (load) => ({ ...(await load<typeof import("undici")>()), fetch: stub }));
+vi.mock("./aiGuard/service.mjs",()=>({createGuard:()=>({run:stub}),installed:()=>false}));
 async function post(operation: string, mode = "paired", body: unknown = {}) {
   const auth = Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
     authenticateHttpRequest: () =>
@@ -51,22 +51,14 @@ describe("AI guard on a paired device", () => {
     expect((await post("unknown")).status).toBe(404);
     expect(stub).not.toHaveBeenCalled();
   });
-  it("keeps the page key on the Mac, fixes the destination and blocks redirects", async () => {
-    const key = "a".repeat(64);
-    stub
-      .mockResolvedValueOnce(new Response('const PAGE_KEY="' + key + '"'))
-      .mockResolvedValueOnce(Response.json({ html: "app" }));
-    expect(await (await post("mobile")).json()).toEqual({ html: "app" });
-    expect(stub).toHaveBeenLastCalledWith(
-      "http://127.0.0.1:3519/api/mobile",
-      expect.objectContaining({
-        redirect: "error",
-        headers: expect.objectContaining({ "X-Page-Key": key }),
-      }),
-    );
-    stub
-      .mockResolvedValueOnce(new Response('const PAGE_KEY="' + key + '"'))
-      .mockResolvedValueOnce(Response.json({ html: key }));
-    expect((await post("mobile")).status).toBe(503);
+  it("uses only the embedded service, without giving clients executable HTML or a page key",async()=>{
+   expect((await post("mobile")).status).toBe(404);
+   stub.mockResolvedValueOnce({accounts:[]});
+   expect(await (await post("status")).json()).toEqual({accounts:[]});
+   expect(stub).toHaveBeenCalledWith("status",{});
+   stub.mockRejectedValueOnce(new Error("private"));
+   const res=await post("codes");
+   expect(res.status).toBe(503);
+   expect(await res.text()).not.toContain("private");
   });
 });

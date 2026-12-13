@@ -109,9 +109,8 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [submittingCompact, setSubmittingCompact] = useState(false);
 
-  if (!props.state.hasData || props.state.compactLabel.length === 0) {
-    return null;
-  }
+  const displayLabel =
+    props.state.hasData && props.state.compactLabel.length > 0 ? props.state.compactLabel : "—";
 
   const palette = getMobileContextPalette(props.state.level, props.appearance);
   const effectivePercent = props.state.usedPercent ?? props.state.displayPercent;
@@ -150,7 +149,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={gt("Context usage {label}, tap for details", {
-          label: props.state.compactLabel,
+          label: displayLabel,
         })}
         onPress={() => {
           void Haptics.selectionAsync();
@@ -174,7 +173,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
           className="font-t3-medium tabular-nums"
           style={{ color: ringColors.text }}
         >
-          {props.state.compactLabel}
+          {displayLabel}
         </AppText>
       </Pressable>
 
@@ -199,7 +198,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
                   className="font-t3-bold text-2xl tabular-nums"
                   style={{ color: palette.text }}
                 >
-                  {props.state.compactLabel}
+                  {displayLabel}
                 </AppText>
                 <View
                   className="rounded-full px-2.5 py-0.5"

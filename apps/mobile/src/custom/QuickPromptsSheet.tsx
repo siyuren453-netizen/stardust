@@ -40,7 +40,15 @@ export function QuickPromptsSheet(props: QuickPromptsSheetProps) {
     (entry) => !isPhoneLocalEnvironmentId(entry.environmentId),
   );
   const syncEnvironment =
+    hostEnvironments.find((entry) => {
+      const machine = entry.serverConfig?.environment.platform.machine;
+      return (machine === "mac-mini" || machine === "mac-studio") && entry.connection.phase === "connected";
+    }) ??
     hostEnvironments.find((entry) => entry.connection.phase === "connected") ??
+    hostEnvironments.find((entry) => {
+      const machine = entry.serverConfig?.environment.platform.machine;
+      return machine === "mac-mini" || machine === "mac-studio";
+    }) ??
     hostEnvironments[0] ??
     null;
   const syncEnvironmentId = syncEnvironment?.environmentId ?? null;

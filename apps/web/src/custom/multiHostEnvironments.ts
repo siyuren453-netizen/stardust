@@ -1,4 +1,4 @@
-import type { AuthEnvironmentScope, EnvironmentId } from "@t3tools/contracts";
+import { resolveEnvironmentMachineKind, type AuthEnvironmentScope, type EnvironmentId } from "@t3tools/contracts";
 
 import {
   useConnectedEnvironmentIds,
@@ -30,9 +30,20 @@ export function useMultiHostEnvironments(): MultiHostEnvironmentsResult {
   const presentationById =
     envSnapshot?.presentationById instanceof Map ? envSnapshot.presentationById : new Map();
   const connectedIds = useConnectedEnvironmentIds();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const storedPrimaryEnvironmentId = usePrimaryEnvironmentId();
 
   const connectedSet = new Set<EnvironmentId>(connectedIds);
+  const preferredMac =
+    environments.find((environment) => {
+      const machine = resolveEnvironmentMachineKind(environment.serverConfig);
+      return (machine === "mac-mini" || machine === "mac-studio") && connectedSet.has(environment.environmentId);
+    })?.environmentId ??
+    environments.find((environment) => {
+      const machine = resolveEnvironmentMachineKind(environment.serverConfig);
+      return machine === "mac-mini" || machine === "mac-studio";
+    })?.environmentId ??
+    null;
+  const primaryEnvironmentId = preferredMac ?? storedPrimaryEnvironmentId;
   const labelById = new Map<EnvironmentId, string>();
   const envById = new Map<EnvironmentId, EnvironmentPresentation>();
 

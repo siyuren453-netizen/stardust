@@ -1,218 +1,179 @@
+/* oxlint-disable t3code/no-untranslated-copy -- The local guard tools use the same Chinese terms as the Mac guard. */
 import type { EnvironmentId } from "@t3tools/contracts";
+import {
+ accountDetails,accountTitle,createGuardView,formDescription,formTitles,guardBrands,guardDate,guardDefaults,guardFields,guardGroups,guardIssue,guardLogKinds,guardRemaining,guardSummary,guardTabs,slotDetails,warmAvailable,warmLabel,warmResult,
+ type GuardAccount,type GuardCode,type GuardController,type GuardForm,type GuardOverview,type GuardView,type GuardWindow
+} from "@t3tools/shared/custom/guard";
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
-import { useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
-import { Pressable, View } from "react-native";
-import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { AppText } from "../components/ui/AppText";
-import { useBarOverlap } from "../components/ui/useBarInset";
+import * as DocumentPicker from "expo-document-picker";
+import { File } from "expo-file-system";
+import { useEffect,useState,useSyncExternalStore,type ReactNode } from "react";
+import { Pressable,View,ScrollView,Switch,StyleSheet } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ProviderIcon } from "../components/ProviderIcon";
+import { AppText as Text, AppTextInput } from "../components/ui/AppText";
+import { Button } from "../components/ui/Button";
+import { Sheet } from "../components/ui/Sheet";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { SymbolView } from "../components/ui/AppSymbol";
+import { ScreenScrollView } from "../components/ui/ScreenScrollView";
+import { RefreshControl } from "../components/ui/RefreshControl";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { ToolHost } from "../features/layout/workspace/ToolHost";
 import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar";
 import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsContext";
-import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { usePreparedConnection } from "../state/session";
 import { resolveMobileCustomApiConnection } from "./customApiClient";
-import { fetchCustomApi, type CustomServerConnection } from "./customHttp";
+import { fetchCustomApi } from "./customHttp";
 
-const actions = new Set([
-  "status",
-  "codes",
-  "history",
-  "warm",
-  "guard",
-  "note",
-  "config",
-  "add",
-  "remove",
-  "export",
-  "import",
-]);
-
-async function request(
-  connection: CustomServerConnection,
-  operation: string,
-  body: unknown,
-  signal: AbortSignal,
-) {
-  const response = await fetchCustomApi({
-    connection,
-    pathname: "/api/custom/ai-guard/" + operation,
-    method: "POST",
-    includeJsonContentType: true,
-    body: JSON.stringify(body ?? {}),
-    signal,
-    timeoutMs: operation === "warm" ? 300000 : operation === "guard" ? 95000 : 18000,
-  });
-  if (!response.ok) throw new Error(response.status === 403 ? "permission" : "unavailable");
-  return response.json() as Promise<unknown>;
+type Controls={c:GuardController; data:GuardOverview; state:GuardView};
+const row={flexDirection:"row",alignItems:"center",gap:10} as const;
+const space={...row,justifyContent:"space-between"} as const;
+function Card({children}:{children:ReactNode}){
+ const t=useGlimmerDepthTokens();
+ return <View style={{...t.cardShadow,backgroundColor:t.surfaceCard,borderColor:t.hairline,borderWidth:StyleSheet.hairlineWidth,borderRadius:18,paddingHorizontal:16}}>{children}</View>
 }
-
-export function AiGuardTool() {
-  const gt = useGT();
-  const active = useTabScreenActive();
-  const [attempt, setAttempt] = useState(0);
-  const title = gt("Guard", { $context: "AI account guard navigation tab" });
-  return (
-    <ToolHost title={title}>
-      {(host) => (
-        <>
-          <WorkspacePageBar
-            title={title}
-            subtitle={host.label}
-            menus={
-              host.environments.length > 1
-                ? [
-                    {
-                      title: host.label,
-                      icon: "desktopcomputer",
-                      items: host.environments.map((item) => ({
-                        id: item.environmentId,
-                        title: item.label,
-                        selected: item.environmentId === host.environmentId,
-                        disabled: !item.connected,
-                        onPress: () => host.select(item.environmentId),
-                      })),
-                    },
-                  ]
-                : []
-            }
-          />
-          {active ? (
-            <GuardClient
-              key={attempt}
-              retry={() => setAttempt((n) => n + 1)}
-              environmentId={host.environmentId}
-            />
-          ) : null}
-        </>
-      )}
-    </ToolHost>
-  );
+function Link({label,onPress,disabled,destructive}:{label:string;onPress:()=>void;disabled?:boolean;destructive?:boolean}){
+ const t=useGlimmerDepthTokens();
+ return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({pressed})=>({opacity:disabled?.4:pressed?.65:1,minHeight:38,justifyContent:"center"})}><Text style={{fontSize:14,fontWeight:"500",color:destructive?t.bad:t.accentText}}>{label}</Text></Pressable>
 }
-
-function GuardClient({
-  environmentId,
-  retry,
-}: {
-  environmentId: EnvironmentId;
-  retry: () => void;
-}) {
-  const prepared = Option.getOrNull(usePreparedConnection(environmentId));
-  const { themeAppearance } = useAppearancePreferences();
-  const bottom = useWorkspaceTabs()?.bottomClearance ?? 0;
-  const web = useRef<WebView<object>>(null);
-  const active = useRef<AbortController | null>(null);
-  const [html, setHtml] = useState("");
-  const [error, setError] = useState("");
-
-  const gt = useGT();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind the isolated page and requests to the selected computer's paired session.
-  useEffect(() => {
-    const abort = new AbortController();
-    active.current = abort;
-    const connection = resolveMobileCustomApiConnection(prepared);
-    if (connection) {
-      void request(connection, "mobile", {}, abort.signal)
-        .then((res) => {
-          if (abort.signal.aborted) return;
-          if (typeof res === "object" && res && "html" in res && typeof res.html === "string") {
-            setError("");
-            setHtml(res.html);
-          } else setError("unavailable");
-        })
-        .catch((reason: unknown) => {
-          if (!abort.signal.aborted)
-            setError(reason instanceof Error ? reason.message : "unavailable");
-        });
-    }
-    return () => abort.abort();
-  }, [prepared]);
-
-  async function onMessage(event: WebViewMessageEvent) {
-    const signal = active.current?.signal;
-    if (!signal || signal.aborted) return;
-    let message: unknown;
-    try {
-      message = JSON.parse(event.nativeEvent.data);
-    } catch {
-      return;
-    }
-    if (
-      !message ||
-      typeof message !== "object" ||
-      !("id" in message) ||
-      typeof message.id !== "string" ||
-      !("operation" in message) ||
-      typeof message.operation !== "string"
-    )
-      return;
-    const { id, operation } = message;
-    const body = "body" in message ? message.body : null;
-    const reply = (value: unknown) => {
-      if (signal.aborted) return;
-      web.current?.injectJavaScript(
-        "window.guardReply(" + JSON.stringify({ id, ...Object(value) }) + ");true;",
-      );
-    };
-    try {
-      if (operation === "copy" && typeof body === "string" && /^(?:\d{6}|\d{8})$/.test(body)) {
-        await Clipboard.setStringAsync(body);
-        reply({ result: true });
-        return;
-      }
-      const connection = resolveMobileCustomApiConnection(prepared);
-      if (!connection || !actions.has(operation)) return;
-      reply({ result: await request(connection, operation, body, signal) });
-    } catch {
-      reply({ error: gt("Check the connection to your computer and try again.") });
-    }
-  }
-
-  return (
-    <View className="flex-1 bg-screen" style={{ paddingBottom: bottom }}>
-      {prepared && html && !error ? (
-        <WebView<object>
-          ref={web}
-          incognito
-          source={{
-            html: html.replace(
-              'data-appearance="auto"',
-              'data-appearance="' + themeAppearance + '"',
-            ),
-          }}
-          originWhitelist={["*"]}
-          onShouldStartLoadWithRequest={(r) =>
-            r.url === "about:blank" || r.url.startsWith("data:text/html")
-          }
-          allowFileAccess={false}
-          allowUniversalAccessFromFileURLs={false}
-          javaScriptCanOpenWindowsAutomatically={false}
-          setSupportMultipleWindows={false}
-          domStorageEnabled={false}
-          onMessage={(event) => void onMessage(event)}
-          onError={() => setError("unavailable")}
-          onContentProcessDidTerminate={() => setError("unavailable")}
-        />
-      ) : (
-        <View className="flex-1 items-center justify-center gap-4 px-6">
-          <AppText className="text-center text-foreground-muted">
-            {!error
-              ? prepared
-                ? gt("Connecting…")
-                : gt("Select a connected environment.")
-              : error === "permission"
-                ? gt("This connection cannot manage AI Guard.")
-                : gt("Open Magpie and enable AI Guard on the selected computer.")}
-          </AppText>
-          {error ? (
-            <Pressable onPress={retry} accessibilityRole="button" hitSlop={10}>
-              <AppText className="text-primary">{gt("Retry")}</AppText>
-            </Pressable>
-          ) : null}
-        </View>
-      )}
-    </View>
-  );
+function DetailRows({rows}:{rows:string[][]}){
+ const t=useGlimmerDepthTokens();
+ return <View style={{gap:9,paddingVertical:10}}>{rows.map(([name,value])=><View key={name} style={space}><Text style={{color:t.t2,fontSize:13}}>{name}</Text><Text selectable style={{flex:1,textAlign:"right",fontSize:13,color:t.t1}}>{value||"—"}</Text></View>)}</View>
+}
+function Code({entry,c}:{entry:GuardCode;c:GuardController}){
+ const t=useGlimmerDepthTokens();
+ return <Pressable accessibilityRole="button" accessibilityLabel="复制验证码" onPress={()=>void Clipboard.setStringAsync(entry.code).then(()=>c.say("已复制"),c.fail)} style={{...row,minHeight:38}}>
+ <Text className="tabular-nums" style={{color:t.accentText,fontSize:17,fontWeight:"600",letterSpacing:1}}>{entry.code}</Text>
+ <Text className="tabular-nums" style={{color:t.t3,fontSize:12}}>{entry.left}s</Text>
+ <SymbolView name="doc.on.doc" size={14} tintColorClassName="accent-primary" />
+ </Pressable>
+}
+function Meter({title,value}:{title:string;value:GuardWindow}){
+ const t=useGlimmerDepthTokens(),left=guardRemaining(value);
+ return <View style={{flex:1,gap:7}}><View style={space}><Text style={{color:t.t2,fontSize:12}}>{title}</Text><Text className="tabular-nums" style={{fontSize:13,fontWeight:"500",color:left<=10?t.bad:t.t1}}>{left}%</Text></View><View style={{height:5,borderRadius:4,backgroundColor:t.trackBg}}><View style={{height:5,width:`${left}%`,borderRadius:4,backgroundColor:left<=10?t.bad:t.quotaFill}}/></View></View>
+}
+function Account({a,c,state,data,first}:{a:GuardAccount;first:boolean}&Controls){
+ const t=useGlimmerDepthTokens(),open=state.expanded===a.id, issue=guardIssue(a);
+ const entry=data.codes.find(e=>e.account===a.ref);
+ return <View style={{borderTopColor:t.hairline,borderTopWidth:first?0:StyleSheet.hairlineWidth,paddingVertical:14,gap:11}}>
+  <Pressable style={row} accessibilityRole="button" accessibilityState={{expanded:open}} onPress={()=>c.expand(a.id)}>
+    <View style={{flex:1,gap:4}}><Text numberOfLines={1} ellipsizeMode="middle" style={{color:t.t1,fontSize:15,fontWeight:"500"}}>{data.notes[a.id]||accountTitle(a)}</Text>
+    <Text numberOfLines={1} style={{color:t.t3,fontSize:12}}>{[a.plan,a.slot?.country?.split(" · ")[0],a.tickets!=null?a.tickets+" 张重置券":null].filter(Boolean).join(" · ")||a.state}</Text></View>
+    {issue?<Text style={{color:a.state==="冷号"?t.t2:t.paceOverText,fontSize:12}}>{issue}</Text>:null}
+    <SymbolView name={open?"chevron.up":"chevron.down"} size={12} tintColorClassName="accent-icon-muted" />
+  </Pressable>
+  <Pressable onPress={()=>c.expand(a.id)} style={{...row,gap:20}}>{a.five?<Meter title="5 小时" value={a.five}/>:null}{a.week?<Meter title="7 天" value={a.week}/>:null}</Pressable>
+  {entry?<Code entry={entry} c={c}/>:null}
+  {open?<><DetailRows rows={accountDetails(a)}/><View style={{...row,flexWrap:"wrap",columnGap:20,rowGap:0}}>
+   <Link label="备注" onPress={()=>c.form({kind:"note",account:a})}/>
+   {!entry?<Link label="绑定验证码" onPress={()=>c.form({kind:"add",account:a})}/>:null}
+   {a.slot?<Link label="隔离浏览器" disabled={state.busy||!a.ready} onPress={()=>{if(a.slot)c.browser(a.slot)}}/>:null}
+   {a.provider==="codex"?<Link label="预热" disabled={state.busy||!warmAvailable(a)} onPress={()=>c.warm("one",a.id)}/>:null}
+  </View></>:null}
+ </View>
+}
+function Accounts(props:Controls){
+ const {c,data}=props,t=useGlimmerDepthTokens(),summary=guardSummary(data);
+ return <><View style={space}><Pressable onPress={()=>c.tab("guards")} style={{...row,gap:6,minHeight:36}}>
+ <View style={{width:7,height:7,borderRadius:4,backgroundColor:summary.ok?t.ok:t.warn}}/><Text style={{fontSize:13,color:t.t2}}>{summary.text}</Text>
+ <SymbolView name="chevron.right" size={10} tintColorClassName="accent-icon-muted"/></Pressable><Text style={{color:t.t3,fontSize:12}}>剩余额度</Text></View>
+ {guardGroups.map(provider=>{
+ const accounts=data.accounts.filter(a=>a.provider===provider);
+ if(!accounts.length)return null;
+ return <View key={provider} style={{gap:6}}><View style={{...space,minHeight:36,paddingHorizontal:2}}>
+ <View style={row}><ProviderIcon provider={provider==="claude"?"claudeAgent":provider} size={21}/><Text style={{fontSize:17,fontWeight:"600",color:t.t1}}>{guardBrands[provider]}</Text><Text style={{color:t.t3,fontSize:14}}>{accounts.length}</Text></View>
+ {provider==="codex"?<Link label={props.state.busy?"处理中…":"全部预热"} disabled={props.state.busy||data.busy} onPress={()=>c.warm("all")}/>:null}</View>
+ <Card>{accounts.map((a,i)=><Account key={a.id} {...props} a={a} first={i===0}/>)}</Card></View>
+ })}
+ {!data.accounts.length?<Text>暂无账号</Text>:null}</>
+}
+function Guards({c,state,data}:Controls){
+ const t=useGlimmerDepthTokens();
+ const g=data.guards.find(x=>x.id===state.selected);
+ const channels=state.selected==="codex"?["connections","blocked","events"] as const:["connections","blocked","checks","incidents"] as const;
+ return <>
+ <SegmentedControl size="compact" options={data.guards.map(x=>({value:x.id,label:x.name}))} selected={state.selected} onSelect={id=>c.guard(id)}/>
+ <View style={space}><Text style={{color:t.t2}}>网关{data.gateway?"在线":"离线"} · {g?.online?"已阻断 "+g.blocked:"守卫离线"}</Text><Link label="刷新探测" disabled={state.busy} onPress={c.probe}/></View>
+ <Card>{g?.slots.map(s=><View key={s.id} style={{borderBottomWidth:StyleSheet.hairlineWidth,borderColor:t.hairline,paddingVertical:12}}>
+ <Pressable style={space} onPress={()=>c.expand(String(s.id))}><View style={{flex:1,gap:4}}><Text style={{fontWeight:"500"}}>{s.id}　{s.ip||"未核验"}　{s.country}</Text><Text numberOfLines={1} style={{color:t.t3,fontSize:12}}>{s.node}</Text></View><Text style={{color:s.standby?t.t3:s.ready&&!s.duplicate?t.ok:t.bad,fontSize:13}}>{s.standby?"备用":s.duplicate?"出口重复":s.ready?"正常":"阻断"}</Text><SymbolView name={state.expanded===String(s.id)?"chevron.up":"chevron.down"} size={12} tintColorClassName="accent-icon-muted"/></Pressable>
+ {state.expanded===String(s.id)?<><DetailRows rows={slotDetails(s)}/><View style={space}>
+ <Link label="隔离浏览器" disabled={!s.ready||state.busy} onPress={()=>c.browser(s)}/><Link label="采纳出口" disabled={!s.ip} onPress={()=>c.form({kind:"adopt",slot:s})}/><Link label="编辑策略" onPress={()=>c.form({kind:"edit",slot:s})}/></View></>:null}
+ </View>)}</Card>
+ <Text className="font-t3-semibold text-base">实时日志</Text>
+ <SegmentedControl size="compact" options={channels.map(k=>({value:k,label:guardLogKinds[k]}))} selected={state.channel} onSelect={v=>c.guard(state.selected,v)}/>
+ <Card>{state.logs.length?state.logs.map((l,i)=><View key={i} style={{paddingVertical:10,borderBottomColor:t.hairline,borderBottomWidth:StyleSheet.hairlineWidth}}><Text>{[l.target,l.result,l.reason].filter(Boolean).join(" · ")}</Text><Text style={{color:t.t3,fontSize:12}}>{guardDate(l.at)} · 槽位 {l.slot??state.selected.slice(-1)} {l.ms!=null?l.ms+" ms":""}</Text></View>):<Text className="py-4 text-foreground-muted">暂无记录</Text>}</Card></>
+}
+function Warm({c,state,data}:Controls){
+ const t=useGlimmerDepthTokens(),busy=state.busy||data.busy;
+ return <><Card><View style={space}><Text className="text-base font-t3-semibold">GPT-6.3 Astra</Text><Link label="演练" disabled={busy} onPress={()=>c.warm("all",undefined,true)}/></View>
+ <View style={row}><Link label="全部预热" disabled={busy} onPress={()=>c.warm("all")}/><Link label="仅预热冷号" disabled={busy} onPress={()=>c.warm("cold")}/></View>
+ {data.accounts.filter(x=>x.provider==="codex").map(a=><View key={a.id} style={{...space,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:t.hairline}}><Text className="min-w-0 flex-1" numberOfLines={1} ellipsizeMode="middle">{accountTitle(a)}</Text><Text style={{fontSize:12,color:t.t2}}>{a.state}</Text><Link label="预热" disabled={!warmAvailable(a)||busy} onPress={()=>c.warm("one",a.id)}/></View>)}</Card>
+ <Card><Pressable style={{...space,minHeight:52}} onPress={()=>c.form({kind:"config",settings:data.config})}><Text>定时预热与提醒</Text><Text style={{color:t.t3}}>{[data.config.daily?data.config.time:null,data.config.reset?"重置后":null,data.config.notify?"提醒":null].filter(Boolean).join(" · ")||"未开启"}　›</Text></Pressable></Card>
+ {data.error?<Text style={{color:t.bad}}>{data.error}</Text>:null}
+ <Text className="font-t3-semibold text-base">预热记录</Text>
+ <Card>{data.history.length?data.history.map((x,i)=><View key={i} style={{...space,paddingVertical:11,borderBottomColor:t.hairline,borderBottomWidth:StyleSheet.hairlineWidth}}><View className="min-w-0 flex-1"><Text numberOfLines={1} ellipsizeMode="middle">{x.account}</Text><Text style={{color:t.t3,fontSize:12}}>{guardDate(x.at)} · {warmLabel(x)}</Text></View><Text style={{fontSize:12,color:t.t2}}>{warmResult(x)} {x.status||""}</Text></View>):<Text className="py-4">暂无记录</Text>}</Card></>
+}
+function Codes({c,data}:Controls){
+ return <><View style={space}><Link label="添加验证码" onPress={()=>c.form({kind:"add"})}/><View style={row}><Link label="加密备份" onPress={()=>c.form({kind:"export"})}/><Link label="还原" onPress={()=>c.form({kind:"import"})}/></View></View>
+ <Card>{data.codes.length?data.codes.map(e=><View key={e.id} style={{paddingVertical:12}}><View style={space}><Text className="flex-1 font-t3-medium">{e.label}</Text><Link destructive label="删除" onPress={()=>c.form({kind:"remove",entry:e})}/></View><Code entry={e} c={c}/></View>):<Text className="text-foreground-muted py-5">可在账号详情里绑定验证码，也可以单独添加。</Text>}</Card></>
+}
+function GuardSheet({form,c,state,data}:{form:GuardForm}&Controls){
+ const [fields,set]=useState(()=>guardDefaults(form,data.notes));
+ const [backup,saveBackup]=useState<unknown>();
+ const update=(key:string,value:string)=>set(prev=>({...prev,[key]:value}));
+ async function pick(){
+  const result=await DocumentPicker.getDocumentAsync({type:"application/json",copyToCacheDirectory:true});
+  if(result.canceled)return;
+  const asset=result.assets?.[0];
+  if(!asset) return;
+  const file=new File(asset.uri);
+  if(file.size>2000000)throw Error("文件过大");
+  saveBackup(JSON.parse(await file.text()));update("file",asset.name);
+ }
+ return <Sheet title={formTitles[form.kind]} onClose={()=>c.form(null)} dismissDisabled={state.busy}>
+ <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,gap:16}}>
+ {formDescription(form)?<Text selectable>{formDescription(form)}</Text>:null}
+ {guardFields(form).map(f=><View key={f.key} style={{gap:7}}>
+ {f.type==="toggle"?<View style={space}><Text>{f.label}</Text><Switch value={fields[f.key]==="true"} onValueChange={v=>update(f.key,String(v))}/></View>:f.type==="file"?<Link label={fields.file||f.label} onPress={()=>void pick().catch(()=>c.fail(Error("请检查备份文件")))}/>:<>
+ <Text className="text-sm text-foreground-muted">{f.label}</Text>
+ {f.options?<SegmentedControl options={f.options.map(value=>({label:value,value}))} selected={fields[f.key]??f.options[0]??""} onSelect={v=>update(f.key,v)}/>:<AppTextInput className="rounded-xl bg-subtle px-3 py-3 text-base" secureTextEntry={f.type==="secret"} autoCorrect={false} autoCapitalize="none" autoComplete="off" value={fields[f.key]??""} placeholder={f.placeholder} onChangeText={v=>update(f.key,v)}/>}</>}
+ </View>)}
+ {state.error?<Text className="text-danger">{state.error}</Text>:null}
+ <Button fullWidth label={form.kind==="remove"?"确认删除":"确认"} loading={state.busy} tone={form.kind==="remove"?"danger":"primary"} onPress={()=>c.submit(fields,backup)}/>
+ </ScrollView></Sheet>
+}
+export function AiGuardTool(){
+ const active=useTabScreenActive();
+ return <ToolHost title="守卫">{host=><>
+ <WorkspacePageBar title="守卫" subtitle={host.label} menus={host.environments.length>1?[{title:host.label,icon:"desktopcomputer",items:host.environments.map(h=>({id:h.environmentId,title:h.label,disabled:!h.connected,selected:h.environmentId===host.environmentId,onPress:()=>host.select(h.environmentId)}))}]:[]}/>
+ {active?<GuardClient key={host.environmentId} environmentId={host.environmentId}/>:null}</>}</ToolHost>
+}
+function GuardClient({environmentId}:{environmentId:EnvironmentId}){
+ const prepared=Option.getOrNull(usePreparedConnection(environmentId));
+ const [c]=useState(()=>createGuardView(async(op,body,signal)=>{
+   if(!prepared)throw Error("电脑未连接");
+   const connection=resolveMobileCustomApiConnection(prepared);
+   if(!connection)throw Error("电脑未连接");
+   const response=await fetchCustomApi({connection,pathname:"/api/custom/ai-guard/"+op,method:"POST",includeJsonContentType:true,body:JSON.stringify(body),signal,timeoutMs:op==="warm"?300000:op==="guard"?95000:18000});
+   if(!response.ok)throw Error(response.status===403?"当前连接没有管理权限":response.status===400?"请检查输入、出口状态或备份口令":"请检查所选电脑上的微光版本和守卫状态");
+   return response.json()
+ }));
+ const state=useSyncExternalStore(c.subscribe,c.snapshot);
+ // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Dispose requests and timers on tab exit or host change.
+ useEffect(()=>c.start(),[c]);
+ const t=useGlimmerDepthTokens(),insets=useSafeAreaInsets(),bottom=useWorkspaceTabs()?.bottomClearance??0;
+ const [refreshing,setRefreshing]=useState(false);
+ const {data}=state;
+ const props=data?{c,data,state}:null;
+ return <View style={{flex:1,backgroundColor:t.bgCanvas}}><ScreenScrollView key={state.tab} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} className="flex-1" contentContainerStyle={{paddingHorizontal:16,paddingTop:4,paddingBottom:Math.max(bottom+22,insets.bottom+32),gap:12}}
+ refreshControl={<RefreshControl refreshing={refreshing} onRefresh={()=>{setRefreshing(true);void c.refresh().finally(()=>setRefreshing(false))}}/>}>
+ <SegmentedControl options={guardTabs} selected={state.tab} onSelect={c.tab} role="tab" />
+ {state.error&&!state.form?<View style={space}><Text className="flex-1" style={{color:t.bad}}>{state.error}</Text><Link label="重试" onPress={()=>void c.refresh()}/></View>:null}
+ {state.message?<Text selectable style={{color:t.t2}}>{state.message}</Text>:null}
+ {props?(state.tab==="accounts"?<Accounts {...props}/>:state.tab==="guards"?<Guards {...props}/>:state.tab==="warm"?<Warm {...props}/>:<Codes {...props}/>):!state.error?<Text className="text-foreground-muted py-4">正在读取账号…</Text>:null}
+ </ScreenScrollView>
+ {props&&state.form?<GuardSheet form={state.form} {...props}/>:null}</View>;
 }

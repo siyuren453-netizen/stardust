@@ -715,6 +715,7 @@
       "types": "./src/customApiBalance.ts",
       "import": "./src/customApiBalance.ts"
     },
+    "./custom/guard": "./src/custom/guard.ts",
     "./custom/bot-home-protocol": "./src/custom/botHomeProtocol.ts",
     "./custom/http-payload": "./src/custom/httpPayload.ts",
     "./custom/peer-dispatch-protocol": "./src/custom/peerDispatchProtocol.ts",

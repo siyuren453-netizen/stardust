@@ -70,6 +70,7 @@ export const customRoutes = Layer.mergeAll(
 ).pipe(Layer.provide(CustomJsonBodyLimit.layer));
 
 export const customServicesLayer = Layer.mergeAll(
+  AiGuardRoute.scheduler,
   WebPushService.layer,
   BuildProgressService.layer,
   FileTransferService.layer,

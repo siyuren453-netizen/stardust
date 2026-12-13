@@ -18,6 +18,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
+  type ProviderOptionSelection,
   type ServerConfig as T3ServerConfig,
   type UsageLimitsReport,
 } from "@t3tools/contracts";
@@ -57,6 +58,7 @@ import { useProject, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied } from "../../state/session";
+import { selectThreadModelOptions } from "../../state/thread-model-selection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -140,6 +142,9 @@ const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
+  readonly onUpdateDraftModelOptions?:
+    | ((options: ReadonlyArray<ProviderOptionSelection>) => void)
+    | undefined;
   /** Hides the duplicate inline model chip in compact single-line mode when an external quick-bar pill already displays it. */
   readonly hideCompactModelControl?: boolean;
   /** Accessory shown in the expanded composer toolbar. */
@@ -725,8 +730,26 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             ? { accountCount: pooledCodexAccountCount }
             : null
         }
-        compact={!compactEditor.isExpanded && !modelControlIconOnly}
+        compact={!compactEditor.isExpanded}
         iconOnly={modelControlIconOnly}
+        disabled={isSubmissionLocked || operateDenied}
+        onPromptChange={onChangeDraftMessage}
+        onUpdateOptionSelections={(options) => {
+          if (props.isDraft) {
+            props.onUpdateDraftModelOptions?.(options);
+            return;
+          }
+          selectThreadModelOptions(
+            {
+              environmentId: props.environmentId,
+              threadId: props.selectedThread.id,
+              draftKey: composerDraftKey,
+            },
+            currentModelSelection,
+            options,
+            currentModelOption?.providerDriver,
+          );
+        }}
         onPress={openSettings}
       />
     </View>
@@ -1014,7 +1037,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                     insertPaste();
                   }}
-                  placeholder={props.placeholder}
+                  placeholder={
+                    compactEditor.isExpanded || props.isDraft || queuedEdit
+                      ? props.placeholder
+                      : props.activeThreadBusy
+                        ? gt("Add a note")
+                        : gt("Ask anything")
+                  }
                   onFocus={handleFocus}
                   onBlur={handleBlur}
                   onSubmit={(alternate) =>
@@ -1073,7 +1102,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 >
                   {compactControl}
                   {props.hideCompactModelControl && !compactEditor.isExpanded ? null : modelControl}
-                  {compactEditor.isExpanded ? props.inlineTrailingAccessory : null}
+                  {props.inlineTrailingAccessory}
                 </Animated.View>
                 {(() => {
                   const showMicAction =

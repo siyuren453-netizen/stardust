@@ -12,6 +12,7 @@ import {
 
 import {
   buildModelOptions,
+  compactModelLabel,
   describeUnavailableModelSelection,
   formatMobileModelDisplayName,
   groupByProvider,
@@ -1010,6 +1011,13 @@ describe("synchronized mobile model visibility", () => {
 });
 
 describe("formatMobileModelDisplayName", () => {
+  it("keeps model variants without the redundant ChatGPT channel in the compact composer", () => {
+    expect(compactModelLabel("GPT-6.3 Astra · ChatGPT", "codex")).toBe("6.3 Astra");
+    expect(compactModelLabel("GPT-6.2 Sol · ChatGPT", "codex")).toBe("6.2 Sol");
+    expect(compactModelLabel("GPT-6.3 Astra · Preview", "codex")).toContain("Astra · Preview");
+    expect(compactModelLabel("Custom · ChatGPT", "opencode")).toBe("Custom · ChatGPT");
+  });
+
   it("prefers normalized catalog model name or label over raw slug", () => {
     expect(formatMobileModelDisplayName("gpt-6.2-astra", { name: "GPT-6.2-Astra" })).toBe(
       "GPT-6.2 Astra",

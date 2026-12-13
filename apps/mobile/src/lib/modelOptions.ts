@@ -26,6 +26,7 @@ import {
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
+import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(organization: string | undefined, label: string): string {
@@ -65,6 +66,18 @@ export type ModelOption = {
 
 export function normalizeModelDisplayName(name: string): string {
   return name.replace(/\b(GPT-\d+(?:\.\d+)?)-([A-Za-z][A-Za-z0-9]*)\b/gu, "$1 $2");
+}
+
+export function compactModelLabel(
+  fullLabel: string,
+  driver: ModelOption["providerDriver"] | undefined,
+) {
+  const name = driver === "codex" ? fullLabel.replace(/\s+·\s+ChatGPT$/iu, "") : fullLabel;
+  const compact =
+    resolveModelShortName({ name }, driver && isProviderDriverKind(driver) ? driver : undefined) ??
+    name;
+  if (driver === "codex" && /^\d+(?:\.\d+)?\s/iu.test(compact)) return "GPT-" + compact;
+  return compact;
 }
 
 const UPPERCASE_MODEL_SLUG_TOKENS = new Set(["ai", "gpt", "oss", "swe"]);
