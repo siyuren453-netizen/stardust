@@ -924,6 +924,11 @@ describe("fileTransferManager", () => {
 
     const [failed] = getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers;
     expect(failed?.fileName).toBe("fail.zip");
+    const retry = retryFailedFileTransfer(hostKey, failed!.id, CONNECTION);
+    expect(cancelActiveFileTransfer(hostKey)).toBe(true);
+    expect((await retry!.promise).status).toBe("cancelled");
+    expect(getFileTransferLifecycleSnapshotForHost(hostKey).failedTransfers).toEqual([failed]);
+    expect(cleanedUris).toEqual(["file:///sandbox/Caches/DocumentPicker/ok.zip"]);
     dismissFailedFileTransfer(hostKey, failed!.id);
     expect(cleanedUris).toEqual([
       "file:///sandbox/Caches/DocumentPicker/ok.zip",

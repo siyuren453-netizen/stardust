@@ -1,4 +1,5 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it, expect } from "@effect/vitest";
@@ -12,7 +13,9 @@ import {
   glimmerRuntime,
   glimmerVersion,
   isGlimmerScriptError,
+  releaseDirtyFiles,
   releaseNotes,
+  runTool,
   shouldMarkLatest,
 } from "./lib/glimmer-release-common.ts";
 import { expiredGlimmerInstallers } from "./prune-glimmer-old-releases.ts";
@@ -94,6 +97,8 @@ it("marks a release latest only for a verified Windows installer and protects ne
   };
   expect(shouldMarkLatest(asset, version, hash.toUpperCase(), "v3.1.9")).toBe(true);
   expect(shouldMarkLatest(asset, version, hash, "v3.1.34")).toBe(false);
+  expect(shouldMarkLatest(asset, version, "", "v3.1.33")).toBe(true);
+  expect(shouldMarkLatest(asset, version, "", "v3.1.32")).toBe(false);
   expect(shouldMarkLatest({ ...asset, digest: "sha256:other" }, version, hash, "")).toBe(false);
   expect(shouldMarkLatest({ ...asset, size: 0 }, version, hash, "")).toBe(false);
   expect(shouldMarkLatest({ ...asset, state: "new" }, version, hash, "")).toBe(false);
@@ -131,3 +136,34 @@ it("prunes distinct numeric versions per product and platform, keeping related v
     "Glimmer-Android-v3.1.9.apk",
   ]);
 });
+
+it.effect("preserves both git status columns and rejects untracked files", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const file = "GLIMMER_CHANGELOG.md";
+    yield* runTool("git", ["init", "-q"], { cwd });
+    yield* fs.writeFileString(path.join(cwd, file), "first");
+    yield* runTool("git", ["add", file], { cwd });
+    yield* runTool(
+      "git",
+      [
+        "-c",
+        "user.name=CI",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "base",
+      ],
+      { cwd },
+    );
+    yield* fs.writeFileString(path.join(cwd, file), "changed");
+    expect(yield* releaseDirtyFiles(cwd, [file])).toEqual([` M ${file}`]);
+    yield* fs.writeFileString(path.join(cwd, "unknown.txt"), "untracked");
+    expect(yield* Effect.isFailure(releaseDirtyFiles(cwd, [file]))).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

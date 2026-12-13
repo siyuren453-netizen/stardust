@@ -426,6 +426,7 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
   const cutoff = sessionDataCutoff(now, SESSION_DATA_DEFAULT_DAYS);
   const freelistCount = freelistRows[0]?.freelist_count ?? 0;
 
+  const attachmentBytesBySegment = new Map<string, number>();
   const [
     eventsBytes,
     projectRows,
@@ -433,7 +434,6 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
     deletedCountRows,
     messageStatsRows,
     turnItemStatsRows,
-    attachmentBytesBySegment,
     activeThreadIds,
     buckets,
   ] = yield* Effect.all(
@@ -472,7 +472,6 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
         FROM orchestration_v2_projection_turn_items
         GROUP BY thread_id
       `.pipe(NodeSqliteClient.readOnly),
-      tryFs(() => measureAttachmentBytesBySegment(config.attachmentsDir)),
       loadActiveThreadIds(),
       tryFs(() =>
         Promise.all(
@@ -481,7 +480,8 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
             let cleanableBytes = 0;
             let itemCount = 0;
             let cleanableItemCount = 0;
-            for await (const candidate of scanBucket(id, cutoff, protection, layout)) {
+            const summary = { incomplete: false, attachmentBytesBySegment };
+            for await (const candidate of scanBucket(id, cutoff, protection, layout, summary)) {
               itemCount++;
               totalBytes += candidate.bytes;
               if (candidate.eligible && id !== "file-transfer") {
@@ -498,6 +498,7 @@ const readSessionDataOverview = Effect.fn("SessionData.readOverview")(function* 
               cleanableBytes,
               itemCount,
               cleanableItemCount,
+              ...(summary.incomplete ? { incomplete: true } : {}),
               cleanable: id !== "file-transfer",
               olderThanDaysDefault: SESSION_DATA_DEFAULT_DAYS,
             };

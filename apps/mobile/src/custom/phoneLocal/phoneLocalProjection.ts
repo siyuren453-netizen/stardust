@@ -85,6 +85,9 @@ export interface ThreadRuntimeState {
   messages: OrchestrationV2ConversationMessage[];
   turnItems: OrchestrationV2TurnItem[];
   queuedDispatches: QueuedLocalDispatch[];
+  queueHeld?: boolean;
+  queueWriting?: boolean;
+  deleting?: boolean;
   nextItemOrdinal: number;
   nextRunOrdinal: number;
   nextMessageSequence: number;
@@ -323,10 +326,54 @@ export function buildVisibleTurnItems(
   }));
 }
 
+export function localQueueRunId(entry: QueuedLocalDispatch): RunId {
+  return RunId.make(`local_queue_${entry.messageId}`);
+}
+
 export function buildThreadProjection(state: ThreadRuntimeState): OrchestrationV2ThreadProjection {
+  // Pending work is visible in the normal queue UI but is not provider context.
+  const runs = [...state.runs];
+  const messages = [...state.messages];
+  for (const [index, entry] of state.queuedDispatches.entries()) {
+    const selection = entry.modelSelection ?? state.thread.modelSelection;
+    const runId = localQueueRunId(entry);
+    runs.push({
+      id: runId,
+      threadId: state.thread.id,
+      ordinal: state.nextRunOrdinal + index,
+      modelSelection: selection,
+      providerInstanceId: selection.instanceId,
+      providerThreadId: null,
+      userMessageId: entry.messageId,
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "queued",
+      queuePosition: index + 1,
+      queueHeld: state.queueHeld === true,
+      requestedAt: state.thread.updatedAt,
+      startedAt: null,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    });
+    messages.push({
+      id: entry.messageId,
+      createdBy: "user",
+      creationSource: "mobile",
+      threadId: state.thread.id,
+      runId,
+      nodeId: null,
+      role: "user",
+      text: entry.text,
+      attachments: [...entry.attachments],
+      streaming: false,
+      createdAt: state.thread.updatedAt,
+      updatedAt: state.thread.updatedAt,
+    });
+  }
   return {
     thread: state.thread,
-    runs: [...state.runs],
+    runs,
     attempts: [],
     nodes: [],
     subagents: [],
@@ -334,7 +381,7 @@ export function buildThreadProjection(state: ThreadRuntimeState): OrchestrationV
     providerThreads: [],
     providerTurns: [],
     runtimeRequests: [],
-    messages: [...state.messages],
+    messages,
     plans: [],
     turnItems: [...state.turnItems],
     checkpointScopes: [],

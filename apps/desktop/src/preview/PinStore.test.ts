@@ -43,18 +43,47 @@ it.effect("atomically persists concurrent pages and preserves corrupt bytes befo
       store = new PinStore(file, fs, async () => String(++sequence));
     expect(yield* Effect.promise(() => store.load("a"))).toEqual([]);
     yield* Effect.promise(() =>
-      Promise.all([store.save("a", [pin]), store.save("b", [{ ...pin, id: "2" }])]),
+      Promise.all([
+        store.add("a", { ...pin, pageKey: "a" }),
+        store.add("b", { ...pin, id: "2", pageKey: "b" }),
+      ]),
     );
     expect(
       yield* Effect.promise(() => new PinStore(file, fs, async () => "reopen").load("a")),
-    ).toEqual([pin]);
+    ).toEqual([{ ...pin, pageKey: "a" }]);
     expect(yield* Effect.promise(() => store.load("b"))).toHaveLength(1);
     yield* fs.writeFileString(file, "{broken-json");
     expect(yield* Effect.promise(() => store.load("a"))).toEqual([]);
     const backup = (yield* fs.readDirectory(dir)).find((name) => name.includes(".corrupt-"));
     expect(backup).toBeDefined();
     expect(yield* fs.readFileString(dir + "/" + backup)).toBe("{broken-json");
-    yield* Effect.promise(() => store.save("a", [pin]));
-    expect(yield* Effect.promise(() => store.load("a"))).toEqual([pin]);
+    yield* Effect.promise(() => store.add("a", { ...pin, pageKey: "a" }));
+    expect(yield* Effect.promise(() => store.load("a"))).toEqual([{ ...pin, pageKey: "a" }]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("merges same-page edits without losing new pins or reverting sent status", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "pin-store-" });
+    const file = dir + "/pins.json";
+    const store = new PinStore(file, fs, async () => "test");
+    const key = pin.pageKey;
+    yield* Effect.promise(async () => {
+      await Promise.all([store.add(key, pin), store.add(key, { ...pin, id: "pin-2" })]);
+      await Promise.all([
+        store.setFixed(key, pin.id, true),
+        store.markSent(key, [pin.id]),
+        store.setFixed(key, "pin-2", true),
+      ]);
+      const reopened = await store.setFixed(key, pin.id, false);
+      expect(reopened.map(({ number, status }) => [number, status])).toEqual([
+        [1, "sent"],
+        [2, "fixed"],
+      ]);
+      await expect(store.add(key, pin)).rejects.toThrow();
+      await expect(store.add("different", pin)).rejects.toThrow();
+      expect(await new PinStore(file, fs, async () => "reopen").load(key)).toEqual(reopened);
+    });
   }).pipe(Effect.provide(NodeServices.layer)),
 );

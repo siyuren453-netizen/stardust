@@ -1,5 +1,6 @@
 // @effect-diagnostics globalTimers:off -- Idle worker shutdown runs at the child-process callback boundary.
 // @effect-diagnostics nodeBuiltinImport:off - the persistent SQLite worker stays outside the server event loop.
+import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -23,6 +24,9 @@ export class SpotlightSearch extends Context.Service<
     ) => Effect.Effect<OrchestrationSearchThreadsResult, SpotlightSearchError>;
   }
 >()("t3/orchestration-v2/SpotlightSearch") {}
+export const spotlightCacheName = (sourcePath: string) =>
+  `spotlight-v4-${NodeCrypto.createHash("sha256").update(sourcePath).digest("hex").slice(0, 32)}.sqlite`;
+
 const decodeResult = Schema.decodeUnknownEffect(OrchestrationSearchThreadsResult);
 const encodeWorkerOptions = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isSpotlightSearchError = Schema.is(SpotlightSearchError);
@@ -56,7 +60,10 @@ export const layer = Layer.effect(
         ];
     const options = yield* encodeWorkerOptions({
       dbPath: config.dbPath,
-      cachePath: path.join(config.providerStatusCacheDir, "spotlight-v2.sqlite"),
+      cachePath: path.join(
+        config.providerStatusCacheDir,
+        spotlightCacheName(path.resolve(config.dbPath)),
+      ),
       aliasesPath: path.join(config.stateDir, "search-aliases.json"),
     }).pipe(Effect.orDie);
     let worker: NodeChildProcess.ChildProcessWithoutNullStreams | undefined;

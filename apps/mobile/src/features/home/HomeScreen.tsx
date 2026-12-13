@@ -400,10 +400,10 @@ function HomeGlimmerThreadsSectionHeader(
   return (
     <View
       style={{
-        marginTop: 12,
-        marginBottom: 4,
+        marginTop: 16,
+        marginBottom: 8,
         paddingHorizontal: 20,
-        minHeight: 34,
+        minHeight: 44,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
@@ -411,16 +411,23 @@ function HomeGlimmerThreadsSectionHeader(
       }}
     >
       <AppText
-        textRole="micro"
         numberOfLines={deck ? 1 : undefined}
-        className="shrink text-[13px] font-t3-semibold text-foreground-muted"
+        className="min-w-0 shrink text-[17px] leading-[23px] font-t3-semibold text-foreground"
       >
         {props.recentCount === null
           ? gt("Recent conversations")
           : gt("Recent conversations · {count}", { count: props.recentCount })}
       </AppText>
       {showFilterMenu ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12,
+            flexShrink: 1,
+            maxWidth: "64%",
+          }}
+        >
           {deck && props.selectedEnvironmentLabel ? (
             <Pressable
               accessibilityRole="button"
@@ -431,16 +438,16 @@ function HomeGlimmerThreadsSectionHeader(
                 void Haptics.selectionAsync().catch(() => undefined);
                 props.onEnvironmentChange(null);
               }}
-              className="min-w-0 shrink flex-row items-center gap-1 rounded-full bg-primary/10 px-2 py-1 active:opacity-70"
+              className="min-h-8 min-w-0 shrink flex-row items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1.5 active:opacity-70"
               hitSlop={6}
             >
               <AppText
                 numberOfLines={1}
-                className="shrink text-[12px] font-t3-medium text-primary-text"
+                className="shrink text-xs font-t3-medium text-primary-text"
               >
                 {props.selectedEnvironmentLabel}
               </AppText>
-              <SymbolView name="xmark" size={8} tintColorClassName="accent-primary" />
+              <SymbolView name="xmark" size={10} tintColorClassName="accent-primary" />
             </Pressable>
           ) : !deck && hasAnyFilter ? (
             <Pressable
@@ -503,8 +510,8 @@ function HomeGlimmerThreadsSectionHeader(
                     tokens ? undefined : hasAnyFilter ? "text-foreground" : "text-foreground-muted"
                   }
                   style={{
-                    fontSize: 13,
-                    lineHeight: 18,
+                    fontSize: 14,
+                    lineHeight: 20,
                     fontWeight: "500",
                     ...(tokens ? { color: hasAnyFilter ? tokens.t1 : tokens.t3 } : {}),
                     maxWidth: deck && props.selectedEnvironmentLabel ? 100 : 168,

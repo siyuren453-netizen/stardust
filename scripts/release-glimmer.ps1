@@ -27,14 +27,14 @@ $CloudWorkflows = @{
     }
     android = @{
         Workflow     = 'glimmer-android-apk.yml'
-        TitlePrefix  = 'Glimmer Android'
-        ArtifactName = 'Glimmer-Android-apk'
+        TitlePrefix  = 'Glimmer Android release'
+        ArtifactName = 'Glimmer-Android-apk-release'
         Label        = 'Android'
     }
     ios     = @{
         Workflow     = 'glimmer-ios-ipa.yml'
-        TitlePrefix  = 'Glimmer iOS'
-        ArtifactName = 'Glimmer-iOS-unsigned'
+        TitlePrefix  = 'Glimmer iOS release'
+        ArtifactName = 'Glimmer-iOS-unsigned-release'
         Label        = 'iOS'
     }
 }
@@ -75,7 +75,9 @@ function Start-GlimmerCloudRun {
         }
         return [string]$Run.databaseId
     }
-    $Dispatch = Invoke-ReleaseCommand gh @('workflow', 'run', $Spec.Workflow, '-R', $Repository, '--ref', $Branch, '-f', "app_version=$Version")
+    $DispatchArgs = @('workflow', 'run', $Spec.Workflow, '-R', $Repository, '--ref', $Branch, '-f', "app_version=$Version")
+    if ($Spec.Label -ne 'macOS') { $DispatchArgs += @('-f', 'production=true') }
+    $Dispatch = Invoke-ReleaseCommand gh $DispatchArgs
     if ($Dispatch -match '/actions/runs/([0-9]+)') { return [string]$Matches[1] }
     for ($Attempt = 0; $Attempt -lt 12; $Attempt++) {
         Start-Sleep -Seconds 5
@@ -88,7 +90,8 @@ function Start-GlimmerCloudRun {
 }
 
 function Wait-GlimmerCloudRun {
-    param([string]$RunId, [string]$Label)
+    param([string]$RunId, [hashtable]$Spec, [string]$Version)
+    $Label = $Spec.Label
     Write-Host "[微光] 等待 $Label 打包任务 $RunId 完成。"
     $TransientFailures = 0
     while ($true) {
@@ -103,6 +106,11 @@ function Wait-GlimmerCloudRun {
             continue
         }
         if ($RunDetails.status -eq 'completed') {
+            if ($RunDetails.event -cne 'workflow_dispatch' -or $RunDetails.head_branch -cne $Branch -or
+                $RunDetails.display_title -cne "$($Spec.TitlePrefix) $Version" -or
+                $RunDetails.path -cne ".github/workflows/$($Spec.Workflow)") {
+                throw "云端工作流身份与当前发布不匹配。"
+            }
             return $RunDetails
         }
         Start-Sleep -Seconds 15
@@ -248,6 +256,9 @@ try {
     }
 
     if ($CurrentBranch -ne $Branch) { throw "请切换到 $Branch 后重跑。" }
+    if ($LocalAndroid -and 'android' -in $Platforms -and ($env:GLIMMER_ANDROID_CERT_SHA256 -replace ':','') -notmatch '^[0-9a-f]{64}$') {
+        throw '本地正式打包前需用 GLIMMER_ANDROID_CERT_SHA256 指定可信的签名证书指纹。'
+    }
     if ($MissingTools.Count) { throw "请先准备：$($MissingTools -join '、')。" }
     [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
     $env:PATH = "$Bin;$OldPath"
@@ -264,13 +275,13 @@ try {
     $Step = '检查仓库状态和发布权限'
     Write-Host "[微光] $Step"
     $null = Invoke-ReleaseCommand gh @('api', "repos/$Repository")
-    $Dirty = Get-GlimmerReleaseDirtyFiles (Invoke-ReleaseCommand git @('status', '--porcelain', '--untracked-files=all')) $ReleaseFiles
     New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
     try {
-        $Lock = [IO.File]::Open((Join-Path $ReleaseDir '.release-lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+        $Lock = [IO.File]::Open((Join-Path $ReleaseDir '.release-lock-v2'), 'CreateNew', 'ReadWrite', 'None')
     } catch [IO.IOException] {
         throw '已有其他微光发版正在进行，请等它完成后重跑。'
     }
+    $Dirty = Get-GlimmerReleaseDirtyFiles (Invoke-ReleaseCommand git @('status', '--porcelain', '--untracked-files=all')) $ReleaseFiles
     $RemoteTag = Invoke-ReleaseCommand git @('ls-remote', '--tags', 'origin', "refs/tags/$Tag", "refs/tags/$Tag^{}")
     $LocalTag = Invoke-ReleaseCommand git @('tag', '--list', $Tag)
     $Head = Invoke-ReleaseCommand git @('rev-parse', 'HEAD')
@@ -325,7 +336,8 @@ try {
     foreach ($Platform in $AssetKeys) {
         $Name = $Names[$Platform]
         $Assets[$Platform] = Join-Path $ReleaseDir $Name
-        $Receipt = Join-Path $StageDir "$Name.sha256"
+        if ($Platform -in @('android', 'ios')) { continue }
+        $Receipt = Join-Path $StageDir "$Name.release-v2.sha256"
         if ((Test-Path -LiteralPath $Receipt -PathType Leaf) -and (Test-Path -LiteralPath $Assets[$Platform] -PathType Leaf) -and
             (Get-Item -LiteralPath $Assets[$Platform]).Length -gt 0) {
             $Actual = (Get-FileHash -LiteralPath $Assets[$Platform]).Hash
@@ -366,7 +378,8 @@ try {
                         (Get-FileHash -LiteralPath $Exe).Hash -ceq $PortableHash) { $Ready = $true; break }
                 }
             }
-            if ($Ready -and $Hashes.ContainsKey($Platform)) { continue }
+            if ($Ready -and $Hashes.ContainsKey($Platform) -and
+                (Test-GlimmerPortableVersion $Assets[$Platform] $Version)) { continue }
 
             $Step = '构建 Windows 便携版和安装包'
             Write-Host "[微光] $Step"
@@ -374,6 +387,7 @@ try {
             if (-not (Test-GlimmerPortableVersion $NextExe $Version)) { throw "便携版版本与 $Tag 不符。" }
             (Get-FileHash -LiteralPath $NextExe).Hash | Set-Content -LiteralPath $PortableReceipt -Encoding ASCII
             $Installer = Join-Path $NextDir "Stardust-v$Version-Windows-x64-Setup.exe"
+            if (-not (Test-GlimmerPortableVersion $Installer $Version)) { throw "Windows 安装包版本与 $Tag 不符。" }
             Move-Item -LiteralPath $Installer -Destination $BuiltArtifact -Force
         } elseif ($Hashes.ContainsKey($Platform)) { continue }
 
@@ -385,7 +399,7 @@ try {
             'mac' {
                 $Spec = $CloudWorkflows['mac']
                 $RunId = $CloudRunIds['mac']
-                $RunDetails = Wait-GlimmerCloudRun $RunId $Spec.Label
+                $RunDetails = Wait-GlimmerCloudRun $RunId $Spec $Version
                 if ($RunDetails.head_sha -cne $Head -or $RunDetails.conclusion -cne 'success') {
                     throw "macOS 云端打包任务 $RunId 未成功或与当前发版提交不符（状态：$($RunDetails.conclusion)）。"
                 }
@@ -402,7 +416,7 @@ try {
                 if ((Get-FileHash -LiteralPath $Assets.macZip).Hash -cne $Hashes.macZip) {
                     throw '保存后的 macOS 更新包校验值与原产物不符。'
                 }
-                $Hashes.macZip | Set-Content -LiteralPath (Join-Path $StageDir "$($Names.macZip).sha256") -Encoding ASCII
+                $Hashes.macZip | Set-Content -LiteralPath (Join-Path $StageDir "$($Names.macZip).release-v2.sha256") -Encoding ASCII
             }
             'android' {
                 if ($LocalAndroid) {
@@ -410,7 +424,7 @@ try {
                 } else {
                     $Spec = $CloudWorkflows['android']
                     $RunId = $CloudRunIds['android']
-                    $RunDetails = Wait-GlimmerCloudRun $RunId $Spec.Label
+                    $RunDetails = Wait-GlimmerCloudRun $RunId $Spec $Version
                     if ($RunDetails.head_sha -cne $Head -or $RunDetails.conclusion -cne 'success') {
                         throw "Android 云端打包任务 $RunId 未成功或与当前发版提交不符（状态：$($RunDetails.conclusion)）。"
                     }
@@ -422,7 +436,7 @@ try {
             'ios' {
                 $Spec = $CloudWorkflows['ios']
                 $RunId = $CloudRunIds['ios']
-                $RunDetails = Wait-GlimmerCloudRun $RunId $Spec.Label
+                $RunDetails = Wait-GlimmerCloudRun $RunId $Spec $Version
                 if ($RunDetails.head_sha -cne $Head -or $RunDetails.conclusion -cne 'success') {
                     throw "iOS 打包任务 $RunId 未成功或与当前发版提交不符（状态：$($RunDetails.conclusion)）。"
                 }
@@ -436,12 +450,17 @@ try {
         if (-not (Test-Path -LiteralPath $BuiltArtifact -PathType Leaf) -or (Get-Item -LiteralPath $BuiltArtifact).Length -le 0) {
             throw "没有找到有效的安装包：$BuiltArtifact"
         }
+        if ($Platform -eq 'ios' -or ($Platform -eq 'android' -and -not $LocalAndroid)) {
+            $null = Invoke-ReleaseCommand node @('.github/scripts/glimmer-mobile-artifact.mjs', 'verify', $Platform, $BuiltArtifact, $Version, $Head)
+        }
         $Hashes[$Platform] = (Get-FileHash -LiteralPath $BuiltArtifact).Hash
         Copy-ReleaseArtifact $BuiltArtifact $Assets[$Platform]
         if ((Get-FileHash -LiteralPath $Assets[$Platform]).Hash -cne $Hashes[$Platform]) {
             throw "保存后的 $Name 校验值与原产物不符。"
         }
-        $Hashes[$Platform] | Set-Content -LiteralPath (Join-Path $StageDir "$Name.sha256") -Encoding ASCII
+        if ($Platform -notin @('android', 'ios')) {
+            $Hashes[$Platform] | Set-Content -LiteralPath (Join-Path $StageDir "$Name.release-v2.sha256") -Encoding ASCII
+        }
     }
 
     $Step = '推送已核对产物的发版标签'
@@ -488,7 +507,7 @@ try {
     $LatestTag = if ($LatestRelease) { $LatestRelease.tag_name } else { '' }
     $WindowsAsset = $Release.assets | Where-Object { $_.name -ceq $Names.win } | Select-Object -First 1
     # A mobile-only follow-up keeps the release latest when this version's verified Windows build is already on it.
-    $WindowsReceipt = Join-Path $StageDir "$($Names.win).sha256"
+    $WindowsReceipt = Join-Path $StageDir "$($Names.win).release-v2.sha256"
     $WindowsHash = ''
     if ($Hashes.ContainsKey('win')) { $WindowsHash = $Hashes['win'] }
     elseif (Test-Path -LiteralPath $WindowsReceipt -PathType Leaf) { $WindowsHash = (Get-Content -LiteralPath $WindowsReceipt -Raw).Trim() }
@@ -564,7 +583,10 @@ try {
     if ($LocalAndroid) { $Retry += ' -LocalAndroid' }
     throw "微光发版在「$Step」失败。$($_.Exception.Message) 修好后可原样重跑：$Retry"
 } finally {
-    if ($Lock) { $Lock.Dispose() }
+    if ($Lock) {
+        $Lock.Dispose()
+        [IO.File]::Delete((Join-Path $ReleaseDir '.release-lock-v2'))
+    }
     $env:PATH = $OldPath
     [Console]::OutputEncoding = $OldConsoleEncoding
     $env:T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR = $OldReuseResourceMonitor

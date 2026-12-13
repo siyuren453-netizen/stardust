@@ -3,8 +3,8 @@ export const MAX_INACTIVE_THREAD_RESUME_SNAPSHOTS = 4;
 
 export interface ThreadResumeCacheEvictor {
   readonly markActive: (key: string) => void;
-  readonly markInactive: (key: string, evict: () => void) => void;
-  readonly forget: (key: string) => void;
+  readonly markInactive: (key: string, evict: () => void, owner?: object) => void;
+  readonly forget: (key: string, owner?: object) => void;
   readonly inactiveKeys: () => ReadonlyArray<string>;
 }
 
@@ -13,29 +13,29 @@ export function createThreadResumeCacheEvictor(
   maxInactive = MAX_INACTIVE_THREAD_RESUME_SNAPSHOTS,
 ): ThreadResumeCacheEvictor {
   const limit = Math.max(0, Math.floor(maxInactive));
-  const inactive = new Map<string, () => void>();
+  const inactive = new Map<string, { evict: () => void; owner: object | undefined }>();
 
   return {
     markActive(key) {
       inactive.delete(key);
     },
-    markInactive(key, evict) {
+    markInactive(key, evict, owner) {
       inactive.delete(key);
       if (limit === 0) {
         evict();
         return;
       }
-      inactive.set(key, evict);
+      inactive.set(key, { evict, owner });
       while (inactive.size > limit) {
         const oldestKey = inactive.keys().next().value;
         if (oldestKey === undefined) break;
         const oldestEvict = inactive.get(oldestKey);
         inactive.delete(oldestKey);
-        oldestEvict?.();
+        oldestEvict?.evict();
       }
     },
-    forget(key) {
-      inactive.delete(key);
+    forget(key, owner) {
+      if (owner === undefined || inactive.get(key)?.owner === owner) inactive.delete(key);
     },
     inactiveKeys() {
       return [...inactive.keys()];

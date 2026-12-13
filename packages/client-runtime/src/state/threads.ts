@@ -259,11 +259,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   resumeCache?: ThreadResumeCache,
   evictor?: { readonly key: string; readonly controller: ThreadResumeCacheEvictor },
 ) {
+  const owner = {};
+  if (resumeCache) resumeCache.owner = owner;
   if (evictor !== undefined) {
     evictor.controller.markActive(evictor.key);
     if (resumeCache !== undefined) {
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
+          if (resumeCache.owner !== owner) return;
           if (resumeCache.snapshot === undefined) {
             evictor.controller.forget(evictor.key);
             return;
@@ -275,9 +278,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             evictor.controller.forget(evictor.key);
             return;
           }
-          evictor.controller.markInactive(evictor.key, () => {
-            resumeCache.snapshot = undefined;
-          });
+          evictor.controller.markInactive(
+            evictor.key,
+            () => {
+              if (resumeCache.owner === owner) resumeCache.snapshot = undefined;
+            },
+            resumeCache,
+          );
         }),
       );
     }
@@ -302,8 +309,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     hasMissingPendingQuestionCard(candidate.state.data.value)
       ? undefined
       : candidate;
-  const owner = {};
-  if (resumeCache) resumeCache.owner = owner;
   const loaded =
     retained === undefined
       ? yield* cache.loadThread(environmentId, threadId).pipe(
@@ -1329,10 +1334,17 @@ export function createEnvironmentThreadStateAtoms<R, E>(
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
   const resumeFamily = Atom.family((key: string) =>
-    Atom.make((): ThreadResumeCache => ({
-      snapshot: undefined,
-      owner: undefined,
-    })).pipe(
+    Atom.make((get): ThreadResumeCache => {
+      const cache: ThreadResumeCache = { snapshot: undefined, owner: undefined };
+      get.addFinalizer(() => {
+        // An older registry or delayed stream finalizer must not evict a
+        // newly opened snapshot for the same key.
+        cache.owner = undefined;
+        cache.snapshot = undefined;
+        resumeEvictor.forget(key, cache);
+      });
+      return cache;
+    }).pipe(
       Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
       Atom.withLabel(`environment-thread-resume:${key}`),
     ),

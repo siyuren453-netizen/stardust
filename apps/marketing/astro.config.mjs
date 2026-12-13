@@ -1,6 +1,14 @@
 import { defineConfig } from "astro/config";
 
 import { LOCALES } from "./src/i18n/locales.ts";
+import { MARKETING_REPOSITORY } from "./src/lib/site.ts";
+
+const expectedRepository = process.env.MARKETING_RELEASE_REPOSITORY?.trim();
+if (expectedRepository && expectedRepository !== MARKETING_REPOSITORY) {
+  throw new Error(
+    `This site publishes T3 Code downloads from ${MARKETING_REPOSITORY}, not ${expectedRepository}. Check the deployment target.`,
+  );
+}
 
 // Astro loads env with an empty prefix, and under `vp run` Vite+'s loadEnv then reports every
 // variable to the task cache. Any env difference (TERM, VP_RAW_SUBCOMMAND, an agent's session

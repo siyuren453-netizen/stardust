@@ -3,6 +3,30 @@
 const guardChinese = {
   "Refresh due": "待刷新",
   "Remaining quota": "剩余额度",
+  "All AI": "全部 AI",
+  "Remaining / Total quota": "剩余 / 总额度",
+  "Not provided": "未提供",
+  "Incomplete data": "数据不全",
+  "Reset unknown": "重置时间未知",
+  "Resets in {duration}": "{duration}后重置",
+  "{days}d": "{days} 天",
+  "{hours}h": "{hours} 小时",
+  "{mins}m": "{mins} 分",
+  "Resets {time}": "{time} 重置",
+  "First reset {time}": "最早 {time} 重置",
+  "{count} accounts": "{count} 个账号",
+  "1 account": "1 个账号",
+  "Account average": "账号均值",
+  "Updated {time}": "{time} 更新",
+  "Running normally": "运行正常",
+  "Needs attention": "待检查",
+  "No guards": "暂无守卫",
+  "Slot status": "槽位状态",
+  "No slots": "暂无槽位",
+  "Current exit": "当前出口",
+  "{count} guards online": "{count} 个守卫在线",
+  "1 guard online": "1 个守卫在线",
+  "Blocked count unknown": "阻断次数未知",
   "Warming up…": "预热中…",
   "Warm up all": "全部预热",
   "5 hours": "5 小时",
@@ -594,6 +618,8 @@ export function formDescription(f: GuardForm) {
   return "";
 }
 export interface GuardView {
+  updatedAt?: number;
+  logsUpdatedAt?: number | undefined;
   data: GuardOverview | null;
   tab: GuardTab;
   expanded: string;
@@ -648,7 +674,7 @@ export function createGuardView(request: GuardRequest) {
       const data = (await request("status", {}, controller.signal)) as GuardOverview;
       if (id === generation && !controller.signal.aborted) {
         lastStatusAt = Date.now();
-        patch({ data, error: "" });
+        patch({ data, updatedAt: lastStatusAt, error: "" });
       }
     } catch (e) {
       if (id === generation && !controller.signal.aborted) fail(e);
@@ -664,7 +690,7 @@ export function createGuardView(request: GuardRequest) {
         signal,
       )) as GuardLog[];
       if (!signal.aborted && state.selected === selected && state.channel === channel)
-        patch({ logs: rows });
+        patch({ logs: rows, logsUpdatedAt: Date.now() });
     } catch (e) {
       if (!signal.aborted) fail(e);
     }
@@ -797,7 +823,7 @@ export function createGuardView(request: GuardRequest) {
       if (tab === "guards") void logs();
     },
     guard(selected: GuardId, channel: GuardView["channel"] = "connections") {
-      patch({ selected, channel, logs: [], expanded: "" });
+      patch({ selected, channel, logs: [], logsUpdatedAt: undefined, expanded: "" });
       void logs();
     },
     form(form: GuardForm | null) {

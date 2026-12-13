@@ -10,7 +10,7 @@
     常用参数：
       -PackageId       Android 包名，默认 com.siyu.glimmer
       -Version         显式指定 versionName（默认读取 stardust.version.json）
-      -VersionCode     显式指定 versionCode（默认按版本号换算，如 v2.5.0 -> 20600、v2.5.1 -> 20601；无法换算时回退为 20600 + BuildNumber）
+      -VersionCode     显式指定 versionCode（默认按版本号换算，如 v2.5.0 -> 20600、v2.5.1 -> 20601；不能唯一换算时停止）
       -Abi             arm64-v8a（默认，包体小且快）或 universal（arm64-v8a + armeabi-v7a）
       -OutApk          输出 APK 路径（默认 release\Glimmer\Glimmer-Android-v<版本号>.apk）
       -KeystorePath    固定签名 keystore 路径（可选；默认自动复用 $env:USERPROFILE\.stardust-custom\glimmer-android-release.keystore，首次自动生成并持久化以便以后无缝覆盖升级）
@@ -139,24 +139,6 @@ function Resolve-GradleUserHome {
     }
 }
 
-function Resolve-BuildNumber {
-    param([string]$HomeDir)
-    if (-not (Test-Path -LiteralPath $HomeDir -PathType Container)) {
-        New-Item -ItemType Directory -Path $HomeDir -Force | Out-Null
-    }
-    $CounterFile = Join-Path $HomeDir "android-local-build-number.txt"
-    $NextNumber = 100
-    if (Test-Path -LiteralPath $CounterFile -PathType Leaf) {
-        $Raw = (Get-Content -LiteralPath $CounterFile -Raw -ErrorAction SilentlyContinue)
-        $Parsed = 0
-        if ($null -ne $Raw -and [int]::TryParse($Raw.Trim(), [ref]$Parsed) -and $Parsed -ge 1) {
-            $NextNumber = $Parsed + 1
-        }
-    }
-    Set-Content -LiteralPath $CounterFile -Value ([string]$NextNumber) -NoNewline -Encoding ASCII
-    return $NextNumber
-}
-
 function Resolve-ExpoCommand {
     param([string]$RootDir, [string]$MobileRoot)
     foreach ($Candidate in @(
@@ -231,26 +213,6 @@ function Set-AndroidGradleVersion {
     if ($Updated -cne $Raw) {
         [IO.File]::WriteAllText($AppGradlePath, $Updated, (New-Object Text.UTF8Encoding($false)))
     }
-}
-
-function Resolve-AndroidVersionCode {
-    param([string]$VersionText)
-    if ([string]::IsNullOrWhiteSpace($VersionText)) {
-        return 0
-    }
-    $Normalized = $VersionText.Trim().TrimStart('v', 'V')
-    if ($Normalized -match '^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$') {
-        $Major = [int]$Matches[1]
-        $Minor = [int]$Matches[2]
-        $Patch = [int]$Matches[3]
-        # v2.4.100+ 已占用 20500..20599，因此 v2.5.0+ 将 minor 顺延 +1（2.5.0 -> 20600，2.5.1 -> 20601）。
-        $ShiftedMinor = if ($Major -gt 2 -or ($Major -eq 2 -and $Minor -ge 5)) { $Minor + 1 } else { $Minor }
-        $Code = $Major * 10000 + $ShiftedMinor * 100 + $Patch
-        if ($Code -gt 0) {
-            return $Code
-        }
-    }
-    return 0
 }
 
 function Assert-ApkBadgingVersion {
@@ -435,24 +397,17 @@ function Resolve-AndroidSigningConfig {
     }
 }
 
-$BuildNumber = $null
-$GetFallbackBuildNumber = {
-    if ($null -eq $BuildNumber) {
-        $BuildNumber = Resolve-BuildNumber -HomeDir $CustomHomeDir
-    }
-    return $BuildNumber
-}
-
-$ResolvedVersionCode = if ($VersionCode -gt 0) {
+$ResolvedVersionCode = if ($VersionCode -ne 0) {
+    if ($VersionCode -lt 1 -or $VersionCode -gt 2100000000) { throw "无效的 Android versionCode。" }
     $VersionCode
 } else {
-    $ComputedCode = Resolve-AndroidVersionCode -VersionText $ResolvedVersion
-    if ($ComputedCode -gt 0) {
-        $ComputedCode
-    } else {
-        20600 + (& $GetFallbackBuildNumber)
+    $ComputedCode = & node (Join-Path $RepoRoot ".github\scripts\extract-glimmer-release-notes.mjs") --version $ResolvedVersion --print-android-version-code
+    if ($LASTEXITCODE -ne 0 -or $ComputedCode -notmatch '^[1-9][0-9]*$') {
+        throw "无法为版本 $ResolvedVersion 生成唯一的 Android versionCode。"
     }
+    [int]$ComputedCode
 }
+
 $AndroidAbis = if ($Abi -eq "universal") { "armeabi-v7a,arm64-v8a" } else { "arm64-v8a" }
 $ResolvedOutApk = if (-not [string]::IsNullOrWhiteSpace($OutApk)) {
     if ([System.IO.Path]::IsPathRooted($OutApk)) { $OutApk } else { [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $OutApk)) }
@@ -934,8 +889,20 @@ gradle.projectsEvaluated { g ->
         throw "APK v2/v3 签名校验未通过：$VerifyOut"
     }
 
+    if ($env:GLIMMER_ANDROID_CERT_SHA256) {
+        if ($VerifyOut -notmatch '(?m)^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})\r?$' -or
+            $Matches[1] -ne ($env:GLIMMER_ANDROID_CERT_SHA256 -replace ':','')) {
+            throw "APK 签名证书指纹与配置不符。"
+        }
+    }
     $CheckZip = [System.IO.Compression.ZipFile]::OpenRead($ResolvedOutApk)
     try {
+        $ActualAbis = @($CheckZip.Entries | ForEach-Object {
+            if ($_.FullName -cmatch '^lib/([^/]+)/.+') { $Matches[1] }
+        } | Sort-Object -Unique)
+        if (($ActualAbis -join ',') -cne (($AndroidAbis -split ',' | Sort-Object) -join ',')) {
+            throw "APK 架构与请求不符。"
+        }
         $HasBundle = $null -ne ($CheckZip.Entries | Where-Object { $_.FullName -eq "assets/index.android.bundle" } | Select-Object -First 1)
         if (-not $HasBundle) {
             throw "输出 APK 缺少 assets/index.android.bundle"

@@ -2750,6 +2750,7 @@ async function main(): Promise<void> {
       failures.length > 0 ? `${failures.join("\n")}\n` : "none\n",
     );
   }
+  if (failures.length > 0) process.exitCode = 1;
   log(failures.length > 0 ? `${failures.length} screens failed` : "all screens captured");
 }
 

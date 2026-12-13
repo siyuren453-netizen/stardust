@@ -80,6 +80,7 @@
   "2604ed5b7fdaed88": "{count, plural, one {# tarefa ativa} other {# tarefas ativas}}",
   "8d8d5354bfc7ab77": "{count, plural, one {# compilação em andamento} other {# compilações em andamento}}",
   "b032cda80bcaab0c": "{tasks} e {builds}",
+  "35b792d00f38f403": "Reinicialização pausada. Não foi possível verificar se há tarefas ou compilações em andamento. Tente novamente ou force a reinicialização para instalar a atualização.",
   "dd78421515d73153": "Reinício pausado. Ainda em andamento: {work}. Aguarde a conclusão ou force o reinício para instalar a atualização.",
   "20cfff31fde2568f": "The latest release has no verifiable Windows x64 build.",
   "c4e44d55cb5592bd": "The latest release has no verifiable Mac Intel build.",

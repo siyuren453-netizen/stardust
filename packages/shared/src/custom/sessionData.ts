@@ -40,6 +40,8 @@ export interface SessionDataBucket {
   readonly cleanableBytes: number;
   readonly itemCount: number;
   readonly cleanableItemCount: number;
+  /** Counts and bytes are lower bounds when a directory was unreadable or the scan was capped. */
+  readonly incomplete?: boolean;
   readonly cleanable: boolean;
   readonly olderThanDaysDefault: number;
 }

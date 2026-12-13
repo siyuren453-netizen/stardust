@@ -10,6 +10,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { remainingPercent } from "@t3tools/shared/usageLimits";
+import { CODEX_PLAN_WEIGHT } from "./codexPlanWeight";
 import {
   type CodexQuotaPoolCopyKey,
   codexAccountBlockReason,
@@ -95,12 +96,6 @@ export interface CodexPoolAccountStatus {
   readonly soonestResetMs: number | null;
   readonly resetCredits: number | undefined;
 }
-
-const CODEX_PLAN_WEIGHT: Readonly<Record<string, number>> = {
-  "ChatGPT Plus Subscription": 1,
-  "ChatGPT Pro 100 Subscription": 5,
-  "ChatGPT Pro 200 Subscription": 20,
-};
 
 function isLimitsFresh(
   limits: ServerProviderUsageLimits | undefined,

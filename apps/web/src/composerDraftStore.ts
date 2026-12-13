@@ -117,7 +117,13 @@ export function useComposerDraftPersistenceStatus() {
   );
 }
 
-export const retryComposerDraftPersistence = storageController.debouncedStorage.retry;
+export function retryComposerDraftPersistence(): void {
+  if (storageController.debouncedStorage.retry()) {
+    void useComposerDraftStore.persist.rehydrate();
+  } else {
+    void storageController.hydrateOffloadedMediaFromIndexedDb();
+  }
+}
 
 export function exportComposerDraftRecovery() {
   return storageController.exportRecovery();

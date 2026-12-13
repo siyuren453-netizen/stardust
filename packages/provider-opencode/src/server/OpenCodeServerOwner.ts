@@ -36,7 +36,7 @@ export class OpenCodeServerOwner extends Context.Service<
       cwd: string,
       version: string,
     ) => Effect.Effect<OpenCodeRuntime.OpenCodeInventory | undefined>;
-    readonly rememberInventory: (inventory: StatusInventory) => Effect.Effect<void>;
+    readonly rememberInventory: (inventory: StatusInventory | undefined) => Effect.Effect<void>;
   }
 >()("@t3tools/provider-opencode/server/OpenCodeServerOwner") {}
 
@@ -195,7 +195,9 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
     }),
     rememberInventory: Effect.fn("OpenCodeServerOwner.rememberInventory")(function* (inventory) {
       const now = yield* Clock.currentTimeMillis;
-      cachedInventory = { ...inventory, expiresAt: now + STATUS_INVENTORY_TTL_MS };
+      cachedInventory = inventory
+        ? { ...inventory, expiresAt: now + STATUS_INVENTORY_TTL_MS }
+        : undefined;
     }),
     withServer: Effect.fn("OpenCodeServerOwner.withServer")(function (use) {
       return Effect.uninterruptibleMask((restore) =>

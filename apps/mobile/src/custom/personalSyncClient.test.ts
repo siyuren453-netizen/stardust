@@ -324,6 +324,45 @@ describe("mobile personalSyncClient & persistent assistant read watermarks", () 
     expect(rawPut.ok).toBe(true);
   });
 
+  it("persists unsent prompts across restart and merges independent server changes", async () => {
+    const storage = createMemoryStorage();
+    configureQuickPromptsStorage(storage.adapter);
+    const local = addMobileQuickPrompt({ title: "Local", content: "mine" });
+    await flushMobileQuickPromptsPersistence();
+    __resetQuickPromptsForTests();
+    configureQuickPromptsStorage(storage.adapter);
+    const remote = { id: "remote", title: "Other", content: "theirs", tag: "" };
+    const latest = { ...remote, content: "edited" };
+    const base = {
+      ok: true,
+      version: 3,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      assistantReadWatermarks: {},
+      quickPrompts: [remote],
+    };
+    const sent: unknown[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
+      if (init?.method === "GET") return Response.json(base);
+      const patch = JSON.parse(String(init?.body));
+      sent.push(patch);
+      if (sent.length === 1)
+        return Response.json(
+          {
+            errorCode: "version_conflict",
+            snapshot: { ...base, version: 4, quickPrompts: [latest] },
+          },
+          { status: 409 },
+        );
+      return Response.json({ ...base, version: 5, quickPrompts: patch.quickPrompts });
+    });
+    const result = await syncMobileQuickPromptsWithServer({ connection: CONNECTION, fetchImpl });
+    expect(sent).toEqual([
+      { expectedVersion: 3, quickPrompts: [local, remote] },
+      { expectedVersion: 4, quickPrompts: [local, latest] },
+    ]);
+    expect(result).toEqual({ ok: true, prompts: [local, latest] });
+  });
+
   it("syncs translateTitles bidirectionally and preserves up to 200 quick prompts", async () => {
     const promptStorage = createMemoryStorage();
     const translatorStorage = createMemoryStorage();

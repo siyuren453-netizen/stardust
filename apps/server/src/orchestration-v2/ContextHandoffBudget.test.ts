@@ -291,6 +291,19 @@ describe("handoff budget", () => {
     assert.include(selected.context, omitted.itemId);
   });
 
+  it("bounds sparse cross-thread ranges in the prompt but retains every durable reference", () => {
+    const candidates = Array.from({ length: 400 }, (_, index) => ({
+      ...message(`item:${index}`, "user", "长".repeat(2000)),
+      threadId: ThreadId.make(`thread:${index % 5}`),
+      position: 2 * index,
+    }));
+    const budget = 1_024;
+    const selected = selectHistory({ messages: candidates, coverage: "Recover history", budget });
+    assert.equal(selected.omittedItemRanges.length, candidates.length);
+    assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+    assert.include(selected.context, "omitted 400 items");
+  });
+
   it("counts JSON escaping and UTF-8 bytes across many messages", () => {
     const candidates = Array.from({ length: 500 }, (_, i) =>
       message(`item:${i}`, i % 2 ? "assistant" : "user", '\u0000\\"🧪界'.repeat(15)),

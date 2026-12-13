@@ -71,6 +71,39 @@ describe("recoverable composer persistence", () => {
     expect(controller.recovery().savedRecord).toBe("{broken");
     expect(JSON.parse(controller.recovery().pendingRecord!).state.prompt).toBe("new input");
   });
+  it("re-probes blocked reads without overwriting recovered or malformed records", () => {
+    for (const existing of [null, '{"state":{"prompt":"older"}}', "{bad"]) {
+      let denied = true;
+      const storage = { getItem: () => existing, setItem: vi.fn(), removeItem: vi.fn() };
+      const controller = createComposerDraftPersistence({
+        storage: () => {
+          if (denied) throw new Error("Unavailable");
+          return storage;
+        },
+        serialize: JSON.stringify,
+      });
+      expect(controller.getItem("draft")).toBeNull();
+      controller.setItem("draft", { state: { prompt: "new" } });
+      controller.retry();
+      expect(storage.setItem).not.toHaveBeenCalled();
+      denied = false;
+      controller.retry();
+      expect(storage.setItem).toHaveBeenCalledTimes(existing === null ? 1 : 0);
+      expect(controller.recovery().savedRecord).toBe(existing);
+      if (existing === null) expect(controller.getStatus()).toBe("saved");
+    }
+  });
+
+  it("keeps a media read failure visible after an ordinary text save", () => {
+    const { controller } = setup();
+    controller.setMediaUnavailable(true);
+    controller.setItem("draft", { state: { prompt: "saved" } });
+    controller.flush();
+    expect(controller.getStatus()).toBe("unavailable");
+    controller.setMediaUnavailable(false);
+    expect(controller.getStatus()).toBe("saved");
+  });
+
   it("survives denied access to the storage property", () => {
     const controller = createComposerDraftPersistence({
       storage: () => {

@@ -562,20 +562,6 @@ describe("tailscale", () => {
             input: { localPort: 3773 },
           },
           {
-            name: "port-matched AllowFunnel when tailscale status fails",
-            statusResult: { code: 1, stderr: "temporary failure" },
-            serveStatus: {
-              TCP: { "443": { HTTPS: true } },
-              Web: {
-                "box.tail.ts.net:443": {
-                  Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
-                },
-              },
-              AllowFunnel: { "box.tail.ts.net:443": true },
-            },
-            input: { localPort: 3773 },
-          },
-          {
             name: "IPv6 loopback target on active Funnel",
             statusResult: {
               stdout:
@@ -748,6 +734,18 @@ describe("tailscale", () => {
     Effect.gen(function* () {
       const serveStatuses: ReadonlyArray<{ readonly name: string; readonly serveStatus: object }> =
         [
+          {
+            name: "port without an explicit host or wildcard",
+            serveStatus: { AllowFunnel: { "443": true } },
+          },
+          {
+            name: "another host on the same port",
+            serveStatus: { AllowFunnel: { "other.tail.ts.net:443": true } },
+          },
+          {
+            name: "host-specific denial overrides wildcard",
+            serveStatus: { AllowFunnel: { "*:443": true, "desktop.tail.ts.net:443": false } },
+          },
           {
             name: "missing AllowFunnel",
             serveStatus: {

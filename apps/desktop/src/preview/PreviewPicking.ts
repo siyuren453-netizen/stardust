@@ -116,7 +116,7 @@ const decodeAnnotationVoiceEvent = Schema.decodeUnknownOption(
   DesktopPreviewAnnotationVoiceEventSchema,
 );
 
-const decodePreviewPins = Schema.decodeUnknownSync(Schema.Array(PreviewPinSchema));
+const decodePreviewPin = Schema.decodeUnknownSync(PreviewPinSchema);
 
 const validatePreviewPins = Schema.decodeSync(Schema.Array(PreviewPinSchema));
 
@@ -219,16 +219,8 @@ export function makePreviewPicking({
     if (!batch || ids.length !== batch.ids.length || ids.some((id) => !batch.ids.includes(id)))
       return;
     yield* attemptPromise({ operation: "pinAccepted", tabId }, async () => {
-      const records = await pinStore.load(batch.key);
-      await pinStore.save(
-        batch.key,
-        records.map((pin) =>
-          ids.includes(pin.id) && pin.status === "unsent"
-            ? { ...pin, status: "sent", wasSent: true }
-            : pin,
-        ),
-      );
-      pendingPinBatches.delete(tabId);
+      await pinStore.markSent(batch.key, ids);
+      if (pendingPinBatches.get(tabId) === batch) pendingPinBatches.delete(tabId);
     });
   });
 
@@ -328,11 +320,15 @@ export function makePreviewPicking({
           const input = request as Record<string, unknown>;
           const key = previewPinKey(wc.getURL());
           if (input.action === "load") return pinStore.load(key);
-          if (input.action === "save") {
-            const values = decodePreviewPins(input.pins);
-            if (values.some((pin) => pin.pageKey !== key)) throw new Error("批注页面不匹配");
-            await pinStore.save(key, values);
-            return null;
+          if (input.action === "add") return pinStore.add(key, decodePreviewPin(input.pin));
+          if (input.action === "setFixed") {
+            if (
+              input.pageKey !== key ||
+              typeof input.id !== "string" ||
+              typeof input.fixed !== "boolean"
+            )
+              throw new Error("批注页面或状态不匹配");
+            return pinStore.setFixed(key, input.id, input.fixed);
           }
           if (input.action === "capture") {
             const rect = normalizeCaptureRect(input.rect);

@@ -3,6 +3,7 @@ import { pinyin } from "pinyin-pro";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { searchableText } from "./searchableText.ts";
 
 function normalizeSpotlight(text: string): string {
   return text
@@ -136,13 +137,14 @@ export class SpotlightIndex {
     if (cachePath !== ":memory:")
       NodeFS.mkdirSync(NodePath.dirname(cachePath), { recursive: true, mode: 0o700 });
     this.cache = new NodeSqlite.DatabaseSync(cachePath);
-    if (this.cache.prepare("PRAGMA user_version").get()!.user_version !== 3) {
+    if (this.cache.prepare("PRAGMA user_version").get()!.user_version !== 4) {
       this.cache.exec(`DROP TRIGGER IF EXISTS docs_ai; DROP TRIGGER IF EXISTS docs_ad;
         DROP TRIGGER IF EXISTS docs_au; DROP TABLE IF EXISTS document_fts;
-        DROP TABLE IF EXISTS documents; PRAGMA user_version=3;`);
+        DROP TABLE IF EXISTS documents; DROP TABLE IF EXISTS sync_cursor; PRAGMA user_version=4;`);
     }
     this.cache
       .exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=33554432; PRAGMA max_page_count=131072;
+      CREATE TABLE IF NOT EXISTS sync_cursor(revision INTEGER NOT NULL,token TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS documents(rowid INTEGER PRIMARY KEY,id TEXT,threadId TEXT,role TEXT,text TEXT,terms TEXT,createdAt TEXT,updatedAt TEXT);
       CREATE VIRTUAL TABLE IF NOT EXISTS document_fts USING fts5(terms,content='documents',content_rowid='rowid',tokenize='unicode61');
       CREATE TRIGGER IF NOT EXISTS docs_ai AFTER INSERT ON documents BEGIN INSERT INTO document_fts(rowid,terms) VALUES(new.rowid,new.terms); END;
@@ -157,36 +159,70 @@ export class SpotlightIndex {
   private sync() {
     const change = Number(this.source.prepare("PRAGMA data_version").get()!.data_version);
     if (change === this.revision) return;
-    const old = new Map(
-      (
-        this.cache.prepare("SELECT rowid,id,updatedAt FROM documents").all() as unknown as {
-          rowid: number;
-          id: string;
-          updatedAt: string;
-        }[]
-      ).map((r) => [r.rowid, r]),
-    );
-    const current = this.source
-      .prepare(
-        `SELECT rowid,message_id AS id,thread_id AS threadId,role,created_at AS createdAt,updated_at AS updatedAt FROM orchestration_v2_projection_messages WHERE streaming=0 AND role IN ('user','assistant')`,
-      )
-      .all() as unknown as Omit<IndexedMessage, "text">[];
+    this.source.exec("BEGIN");
+    try {
+      this.syncMessages();
+      this.revision = change;
+    } finally {
+      this.source.exec("ROLLBACK");
+    }
+  }
+  private syncMessages() {
+    // Older read-only databases have no change log. On first use, or after
+    // falling behind pruning, reconcile all rows using bounded JS memory.
+    const log = this.source
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='spotlight_changes'")
+      .get();
+    const head = log
+      ? this.source
+          .prepare("SELECT revision,token FROM spotlight_changes ORDER BY revision DESC LIMIT 1")
+          .get()
+      : undefined;
+    const stored = this.cache.prepare("SELECT revision,token FROM sync_cursor LIMIT 1").get();
+    const cursor = Number(stored?.revision ?? -1);
+    const latest = Number(head?.revision ?? 0);
+    // The token identifies this exact revision even if a different backup
+    // replaced the file at the same path while the worker was asleep.
+    const incremental =
+      !!head &&
+      !!stored &&
+      cursor <= latest &&
+      this.source.prepare("SELECT token FROM spotlight_changes WHERE revision=?").get(cursor)
+        ?.token === stored.token;
+    if (incremental && latest === cursor) return;
+    const rows = incremental
+      ? this.source
+          .prepare(
+            "SELECT DISTINCT message_rowid AS rowid FROM spotlight_changes WHERE revision > ? AND revision <= ?",
+          )
+          .iterate(cursor, latest)
+      : this.source
+          .prepare(
+            "SELECT rowid FROM orchestration_v2_projection_messages WHERE streaming=0 AND role IN ('user','assistant')",
+          )
+          .iterate();
     const read = this.source.prepare(
-      "SELECT COALESCE(search_text, json_extract(payload_json, '$.text')) AS text FROM orchestration_v2_projection_messages WHERE rowid=? AND streaming=0",
+      `SELECT rowid,message_id AS id,thread_id AS threadId,role,created_at AS createdAt,updated_at AS updatedAt,
+       COALESCE(search_text, json_extract(payload_json, '$.text')) AS text
+       FROM orchestration_v2_projection_messages WHERE rowid=? AND streaming=0 AND role IN ('user','assistant')`,
     );
     const insert = this.cache.prepare(
       "INSERT INTO documents VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(rowid) DO UPDATE SET id=excluded.id,threadId=excluded.threadId,role=excluded.role,text=excluded.text,terms=excluded.terms,createdAt=excluded.createdAt,updatedAt=excluded.updatedAt",
     );
     this.cache.exec("BEGIN");
     try {
-      for (const row of current) {
-        const prev = old.get(row.rowid);
-        old.delete(row.rowid);
-        if (prev?.id === row.id && prev.updatedAt === row.updatedAt) continue;
-        const rawText = read.get(row.rowid)?.text;
-        if (typeof rawText !== "string") continue;
+      const del = this.cache.prepare("DELETE FROM documents WHERE rowid=?");
+      if (!incremental) this.cache.exec("DELETE FROM documents");
+      for (const key of rows) {
+        const rowid = Number(key.rowid);
+        const row = read.get(rowid) as unknown as IndexedMessage | undefined;
+        if (!row || typeof row.text !== "string") {
+          if (incremental) del.run(rowid);
+          continue;
+        }
+        const rawText = row.text;
         // Cap huge pasted blobs per message so one log dump cannot exhaust the local FTS index budget.
-        const text = rawText.length > 16_384 ? rawText.slice(0, 16_384) : rawText;
+        const text = searchableText(rawText).slice(0, 16_384);
         insert.run(
           row.rowid,
           row.id,
@@ -198,10 +234,10 @@ export class SpotlightIndex {
           row.updatedAt,
         );
       }
-      const del = this.cache.prepare("DELETE FROM documents WHERE rowid=?");
-      for (const id of old.keys()) del.run(id);
+      this.cache.exec("DELETE FROM sync_cursor");
+      if (head)
+        this.cache.prepare("INSERT INTO sync_cursor VALUES (?,?)").run(latest, String(head.token));
       this.cache.exec("COMMIT");
-      this.revision = change;
     } catch (e) {
       this.cache.exec("ROLLBACK");
       throw e;
@@ -250,6 +286,10 @@ export class SpotlightIndex {
       json_extract(t.payload_json,'$.continuedFromThreadId') AS continuation
       FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id=t.project_id WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL`)
       .all() as unknown as SearchThread[];
+    for (const thread of threads) {
+      thread.title = searchableText(thread.title);
+      thread.projectTitle = searchableText(thread.projectTitle);
+    }
     const byId = new Map(threads.map((t) => [t.id, t]));
     const family = (thread: SearchThread): SearchThread => {
       const seen = new Set<string>();

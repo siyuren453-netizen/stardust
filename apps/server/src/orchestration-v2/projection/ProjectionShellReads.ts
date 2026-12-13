@@ -1014,8 +1014,8 @@ export function makeProjectionShellReads(
     const threadRows = [...rowsByThreadId.values()];
     const threadIds = [...rowsByThreadId.keys()];
     const forkSourceIds = shellForkSourceIds(threadRows);
-    const readForThreadIds = <A>(
-      read: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<ReadonlyArray<A>, unknown>,
+    const readForThreadIds = <A, E>(
+      read: (ids: ReadonlyArray<ThreadId>) => Effect.Effect<ReadonlyArray<A>, E>,
       ids: ReadonlyArray<ThreadId> = threadIds,
     ) => (ids.length === 0 ? Effect.succeed([] as ReadonlyArray<A>) : read(ids));
     const [

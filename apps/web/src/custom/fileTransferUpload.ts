@@ -91,6 +91,7 @@ export function startFileUpload<T extends { readonly ok: true }>(
       limit: formatFileTransferBytes(options.maxFileBytes),
     });
   const target = resolveWebCustomApiTarget(options.environmentId);
+  let scope = "";
   let resumeKey = "";
   let session: UploadSession | undefined;
   const path = () => options.base + "/" + encodeURIComponent(session!.id);
@@ -147,15 +148,20 @@ export function startFileUpload<T extends { readonly ok: true }>(
         sizeBytes: file.size,
         chunkSize: 4 * MiB,
       };
-      resumeKey = JSON.stringify([
-        target.environmentId,
-        target.httpBaseUrl,
-        options.base,
-        metadata,
-        await fingerprint(file, signal),
-      ]);
+      scope =
+        JSON.stringify([target.environmentId, target.httpBaseUrl, options.base, metadata]) + ":";
+      // The server does not use the digest. Read the whole file only to save or
+      // claim an interrupted checkpoint, never before starting a fresh upload.
+      const now = Date.now();
+      let candidate = false;
+      for (const [key, checkpoint] of interrupted) {
+        if (checkpoint.expiresAt <= now) interrupted.delete(key);
+        else if (key.startsWith(scope)) candidate = true;
+      }
+      if (candidate) resumeKey = scope + (await fingerprint(file, signal));
+      else await Promise.resolve(); // allow immediate cancellation before allocating a session
       signal.throwIfAborted();
-      const previous = interrupted.get(resumeKey);
+      const previous = candidate ? interrupted.get(resumeKey) : undefined;
       let state;
       if (previous) {
         // Only an idle session can be claimed. Concurrent uploads own separate sessions.
@@ -233,11 +239,21 @@ export function startFileUpload<T extends { readonly ok: true }>(
         };
       }
       if (session) {
-        const now = Date.now();
-        for (const [key, checkpoint] of interrupted) {
-          if (checkpoint.expiresAt <= now) interrupted.delete(key);
+        try {
+          if (!resumeKey) resumeKey = scope + (await fingerprint(file, signal));
+          signal.throwIfAborted();
+          interrupted.set(resumeKey, session);
+        } catch {
+          // A cancelled or unreadable file cannot safely identify a later resume.
+          discard();
+          if (signal.aborted) {
+            return {
+              ok: false as const,
+              aborted: true as const,
+              error: fileTransferText("Upload canceled"),
+            };
+          }
         }
-        interrupted.set(resumeKey, session);
       }
       if (error instanceof UploadResponseError) {
         const status = error.reply.response.status;

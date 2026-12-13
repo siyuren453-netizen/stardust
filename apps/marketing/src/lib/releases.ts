@@ -1,12 +1,12 @@
-const REPO = "pingdotgg/t3code";
+import { GITHUB_REPOSITORY_URL, MARKETING_REPOSITORY } from "./site";
 
-export const RELEASES_URL = `https://github.com/${REPO}/releases`;
+export const RELEASES_URL = `${GITHUB_REPOSITORY_URL}/releases`;
 export const NIGHTLY_RELEASES_URL = `${RELEASES_URL}?q=nightly&expanded=true`;
 
-const LATEST_API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
+const LATEST_API_URL = `https://api.github.com/repos/${MARKETING_REPOSITORY}/releases/latest`;
 // GitHub's latest endpoint excludes prereleases; the newest nightly comes from the ordered release list.
 const PAGE_SIZE = 100;
-const LIST_API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=${PAGE_SIZE}`;
+const LIST_API_URL = `https://api.github.com/repos/${MARKETING_REPOSITORY}/releases?per_page=${PAGE_SIZE}`;
 const CACHE_TTL_MS = 5 * 60_000;
 
 export type ReleaseChannel = "stable" | "nightly";
@@ -24,7 +24,7 @@ export interface Release {
 }
 
 function cacheKey(channel: ReleaseChannel) {
-  return `t3code-${channel}-release`;
+  return `${MARKETING_REPOSITORY}-${channel}-release`;
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
@@ -38,15 +38,44 @@ async function fetchStable(): Promise<Release> {
 }
 
 async function fetchNightly(): Promise<Release> {
-  for (let page = 1; ; page++) {
+  // Do not consume an entire unauthenticated GitHub rate limit if a deployment
+  // has never produced a nightly. The page still links to all releases.
+  for (let page = 1; page <= 10; page++) {
     const releases = await fetchJson<Release[]>(`${LIST_API_URL}&page=${page}`);
     const nightly = releases.find((release) => release.tag_name?.includes("-nightly."));
     if (nightly) return nightly;
-    if (releases.length < PAGE_SIZE) throw new Error("No nightly release found");
+    if (releases.length < PAGE_SIZE) break;
   }
+  throw new Error("No nightly release found");
 }
 
-export async function fetchLatestRelease(channel: ReleaseChannel = "stable"): Promise<Release> {
+const pending = new Map<ReleaseChannel, Promise<Release>>();
+
+export function fetchLatestRelease(channel: ReleaseChannel = "stable"): Promise<Release> {
+  const current = pending.get(channel);
+  if (current) return current;
+  const request = readRelease(channel).finally(() => pending.delete(channel));
+  pending.set(channel, request);
+  return request;
+}
+
+// Results and failures belong to a particular selection, not just its name:
+// a user can switch stable → nightly → stable before the first response.
+export function createReleaseLoader(fetchRelease = fetchLatestRelease) {
+  let selection = 0;
+  return async (channel: ReleaseChannel): Promise<Release | undefined> => {
+    const current = ++selection;
+    try {
+      const release = await fetchRelease(channel);
+      return current === selection ? release : undefined;
+    } catch (error) {
+      if (current === selection) throw error;
+      return undefined;
+    }
+  };
+}
+
+async function readRelease(channel: ReleaseChannel): Promise<Release> {
   const key = cacheKey(channel);
   try {
     const raw = sessionStorage.getItem(key);

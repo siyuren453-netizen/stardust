@@ -1,5 +1,8 @@
 import {
   PERSONAL_SYNC_API_PATH,
+  PERSONAL_SYNC_MAX_QUICK_PROMPTS,
+  parsePersonalSyncConflict,
+  rebasePersonalSyncPatch,
   parsePersonalSyncPayload,
   sanitizeSyncQuickPrompts,
   type PersonalSyncSnapshot,
@@ -52,9 +55,11 @@ let storageListenerAttached = false;
 
 let inFlightPersonalSyncGet: Promise<PersonalSyncDocument | null> | null = null;
 let hasAutoSyncedQuickPrompts = false;
-let hasLocalQuickPromptMutationSinceBoot = false;
-let quickPromptPushInFlight = false;
-let pendingQuickPromptsPush: readonly QuickPromptItem[] | null = null;
+// A durable pre-edit copy distinguishes intentional deletion from a prompt
+// created on another device. Only the prompts (never unrelated sync data) persist.
+let quickPromptBase: readonly QuickPromptItem[] | undefined;
+let lastPromptSnapshot: PersonalSyncDocument | null = null;
+let syncingPrompts: Promise<boolean> | null = null;
 
 export function canAutoSyncPersonalState(): boolean {
   return (
@@ -66,10 +71,8 @@ export function canAutoSyncPersonalState(): boolean {
 }
 
 function readStorageRaw(): string | null {
-  if (typeof localStorage === "undefined") {
-    return null;
-  }
   try {
+    if (typeof localStorage === "undefined") return null;
     return localStorage.getItem(PERSONAL_PREFERENCES_STORAGE_KEY);
   } catch {
     return null;
@@ -77,10 +80,8 @@ function readStorageRaw(): string | null {
 }
 
 function writeStorageRaw(serialized: string): boolean {
-  if (typeof localStorage === "undefined") {
-    return false;
-  }
   try {
+    if (typeof localStorage === "undefined") return false;
     localStorage.setItem(PERSONAL_PREFERENCES_STORAGE_KEY, serialized);
     return true;
   } catch {
@@ -156,6 +157,7 @@ export async function fetchPersonalSyncDocument(
 export async function patchPersonalSyncDocument(
   patch: PersonalSyncPatchPayload,
   options?: PersonalSyncRequestOptions,
+  base?: PersonalSyncDocument,
 ): Promise<PersonalSyncDocument | null> {
   try {
     const response = await fetchWebCustomApi(PERSONAL_SYNC_API_PATH, {
@@ -169,36 +171,26 @@ export async function patchPersonalSyncDocument(
       ...(options?.signal !== undefined ? { signal: options.signal } : {}),
       ...(options?.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
     });
-    if (!response.ok) {
-      return null;
-    }
     const raw = (await response.json().catch(() => null)) as unknown;
+    if (response.status === 409 && base && !options?.signal?.aborted) {
+      const latest = parsePersonalSyncConflict(raw);
+      if (latest) {
+        const rebased = rebasePersonalSyncPatch({ ...base, ok: true }, patch, latest);
+        // At most one retry. A second conflict leaves the pending copy intact.
+        return patchPersonalSyncDocument(rebased, options);
+      }
+    }
+    if (!response.ok) return null;
     return parsePersonalSyncDocument(raw);
   } catch {
     return null;
   }
 }
 
-function scheduleQuickPromptsServerPush(quickPrompts: readonly QuickPromptItem[]): void {
-  if (!canAutoSyncPersonalState()) {
-    return;
+function scheduleQuickPromptsServerPush(): void {
+  if (canAutoSyncPersonalState() && !syncingPrompts) {
+    void synchronizePrompts(undefined, lastPromptSnapshot);
   }
-  pendingQuickPromptsPush = quickPrompts;
-  if (quickPromptPushInFlight) {
-    return;
-  }
-  quickPromptPushInFlight = true;
-  void (async () => {
-    try {
-      while (pendingQuickPromptsPush !== null) {
-        const nextBatch = pendingQuickPromptsPush;
-        pendingQuickPromptsPush = null;
-        await patchPersonalSyncDocument({ quickPrompts: nextBatch });
-      }
-    } finally {
-      quickPromptPushInFlight = false;
-    }
-  })();
 }
 
 function parsePersonalPreferences(raw: string | null): PersonalPreferences {
@@ -211,6 +203,7 @@ function parsePersonalPreferences(raw: string | null): PersonalPreferences {
       return DEFAULT_PERSONAL_PREFERENCES;
     }
     const record = parsed as Record<string, unknown>;
+    quickPromptBase = sanitizeSyncQuickPrompts(record.quickPromptBase);
     const quickPrompts: readonly QuickPromptItem[] = Array.isArray(record.quickPrompts)
       ? (sanitizeSyncQuickPrompts(record.quickPrompts) ?? [])
       : DEFAULT_QUICK_PROMPTS;
@@ -248,7 +241,9 @@ function handleStorageEvent(event: StorageEvent): void {
   if (event.key !== null && event.key !== PERSONAL_PREFERENCES_STORAGE_KEY) {
     return;
   }
+  if (quickPromptBase) return; // another tab must not discard this tab's unsent edits
   const nextRaw = event.key === null ? readStorageRaw() : event.newValue;
+  lastPromptSnapshot = null;
   if (nextRaw === cachedStorageRaw && cachedPreferences !== null) {
     return;
   }
@@ -265,35 +260,71 @@ function ensureStorageListener(): void {
   storageListenerAttached = true;
 }
 
-export async function syncPersonalPreferencesFromServer(
+function synchronizePrompts(
+  options?: PersonalSyncRequestOptions,
+  cached?: PersonalSyncDocument | null,
+): Promise<boolean> {
+  if (syncingPrompts) return syncingPrompts;
+  const run = async () => {
+    let remote = cached ?? (await fetchPersonalSyncDocument(options));
+    if (!remote || options?.signal?.aborted) return false;
+    let current = getPersonalPreferencesSnapshot();
+    if (
+      quickPromptBase === undefined &&
+      remote.quickPrompts === undefined &&
+      !quickPromptsEqual(current.quickPrompts, DEFAULT_QUICK_PROMPTS)
+    ) {
+      // Legacy local-only install seeding an empty server.
+      quickPromptBase = [];
+      commitPersonalPreferences(current, false);
+    }
+    while (quickPromptBase !== undefined) {
+      const local = current.quickPrompts;
+      const patch =
+        remote.quickPrompts === undefined
+          ? { quickPrompts: local, expectedVersion: remote.version }
+          : rebasePersonalSyncPatch(
+              { ...remote, ok: true, quickPrompts: quickPromptBase },
+              { quickPrompts: local },
+              { ...remote, ok: true },
+            );
+      const saved = await patchPersonalSyncDocument(patch, options, remote);
+      if (!saved) return false;
+      remote = saved;
+      current = getPersonalPreferencesSnapshot();
+      // More edits arrived during PUT. Keep them and rebase only the new delta.
+      quickPromptBase = current.quickPrompts === local ? undefined : local;
+      if (quickPromptBase !== undefined) commitPersonalPreferences(current, false);
+    }
+    lastPromptSnapshot = remote;
+    const next =
+      remote.quickPrompts && !quickPromptsEqual(current.quickPrompts, remote.quickPrompts)
+        ? { ...current, quickPrompts: remote.quickPrompts }
+        : current;
+    commitPersonalPreferences(next, false);
+    return true;
+  };
+  const started = getPersonalPreferencesSnapshot().quickPrompts;
+  syncingPrompts = run()
+    .catch(() => false)
+    .finally(() => {
+      syncingPrompts = null;
+      // An edit can also arrive between the last acknowledgement and finally().
+      if (quickPromptBase && started !== getPersonalPreferencesSnapshot().quickPrompts) {
+        scheduleQuickPromptsServerPush();
+      }
+    });
+  return syncingPrompts;
+}
+
+export function syncPersonalPreferencesFromServer(
   options?: PersonalSyncRequestOptions,
 ): Promise<boolean> {
-  const remote = await fetchPersonalSyncDocument(options);
-  if (remote === null) {
-    return false;
-  }
-
-  const current = getPersonalPreferencesSnapshot();
-  if (remote.quickPrompts !== undefined) {
-    if (
-      !hasLocalQuickPromptMutationSinceBoot &&
-      !quickPromptsEqual(current.quickPrompts, remote.quickPrompts)
-    ) {
-      commitPersonalPreferences(
-        {
-          ...current,
-          quickPrompts: remote.quickPrompts,
-        },
-        false,
-      );
-    }
-    return true;
-  }
-
-  if (!quickPromptsEqual(current.quickPrompts, DEFAULT_QUICK_PROMPTS)) {
-    await patchPersonalSyncDocument({ quickPrompts: current.quickPrompts }, options);
-  }
-  return true;
+  // An explicit refresh has its own connection, fetch and cancellation scope.
+  // Do not return an unrelated in-flight PUT's status as the refresh result.
+  return syncingPrompts
+    ? syncingPrompts.then(() => synchronizePrompts(options))
+    : synchronizePrompts(options);
 }
 
 export function getPersonalPreferencesSnapshot(): PersonalPreferences {
@@ -330,15 +361,15 @@ function commitPersonalPreferences(
   next: PersonalPreferences,
   syncQuickPromptsToServer: boolean,
 ): PersonalPreferences {
-  const serialized = JSON.stringify(next);
+  if (syncQuickPromptsToServer) quickPromptBase ??= getPersonalPreferencesSnapshot().quickPrompts;
+  const serialized = JSON.stringify({ ...next, quickPromptBase });
   cachedPreferences = next;
   if (writeStorageRaw(serialized)) {
     cachedStorageRaw = serialized;
   }
   emitChange();
   if (syncQuickPromptsToServer) {
-    hasLocalQuickPromptMutationSinceBoot = true;
-    scheduleQuickPromptsServerPush(next.quickPrompts);
+    scheduleQuickPromptsServerPush();
   }
   return next;
 }
@@ -407,6 +438,13 @@ export function addQuickPrompt(input: {
   }
   const tag = (input.tag ?? "").trim();
   const current = getPersonalPreferencesSnapshot();
+  if (
+    current.quickPrompts.length >= PERSONAL_SYNC_MAX_QUICK_PROMPTS ||
+    title.length > 120 ||
+    tag.length > 64 ||
+    content.length > 8_000
+  )
+    return null;
   const existingIds = new Set(current.quickPrompts.map((item) => item.id));
   const created: QuickPromptItem = {
     id: createQuickPromptId(existingIds),
@@ -443,6 +481,7 @@ export function updateQuickPrompt(
   if (title.length === 0 || content.length === 0) {
     return null;
   }
+  if (title.length > 120 || tag.length > 64 || content.length > 8_000) return null;
   const updated: QuickPromptItem = {
     id: existing.id,
     title,
@@ -473,7 +512,11 @@ export function deleteQuickPrompt(id: string): (() => boolean) | null {
   );
   return () => {
     const latest = getPersonalPreferencesSnapshot();
-    if (latest.quickPrompts.some((item) => item.id === id)) return false;
+    if (
+      latest.quickPrompts.length >= PERSONAL_SYNC_MAX_QUICK_PROMPTS ||
+      latest.quickPrompts.some((item) => item.id === id)
+    )
+      return false;
     const quickPrompts = [...latest.quickPrompts];
     quickPrompts.splice(index, 0, deleted);
     commitPersonalPreferences({ ...latest, quickPrompts }, true);
@@ -511,7 +554,7 @@ export function __resetPersonalPreferencesForTests(): void {
   quickPromptSequence = 0;
   inFlightPersonalSyncGet = null;
   hasAutoSyncedQuickPrompts = false;
-  hasLocalQuickPromptMutationSinceBoot = false;
-  quickPromptPushInFlight = false;
-  pendingQuickPromptsPush = null;
+  quickPromptBase = undefined;
+  lastPromptSnapshot = null;
+  syncingPrompts = null;
 }

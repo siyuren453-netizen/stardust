@@ -243,7 +243,15 @@ function startHostBridge(
     }
     const reqController = new AbortController();
     inFlightRequests.set(command.requestId, reqController);
-    const deadlineMs = Date.now() + (command.timeoutMs ?? DEFAULT_REMOTE_COMMAND_TIMEOUT_MS);
+    // Never grant a new full timeout to a command that waited on the host.
+    // The executor checks this absolute deadline before/after approval and dispatch.
+    const localDeadline = Date.now() + (command.timeoutMs ?? DEFAULT_REMOTE_COMMAND_TIMEOUT_MS);
+    const deadlineMs =
+      command.deadlineAtMs === undefined
+        ? localDeadline
+        : Number.isFinite(command.deadlineAtMs)
+          ? Math.min(command.deadlineAtMs, localDeadline)
+          : 0;
 
     const callerLabel = command.callerLabel?.trim() || m(msg("Desktop Agent"));
     const remoteTaskId = command.taskId?.trim()

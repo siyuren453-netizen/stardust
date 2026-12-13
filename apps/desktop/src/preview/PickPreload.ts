@@ -2025,8 +2025,12 @@ function mountPinAnnotation(initialSendEnabled: boolean): void {
   const report = (cause: unknown) => {
     error.textContent = cause instanceof Error ? cause.message : String(cause);
   };
-  const persist = async (next: PreviewPin[]) => {
-    await ipcRenderer.invoke(PIN_REQUEST_CHANNEL, { action: "save", pins: next });
+  const persist = async (
+    request:
+      | { action: "add"; pin: PreviewPin }
+      | { action: "setFixed"; pageKey: string; id: string; fixed: boolean },
+  ) => {
+    const next: PreviewPin[] = await ipcRenderer.invoke(PIN_REQUEST_CHANNEL, request);
     if (!closed) {
       pins = next;
       render();
@@ -2140,14 +2144,19 @@ function mountPinAnnotation(initialSendEnabled: boolean): void {
       );
       fixed.setAttribute("aria-pressed", String(pin.status === "fixed"));
       fixed.onclick = () => {
-        if (!busy)
-          void persist(
-            pins.map((p) =>
-              p.id === pin.id
-                ? { ...p, status: p.status === "fixed" ? (p.wasSent ? "sent" : "unsent") : "fixed" }
-                : p,
-            ),
-          ).catch(report);
+        if (busy) return;
+        busy = true;
+        void persist({
+          action: "setFixed",
+          pageKey: pin.pageKey,
+          id: pin.id,
+          fixed: pin.status !== "fixed",
+        })
+          .catch(report)
+          .finally(() => {
+            busy = false;
+            if (!closed) render();
+          });
       };
       body.append(copy, element, meta, fixed);
       item.append(badge, body);
@@ -2253,7 +2262,7 @@ function mountPinAnnotation(initialSendEnabled: boolean): void {
         host.style.visibility = "";
       }
       if (closed) return;
-      await persist([...pins, { ...pin, screenshot }]);
+      await persist({ action: "add", pin: { ...pin, screenshot } });
       dismissEditor();
     } catch (cause) {
       report(cause);

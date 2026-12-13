@@ -457,15 +457,18 @@ export function resolveTimelineMinimapCurrentIndex(input: {
   if (input.visibleStart == null || input.visibleEnd == null) {
     return null;
   }
-  let precedingIndex: number | null = null;
-  for (const [index, rowIndex] of input.rowIndices.entries()) {
-    if (rowIndex >= input.visibleStart) {
-      // Prefer the first visible user message, otherwise the turn being read.
-      return rowIndex <= input.visibleEnd ? index : precedingIndex;
-    }
-    precedingIndex = index;
+  // The indices are in timeline order. Prefer the first visible user message,
+  // otherwise the turn being read. An exact point query returns its containing turn.
+  let low = 0;
+  let high = input.rowIndices.length;
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2);
+    if (input.rowIndices[mid]! < input.visibleStart) low = mid + 1;
+    else high = mid;
   }
-  return precedingIndex;
+  const first = input.rowIndices[low];
+  if (first !== undefined && first <= input.visibleEnd) return low;
+  return low > 0 ? low - 1 : null;
 }
 
 export function resolveTimelineMinimapHasPersistentGutter(sideGutter: number): boolean {

@@ -508,6 +508,7 @@ function mapBrokerError(error: PhoneControlBroker.PhoneControlBrokerError): Orch
       return new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
     case "PhoneControlCapabilityUnsupportedError":
       return new OrchestratorMcpFailure({ code: "capability_denied", message: error.message });
+    case "PhoneControlDeviceBusyError":
     case "PhoneControlDeviceDisconnectedError":
     case "PhoneControlTimeoutError":
       return new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });

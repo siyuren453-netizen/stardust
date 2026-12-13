@@ -115,6 +115,16 @@ export const migrate = Effect.gen(function* () {
   `;
   yield* sql`CREATE INDEX IF NOT EXISTS held_hooks_hook ON held_hooks (hook_key)`;
 
+  // Continue a bounded scan across alarms. Freeze its upper bound so continuous arrivals
+  // cannot postpone retrying the busy heads forever.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS held_hooks_scan (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      after_seq INTEGER NOT NULL,
+      through_seq INTEGER NOT NULL
+    )
+  `;
+
   yield* sql`
     CREATE TABLE IF NOT EXISTS held_hooks_target (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -228,6 +238,7 @@ export const clear = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DELETE FROM held_hooks`;
   yield* sql`DELETE FROM held_hooks_target`;
+  yield* sql`DELETE FROM held_hooks_scan`;
 });
 
 export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
@@ -241,16 +252,31 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
   `;
   const target = yield* readTarget;
 
+  const [scan] = yield* sql<{ after_seq: number; through_seq: number }>`
+    SELECT after_seq, through_seq FROM held_hooks_scan WHERE id = 1
+  `;
+  const after = scan?.after_seq ?? 0;
+  const through =
+    scan?.through_seq ??
+    (yield* sql<{ last_seq: number }>`
+    SELECT coalesce(max(seq), 0) AS last_seq FROM held_hooks
+  `)[0]!.last_seq;
+  // A row left behind the cursor was busy: never overtake it with the same hook's tail.
   const readPage = (afterSeq: number, skip: ReadonlySet<string>) =>
     sql<HeldHookRow>`
       SELECT seq, id, received_at, method, raw_hook_id, raw_token, hook_key, query, headers, body
       FROM held_hooks
-      WHERE seq > ${afterSeq}
+      WHERE seq > ${afterSeq} AND seq <= ${through}
+        AND NOT EXISTS (
+          SELECT 1 FROM held_hooks prior
+          WHERE prior.hook_key = held_hooks.hook_key AND prior.seq <= ${after}
+        )
         ${skip.size === 0 ? sql`` : sql`AND hook_key NOT IN ${sql.in([...skip])}`}
       ORDER BY seq LIMIT ${ROWS_READ_PER_PAGE}
     `;
-  let batch = yield* readPage(0, new Set());
-  if (batch.length === 0 || target === null) {
+  let batch = yield* readPage(after, new Set());
+  if (target === null || (batch.length === 0 && !(yield* hasPending))) {
+    yield* sql`DELETE FROM held_hooks_scan`;
     if (target === null) yield* sql`DELETE FROM held_hooks`;
     else yield* resetFailures;
     yield* Effect.annotateCurrentSpan({ "relay.inbox.expired": expired.length });
@@ -285,11 +311,17 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
       Effect.map((rows) => rows.length > 0),
     );
   // Exhaust non-busy requests before stopping so busy hooks cannot hide others' backlog.
-  pages: while (batch.length > 0) {
+  while (batch.length > 0) {
     for (const row of batch) {
-      if (sent === DELIVERIES_PER_RUN) break pages;
-
       if (busyHooks.has(row.hook_key)) continue;
+      if (sent === DELIVERIES_PER_RUN) {
+        yield* sql`
+          INSERT INTO held_hooks_scan (id, after_seq, through_seq) VALUES (1, ${row.seq - 1}, ${through})
+          ON CONFLICT (id) DO UPDATE SET after_seq = excluded.after_seq, through_seq = excluded.through_seq
+        `;
+        yield* annotateRun("more_pending");
+        return yield* Clock.currentTimeMillis;
+      }
       // Clear can discard this prefetched page while an upstream send is in flight.
       if (!(yield* stillHeld(row.seq))) {
         yield* annotateRun("cleared");
@@ -338,6 +370,7 @@ export const deliverDue = Effect.fn("HookInboxStore.deliverDue")(function* <R>(
     }
     batch = yield* readPage(batch.at(-1)!.seq, busyHooks);
   }
+  yield* sql`DELETE FROM held_hooks_scan`;
   if (!(yield* hasPending)) {
     yield* resetFailures;
     yield* annotateRun("drained");

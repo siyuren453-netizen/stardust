@@ -404,6 +404,21 @@ describe("PersonalSyncService encrypted persistence & HTTP routes", () => {
           });
           expect(putBody.assistantReadWatermarks).toEqual({ "bot-1": 12345 });
 
+          const blindReplace = yield* Effect.promise(() =>
+            authorized.handler(
+              new Request("http://127.0.0.1/api/custom/personal-sync", {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ quickPrompts: [] }),
+              }),
+            ),
+          );
+          expect(blindReplace.status).toBe(409);
+          expect(yield* Effect.promise(() => blindReplace.json())).toMatchObject({
+            errorCode: "version_conflict",
+            snapshot: { version: 1, quickPrompts: putBody.quickPrompts },
+          });
+
           const competingWrite = (id: string) =>
             authorized.handler(
               new Request("http://127.0.0.1/api/custom/personal-sync", {

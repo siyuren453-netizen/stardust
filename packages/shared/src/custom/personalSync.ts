@@ -279,6 +279,11 @@ function mergeQuickPromptEdits(
     latest.delete(item.id);
   }
   for (const item of latest.values()) if (!original.has(item.id)) result.push(item);
+  if (result.length > PERSONAL_SYNC_MAX_QUICK_PROMPTS) {
+    throw new RangeError(
+      `合并后的快捷提示词超过 ${PERSONAL_SYNC_MAX_QUICK_PROMPTS} 条，请整理后重试。`,
+    );
+  }
   return sanitizeSyncQuickPrompts(result);
 }
 

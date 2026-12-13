@@ -10,16 +10,19 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { deleteLocalAttachments } from "./phoneLocalAttachments";
-import { deleteLocalThread } from "./phoneLocalDb";
+import { deleteLocalThread, saveLocalDispatchQueue } from "./phoneLocalDb";
 import {
   buildThreadProjection,
+  localQueueRunId,
+  type QueuedLocalDispatch,
   deriveTitleFromPrompt,
   toUtc,
   type ThreadRuntimeState,
 } from "./phoneLocalProjection";
 import {
   emitShellItem,
+  emitLocalQueueSnapshot,
+  ensurePhoneLocalThreadLoaded,
   emitThreadEvent,
   emitThreadShellUpdated,
   ensurePhoneLocalInitialized,
@@ -29,7 +32,11 @@ import {
   persistThreadMetadata,
   threadStates,
 } from "./phoneLocalState";
-import { interruptActiveLocalRun, startLocalAgentRun } from "./phoneLocalTurnRunner";
+import {
+  drainNextQueuedDispatch,
+  interruptActiveLocalRun,
+  startLocalAgentRun,
+} from "./phoneLocalTurnRunner";
 
 export {
   PHONE_LOCAL_ENVIRONMENT_ID,
@@ -62,6 +69,7 @@ export async function launchPhoneLocalThread(
 ): Promise<OrchestrationV2ThreadLaunchResult> {
   await ensurePhoneLocalInitialized();
   const threadId = input.threadId ?? ThreadId.make(nextId("local_thread"));
+  await ensurePhoneLocalThreadLoaded(threadId);
   const existing = threadStates.get(threadId);
   const now = DateTime.nowUnsafe();
 
@@ -153,16 +161,60 @@ export async function forceStopPhoneLocalThread(threadId: ThreadId): Promise<{
   readonly outcome: "killed" | "released" | "releasing" | "shared";
   readonly sharedWithThreadIds: ReadonlyArray<ThreadId>;
 }> {
-  await ensurePhoneLocalInitialized();
+  await ensurePhoneLocalThreadLoaded(threadId);
   const state = threadStates.get(threadId);
   if (!state) {
     return { outcome: "released", sharedWithThreadIds: [] };
   }
+  if (state.queuedDispatches.length) await replaceQueue(state, []);
   const stopped = interruptActiveLocalRun(state, { userRequested: true });
   return { outcome: stopped ? "killed" : "released", sharedWithThreadIds: [] };
 }
 
+async function replaceQueue(
+  state: ThreadRuntimeState,
+  entries: QueuedLocalDispatch[],
+): Promise<number> {
+  state.queueWriting = true;
+  try {
+    await saveLocalDispatchQueue(state.thread.id, entries);
+    state.queuedDispatches = entries;
+    if (!entries.length) state.queueHeld = false;
+  } finally {
+    state.queueWriting = false;
+    // A run may have finished while SQLite was committing the new queue.
+    drainNextQueuedDispatch(state);
+  }
+  return emitLocalQueueSnapshot(state);
+}
+
+const commandTails = new Map<ThreadId, Promise<void>>();
+
 export async function dispatchPhoneLocalCommand(
+  command: OrchestrationV2Command,
+): Promise<{ readonly sequence: number }> {
+  if (!("threadId" in command) || !command.threadId) {
+    return dispatchCommand(command);
+  }
+  const threadId = command.threadId;
+  const previous = commandTails.get(threadId) ?? Promise.resolve();
+  const result = previous.then(async () => {
+    await ensurePhoneLocalThreadLoaded(threadId);
+    return dispatchCommand(command);
+  });
+  const tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  commandTails.set(threadId, tail);
+  try {
+    return await result;
+  } finally {
+    if (commandTails.get(threadId) === tail) commandTails.delete(threadId);
+  }
+}
+
+async function dispatchCommand(
   command: OrchestrationV2Command,
 ): Promise<{ readonly sequence: number }> {
   await ensurePhoneLocalInitialized();
@@ -241,21 +293,28 @@ export async function dispatchPhoneLocalCommand(
     case "message.dispatch": {
       const state = threadStates.get(command.threadId);
       if (!state) return { sequence: fallbackSequence };
+      if (
+        state.messages.some((msg) => msg.id === command.messageId) ||
+        state.queuedDispatches.some((msg) => msg.messageId === command.messageId)
+      ) {
+        return { sequence: state.sequence };
+      }
       const shouldQueue =
-        state.activeRunId !== null &&
+        (state.activeRunId !== null || state.queueHeld === true) &&
         (command.dispatchMode.type === "queue_after_active" ||
           command.dispatchMode.type === "defer_start" ||
           command.explicitQueue === true);
       if (shouldQueue) {
-        state.queuedDispatches.push({
-          messageId: command.messageId,
-          text: command.text,
-          attachments: command.attachments,
-          modelSelection: command.modelSelection,
-        });
-        const seq = nextSequence();
-        state.sequence = seq;
-        return { sequence: seq };
+        const sequence = await replaceQueue(state, [
+          ...state.queuedDispatches,
+          {
+            messageId: command.messageId,
+            text: command.text,
+            attachments: command.attachments,
+            modelSelection: command.modelSelection,
+          },
+        ]);
+        return { sequence };
       }
       const sequence = startLocalAgentRun(state, {
         messageId: command.messageId,
@@ -266,10 +325,49 @@ export async function dispatchPhoneLocalCommand(
       return { sequence };
     }
 
+    case "queue.resume":
+    case "queued-run.start":
+    case "queued-run.edit":
+    case "queued-run.cancel":
+    case "queued-run.reorder": {
+      const state = threadStates.get(command.threadId);
+      if (!state) return { sequence: fallbackSequence };
+      if (command.type === "queue.resume") {
+        state.userStopped = false;
+        state.queueHeld = false;
+        drainNextQueuedDispatch(state);
+        return { sequence: emitLocalQueueSnapshot(state) };
+      }
+      const entries = [...state.queuedDispatches];
+      const index = entries.findIndex((msg) => localQueueRunId(msg) === command.runId);
+      if (index < 0) return { sequence: state.sequence };
+      const entry = entries.splice(index, 1)[0]!;
+      if (command.type === "queued-run.start") {
+        if (state.activeRunId || state.thread.archivedAt) throw new Error("Thread is unavailable");
+        state.queuedDispatches = entries;
+        if (!entries.length) state.queueHeld = false;
+        startLocalAgentRun(state, entry);
+        return { sequence: emitLocalQueueSnapshot(state) };
+      }
+      if (command.type === "queued-run.edit") {
+        entries.splice(index, 0, {
+          ...entry,
+          text: command.text,
+          attachments: command.attachments ?? entry.attachments,
+          modelSelection: command.modelSelection ?? entry.modelSelection,
+        });
+      } else if (command.type === "queued-run.reorder") {
+        const before = entries.findIndex((msg) => localQueueRunId(msg) === command.beforeRunId);
+        entries.splice(before < 0 ? entries.length : before, 0, entry);
+      }
+      return { sequence: await replaceQueue(state, entries) };
+    }
+
     case "thread.stop":
     case "run.interrupt": {
       const state = threadStates.get(command.threadId);
       if (state) {
+        if (state.queuedDispatches.length) await replaceQueue(state, []);
         interruptActiveLocalRun(state, { userRequested: true, at: now });
       }
       return { sequence: state?.sequence ?? fallbackSequence };
@@ -278,7 +376,7 @@ export async function dispatchPhoneLocalCommand(
     case "thread.archive": {
       const state = threadStates.get(command.threadId);
       if (!state) return { sequence: fallbackSequence };
-      state.queuedDispatches.length = 0;
+      if (state.queuedDispatches.length) await replaceQueue(state, []);
       if (state.activeRunId !== null || state.abortController !== null) {
         interruptActiveLocalRun(state, { userRequested: true, at: now });
       }
@@ -351,6 +449,17 @@ export async function dispatchPhoneLocalCommand(
           if (att.id) attachmentIds.add(att.id);
         }
       }
+      // Only change memory, abort the run or notify observers after COMMIT.
+      state.deleting = true;
+      try {
+        await deleteLocalThread(command.threadId, attachmentIds);
+      } catch (error) {
+        // Restore normal metadata and queue handling if a run finished while we waited.
+        state.deleting = false;
+        persistThreadMetadata(state);
+        drainNextQueuedDispatch(state);
+        throw error;
+      }
       state.queuedDispatches.length = 0;
       state.userStopped = true;
       state.activeRunId = null;
@@ -359,18 +468,6 @@ export async function dispatchPhoneLocalCommand(
       threadStates.delete(command.threadId);
       state.abortController?.abort();
       state.abortController = null;
-      if (attachmentIds.size > 0) {
-        for (const other of threadStates.values()) {
-          for (const msg of other.messages) {
-            for (const att of msg.attachments) {
-              attachmentIds.delete(att.id);
-            }
-          }
-        }
-        if (attachmentIds.size > 0) {
-          deleteLocalAttachments(attachmentIds);
-        }
-      }
       emitThreadEvent(state, {
         id: EventId.make(nextId("evt")),
         threadId: state.thread.id,
@@ -385,7 +482,6 @@ export async function dispatchPhoneLocalCommand(
         location: wasArchived ? "archive" : "active",
         threadId: state.thread.id,
       });
-      void deleteLocalThread(command.threadId);
       return { sequence: seq };
     }
 

@@ -178,6 +178,23 @@ describe("phoneLocalRuntime regression checks", () => {
 
     await fetchStarted;
 
+    __setDatabaseOverrideForTests({
+      withTransactionAsync: async () => {
+        throw new Error("rollback");
+      },
+    } as unknown as SQLiteDatabase);
+    await expect(
+      dispatchPhoneLocalCommand({
+        type: "thread.delete",
+        commandId: CommandId.make("cmd_del_failed"),
+        threadId: launched.threadId,
+      }),
+    ).rejects.toThrow("rollback");
+    __setDatabaseOverrideForTests(null);
+    expect((await getPhoneLocalThreadProjection(launched.threadId))?.runs[0]?.status).toBe(
+      "running",
+    );
+
     await dispatchPhoneLocalCommand({
       type: "thread.delete",
       commandId: CommandId.make("cmd_del_1"),
@@ -197,6 +214,73 @@ describe("phoneLocalRuntime regression checks", () => {
     expect(await listLocalMessages(launched.threadId)).toEqual([]);
   });
 
+  it("restores an acknowledged local queue on restart without replaying it", async () => {
+    const provider = await upsertLocalProvider({
+      name: "Queue",
+      protocol: "openai-compatible",
+      baseUrl: "https://queue.test/v1",
+      models: ["gpt-4.1"],
+      enabled: true,
+      apiKey: "test",
+    });
+    const request = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    );
+    __setPhoneLocalFetchOverrideForTests(request as typeof fetch);
+    const { threadId } = await launchPhoneLocalThread({
+      commandId: CommandId.make("cmd_queue_create"),
+      creationSource: "mobile",
+      projectId: PHONE_LOCAL_PROJECT_ID,
+      title: "Queue restart",
+      modelSelection: { instanceId: toLocalProviderInstanceId(provider.id), model: "gpt-4.1" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workspaceStrategy: { type: "root" },
+      initialMessage: { messageId: MessageId.make("q1"), text: "First", attachments: [] },
+    });
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    const command = {
+      type: "message.dispatch",
+      createdBy: "user",
+      creationSource: "mobile",
+      commandId: CommandId.make("cmd_queue_2"),
+      threadId,
+      messageId: MessageId.make("q2"),
+      text: "Pending",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+    } as const;
+    __setDatabaseOverrideForTests({
+      withTransactionAsync: async () => {
+        throw new Error("disk full");
+      },
+    } as unknown as SQLiteDatabase);
+    await expect(dispatchPhoneLocalCommand(command)).rejects.toThrow("disk full");
+    __setDatabaseOverrideForTests(null);
+    expect((await getPhoneLocalThreadProjection(threadId))?.runs).toHaveLength(1);
+    await dispatchPhoneLocalCommand(command);
+    await dispatchPhoneLocalCommand(command);
+    __resetPhoneLocalStateForTests();
+    const restored = (await getPhoneLocalThreadProjection(threadId))!;
+    expect(() => encodeThreadProjection(restored)).not.toThrow();
+    expect(restored.runs.filter((r) => r.status === "queued")).toHaveLength(1);
+    const queued = restored.runs.at(-1)!;
+    expect(queued.queueHeld).toBe(true);
+    expect(restored.messages.at(-1)?.text).toBe("Pending");
+    expect(request).toHaveBeenCalledTimes(1);
+    await dispatchPhoneLocalCommand({
+      type: "queued-run.cancel",
+      runId: queued.id,
+      threadId,
+      commandId: CommandId.make("cancel_q"),
+    });
+    __resetPhoneLocalStateForTests();
+    expect((await getPhoneLocalThreadProjection(threadId))?.runs).toHaveLength(1);
+  });
+
   it("queues messages on queue_after_active without aborting the active run and forwards attachments (P1 #4)", async () => {
     const provider = await upsertLocalProvider({
       name: "QueueProvider",
@@ -205,6 +289,19 @@ describe("phoneLocalRuntime regression checks", () => {
       models: ["gpt-4.1"],
       enabled: true,
       apiKey: "sk-queue",
+    });
+
+    // No native filesystem is present in the unit worker. A missing attachment
+    // should complete deterministically, not wait for an Expo module import.
+    const files = new Map<string, string>();
+    __setAttachmentDiskAdapterForTests({
+      write: async (id, value) => {
+        files.set(id, value);
+      },
+      read: async (id) => files.get(id) ?? null,
+      remove: async (id) => {
+        files.delete(id);
+      },
     });
 
     const seenBodies: Array<Record<string, unknown>> = [];
@@ -994,6 +1091,7 @@ describe("phoneLocalRuntime regression checks", () => {
 
     await deleteLocalThread("thread_tx_1");
     expect(executedSql).toEqual([
+      "TX:DELETE FROM local_queued_dispatches WHERE thread_id = ?",
       "TX:DELETE FROM local_messages WHERE thread_id = ?",
       "TX:DELETE FROM local_threads WHERE id = ?",
     ]);
@@ -1892,6 +1990,9 @@ describe("phoneLocalRuntime regression checks", () => {
     expect(getLocalAttachment(imgId)).toBeNull();
     expect(getLocalAttachment(txtAttachmentId)).toBeNull();
 
+    await getPhoneLocalShellSnapshot();
+    expect(getLocalAttachment(imgId)).toBeNull();
+    expect(getLocalAttachment(txtAttachmentId)).toBeNull();
     const restoredProj = (await getPhoneLocalThreadProjection(launched.threadId))!;
     expect(restoredProj.messages[0]?.attachments).toHaveLength(2);
     expect(restoredProj.messages[0]?.attachments.map((att) => att.id)).toEqual([

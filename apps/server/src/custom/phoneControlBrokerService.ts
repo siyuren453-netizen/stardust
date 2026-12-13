@@ -25,6 +25,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 
 const DEFAULT_INVOKE_TIMEOUT_MS = 45_000;
 const MAX_INVOKE_TIMEOUT_MS = 120_000;
+const MAX_DEVICE_REQUESTS = 32;
 
 export const PhoneControlCancelReason = Schema.Literals(["timeout", "cancelled"]);
 export type PhoneControlCancelReason = typeof PhoneControlCancelReason.Type;
@@ -154,7 +155,17 @@ export class PhoneControlTimeoutError extends Schema.TaggedError<PhoneControlTim
   }
 }
 
+export class PhoneControlDeviceBusyError extends Schema.TaggedError<PhoneControlDeviceBusyError>()(
+  "PhoneControlDeviceBusyError",
+  { deviceId: Schema.String },
+) {
+  override get message(): string {
+    return `Phone "${this.deviceId}" has too many outstanding requests.`;
+  }
+}
+
 export type PhoneControlBrokerError =
+  | PhoneControlDeviceBusyError
   | PhoneControlNoDeviceError
   | PhoneControlAmbiguousDeviceError
   | PhoneControlCapabilityUnsupportedError
@@ -191,6 +202,8 @@ interface DeviceConnection {
 }
 
 interface PendingRequest {
+  readonly deadlineAtMs: number;
+  readonly delivered: boolean;
   readonly requestId: string;
   readonly deviceId: string;
   readonly ownerSessionId: string;
@@ -305,7 +318,11 @@ const make = Effect.gen(function* () {
       connectedAt: timestamp,
       lastSeenAt: timestamp,
     };
-    const queue = yield* Queue.unbounded<PhoneControlStreamEvent, Cause.Done>();
+    // Never block while holding the state lock. Reserve a second slot per
+    // in-flight command so cancellation can still be signalled under load.
+    const queue = yield* Queue.dropping<PhoneControlStreamEvent, Cause.Done>(
+      2 * MAX_DEVICE_REQUESTS,
+    );
     const connection: DeviceConnection = {
       descriptor,
       ownerSessionId,
@@ -348,7 +365,22 @@ const make = Effect.gen(function* () {
     );
     return {
       descriptor: connection.descriptor,
-      stream: Stream.fromQueue(connection.queue),
+      stream: Stream.fromEffectRepeat(Queue.take(connection.queue)).pipe(
+        Stream.filterEffect((event) => {
+          if (event.type === "cancel") return Effect.succeed(true);
+          return SynchronizedRef.modifyEffect(state, (current) =>
+            Effect.map(Clock.currentTimeMillis, (now) => {
+              const entry = current.pending.get(event.request.requestId);
+              if (!entry || entry.queue !== connection.queue || now >= entry.deadlineAtMs) {
+                return [false, current] as const;
+              }
+              const pending = new Map(current.pending);
+              pending.set(entry.requestId, { ...entry, delivered: true });
+              return [true, { ...current, pending }] as const;
+            }),
+          );
+        }),
+      ),
       disconnect: disconnect(connection.descriptor.deviceId, connection.queue),
     };
   });
@@ -380,6 +412,7 @@ const make = Effect.gen(function* () {
     "PhoneControlBrokerService.invoke",
   )(function* (input) {
     const timeoutMs = normalizeTimeoutMs(input.timeoutMs);
+    const deadlineAtMs = (yield* Clock.currentTimeMillis) + timeoutMs;
     const requestedDeviceId = input.deviceId?.trim() || undefined;
     const requiredCapability: PhoneControlCapability = phoneControlRequiredCapability(
       input.payload.action,
@@ -455,6 +488,22 @@ const make = Effect.gen(function* () {
           ];
         }
 
+        let outstanding = 0;
+        for (const item of current.pending.values()) {
+          if (item.queue === connection.queue) outstanding++;
+        }
+        if (
+          outstanding >= MAX_DEVICE_REQUESTS ||
+          Queue.sizeUnsafe(connection.queue) >= MAX_DEVICE_REQUESTS
+        ) {
+          return [
+            {
+              _tag: "error",
+              error: new PhoneControlDeviceBusyError({ deviceId: connection.descriptor.deviceId }),
+            },
+            current,
+          ];
+        }
         const requestSequence = current.requestSequence + 1;
         const requestId = `phone-${requestSequence}-${requestToken}`;
         const trimmedTaskId = input.taskId?.trim() || undefined;
@@ -462,6 +511,7 @@ const make = Effect.gen(function* () {
           requestId,
           deviceId: connection.descriptor.deviceId,
           payload: input.payload,
+          deadlineAtMs,
           timeoutMs,
           ...(trimmedTaskId === undefined ? {} : { taskId: trimmedTaskId }),
           ...(input.callerLabel === undefined ? {} : { callerLabel: input.callerLabel }),
@@ -470,6 +520,8 @@ const make = Effect.gen(function* () {
         const pending = new Map(current.pending);
         pending.set(requestId, {
           requestId,
+          deadlineAtMs,
+          delivered: false,
           deviceId: connection.descriptor.deviceId,
           ownerSessionId: connection.ownerSessionId,
           queue: connection.queue,
@@ -487,18 +539,18 @@ const make = Effect.gen(function* () {
     }
 
     const { connection, request } = route;
-    let commandOffered = false;
 
     const cancelPending = Effect.fnUntraced(function* (reason: PhoneControlCancelReason) {
       yield* SynchronizedRef.modifyEffect(state, (current) => {
-        if (!current.pending.has(request.requestId)) {
+        const entry = current.pending.get(request.requestId);
+        if (!entry) {
           return Effect.succeed([undefined, current] as const);
         }
         const pending = new Map(current.pending);
         pending.delete(request.requestId);
         const next = { ...current, pending };
         if (
-          !commandOffered ||
+          !entry.delivered ||
           current.devices.get(connection.descriptor.deviceId)?.queue !== connection.queue
         ) {
           return Effect.succeed([undefined, next] as const);
@@ -533,8 +585,8 @@ const make = Effect.gen(function* () {
           requestId: request.requestId,
         });
       }
-      commandOffered = true;
-      const result = yield* Deferred.await(deferred).pipe(Effect.timeoutOption(timeoutMs));
+      const remaining = Math.max(0, deadlineAtMs - (yield* Clock.currentTimeMillis));
+      const result = yield* Deferred.await(deferred).pipe(Effect.timeoutOption(remaining));
       return yield* Effect.fromOption(result).pipe(
         Effect.catch(() =>
           cancelPending("timeout").pipe(
@@ -564,12 +616,13 @@ const make = Effect.gen(function* () {
   const respond: PhoneControlBrokerService["Service"]["respond"] = Effect.fn(
     "PhoneControlBrokerService.respond",
   )(function* (response, callerSessionId) {
-    const timestamp = yield* nowIso;
+    const now = yield* Clock.currentTimeMillis;
+    const timestamp = DateTime.formatIso(DateTime.makeUnsafe(now));
     const outcome = yield* SynchronizedRef.modify(
       state,
       (current): readonly [RespondOutcome, BrokerState] => {
         const entry = current.pending.get(response.requestId);
-        if (entry === undefined) {
+        if (entry === undefined || !entry.delivered || now >= entry.deadlineAtMs) {
           return [{ _tag: "missing" }, current];
         }
         if (entry.ownerSessionId !== callerSessionId) {

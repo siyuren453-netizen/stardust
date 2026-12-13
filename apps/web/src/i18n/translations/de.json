@@ -1,4 +1,5 @@
 {
+  "94a14aeb5fc77a0f": "KI-Wächter",
   "4bcfa3b976a421cf": "Nebenchat",
   "23be753133ae6950": "Thread",
   "0001ae5846061bb6": "Thread auf {machine}",
@@ -8780,7 +8781,6 @@
   "8f43a21871389594": "Nutzung: Kosten",
   "f6ad6f17453f7434": "Usage: Cleanup",
   "18f76b5ef95b84ff": "Nutzung: Tokens",
-  "fef5235b125d7515": "Nutzung: Limits",
   "23048409b4d68d25": "Nutzung: Zeitraum: Letzte 24 Std.",
   "3d020305e2e56076": "Nutzung: Zeitraum: 7 Tage",
   "1a2dc81e3dc40be8": "Nutzung: Zeitraum: 30 Tage",

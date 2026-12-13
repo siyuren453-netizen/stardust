@@ -3,6 +3,7 @@ import { threadErrorSummary } from "@t3tools/shared/orchestrationV2ThreadError";
 import { RunId, ThreadId, ProviderInstanceId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
@@ -485,7 +486,10 @@ export function makeProjectionRecovery(
       const tables: ReadonlyArray<{
         readonly name: string;
         readonly id: string;
-        readonly decode: (payload: string, entityId: string) => Effect.Effect<unknown, unknown>;
+        readonly decode: (
+          payload: string,
+          entityId: string,
+        ) => Effect.Effect<unknown, Schema.SchemaError>;
       }> = [
         {
           name: "threads",

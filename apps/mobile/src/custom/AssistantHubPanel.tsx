@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import {
   Platform,
   Pressable,
+  StyleSheet,
   useColorScheme,
   View,
   type PressableProps,
@@ -216,8 +217,10 @@ function renderAssistantInlineStatus(input: {
   if (mood === "unread") {
     return (
       <View className="flex-row items-center gap-1">
-        <NeutralStatusMark kind="unread" appearance={appearance} size={8} />
-        <AppText style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: tokens.t1 }}>
+        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tokens.accent }} />
+        <AppText
+          style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: tokens.accentText }}
+        >
           {resolve(ASSISTANT_STATUS_UNREAD)}
         </AppText>
       </View>
@@ -290,10 +293,10 @@ function AssistantMachineLabel(props: { label: string; tokens: GlimmerDepthToken
         paddingHorizontal: 6,
         borderRadius: 6,
         backgroundColor: props.tokens.surfaceSubtle,
-        color: props.tokens.t1,
+        color: props.tokens.t2,
         fontSize: 12,
-        lineHeight: 18,
-        fontWeight: "600",
+        lineHeight: 19,
+        fontWeight: "500",
       }}
     >
       {props.label}
@@ -360,6 +363,31 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
     { id: "delegated" as const, label: gt("Delegated tasks"), count: totalDelegatedCount },
   ];
 
+  const groupStyle: ViewStyle = {
+    backgroundColor: tokens.sheet,
+    borderRadius: 23,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: tokens.line,
+    paddingHorizontal: 16,
+    ...tokens.cardShadow,
+  };
+  const specialistRowStyle: ViewStyle = {
+    minHeight: 60,
+    paddingVertical: 9,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  };
+
+  const specialistDividerStyle: ViewStyle = {
+    position: "absolute",
+    top: 0,
+    start: 50,
+    end: 0,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: tokens.line,
+  };
+
   const isEmpty =
     !showButlerSection &&
     (!showSpecialistsSection || totalSpecialistsCount === 0) &&
@@ -407,13 +435,24 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         <View
           accessibilityRole="tablist"
           style={{
-            paddingHorizontal: 16,
-            paddingBottom: 6,
+            marginHorizontal: 16,
+            marginBottom: 6,
+            alignSelf: "flex-start",
             flexDirection: "row",
             alignItems: "center",
-            gap: 6,
+            paddingHorizontal: 3,
           }}
         >
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              inset: 0,
+              marginVertical: 4,
+              borderRadius: 20,
+              backgroundColor: tokens.seg,
+            }}
+          />
           {filterChips.map((chip) => {
             const active = filter === chip.id;
             return (
@@ -423,28 +462,34 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 accessibilityState={{ selected: active }}
                 onPress={() => setFilter(chip.id)}
                 style={{
+                  minWidth: 44,
                   minHeight: 44,
+                  flexShrink: 1,
                   justifyContent: "center",
                 }}
               >
                 <View
                   style={{
-                    height: 32,
-                    paddingHorizontal: 12,
+                    minHeight: 31,
+                    marginVertical: 6,
+                    paddingHorizontal: 14,
                     borderRadius: 999,
-                    backgroundColor: active ? tokens.chipActiveBg : tokens.surfaceSubtle,
+                    backgroundColor: active ? tokens.segOn : "transparent",
                     flexDirection: "row",
                     alignItems: "center",
+                    justifyContent: "center",
                     gap: 5,
+                    ...(active ? tokens.cardShadow : {}),
                   }}
                 >
                   <AppText
                     numberOfLines={1}
                     style={{
-                      fontSize: 13,
-                      lineHeight: 16,
-                      fontWeight: "500",
-                      color: active ? tokens.chipActiveFg : tokens.t2,
+                      flexShrink: 1,
+                      fontSize: 14,
+                      lineHeight: 19,
+                      fontWeight: active ? "600" : "500",
+                      color: active ? tokens.accentText : tokens.t2,
                     }}
                   >
                     {chip.label}
@@ -457,7 +502,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                           fontSize: 13,
                           lineHeight: 16,
                           fontWeight: "600",
-                          color: active ? tokens.chipActiveFg : tokens.t1,
+                          color: active ? tokens.accentText : tokens.t1,
                         },
                       ]}
                     >
@@ -504,12 +549,10 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 onPress={() => props.onOpenAssistant?.(butlerPayload)}
                 onLongPress={() => props.onLongPressAssistant?.(butlerPayload)}
                 style={({ pressed }) => ({
-                  backgroundColor: tokens.sheet,
-                  borderRadius: 20,
-                  paddingTop: 13,
-                  paddingHorizontal: 14,
-                  paddingBottom: 10,
-                  gap: 10,
+                  ...groupStyle,
+                  paddingTop: 14,
+                  paddingBottom: 12,
+                  gap: 12,
                   opacity: pressed ? 0.78 : 1,
                 })}
               >
@@ -537,8 +580,8 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         <AppText
                           numberOfLines={1}
                           style={{
-                            fontSize: 15.5,
-                            lineHeight: 20,
+                            fontSize: 17,
+                            lineHeight: 22,
                             fontWeight: "600",
                             color: tokens.t1,
                             flexShrink: 1,
@@ -548,10 +591,10 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         </AppText>
                         <View
                           style={{
-                            height: 19,
-                            paddingHorizontal: 6,
-                            borderRadius: 6,
-                            backgroundColor: tokens.surfaceSubtle,
+                            minHeight: 21,
+                            paddingHorizontal: 7,
+                            borderRadius: 7,
+                            backgroundColor: tokens.chipActiveBg,
                             justifyContent: "center",
                           }}
                         >
@@ -577,7 +620,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     {host ? <AssistantMachineLabel label={host} tokens={tokens} /> : null}
                     <AppText
                       numberOfLines={1}
-                      style={{ fontSize: 13.5, lineHeight: 19, color: tokens.t2 }}
+                      style={{ fontSize: 14, lineHeight: 19, color: tokens.t3 }}
                     >
                       {configuredButler.subtitle || configuredButler.role}
                     </AppText>
@@ -586,8 +629,8 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
 
                 <View
                   style={{
-                    paddingTop: 9,
-                    borderTopWidth: 1,
+                    paddingTop: 10,
+                    borderTopWidth: StyleSheet.hairlineWidth,
                     borderTopColor: tokens.line,
                     flexDirection: "row",
                     alignItems: "center",
@@ -643,12 +686,10 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               })
             }
             style={({ pressed }) => ({
-              backgroundColor: tokens.sheet,
-              borderRadius: 20,
-              paddingTop: 13,
-              paddingHorizontal: 14,
-              paddingBottom: 10,
-              gap: 10,
+              ...groupStyle,
+              paddingTop: 14,
+              paddingBottom: 12,
+              gap: 12,
               opacity: pressed ? 0.78 : 1,
             })}
           >
@@ -664,16 +705,22 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <AppText
                     numberOfLines={1}
-                    style={{ fontSize: 15.5, lineHeight: 20, fontWeight: "600", color: tokens.t1 }}
+                    style={{
+                      flexShrink: 1,
+                      fontSize: 17,
+                      lineHeight: 22,
+                      fontWeight: "600",
+                      color: tokens.t1,
+                    }}
                   >
                     {presetButler.name}
                   </AppText>
                   <View
                     style={{
-                      height: 19,
-                      paddingHorizontal: 6,
-                      borderRadius: 6,
-                      backgroundColor: tokens.surfaceSubtle,
+                      minHeight: 21,
+                      paddingHorizontal: 7,
+                      borderRadius: 7,
+                      backgroundColor: tokens.chipActiveBg,
                       justifyContent: "center",
                     }}
                   >
@@ -691,7 +738,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 </View>
                 <AppText
                   numberOfLines={1}
-                  style={{ fontSize: 13.5, lineHeight: 19, color: tokens.t2 }}
+                  style={{ fontSize: 14, lineHeight: 19, color: tokens.t3 }}
                 >
                   {presetButler.role}
                 </AppText>
@@ -699,43 +746,45 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             </View>
             <View
               style={{
-                paddingTop: 9,
-                borderTopWidth: 1,
+                paddingTop: 10,
+                borderTopWidth: StyleSheet.hairlineWidth,
                 borderTopColor: tokens.line,
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
               }}
             >
-              <AppText style={{ fontSize: 12.5, lineHeight: 16, color: tokens.t2 }}>
+              <AppText
+                style={{
+                  flexShrink: 1,
+                  fontSize: 15,
+                  lineHeight: 20,
+                  fontWeight: "500",
+                  color: tokens.accentText,
+                }}
+              >
                 {gt("Enable the butler")}
               </AppText>
-              <SymbolView name="chevron.right" size={12} tintColor={tokens.t3} />
+              <SymbolView name="chevron.right" size={13} tintColor={tokens.accentText} />
             </View>
           </Pressable>
         ) : null}
 
         {showSpecialistsSection && totalSpecialistsCount > 0 ? (
-          <View style={{ gap: 7 }}>
+          <View style={{ gap: 10 }}>
             <AppText
+              accessibilityRole="header"
               style={{
-                paddingHorizontal: 2,
-                fontSize: 13,
-                lineHeight: 18,
-                fontWeight: "500",
-                color: tokens.t3,
+                paddingHorizontal: 4,
+                fontSize: 17,
+                lineHeight: 23,
+                fontWeight: "600",
+                color: tokens.t1,
               }}
             >
               {gt("Specialists · {count}", { count: totalSpecialistsCount })}
             </AppText>
-            <View
-              style={{
-                backgroundColor: tokens.sheet,
-                borderRadius: 20,
-                paddingHorizontal: 14,
-                paddingVertical: 2,
-              }}
-            >
+            <View style={groupStyle}>
               {configuredSpecialists.map((card, index) => {
                 const payload = {
                   assistant: card.thread,
@@ -760,16 +809,13 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                     onPress={() => props.onOpenAssistant?.(payload)}
                     onLongPress={() => props.onLongPressAssistant?.(payload)}
                     style={({ pressed }) => ({
-                      minHeight: 60,
-                      paddingVertical: 9,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 12,
-                      borderTopWidth: index > 0 ? 1 : 0,
-                      borderTopColor: tokens.line,
+                      ...specialistRowStyle,
                       opacity: pressed ? 0.74 : 1,
                     })}
                   >
+                    {index > 0 ? (
+                      <View pointerEvents="none" style={specialistDividerStyle} />
+                    ) : null}
                     <AssistantAvatarSvg
                       preset={card.preset}
                       bot={props.bots?.find((bot) => bot.threadId === card.thread.id)}
@@ -793,9 +839,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         <AppText
                           numberOfLines={1}
                           style={{
-                            fontSize: 15,
-                            lineHeight: 20,
-                            fontWeight: "500",
+                            fontSize: 16,
+                            lineHeight: 21,
+                            fontWeight: "600",
                             color: tokens.t1,
                             flexShrink: 1,
                           }}
@@ -822,7 +868,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                       {host ? <AssistantMachineLabel label={host} tokens={tokens} /> : null}
                       <AppText
                         numberOfLines={1}
-                        style={{ fontSize: 13.5, lineHeight: 19, color: tokens.t2 }}
+                        style={{ fontSize: 14, lineHeight: 19, color: tokens.t3 }}
                       >
                         {card.subtitle || card.role}
                       </AppText>
@@ -847,16 +893,13 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                       })
                     }
                     style={({ pressed }) => ({
-                      minHeight: 60,
-                      paddingVertical: 9,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 12,
-                      borderTopWidth: rowIndex > 0 ? 1 : 0,
-                      borderTopColor: tokens.line,
+                      ...specialistRowStyle,
                       opacity: pressed ? 0.74 : 1,
                     })}
                   >
+                    {rowIndex > 0 ? (
+                      <View pointerEvents="none" style={specialistDividerStyle} />
+                    ) : null}
                     <AssistantAvatarSvg
                       preset={card.preset}
                       appearance={resolvedAppearance}
@@ -877,9 +920,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                         <AppText
                           numberOfLines={1}
                           style={{
-                            fontSize: 15,
-                            lineHeight: 20,
-                            fontWeight: "500",
+                            fontSize: 16,
+                            lineHeight: 21,
+                            fontWeight: "600",
                             color: tokens.t1,
                             flexShrink: 1,
                           }}
@@ -894,7 +937,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                       </View>
                       <AppText
                         numberOfLines={1}
-                        style={{ fontSize: 13.5, lineHeight: 19, color: tokens.t2 }}
+                        style={{ fontSize: 14, lineHeight: 19, color: tokens.t3 }}
                       >
                         {card.role}
                       </AppText>

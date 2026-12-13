@@ -101,6 +101,14 @@ describe("HomeCommandDeck quota", () => {
     expect(html).toContain('aria-label="Remaining quota, Codex 70%, Gemini 96%"');
     harness.press?.();
     expect(onOpenUsage).toHaveBeenCalledOnce();
+
+    harness.presentations.set(EnvironmentId.make("mac-mini"), {
+      connection: { phase: "offline" },
+      serverConfig: { providers, usageLimitSources },
+    });
+    const offline = render();
+    expect(offline).toContain('aria-label="Remaining quota, Offline, Codex 70%, Gemini 96%"');
+    expect(offline).toContain(">Offline</span>");
     harness.presentations = new Map();
     expect(render()).not.toContain("<button");
   });

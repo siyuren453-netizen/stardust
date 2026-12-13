@@ -33,7 +33,11 @@ const decodeShell = Schema.decodeUnknownEffect(
     archivedThreads: Schema.Array(ThreadActivity),
   }),
 );
-const empty = { activeTaskCount: 0, activeBuildCount: 0, activeBuildLabels: [] };
+const empty: ActiveWorkSummary = { activeTaskCount: 0, activeBuildCount: 0, activeBuildLabels: [] };
+const unknown: ActiveWorkSummary = { ...empty, probeIncomplete: true };
+const decodeBuilds = Schema.decodeUnknownEffect(
+  Schema.Struct({ jobs: Schema.Array(Schema.Struct({ status: Schema.String })) }),
+);
 
 export class DesktopBackendActiveWork extends Context.Service<
   DesktopBackendActiveWork,
@@ -63,52 +67,69 @@ export const layer = Layer.effect(
           ),
         );
 
-    const probeBackend = Effect.fn("DesktopBackendActiveWork.probeBackend")(
+    // Bound acquiring credentials separately. Once queries start, a slow endpoint
+    // must not erase a positive result already observed on the other endpoint.
+    const prepare = Effect.fn("DesktopBackendActiveWork.prepare")(
       function* (instance: DesktopBackendPool.DesktopBackendInstance) {
         if (!(yield* instance.snapshot).ready) return empty;
         const config = yield* instance.currentConfig;
-        if (Option.isNone(config)) return empty;
+        if (Option.isNone(config)) return unknown;
         const token = yield* (
           auth.getBackendBearerToken?.(instance) ??
           (instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID
             ? auth.getBearerToken
             : Effect.succeed(null))
         );
-        if (token === null) return empty;
-        const origin = config.value.httpBaseUrl;
-        const [activeTaskCount, builds] = yield* Effect.all(
-          [
-            getJson(origin, "/api/orchestration/shell", token).pipe(
-              Effect.flatMap(decodeShell),
-              Effect.map(
-                ({ threads, archivedThreads }) =>
-                  [...threads, ...archivedThreads].filter(
-                    (thread) =>
-                      activityStatuses.has(thread.status) ||
-                      activityStatuses.has(thread.activityRunStatus ?? "") ||
-                      thread.activeRunId !== null ||
-                      thread.pendingBackgroundTasks?.some(
-                        (task) => task.awaited === true || !isPullRequestWatchTask(task),
-                      ),
-                  ).length,
-              ),
-              Effect.orElseSucceed(() => 0),
-            ),
-            getJson(origin, "/api/custom/build-progress/status", token).pipe(
-              Effect.map(parseActiveBuildsFromStatus),
-              Effect.orElseSucceed(() => empty),
-            ),
-          ],
-          { concurrency: "unbounded" },
-        );
-        return { activeTaskCount, ...builds };
+        if (token === null) return unknown;
+        return { origin: config.value.httpBaseUrl, token };
       },
       (effect) =>
         effect.pipe(
           Effect.timeout("3 seconds"),
-          Effect.orElseSucceed(() => empty),
+          Effect.orElseSucceed(() => unknown),
         ),
     );
+
+    const probeBackend = Effect.fn("DesktopBackendActiveWork.probeBackend")(function* (
+      instance: DesktopBackendPool.DesktopBackendInstance,
+    ): Effect.fn.Return<ActiveWorkSummary> {
+      const ready = yield* prepare(instance);
+      if (!("origin" in ready)) return ready;
+      const { origin, token } = ready;
+      const [activeTaskCount, builds] = yield* Effect.all(
+        [
+          getJson(origin, "/api/orchestration/shell", token).pipe(
+            Effect.flatMap(decodeShell),
+            Effect.map(
+              ({ threads, archivedThreads }) =>
+                [...threads, ...archivedThreads].filter(
+                  (thread) =>
+                    activityStatuses.has(thread.status) ||
+                    activityStatuses.has(thread.activityRunStatus ?? "") ||
+                    thread.activeRunId !== null ||
+                    thread.pendingBackgroundTasks?.some(
+                      (task) => task.awaited === true || !isPullRequestWatchTask(task),
+                    ),
+                ).length,
+            ),
+            Effect.timeout("3 seconds"),
+            Effect.orElseSucceed(() => null),
+          ),
+          getJson(origin, "/api/custom/build-progress/status", token).pipe(
+            Effect.tap(decodeBuilds),
+            Effect.map(parseActiveBuildsFromStatus),
+            Effect.timeout("3 seconds"),
+            Effect.orElseSucceed(() => null),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+      return {
+        ...(builds ?? empty),
+        activeTaskCount: activeTaskCount ?? 0,
+        ...(activeTaskCount === null || builds === null ? { probeIncomplete: true } : {}),
+      };
+    });
 
     const probe = Effect.gen(function* () {
       const summaries = yield* Effect.forEach(yield* pool.list, probeBackend, {
@@ -117,7 +138,10 @@ export const layer = Layer.effect(
       return {
         activeTaskCount: summaries.reduce((count, summary) => count + summary.activeTaskCount, 0),
         activeBuildCount: summaries.reduce((count, summary) => count + summary.activeBuildCount, 0),
-        activeBuildLabels: [...new Set(summaries.flatMap((summary) => summary.activeBuildLabels))],
+        activeBuildLabels: [
+          ...new Set(summaries.flatMap((summary) => summary.activeBuildLabels ?? [])),
+        ],
+        ...(summaries.some((summary) => summary.probeIncomplete) ? { probeIncomplete: true } : {}),
       };
     });
     return DesktopBackendActiveWork.of({ probe });

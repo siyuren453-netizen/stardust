@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
+import * as ActiveWork from "../backend/DesktopBackendActiveWork.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -1691,6 +1692,27 @@ describe("updateFeedPointsUpstream", () => {
 
 describe("DesktopUpdates with the T3 Stardust macOS updater", () => {
   const stardustFeed = { runningVersion: "1.2.1", customBuild: "C109-stardust" };
+
+  it.effect("does not stop the backend without a visible window when a probe is incomplete", () => {
+    const harness = makeHarness({ stardustFeed });
+    const backend = Layer.succeed(ActiveWork.DesktopBackendActiveWork, {
+      probe: Effect.succeed({ activeTaskCount: 0, activeBuildCount: 0, probeIncomplete: true }),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.2" });
+        yield* flushCallbacks;
+        const result = yield* updates.install;
+        assert.isFalse(result.accepted);
+        assert.include(result.warning ?? "", "Couldn’t verify");
+        assert.equal(result.state.status, "downloaded");
+        assert.deepEqual(harness.installSteps, []);
+        assert.equal(harness.quitAndInstalls(), 0);
+      }),
+    ).pipe(Effect.provide(harness.layer.pipe(Layer.provide(backend))));
+  });
 
   it.effect("compares community versions on the stable track, whatever the build version", () => {
     const harness = makeHarness({

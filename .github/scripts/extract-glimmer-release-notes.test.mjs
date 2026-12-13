@@ -104,33 +104,50 @@ NodeTest.test("CLI prints latest changelog version and matching Android versionC
     [SCRIPT_PATH, "--version", latest, "--print-android-version-code"],
     { encoding: "utf8" },
   );
-  NodeAssert.match(latest, /^2\.[5-9]\.\d+$/);
+  const master = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(REPO_ROOT, "stardust.version.json"), "utf8"),
+  );
+  NodeAssert.equal(latest, master.version);
   NodeAssert.equal(Number(code), computeAndroidVersionCode(latest));
   NodeAssert.ok(Number(code) >= 20601);
 });
 
-NodeTest.test(
-  "Android workflow and local Windows build script resolve default version from GLIMMER_CHANGELOG.md and align output dir",
-  () => {
-    const androidWorkflow = NodeFS.readFileSync(
-      NodePath.resolve(REPO_ROOT, ".github/workflows/glimmer-android-apk.yml"),
-      "utf8",
-    );
-    NodeAssert.ok(
-      androidWorkflow.includes(
-        ".github/scripts/extract-glimmer-release-notes.mjs --changelog GLIMMER_CHANGELOG.md --print-latest-version",
-      ),
-    );
-    NodeAssert.ok(androidWorkflow.includes("--print-android-version-code"));
-    NodeAssert.ok(!androidWorkflow.includes('resolved_mobile_version="2.4.${GITHUB_RUN_NUMBER}"'));
+NodeTest.test("rejects noncanonical and overlapping version codes, including in the CLI", () => {
+  for (const version of [
+    "0.0.0",
+    "3.01.1",
+    "3.1.100",
+    "3.99.0",
+    "3.2.0-beta",
+    "2.4.200",
+    "210000.0.0",
+  ]) {
+    NodeAssert.equal(computeAndroidVersionCode(version), null, version);
+  }
+  NodeAssert.equal(computeAndroidVersionCode("2.4.199"), 20599);
+  NodeAssert.equal(computeAndroidVersionCode("3.1.99"), 30299);
+  NodeAssert.equal(computeAndroidVersionCode("3.2.0"), 30300);
+  const invalid = NodeChildProcess.spawnSync(process.execPath, [
+    SCRIPT_PATH,
+    "--version",
+    "3.1.100",
+    "--print-android-version-code",
+  ]);
+  NodeAssert.equal(invalid.status, 1);
+  NodeAssert.equal(invalid.stdout.length, 0);
+});
 
-    const localScript = NodeFS.readFileSync(
-      NodePath.resolve(REPO_ROOT, "scripts/build-android-custom.ps1"),
-      "utf8",
-    );
-    NodeAssert.ok(localScript.includes("GLIMMER_CHANGELOG.md"));
-    NodeAssert.ok(localScript.includes("D:\\ai\\releases\\Glimmer"));
-    NodeAssert.ok(!localScript.includes("Downloads\\Glimmer-Android-v{0}.apk"));
-    NodeAssert.ok(!localScript.includes('"2.4.$BuildNumber"'));
-  },
-);
+NodeTest.test("Android builds share the master version and versionCode calculation", () => {
+  const read = (file) => NodeFS.readFileSync(NodePath.join(REPO_ROOT, file), "utf8");
+  const workflow = read(".github/workflows/glimmer-android-apk.yml");
+  NodeAssert.ok(workflow.includes('require("./stardust.version.json").version'));
+  NodeAssert.ok(workflow.includes("--print-android-version-code"));
+  NodeAssert.ok(!workflow.includes("20600 + GITHUB_RUN_NUMBER"));
+  const local = read("scripts/build-android-custom.ps1");
+  NodeAssert.ok(local.includes("Get-GlimmerVersion $RepoRoot"));
+  NodeAssert.ok(local.includes("--print-android-version-code"));
+  NodeAssert.ok(local.includes('Join-Path $RepoRoot "release\\Glimmer"'));
+  NodeAssert.ok(
+    read("scripts/build-android-custom.ts").includes("computeAndroidVersionCode(version)"),
+  );
+});

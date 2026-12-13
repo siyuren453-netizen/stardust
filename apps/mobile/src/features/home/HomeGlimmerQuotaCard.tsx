@@ -136,6 +136,7 @@ export interface HomeGlimmerQuotaSummaryProps {
 }
 
 function HomeQuotaDeckBar(props: {
+  readonly connected: boolean;
   readonly cards: ReadonlyArray<ThreadQuotaProviderCard>;
   readonly colors: HomeQuotaThemeColors;
   readonly onOpenUsage: (() => void) | undefined;
@@ -145,69 +146,86 @@ function HomeQuotaDeckBar(props: {
   const rings = selectHomeQuotaRings(measured);
   const label = gt("Remaining quota");
   if (rings.length === 0) return null;
+  const offline = props.connected ? null : gt("Offline", { $context: "compact host status" });
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[label, ...rings.map((ring) => `${ring.label} ${ring.percent}%`)].join(
-        ", ",
-      )}
+      accessibilityLabel={[label, offline, ...rings.map((ring) => `${ring.label} ${ring.percent}%`)]
+        .filter(Boolean)
+        .join(", ")}
       disabled={!props.onOpenUsage}
       onPress={() => {
         void Haptics.selectionAsync().catch(() => undefined);
         props.onOpenUsage?.();
       }}
-      className="min-h-[49px] flex-row items-center border-t-border py-2 active:opacity-75"
-      style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+      className="gap-3 px-2 pb-4 pt-2 active:opacity-75"
     >
-      {rings.map((ring, index) => {
-        const percent = Math.max(0, Math.min(100, Math.round(ring.percent ?? 0)));
-        const card = measured.find((item) => item.id === ring.id);
-        const limitingWindow = card?.primaryWindows.find(
-          (window) => window.percent === ring.percent,
-        );
-        const pace = inferWindowPacePercent(
-          limitingWindow?.resetsInMs ?? null,
-          limitingWindow?.key,
-        );
-        const color =
-          percent <= 30 || (pace !== null && 100 - percent > pace)
-            ? props.colors.warn
-            : percent >= 85
-              ? props.colors.ok
-              : props.colors.accent;
-        return (
-          <View
-            key={ring.id}
-            className="min-w-0 flex-1 gap-1.5 border-l-border px-2.5"
-            style={{ borderLeftWidth: index > 0 ? StyleSheet.hairlineWidth : 0 }}
-          >
-            <View className="flex-row items-center justify-between gap-1">
-              <RNText
-                numberOfLines={1}
-                className="min-w-0 shrink text-[11px] font-t3-medium text-foreground-muted"
-              >
-                {ring.label}
-              </RNText>
-              <RNText
-                className="shrink-0 text-right text-[11px] font-t3-semibold text-foreground"
-                style={GLIMMER_TABULAR_NUM_STYLE}
-              >
-                {`${percent}%`}
-              </RNText>
-            </View>
+      <View className="flex-row items-center gap-2 px-2">
+        <RNText className="flex-1 text-[15px] font-t3-semibold text-foreground">{label}</RNText>
+        {offline ? (
+          <RNText className="shrink text-xs text-foreground-muted">{offline}</RNText>
+        ) : null}
+        {props.onOpenUsage ? (
+          <SymbolView name="chevron.right" size={12} tintColor={props.colors.t3} />
+        ) : null}
+      </View>
+      <View className="flex-row items-center">
+        {rings.map((ring, index) => {
+          const percent = Math.max(0, Math.min(100, Math.round(ring.percent ?? 0)));
+          const card = measured.find((item) => item.id === ring.id);
+          const limitingWindow = card?.primaryWindows.find(
+            (window) => window.percent === ring.percent,
+          );
+          const pace = inferWindowPacePercent(
+            limitingWindow?.resetsInMs ?? null,
+            limitingWindow?.key,
+          );
+          const color =
+            percent <= 30 || (pace !== null && 100 - percent > pace)
+              ? props.colors.warn
+              : percent >= 85
+                ? props.colors.ok
+                : props.colors.accent;
+          return (
             <View
-              className="h-[5px] overflow-hidden rounded-full"
-              style={{ backgroundColor: props.colors.mutedDot }}
+              key={ring.id}
+              className="min-w-0 flex-1 gap-2 border-l-border px-2"
+              style={{ borderLeftWidth: index > 0 ? StyleSheet.hairlineWidth : 0 }}
             >
+              <View className="flex-row items-center justify-between gap-1">
+                <RNText
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                  className="min-w-0 shrink text-xs font-t3-medium text-foreground-muted"
+                >
+                  {ring.label}
+                </RNText>
+                <RNText
+                  numberOfLines={1}
+                  className="shrink-0 text-right text-sm font-t3-semibold text-foreground"
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    percent <= 30 ? { color: props.colors.warn } : null,
+                  ]}
+                >
+                  {`${percent}%`}
+                </RNText>
+              </View>
               <View
-                className="h-full rounded-full"
-                style={{ width: `${percent}%`, backgroundColor: color }}
-              />
+                className="h-[5px] overflow-hidden rounded-full"
+                style={{ backgroundColor: props.colors.mutedDot }}
+              >
+                <View
+                  className="h-full rounded-full"
+                  style={{ width: `${percent}%`, backgroundColor: color }}
+                />
+              </View>
             </View>
-          </View>
-        );
-      })}
+          );
+        })}
+      </View>
     </Pressable>
   );
 }
@@ -277,9 +295,14 @@ export function HomeCommandDeckQuota(
     readonly onOpenUsage?: (() => void) | undefined;
   },
 ) {
-  const { overview, tokens } = useHomeQuotaSource(props);
+  const { overview, tokens, connected } = useHomeQuotaSource(props);
   return (
-    <HomeQuotaDeckBar cards={overview.cards} colors={tokens} onOpenUsage={props.onOpenUsage} />
+    <HomeQuotaDeckBar
+      connected={connected}
+      cards={overview.cards}
+      colors={tokens}
+      onOpenUsage={props.onOpenUsage}
+    />
   );
 }
 

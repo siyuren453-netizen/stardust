@@ -1421,8 +1421,7 @@ describe("fileTransferClient pure logic", () => {
       const handle = uploadHostFsFile(file, { dir: "/receive" });
       handle.cancel();
       expect(await handle.promise).toMatchObject({ ok: false, aborted: true });
-      expect(slices).toHaveBeenCalledTimes(1);
-      expect(slices.mock.calls[0]![1]).toBeLessThan(file.size);
+      expect(slices).not.toHaveBeenCalled();
       expect(customApiHarness.calls).toHaveLength(0);
     });
 
@@ -1444,6 +1443,7 @@ describe("fileTransferClient pure logic", () => {
 
     it("uploads large files through init, per-offset chunks, and complete", async () => {
       const file = new File([new Uint8Array(RESUMABLE_SIZE)], "big.bin");
+      const slices = vi.spyOn(file, "slice");
       const fetchSpy = vi.fn<typeof fetch>(async (input) => {
         const url = new URL(String(input), "http://127.0.0.1");
         if (url.pathname === `${HOST_FS_BASE}/upload/init`) {
@@ -1467,6 +1467,7 @@ describe("fileTransferClient pure logic", () => {
       expect(result.ok).toBe(true);
       if (result.ok) {
         expect(result.entry.name).toBe("big.bin");
+        expect(slices).toHaveBeenCalledTimes(3); // no preliminary digest read
       }
       expect(
         customApiHarness.calls.map((call) => `${call.options?.method ?? "GET"} ${call.path}`),

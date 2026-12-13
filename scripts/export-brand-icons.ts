@@ -2,7 +2,6 @@
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeCrypto from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -12,6 +11,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
+import * as Digest from "effect/crypto/Digest";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { BRAND_ASSET_PATHS, DEVELOPMENT_PUBLIC_ICON_OVERRIDES } from "./lib/brand-assets.ts";
@@ -668,9 +668,11 @@ const writeAtomically = Effect.fn("iconExport.writeAtomically")(function* (
 });
 
 const ICON_HASH_SNAPSHOT = "scripts/icon-export-sha256.json";
-const decodeHashes = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
-);
+const iconHashJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String), {
+  space: 2,
+});
+const decodeHashes = Schema.decodeUnknownEffect(iconHashJson);
+const encodeHashes = Schema.encodeEffect(iconHashJson);
 
 const hashIconFiles = Effect.fn("iconExport.hashIconFiles")(function* (repositoryRoot: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -695,20 +697,18 @@ const hashIconFiles = Effect.fn("iconExport.hashIconFiles")(function* (repositor
     ...ICON_VARIANTS.flatMap((variant) => Object.values(variant.outputs)),
     ...DEVELOPMENT_PUBLIC_ICON_OVERRIDES.map((override) => override.targetRelativePath),
   ].sort();
+  const digest = yield* Digest.Digest;
   const entries = yield* Effect.forEach(
     files,
     (file) =>
-      fs
-        .readFile(path.join(repositoryRoot, file))
-        .pipe(
-          Effect.map(
-            (bytes) => [file, NodeCrypto.createHash("sha256").update(bytes).digest("hex")] as const,
-          ),
-        ),
+      fs.readFile(path.join(repositoryRoot, file)).pipe(
+        Effect.flatMap((bytes) => digest.digestHex(Digest.sha256, bytes)),
+        Effect.map((hash) => [file, hash] as const),
+      ),
     { concurrency: 8 },
   );
   return Object.fromEntries(entries);
-});
+}, Effect.provide(Digest.layerWebCrypto));
 
 const checkIconHashes = Effect.fn("iconExport.checkIconHashes")(function* (repositoryRoot: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -790,7 +790,7 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
   yield* writeAtomically(
     repositoryRoot,
     ICON_HASH_SNAPSHOT,
-    Buffer.from(JSON.stringify(yield* hashIconFiles(repositoryRoot), null, 2) + "\n"),
+    Buffer.from((yield* encodeHashes(yield* hashIconFiles(repositoryRoot))) + "\n"),
   );
   yield* Console.log(`Updated ${generated.size} generated icon assets.`);
 });

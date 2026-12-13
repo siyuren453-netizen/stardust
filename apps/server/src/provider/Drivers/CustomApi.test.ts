@@ -1466,7 +1466,7 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
           const instanceId = ProviderInstanceId.make("custom_api_1");
 
           const runScenario = Effect.fn("CustomApi.test.runScenario")(function* (
-            decision: "accept" | "decline" | "truncated",
+            decision: "accept" | "decline" | "truncated" | "limit",
           ) {
             let round = 0;
             const mockFetch = vi.fn<typeof fetch>(async () => {
@@ -1484,12 +1484,14 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
                     JSON.stringify({ path: `result-${decision}.txt`, content: "verified" }),
                   )}}}]}}]}\n\n`,
                   'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+                  'data: {"usage":{"prompt_tokens":10,"completion_tokens":3},"choices":[]}\n\n',
                   "data: [DONE]\n\n",
                 ]);
               }
               return makeSseResponse([
                 `data: {"choices":[{"delta":{"content":"Completed with ${decision}"}}]}\n\n`,
                 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+                'data: {"usage":{"prompt_tokens":14,"completion_tokens":5},"choices":[]}\n\n',
                 "data: [DONE]\n\n",
               ]);
             });
@@ -1511,6 +1513,7 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
                   apiKey: "sk-test",
                   fetchImpl: mockFetch,
                   dnsLookup: ALLOW_PUBLIC_DNS,
+                  maxToolRounds: decision === "limit" ? 1 : 2,
                 });
                 const threadId = ThreadId.make(`thread-${decision}`);
                 const session = yield* adapter.openSession({
@@ -1536,7 +1539,7 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
                     ) {
                       yield* session.respondToRuntimeRequest({
                         requestId: event.runtimeRequest.id,
-                        decision,
+                        decision: decision === "limit" ? "decline" : decision,
                       });
                     }
                     if (event.type === "turn.terminal") {
@@ -1601,6 +1604,29 @@ describe("CustomApiAdapterV2 multi-turn tool use & real approval gating", () => 
           expect(NodeFS.readFileSync(NodePath.join(ws.dir, "result-accept.txt"), "utf8")).toBe(
             "verified",
           );
+
+          expect(acceptEvents).toContainEqual(
+            expect.objectContaining({
+              type: "provider_turn.updated",
+              providerTurn: expect.objectContaining({
+                status: "completed",
+                tokenUsage: expect.objectContaining({ inputTokens: 14, outputTokens: 5 }),
+                turnTokenUsage: expect.objectContaining({
+                  usageStatus: "complete",
+                  inputTokens: 24,
+                  outputTokens: 8,
+                }),
+              }),
+            }),
+          );
+          const capped = yield* runScenario("limit");
+          expect(capped.filter((event) => event.type === "turn.terminal")).toEqual([
+            expect.objectContaining({
+              status: "failed",
+              failure: expect.objectContaining({ code: "tool_round_limit", retryable: false }),
+            }),
+          ]);
+          expect(NodeFS.existsSync(NodePath.join(ws.dir, "result-limit.txt"))).toBe(false);
 
           const truncatedEvents = yield* runScenario("truncated");
           expect(truncatedEvents).toContainEqual(

@@ -1,6 +1,9 @@
-import { applyOrchestrationV2ThreadVisit } from "@t3tools/contracts";
+import {
+  applyOrchestrationV2ThreadVisit,
+  isQueuedProviderThreadPlaceholder,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../../sourceControl/threadPullRequests.ts";
-import { isQueuedProviderThreadPlaceholder } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import type * as Statement from "effect/sql/Statement";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";

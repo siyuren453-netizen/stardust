@@ -33,6 +33,7 @@ import {
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
   isTimelineMinimapTurnVisible,
+  resolveTimelineMinimapCurrentIndex,
   resolveAssistantMessageCopyState,
   resolveTimelineMinimapHitStrip,
   type MessagesTimelineRow,
@@ -40,6 +41,26 @@ import {
   workEntryReadOutput,
 } from "./MessagesTimeline.logic";
 import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
+
+it("finds the current turn in a long timeline without scanning the prefix", () => {
+  let reads = 0;
+  const rowIndices = new Proxy(
+    Array.from({ length: 100_000 }, (_, i) => i * 10 + 2),
+    {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    },
+  );
+  const current = (visibleStart: number, visibleEnd: number) =>
+    resolveTimelineMinimapCurrentIndex({ visibleStart, visibleEnd, rowIndices });
+  expect(current(0, 1)).toBeNull();
+  expect(current(980_001, 980_010)).toBe(98_000);
+  expect(current(980_003, 980_009)).toBe(98_000);
+  expect(current(1_000_000, 1_001_000)).toBe(99_999);
+  expect(reads).toBeLessThan(90);
+});
 
 describe("resolveTimelineMinimapHitStrip", () => {
   it.each([

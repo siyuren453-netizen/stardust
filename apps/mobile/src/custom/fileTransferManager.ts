@@ -928,7 +928,8 @@ export function startDropboxUploadBatch(input: {
     if (cancelledByUser) {
       for (let idx = cancelledFromIndex; idx < entries.length; idx += 1) {
         const skipped = entries[idx];
-        if (skipped && !failedEntryUris.has(skipped.uri)) {
+        // A cancelled retry keeps its original failure and owns the copy until dismissal.
+        if (skipped && input.retryId === undefined && !failedEntryUris.has(skipped.uri)) {
           cleanupUploadedEntrySandboxCopy(skipped);
         }
       }
@@ -1128,7 +1129,8 @@ export function startHostFsUploadBatch(input: {
     if (cancelledByUser) {
       for (let idx = cancelledFromIndex; idx < entries.length; idx += 1) {
         const skipped = entries[idx];
-        if (skipped && !failedEntryUris.has(skipped.uri)) {
+        // A cancelled retry keeps its original failure and owns the copy until dismissal.
+        if (skipped && input.retryId === undefined && !failedEntryUris.has(skipped.uri)) {
           cleanupUploadedEntrySandboxCopy(skipped);
         }
       }

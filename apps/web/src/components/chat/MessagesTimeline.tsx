@@ -114,7 +114,6 @@ import {
   resolveTimelineIsAtEnd,
   resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
-  isTimelineMinimapTurnVisible,
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
@@ -560,6 +559,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
+  const visibleStrips = useRef(new Set<HTMLSpanElement>());
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
@@ -1081,20 +1081,26 @@ const ConversationTimeline = memo(function ConversationTimeline({
           firstBufferedRow.getBoundingClientRect().top
         : state.scroll;
     const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
-    for (const [index, item] of minimapItems.entries()) {
-      const strip = minimapStripMap.get(item.id);
-      const inView = isTimelineMinimapTurnVisible(
-        item.rowIndex,
-        minimapItems[index + 1]?.rowIndex,
-        visibleRange.start,
-        visibleRange.end,
-      );
-      const next = inView ? "true" : "false";
-      // Avoid dirtying style state on every scroll tick for unchanged strips.
-      if (strip && strip.dataset.inView !== next) {
-        strip.dataset.inView = next;
+    const firstTurn = resolveTimelineMinimapCurrentIndex({
+      visibleStart: visibleRange.start,
+      visibleEnd: visibleRange.start,
+      rowIndices: minimapRowIndices,
+    });
+    const nextStrips = new Set<HTMLSpanElement>();
+    if (visibleRange.start != null && visibleRange.end != null) {
+      for (let index = firstTurn ?? 0; index < minimapItems.length; index++) {
+        const item = minimapItems[index]!;
+        if (item.rowIndex > visibleRange.end) break;
+        const strip = minimapStripMap.get(item.id);
+        if (!strip) continue;
+        nextStrips.add(strip);
+        if (strip.dataset.inView !== "true") strip.dataset.inView = "true";
       }
     }
+    for (const strip of visibleStrips.current) {
+      if (!nextStrips.has(strip)) strip.dataset.inView = "false";
+    }
+    visibleStrips.current = nextStrips;
     // Ignore rows ending within the offset minimap navigation leaves above its target, or
     // Next turn keeps retargeting the same row. 1px absorbs device-pixel scroll rounding.
     const currentInset = TIMELINE_MINIMAP_TARGET_OFFSET + 1;

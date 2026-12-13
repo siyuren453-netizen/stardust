@@ -23,6 +23,9 @@ import * as DateTime from "effect/DateTime";
 import { hydratePersistedLocalAttachments } from "./phoneLocalAttachments";
 import {
   listLocalMessages,
+  listLocalMessagePreviews,
+  type LocalThreadRecord,
+  readLocalDispatchQueue,
   listLocalProviders,
   listLocalThreads,
   saveLocalThread,
@@ -67,29 +70,60 @@ export function nextId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${idCounter}`;
 }
 
+const coldThreads = new Map<ThreadId, LocalThreadRecord>();
+const threadLoads = new Map<ThreadId, Promise<void>>();
+
 export async function ensurePhoneLocalInitialized(): Promise<void> {
   if (initialized) return;
   if (initPromise !== null) return initPromise;
   initPromise = (async () => {
     await listLocalProviders();
     const threads = await listLocalThreads();
-    const attachmentIdsToHydrate = new Set<string>();
+    const previews = await listLocalMessagePreviews();
     for (const record of threads) {
-      const dbMessages = await listLocalMessages(record.id);
-      for (const msg of dbMessages) {
-        for (const att of msg.attachments ?? []) {
-          if (att.id) attachmentIdsToHydrate.add(att.id);
-        }
-      }
-      const state = hydrateThreadFromDb(record, dbMessages, globalSequence);
+      const state = hydrateThreadFromDb(record, previews.get(record.id) ?? [], globalSequence);
       threadStates.set(state.thread.id, state);
-    }
-    if (attachmentIdsToHydrate.size > 0) {
-      await hydratePersistedLocalAttachments(attachmentIdsToHydrate);
+      coldThreads.set(state.thread.id, record);
     }
     initialized = true;
-  })();
+  })().finally(() => {
+    initPromise = null;
+  });
   return initPromise;
+}
+
+// Shell startup never expands every transcript or decodes all historical images.
+// Coalesce simultaneous RPC subscriptions and commands on the same thread.
+export async function ensurePhoneLocalThreadLoaded(threadId: ThreadId): Promise<void> {
+  await ensurePhoneLocalInitialized();
+  const record = coldThreads.get(threadId);
+  if (!record) return;
+  const pending = threadLoads.get(threadId);
+  if (pending) return pending;
+  const load = (async () => {
+    const messages = await listLocalMessages(record.id);
+    const queued = await readLocalDispatchQueue(record.id);
+    const attachmentIds = new Set<string>();
+    for (const item of [...messages, ...queued]) {
+      for (const att of item.attachments ?? []) {
+        if (att.id) attachmentIds.add(att.id);
+      }
+    }
+    await hydratePersistedLocalAttachments(attachmentIds);
+    if (coldThreads.get(threadId) !== record) return;
+    const state = hydrateThreadFromDb(record, messages, globalSequence);
+    state.queuedDispatches = queued;
+    // Restored work is visible but never silently sent after restart.
+    state.queueHeld = queued.length > 0;
+    threadStates.set(threadId, state);
+    coldThreads.delete(threadId);
+  })();
+  threadLoads.set(threadId, load);
+  try {
+    await load;
+  } finally {
+    if (threadLoads.get(threadId) === load) threadLoads.delete(threadId);
+  }
 }
 
 export function emitServerConfigEvent(event: ServerConfigStreamEvent): void {
@@ -102,6 +136,23 @@ export function emitShellItem(item: OrchestrationV2ShellStreamItem): void {
   for (const listener of shellListeners) {
     listener(item);
   }
+}
+
+export function emitLocalQueueSnapshot(state: ThreadRuntimeState): number {
+  state.sequence = nextSequence();
+  const listeners = threadListeners.get(state.thread.id);
+  if (listeners?.size) {
+    const item: OrchestrationV2ThreadStreamItem = {
+      kind: "snapshot",
+      snapshotSequence: state.sequence,
+      projection: buildThreadProjection(state),
+      historyCursor: null,
+      hasMoreHistory: false,
+      latestLocalTurnOrdinal: state.nextItemOrdinal > 0 ? state.nextItemOrdinal - 1 : null,
+    };
+    for (const listener of listeners) listener(item);
+  }
+  return state.sequence;
 }
 
 export function emitThreadEvent(
@@ -137,6 +188,7 @@ export function emitThreadShellUpdated(state: ThreadRuntimeState): number {
 }
 
 export function persistThreadMetadata(state: ThreadRuntimeState): void {
+  if (state.deleting || !isLiveThreadState(state.thread.id, state)) return;
   void saveLocalThread({
     id: state.thread.id,
     title: state.thread.title,
@@ -270,7 +322,7 @@ export async function getPhoneLocalArchivedShellSnapshot(): Promise<Orchestratio
 export async function getPhoneLocalThreadProjection(
   threadId: ThreadId,
 ): Promise<OrchestrationV2ThreadProjection | null> {
-  await ensurePhoneLocalInitialized();
+  await ensurePhoneLocalThreadLoaded(threadId);
   const state = threadStates.get(threadId);
   if (!state || state.thread.deletedAt !== null) return null;
   return buildThreadProjection(state);
@@ -279,7 +331,7 @@ export async function getPhoneLocalThreadProjection(
 export async function getPhoneLocalThreadDetailSnapshot(
   threadId: ThreadId,
 ): Promise<OrchestrationV2ThreadDetailSnapshot | null> {
-  await ensurePhoneLocalInitialized();
+  await ensurePhoneLocalThreadLoaded(threadId);
   const state = threadStates.get(threadId);
   if (!state || state.thread.deletedAt !== null) return null;
   return {
@@ -294,7 +346,7 @@ export async function getPhoneLocalThreadDetailSnapshot(
 export async function getPhoneLocalThreadBoundedSnapshot(
   threadId: ThreadId,
 ): Promise<OrchestrationV2ThreadBoundedSnapshot | null> {
-  await ensurePhoneLocalInitialized();
+  await ensurePhoneLocalThreadLoaded(threadId);
   const state = threadStates.get(threadId);
   if (!state || state.thread.deletedAt !== null) return null;
   return {
@@ -309,7 +361,7 @@ export async function getPhoneLocalThreadBoundedSnapshot(
 export async function getPhoneLocalThreadHistoryPage(
   threadId: ThreadId,
 ): Promise<OrchestrationV2ThreadHistoryPage | null> {
-  await ensurePhoneLocalInitialized();
+  await ensurePhoneLocalThreadLoaded(threadId);
   const state = threadStates.get(threadId);
   if (!state || state.thread.deletedAt !== null) return null;
   return {
@@ -323,7 +375,7 @@ export async function getPhoneLocalThreadHistoryPage(
 export async function getPhoneLocalThreadTranscript(
   threadId: ThreadId,
 ): Promise<OrchestrationV2ThreadTranscript | null> {
-  await ensurePhoneLocalInitialized();
+  await ensurePhoneLocalThreadLoaded(threadId);
   const state = threadStates.get(threadId);
   if (!state || state.thread.deletedAt !== null) return null;
   return {
@@ -352,7 +404,7 @@ export async function getPhoneLocalTurnItem(
   threadId: ThreadId,
   itemId: TurnItemId,
 ): Promise<OrchestrationV2TurnItem | null> {
-  await ensurePhoneLocalInitialized();
+  await ensurePhoneLocalThreadLoaded(threadId);
   const state = threadStates.get(threadId);
   return state?.turnItems.find((item) => item.id === itemId) ?? null;
 }
@@ -362,6 +414,8 @@ export function __resetPhoneLocalStateForTests(): void {
     state.abortController?.abort();
   }
   threadStates.clear();
+  coldThreads.clear();
+  threadLoads.clear();
   threadListeners.clear();
   shellListeners.clear();
   serverConfigListeners.clear();
