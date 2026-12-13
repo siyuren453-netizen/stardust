@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test, vi } from "vite-plus/test";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeFS from "node:fs";
 const { mkdtempSync, readFileSync, rmSync, statSync } = NodeFS;
@@ -7,9 +7,10 @@ const { tmpdir } = NodeOS;
 import * as NodePath from "node:path";
 const { join } = NodePath;
 import { parseOTP, totp, vault } from "./vault.mjs";
-import { usage, portOf, classify } from "./accounts.mjs";
-import { command, normalize } from "./guards.mjs";
+import { usage, portOf, classify, overview } from "./accounts.mjs";
+import * as guardApi from "./guards.mjs";
 import { engine, verified, schedule, eligible } from "./warm.mjs";
+const { command, normalize } = guardApi;
 function temp(t) {
   const d = mkdtempSync(join(tmpdir(), "guard-"));
   t.onTestFinished(() => rmSync(d, { recursive: true, force: true }));
@@ -86,6 +87,39 @@ test("24 小时内独立统计 200、529 和 429", () => {
     }));
   const s = usage(events, now).get("codex/a");
   NodeAssert.deepEqual([s.count, s.success, s.errors, s.limited], [4, 1, 2, 1]);
+});
+test("Codex 和 Claude 使用相同出口地址时，各自保留真实状态，不给旧客户端发送重复标记", async (t) => {
+  const dir = temp(t);
+  const services = [
+    { id: "claude1", online: true, slots: [{ id: 1, port: 12451, ip: "192.0.2.1", ready: true }] },
+    { id: "codex", online: true, slots: [{ id: 1, port: 18901, ip: "192.0.2.1", ready: false }] },
+  ];
+  const guards = vi.spyOn(guardApi, "guards").mockResolvedValue(services);
+  const listening = vi.spyOn(guardApi, "listening").mockResolvedValue(true);
+  t.onTestFinished(() => {
+    guards.mockRestore();
+    listening.mockRestore();
+  });
+  const providers = services.map((g) => ({
+    id: g.id === "claude1" ? "claude" : g.id,
+    accountProxies: { sample: "http://127.0.0.1:" + g.slots[0].port },
+  }));
+  NodeFS.writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers }));
+  NodeFS.writeFileSync(
+    join(dir, "quotas.json"),
+    JSON.stringify({ "claude/sample": { quota: {} }, "codex/sample": { quota: {} } }),
+  );
+  const result = await overview(dir, []);
+  NodeAssert.deepEqual(
+    result.accounts.map((a) => a.state),
+    ["运行中", "守卫未就绪"],
+  );
+  for (const slot of [
+    ...result.guards.flatMap((g) => g.slots),
+    ...result.accounts.map((a) => a.slot),
+  ]) {
+    NodeAssert.ok(!("duplicate" in slot));
+  }
 });
 test("守卫命令仅允许指定槽位与日志", () => {
   const input = {

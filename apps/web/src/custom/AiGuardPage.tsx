@@ -23,6 +23,7 @@ import {
   guardIssue,
   guardLogKinds,
   guardRemaining,
+  guardSlotLabel,
   guardSummary,
   guardTabs,
   slotDetails,
@@ -304,9 +305,7 @@ function Guards({ c, data, state }: Controls) {
                 <span className="min-w-0 flex-1 truncate text-left">
                   {s.ip || "未核验"} · {s.country} · {s.node}
                 </span>
-                <span className="shrink-0 text-xs">
-                  {s.standby ? "备用" : s.duplicate ? "出口重复" : s.ready ? "正常" : "阻断"}
-                </span>
+                <span className="shrink-0 text-xs">{guardSlotLabel(s)}</span>
                 <ChevronDownIcon className="size-4" />
               </button>
               {state.expanded === String(s.id) ? (

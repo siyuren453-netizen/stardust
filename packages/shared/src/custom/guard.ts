@@ -17,7 +17,6 @@ export interface GuardSlot {
   allowed?: string;
   ready: boolean;
   standby?: boolean;
-  duplicate: boolean;
   verified?: number;
   active: number;
   blocked: number;
@@ -172,9 +171,11 @@ export function guardSummary(data: GuardOverview) {
     ? { ok: false, text: down.join("、") + " 待检查" }
     : { ok: true, text: data.guards.length + " 个守卫在线" };
 }
+export function guardSlotLabel(s: Pick<GuardSlot, "standby" | "ready">) {
+  return s.standby ? "备用" : s.ready ? "正常" : "阻断";
+}
 export function guardIssue(a: GuardAccount) {
   if (!["运行中", "刚点火"].includes(a.state)) return a.state;
-  if (a.slot?.duplicate) return "出口重复";
   const s = a.stats;
   if (s?.count && s.errors / s.count >= 0.05)
     return "529 异常 " + Math.round((100 * s.errors) / s.count) + "%";

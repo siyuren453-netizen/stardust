@@ -66,6 +66,7 @@ it("uses the overview scroll insets once and renders native account groups witho
         id: provider,
         week: { used: 33 },
         state: "运行中",
+        slot: provider === "devin" ? undefined : { ready: true, duplicate: true, ip: "192.0.2.1" },
       })),
     }),
   });
@@ -87,6 +88,7 @@ it("uses the overview scroll insets once and renders native account groups witho
       "devin",
     ]);
     expect(el.textContent).toContain("67%");
+    expect(el.textContent).not.toContain("出口重复");
     expect(el.textContent).not.toContain("隔离浏览器");
     await act(async () => {
       Array.from(el.querySelectorAll("button"))

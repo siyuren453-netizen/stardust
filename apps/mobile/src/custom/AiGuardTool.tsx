@@ -14,6 +14,7 @@ import {
   guardIssue,
   guardLogKinds,
   guardRemaining,
+  guardSlotLabel,
   guardSummary,
   guardTabs,
   slotDetails,
@@ -348,11 +349,11 @@ function Guards({ c, state, data }: Controls) {
               </View>
               <Text
                 style={{
-                  color: s.standby ? t.t3 : s.ready && !s.duplicate ? t.ok : t.bad,
+                  color: s.standby ? t.t3 : s.ready ? t.ok : t.bad,
                   fontSize: 13,
                 }}
               >
-                {s.standby ? "备用" : s.duplicate ? "出口重复" : s.ready ? "正常" : "阻断"}
+                {guardSlotLabel(s)}
               </Text>
               <SymbolView
                 name={state.expanded === String(s.id) ? "chevron.up" : "chevron.down"}

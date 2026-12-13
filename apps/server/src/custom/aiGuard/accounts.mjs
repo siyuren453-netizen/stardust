@@ -85,12 +85,12 @@ export function classify(a, now = Date.now()) {
   return "运行中";
 }
 export async function overview(dir, history) {
-  const [services, gateway] = await Promise.all([guards(), listening(3425)]);
-  const all = services.flatMap((g) =>
-    g.slots.map((s) => ({ ...s, guard: g.id, online: g.online })),
-  );
-  for (const s of all) s.duplicate = !!s.ip && all.some((x) => x !== s && x.ip === s.ip);
-  for (const g of services) g.slots = all.filter((s) => s.guard === g.id);
+  const [snapshots, gateway] = await Promise.all([guards(), listening(3425)]);
+  const services = snapshots.map((g) => ({
+    ...g,
+    slots: g.slots.map((s) => ({ ...s, guard: g.id, online: g.online })),
+  }));
+  const all = services.flatMap((g) => g.slots);
   const json = (name) => JSON.parse(readFileSync(join(dir, name + ".json"), "utf8"));
   const proxies = new Map();
   for (const p of json("providers").providers || []) {
