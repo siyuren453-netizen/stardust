@@ -6,7 +6,7 @@ export const guardTabs = [
   { value: "accounts", label: "账号" },
   { value: "guards", label: "守卫" },
   { value: "warm", label: "预热" },
-  { value: "codes", label: "验证码" },
+  { value: "codes", label: "密码库" },
 ] as const;
 export interface GuardSlot {
   id: number;
@@ -44,7 +44,7 @@ export interface GuardStatus {
   slots: GuardSlot[];
 }
 export interface GuardWindow {
-  used: number;
+  used: number | null;
   resetsAt?: string;
   stale: boolean;
 }
@@ -63,12 +63,13 @@ export interface GuardAccount {
   slot?: GuardSlot;
   stats?: { count: number; success: number; limited: number; errors: number };
 }
-export interface GuardCode {
+export interface GuardLogin {
   id: string;
   label: string;
   account: string;
-  code: string;
-  left: number;
+  loginHint: string;
+  hasPassword: boolean;
+  hasOtp: boolean;
   period: number;
   algorithm: string;
   digits: number;
@@ -104,7 +105,7 @@ export interface GuardOverview {
   gateway: boolean;
   guards: GuardStatus[];
   accounts: GuardAccount[];
-  codes: GuardCode[];
+  codes: GuardLogin[];
   notes: Record<string, string>;
   config: GuardSettings;
   history: GuardHistory[];
@@ -122,26 +123,33 @@ export const guardLogKinds = {
 };
 export type GuardAction =
   | "status"
-  | "codes"
+  | "loginDetail"
   | "guard"
   | "warm"
   | "note"
-  | "add"
+  | "saveLogin"
   | "remove"
   | "config"
   | "export"
   | "import";
 export type GuardPayload = Record<string, unknown>;
 export type GuardForm =
-  | { kind: "note" | "add"; account?: GuardAccount }
-  | { kind: "remove"; entry: GuardCode }
+  | { kind: "note"; account: GuardAccount }
+  | {
+      kind: "saveLogin";
+      account?: GuardAccount | undefined;
+      entry?: GuardLogin;
+      login?: string;
+      label?: string;
+    }
+  | { kind: "remove"; entry: GuardLogin }
   | { kind: "config"; settings: GuardSettings }
   | { kind: "edit" | "adopt"; slot: GuardSlot }
   | { kind: "export" | "import" };
-export const formTitles = {
+const formTitles = {
   note: "账号备注",
-  add: "添加验证码",
-  remove: "删除验证码",
+  saveLogin: "添加登录信息",
+  remove: "删除登录信息",
   config: "自动预热与提醒",
   edit: "编辑出口",
   adopt: "采纳当前出口",
@@ -150,6 +158,51 @@ export const formTitles = {
 };
 export function accountTitle(a: GuardAccount) {
   return a.name.replace(/\s*·\s*team$/iu, "");
+}
+export function guardFormTitle(form: GuardForm) {
+  return form.kind === "saveLogin" && form.entry ? "编辑登录信息" : formTitles[form.kind];
+}
+const loginLabels = { login: "账号", password: "密码", otp: "验证码" };
+type LoginField = keyof typeof loginLabels;
+export function loginActions(entry: GuardLogin, copied: GuardView["copied"]) {
+  const fields: LoginField[] = [];
+  if (entry.loginHint) fields.push("login");
+  if (entry.hasPassword) fields.push("password");
+  if (entry.hasOtp) fields.push("otp");
+  return fields.map((field) => ({
+    field,
+    label:
+      copied?.id === entry.id && copied.field === field ? "已复制" : "复制" + loginLabels[field],
+  }));
+}
+export function maskedLogin(login: string) {
+  if (!login) return "";
+  const [name = "", domain] = login.split("@");
+  const chars = Array.from(name);
+  const prefix = chars.length > 2 ? chars.slice(0, 2).join("") : "";
+  const suffix = chars.length > 6 ? chars.slice(-2).join("") : "";
+  return `${prefix}•••${suffix}${domain ? "@•••" : ""}`;
+}
+export function maskedLoginLabel(title: string, login: string) {
+  return (login ? title.split(login) : [title])
+    .map((part) => part.replace(/[^\s:]+@[^\s]+/g, maskedLogin))
+    .join(maskedLogin(login));
+}
+export function guardLogins(data: GuardOverview) {
+  const remaining = new Map(data.accounts.map((a) => [a.ref, a]));
+  const saved = data.codes.map((entry) => {
+    const account = entry.account ? remaining.get(entry.account) : undefined;
+    if (account) remaining.delete(account.ref);
+    const title = entry.label;
+    const hint = entry.loginHint === title ? "" : entry.loginHint;
+    return { account, entry, title, hint };
+  });
+  const available = [...remaining.values()].map((account) => {
+    const login = accountTitle(account);
+    const title = maskedLoginLabel(data.notes[account.id] || login, login);
+    return { account, title };
+  });
+  return { saved, available };
 }
 export function guardDate(value?: string | number) {
   if (!value) return "–";
@@ -183,11 +236,19 @@ export function guardIssue(a: GuardAccount) {
     return "529 异常 " + Math.round((100 * s.errors) / s.count) + "%";
   return "";
 }
-export function guardRemaining(w: GuardWindow) {
+export function guardRemaining(w: GuardWindow, passed: boolean) {
+  if (
+    w.stale ||
+    w.used == null ||
+    !Number.isFinite(w.used) ||
+    passed ||
+    (w.resetsAt && !Number.isFinite(Date.parse(w.resetsAt)))
+  )
+    return null;
   return Math.max(0, Math.min(100, Math.round(100 - w.used)));
 }
 function reset(w: GuardWindow) {
-  if (w.stale) return "待刷新";
+  if (guardRemaining(w, false) === null) return "待刷新";
   if (!w.resetsAt) return "未开启";
   const mins = Math.ceil((Date.parse(w.resetsAt) - Date.now()) / 60000);
   if (!(mins > 0)) return "待刷新";
@@ -278,11 +339,21 @@ function guardSubmission(
       return { id: form.entry.id };
     case "note":
       return { account: form.account?.id, note: fields.note || "" };
-    case "add":
+    case "saveLogin":
+      if (
+        !form.entry &&
+        !fields.login?.trim() &&
+        !fields.secret?.trim() &&
+        !(fields.label?.trim() && fields.password)
+      )
+        throw Error("请填写登录账号或两步验证密钥");
       return {
-        account: form.account?.id ?? fields.account ?? "",
-        label: fields.label ?? "",
-        secret: fields.secret,
+        id: form.entry?.id,
+        account: form.account?.id,
+        label: fields.label?.trim() ?? "",
+        login: fields.login?.trim() ?? "",
+        password: fields.password || undefined,
+        secret: fields.secret?.trim() || undefined,
         digits: Number(fields.digits || 6),
         period: Number(fields.period || 30),
         algorithm: fields.algorithm || "SHA1",
@@ -324,11 +395,23 @@ export function guardDefaults(
   if (form.kind === "config")
     return Object.fromEntries(Object.entries(form.settings).map(([k, v]) => [k, String(v)]));
   if (form.kind === "note") return { note: notes[form.account?.id ?? ""] ?? "" };
+  if (form.kind === "saveLogin") {
+    return {
+      label:
+        form.label ??
+        (form.account ? notes[form.account.id] || guardBrands[form.account.provider] : ""),
+      login: form.login ?? (form.account ? accountTitle(form.account) : ""),
+      algorithm: form.entry?.algorithm ?? "SHA1",
+      digits: String(form.entry?.digits ?? 6),
+      period: String(form.entry?.period ?? 30),
+    };
+  }
   if (form.kind === "edit")
     return { ip: form.slot.allowed || form.slot.ip || "", node: form.slot.node };
   return {};
 }
 function guardFeedback(op: GuardAction, value: unknown) {
+  if (op === "saveLogin") return "登录信息已保存";
   if (op === "warm" && Array.isArray(value))
     return (
       (value.some((x) => x.dry)
@@ -352,18 +435,37 @@ export interface GuardField {
   options?: readonly string[];
   placeholder?: string;
 }
-export function guardFields(f: GuardForm): GuardField[] {
+export function guardFields(f: GuardForm, fields: Record<string, string>): GuardField[] {
   switch (f.kind) {
     case "note":
       return [{ key: "note", label: "备注" }];
-    case "add":
+    case "saveLogin": {
+      const extra: GuardField[] =
+        fields.secret?.trim() && !/^otpauth:/i.test(fields.secret.trim())
+          ? [
+              { key: "algorithm", label: "算法", options: ["SHA1", "SHA256", "SHA512"] },
+              { key: "digits", label: "位数", options: ["6", "8"] },
+              { key: "period", label: "周期（秒）", placeholder: "30" },
+            ]
+          : [];
       return [
-        { key: "secret", label: "密钥或 otpauth 链接", type: "secret" },
-        { key: "label", label: "备注" },
-        { key: "algorithm", label: "算法", options: ["SHA1", "SHA256", "SHA512"] },
-        { key: "digits", label: "位数", options: ["6", "8"] },
-        { key: "period", label: "周期（秒）", placeholder: "30" },
+        { key: "label", label: "名称", placeholder: "网站或应用名称" },
+        { key: "login", label: "登录账号", placeholder: "邮箱或用户名" },
+        {
+          key: "password",
+          label: "密码",
+          type: "secret",
+          placeholder: f.entry?.hasPassword ? "已保存，留空保留原密码" : "选填",
+        },
+        {
+          key: "secret",
+          label: "两步验证密钥",
+          type: "secret",
+          placeholder: f.entry?.hasOtp ? "已保存，留空保留原密钥" : "选填，支持 otpauth 链接",
+        },
+        ...extra,
       ];
+    }
     case "edit":
       return [
         ...(f.slot.guard === "codex" ? [{ key: "node", label: "节点" }] : []),
@@ -401,9 +503,10 @@ export function guardFields(f: GuardForm): GuardField[] {
 export function formDescription(f: GuardForm) {
   if (f.kind === "adopt")
     return [f.slot.node, f.slot.ip, "确认后更新此槽位的出口策略。"].join(" · ");
-  if (f.kind === "remove") return "删除 " + f.entry.label + " 的验证码？请确认已保留密钥备份。";
-  if (f.kind === "import") return "还原将替换当前密钥、备注和设置。";
-  if (f.kind === "add" || f.kind === "note") return f.account?.name ?? "独立验证码";
+  if (f.kind === "remove")
+    return `将删除「${f.entry.label}」的登录信息，包括已存的密码和两步验证密钥。请先确认有备份。`;
+  if (f.kind === "import") return "还原将替换当前密码库、备注和设置。旧备份不包含后来保存的密码。";
+  if (f.kind === "note") return f.account.name;
   return "";
 }
 export interface GuardView {
@@ -416,6 +519,7 @@ export interface GuardView {
   busy: boolean;
   error: string;
   message: string;
+  copied: { id: string; field: LoginField } | null;
   form: GuardForm | null;
 }
 export type GuardRequest = (
@@ -435,6 +539,7 @@ export function createGuardView(request: GuardRequest) {
     busy: false,
     error: "",
     message: "",
+    copied: null,
     form: null,
   };
   const listeners = new Set<() => void>();
@@ -448,7 +553,7 @@ export function createGuardView(request: GuardRequest) {
   let toast: ReturnType<typeof setTimeout> | undefined;
   const say = (message: string) => {
     clearTimeout(toast);
-    patch({ message });
+    patch({ message, copied: null });
     toast = setTimeout(() => patch({ message: "" }), 6000);
   };
   const fail = (e: unknown) => patch({ error: e instanceof Error ? e.message : "请检查电脑连接" });
@@ -480,23 +585,50 @@ export function createGuardView(request: GuardRequest) {
       if (!signal.aborted) fail(e);
     }
   }
-  let reading = false;
-  async function codes() {
-    if (!state.data?.codes.length || reading || state.busy || state.form) return;
-    const id = generation,
-      signal = controller.signal;
-    reading = true;
+  let loginRead: AbortController | undefined;
+  async function readLogin(
+    entry: GuardLogin,
+    field: LoginField | "details",
+    write?: (value: string) => Promise<unknown>,
+  ) {
+    if (state.busy || controller.signal.aborted) return;
+    loginRead?.abort();
+    const read = new AbortController();
+    loginRead = read;
     try {
-      const list = (await request("codes", {}, signal)) as GuardCode[];
-      if (id === generation && !signal.aborted && state.data)
-        patch({ data: { ...state.data, codes: list } });
-    } catch (e) {
-      if (id === generation && !signal.aborted && state.data) {
-        patch({ data: { ...state.data, codes: [] } });
-        fail(e);
+      const result = (await request("loginDetail", { id: entry.id, field }, read.signal)) as Record<
+        string,
+        unknown
+      >;
+      if (read.signal.aborted) return;
+      if (field === "details") {
+        if (typeof result.login !== "string" || typeof result.label !== "string") throw Error();
+        patch({
+          form: { kind: "saveLogin", entry, login: result.login, label: result.label },
+          error: "",
+          message: "",
+        });
+      } else {
+        if (
+          !write ||
+          typeof result.value !== "string" ||
+          !result.value ||
+          (await write(result.value)) === false
+        )
+          throw Error();
+        if (!read.signal.aborted) {
+          clearTimeout(toast);
+          patch({ copied: { id: entry.id, field }, error: "", message: "" });
+          toast = setTimeout(() => patch({ copied: null }), 1500);
+        }
       }
+    } catch {
+      if (!read.signal.aborted)
+        fail(
+          Error(field === "details" ? "无法打开登录信息，请刷新后重试" : "复制失败，请刷新后重试"),
+        );
     } finally {
-      reading = false;
+      if (loginRead === read) loginRead = undefined;
     }
   }
   async function run(op: GuardAction, body: GuardPayload) {
@@ -537,45 +669,41 @@ export function createGuardView(request: GuardRequest) {
         void refresh();
       } else {
         ticks = elapsed;
-        if (state.tab === "accounts" || state.tab === "codes") void codes();
       }
       if (state.tab === "guards") void logs();
       const timer = setInterval(() => {
         ticks++;
         if (state.busy || state.form) return;
         if (ticks % statusIntervalSeconds === 0) void refresh();
-        else if (state.tab === "accounts" || state.tab === "codes") void codes();
         if (ticks % 5 === 0 && state.tab === "guards") void logs();
       }, 1000);
       return () => {
         controller.abort();
+        loginRead?.abort();
         clearInterval(timer);
         clearTimeout(toast);
         generation++;
         if (state.busy) lastStatusAt = null;
-        // Retained mobile tabs keep the list and its layout, never a reusable code or pending form.
-        const { data } = state;
-        if (data?.codes.length || state.form || state.busy || state.message) {
-          patch({
-            data: data?.codes.length
-              ? { ...data, codes: data.codes.map((entry) => ({ ...entry, code: "", left: 0 })) }
-              : data,
-            busy: false,
-            form: null,
-            message: "",
-          });
-        }
+        if (state.form || state.busy || state.message || state.copied)
+          patch({ busy: false, form: null, message: "", copied: null });
       };
     },
     say,
     fail,
     refresh,
     run,
+    copyLogin(entry: GuardLogin, field: LoginField, write: (value: string) => Promise<unknown>) {
+      return readLogin(entry, field, write);
+    },
+    editLogin(entry: GuardLogin) {
+      return readLogin(entry, "details");
+    },
     expand(key: string) {
       patch({ expanded: key === state.expanded ? "" : key });
     },
     tab(tab: GuardTab) {
-      patch({ tab, expanded: "", message: "", error: "" });
+      loginRead?.abort();
+      patch({ tab, expanded: "", message: "", error: "", copied: null });
       if (tab === "guards") void logs();
     },
     guard(selected: GuardId, channel: GuardView["channel"] = "connections") {
@@ -583,7 +711,8 @@ export function createGuardView(request: GuardRequest) {
       void logs();
     },
     form(form: GuardForm | null) {
-      patch({ form, error: "", message: "" });
+      loginRead?.abort();
+      patch({ form, error: "", message: "", copied: null });
     },
     submit(fields: Record<string, string>, backup?: unknown) {
       const form = state.form;

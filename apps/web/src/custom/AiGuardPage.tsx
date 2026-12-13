@@ -14,7 +14,9 @@ import {
   accountTitle,
   createGuardView,
   formDescription,
-  formTitles,
+  guardFormTitle,
+  guardLogins,
+  loginActions,
   guardBrands,
   guardDate,
   guardDefaults,
@@ -31,7 +33,7 @@ import {
   warmLabel,
   warmResult,
   type GuardAccount,
-  type GuardCode,
+  type GuardLogin,
   type GuardController,
   type GuardForm,
   type GuardOverview,
@@ -53,6 +55,7 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { isElectron } from "../env";
+import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useCustomText } from "./i18n/customText";
 import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { fetchWebCustomApi } from "./customHttpClient";
@@ -93,37 +96,51 @@ function Provider({ id }: { id: GuardAccount["provider"] }) {
   );
 }
 function Meter({ w, label }: { w?: GuardWindow | undefined; label: string }) {
+  const passed = useDeadlinePassed(w?.resetsAt ? Date.parse(w.resetsAt) : null);
   if (!w) return <span className="text-xs text-muted-foreground">–</span>;
-  const n = guardRemaining(w);
+  const n = guardRemaining(w, passed);
   return (
-    <div className="min-w-0" aria-label={w.stale ? "待刷新" : guardDate(w.resetsAt)}>
+    <div className="min-w-0" aria-label={n === null ? "待刷新" : guardDate(w.resetsAt)}>
       <div className={line + " mb-1.5 text-xs"}>
         <span className="text-muted-foreground">{label}</span>
-        <span className="tabular-nums">{n}%</span>
+        <span className="tabular-nums">{n === null ? "待刷新" : `${n}%`}</span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-        <div
-          className={"h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-foreground/60")}
-          style={{ width: n + "%" }}
-        />
+        {n !== null ? (
+          <div
+            className={"h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-foreground/60")}
+            style={{ width: n + "%" }}
+          />
+        ) : null}
       </div>
     </div>
   );
 }
-function Code({ entry, c }: { entry: GuardCode; c: GuardController }) {
+function LoginActions({
+  entry,
+  c,
+  copied,
+}: {
+  entry: GuardLogin;
+  c: GuardController;
+  copied: GuardView["copied"];
+}) {
   return (
-    <Button
-      size="sm"
-      variant="ghost"
-      aria-label="复制验证码"
-      onClick={() =>
-        void navigator.clipboard.writeText(entry.code).then(() => c.say("已复制"), c.fail)
-      }
-    >
-      <span className="font-mono tracking-wider">{entry.code}</span>
-      <span className="text-xs text-muted-foreground tabular-nums">{entry.left}s</span>
-      <CopyIcon />
-    </Button>
+    <div className="flex flex-wrap items-center gap-1">
+      {loginActions(entry, copied).map(({ field, label }) => (
+        <Button
+          key={field}
+          size="sm"
+          variant="ghost-muted"
+          onClick={() =>
+            void c.copyLogin(entry, field, (value) => navigator.clipboard.writeText(value))
+          }
+        >
+          <CopyIcon />
+          {label}
+        </Button>
+      ))}
+    </div>
   );
 }
 function Accounts({ c, data, state }: Controls) {
@@ -197,7 +214,6 @@ function Accounts({ c, data, state }: Controls) {
                         <Meter label="5 小时" w={a.five} />
                         <Meter label="7 天" w={a.week} />
                       </button>
-                      {entry ? <Code entry={entry} c={c} /> : null}
                       <Button
                         variant="ghost-muted"
                         size="icon-xs"
@@ -210,6 +226,7 @@ function Accounts({ c, data, state }: Controls) {
                     </div>
                     {open ? (
                       <div className="space-y-3 border-t bg-muted/30 p-4">
+                        {entry ? <LoginActions entry={entry} c={c} copied={state.copied} /> : null}
                         <Pairs rows={accountDetails(a)} />
                         <div className="flex flex-wrap gap-2">
                           <Button
@@ -219,15 +236,23 @@ function Accounts({ c, data, state }: Controls) {
                           >
                             编辑备注
                           </Button>
-                          {!entry ? (
+                          {entry ? (
                             <Button
                               variant="outline"
                               size="sm"
-                              onClick={() => c.form({ kind: "add", account: a })}
+                              onClick={() => void c.editLogin(entry)}
                             >
-                              绑定验证码
+                              编辑登录信息
                             </Button>
-                          ) : null}
+                          ) : (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => c.form({ kind: "saveLogin", account: a })}
+                            >
+                              保存登录信息
+                            </Button>
+                          )}
                           {a.slot ? (
                             <Button
                               variant="outline"
@@ -455,12 +480,13 @@ function Warm({ c, state, data }: Controls) {
     </>
   );
 }
-function Codes({ c, data }: Controls) {
+function LoginVault({ c, data, state }: Controls) {
+  const { saved, available } = guardLogins(data);
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => c.form({ kind: "add" })}>
-          添加验证码
+        <Button size="sm" onClick={() => c.form({ kind: "saveLogin" })}>
+          添加登录信息
         </Button>
         <Button size="sm" variant="outline" onClick={() => c.form({ kind: "export" })}>
           加密备份
@@ -469,27 +495,55 @@ function Codes({ c, data }: Controls) {
           还原备份
         </Button>
       </div>
-      <Card>
-        {data.codes.length ? (
-          data.codes.map((e) => (
-            <div key={e.id} className={line + " p-4"}>
-              <span className="flex-1 truncate">{e.label}</span>
-              <Code entry={e} c={c} />
+      {saved.length ? (
+        <Card>
+          {saved.map(({ entry, account, title, hint }) => (
+            <div key={entry.id} className={line + " flex-wrap px-4 py-3"}>
+              {account ? <Provider id={account.provider} /> : null}
+              <div className="min-w-32 flex-1">
+                <div className="truncate text-sm font-medium">{title}</div>
+                {hint ? (
+                  <div className="mt-1 truncate text-xs text-muted-foreground">{hint}</div>
+                ) : null}
+              </div>
+              <LoginActions entry={entry} c={c} copied={state.copied} />
+              <Button variant="outline" size="sm" onClick={() => void c.editLogin(entry)}>
+                编辑
+              </Button>
               <Button
                 variant="ghost-destructive"
                 size="sm"
-                onClick={() => c.form({ kind: "remove", entry: e })}
+                onClick={() => c.form({ kind: "remove", entry })}
               >
                 删除
               </Button>
             </div>
-          ))
-        ) : (
-          <p className="p-5 text-sm text-muted-foreground">
-            可在账号详情里绑定验证码，也可以单独添加。
-          </p>
-        )}
-      </Card>
+          ))}
+        </Card>
+      ) : null}
+      {available.length ? (
+        <section className="space-y-2">
+          <h2 className={title}>未保存登录信息</h2>
+          <Card>
+            {available.map(({ account, title }) => (
+              <div className={line + " px-4 py-3"} key={account.id}>
+                <Provider id={account.provider} />
+                <span className="min-w-0 flex-1 truncate text-sm">{title}</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => c.form({ kind: "saveLogin", account })}
+                >
+                  添加
+                </Button>
+              </div>
+            ))}
+          </Card>
+        </section>
+      ) : null}
+      {!saved.length && !available.length ? (
+        <p className="text-sm text-muted-foreground">可在这里保存登录账号、密码和两步验证密钥。</p>
+      ) : null}
     </>
   );
 }
@@ -517,11 +571,11 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
             c.submit(fields, backup);
           }}
         >
-          <DialogTitle>{formTitles[form.kind]}</DialogTitle>
+          <DialogTitle>{guardFormTitle(form)}</DialogTitle>
           {formDescription(form) ? (
             <DialogDescription>{formDescription(form)}</DialogDescription>
           ) : null}
-          {guardFields(form).map((f) => (
+          {guardFields(form, fields).map((f) => (
             <label key={f.key} className={line + " text-sm"}>
               {f.label}
               {f.type === "file" ? (
@@ -577,7 +631,7 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
               取消
             </Button>
             <Button type="submit" disabled={state.busy}>
-              {form.kind === "remove" ? "确认删除" : "确认"}
+              {form.kind === "remove" ? "确认删除" : form.kind === "saveLogin" ? "保存" : "确认"}
             </Button>
           </DialogFooter>
         </form>
@@ -602,7 +656,9 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
           response.status === 403
             ? "当前连接没有管理权限"
             : response.status === 400
-              ? "请检查输入、出口状态或备份口令"
+              ? op === "saveLogin"
+                ? "请检查登录信息、两步验证密钥和周期"
+                : "请检查输入、出口状态或备份口令"
               : "请检查所选电脑上的微光和守卫服务",
         );
       return response.json();
@@ -659,7 +715,7 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
           ) : state.tab === "warm" ? (
             <Warm {...props} />
           ) : (
-            <Codes {...props} />
+            <LoginVault {...props} />
           )
         ) : !state.error ? (
           <p className="text-sm text-muted-foreground">正在读取账号…</p>

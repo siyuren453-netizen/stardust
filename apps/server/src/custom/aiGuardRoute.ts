@@ -15,6 +15,8 @@ const operations = new Set([
   "guard",
   "note",
   "add",
+  "saveLogin",
+  "loginDetail",
   "remove",
   "config",
   "import",

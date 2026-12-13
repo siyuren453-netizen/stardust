@@ -56,10 +56,40 @@ async function post(operation: string, mode = "paired", body: unknown = {}) {
 }
 describe("AI guard on a paired device", () => {
   it("rejects missing credentials, cookies, partial scopes and unknown operations before contacting the service", async () => {
-    for (const mode of ["missing", "cookie", "read", "partial"])
-      expect((await post("status", mode)).status).toBe(mode === "missing" ? 401 : 403);
+    for (const operation of ["status", "loginDetail", "saveLogin"])
+      for (const mode of ["missing", "cookie", "read", "partial"])
+        expect((await post(operation, mode)).status).toBe(mode === "missing" ? 401 : 403);
     expect((await post("unknown")).status).toBe(404);
     expect(stub).not.toHaveBeenCalled();
+  });
+  it("stores an individual login without returning secrets in status or allowing cached reads", async () => {
+    const { createGuard } =
+      await vi.importActual<typeof import("./aiGuard/service.mjs")>("./aiGuard/service.mjs");
+    await Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const service = createGuard(yield* fs.makeTempDirectoryScoped());
+      const send = (op: string, body = {}) => {
+        stub.mockImplementationOnce(service.run);
+        return post(op, "paired", body);
+      };
+      const login = "synthetic@example.org";
+      const password = "sample-" + login;
+      const saved = yield* Effect.promise(() => send("saveLogin", { login, password }));
+      expect(saved.status).toBe(200);
+      const { id } = yield* Effect.promise(() => saved.json() as Promise<{ id: string }>);
+      for (const operation of ["status", "codes"]) {
+        const response = yield* Effect.promise(() => send(operation));
+        const text = yield* Effect.promise(() => response.text());
+        expect(text).toContain(id);
+        expect(text).not.toContain(login);
+        expect(text).not.toContain(password);
+      }
+      const response = yield* Effect.promise(() => send("loginDetail", { id, field: "password" }));
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(yield* Effect.promise(() => response.json())).toEqual({ value: password });
+      const invalid = yield* Effect.promise(() => send("loginDetail", { id, field: "secret" }));
+      expect(invalid.status).toBe(400);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise);
   });
   it("uses only the embedded service, without giving clients executable HTML or a page key", async () => {
     expect((await post("mobile")).status).toBe(404);

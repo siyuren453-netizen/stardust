@@ -31,6 +31,10 @@ export function createGuard(dir = join(homedir(), ".config/magpie")) {
           return warm.warm(b);
         case "add":
           return v.add(b);
+        case "saveLogin":
+          return v.saveLogin(b);
+        case "loginDetail":
+          return v.loginDetail(b);
         case "remove":
           v.remove(b.id);
           break;

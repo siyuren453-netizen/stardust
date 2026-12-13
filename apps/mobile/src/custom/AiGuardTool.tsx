@@ -5,7 +5,9 @@ import {
   accountTitle,
   createGuardView,
   formDescription,
-  formTitles,
+  guardFormTitle,
+  guardLogins,
+  loginActions,
   guardBrands,
   guardDate,
   guardDefaults,
@@ -22,7 +24,7 @@ import {
   warmLabel,
   warmResult,
   type GuardAccount,
-  type GuardCode,
+  type GuardLogin,
   type GuardController,
   type GuardForm,
   type GuardOverview,
@@ -118,39 +120,32 @@ function DetailRows({ rows }: { rows: string[][] }) {
     </View>
   );
 }
-function Code({ entry, c }: { entry: GuardCode; c: GuardController }) {
-  const t = useGlimmerDepthTokens();
-  if (!entry.code) return <View style={{ minHeight: 38 }} />;
+function LoginActions({
+  entry,
+  c,
+  copied,
+}: {
+  entry: GuardLogin;
+  c: GuardController;
+  copied: GuardView["copied"];
+}) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="复制验证码"
-      onPress={() => void Clipboard.setStringAsync(entry.code).then(() => c.say("已复制"), c.fail)}
-      style={{ ...row, minHeight: 38 }}
-    >
-      <Text
-        className="tabular-nums"
-        style={{ color: t.accentText, fontSize: 17, fontWeight: "600", letterSpacing: 1 }}
-      >
-        {entry.code}
-      </Text>
-      <Text className="tabular-nums" style={{ color: t.t3, fontSize: 12 }}>
-        {entry.left}s
-      </Text>
-      <SymbolView name="doc.on.doc" size={14} tintColorClassName="accent-primary" />
-    </Pressable>
+    <View style={{ ...row, flexWrap: "wrap", columnGap: 22, rowGap: 0 }}>
+      {loginActions(entry, copied).map(({ field, label }) => (
+        <Link
+          key={field}
+          label={label}
+          onPress={() => void c.copyLogin(entry, field, (value) => Clipboard.setStringAsync(value))}
+        />
+      ))}
+    </View>
   );
 }
 function Meter({ title, value }: { title: string; value: GuardWindow }) {
   const t = useGlimmerDepthTokens();
   const resetAt = value.resetsAt ? Date.parse(value.resetsAt) : null;
   const passed = useDeadlinePassed(resetAt);
-  const pending =
-    value.stale ||
-    !Number.isFinite(value.used) ||
-    passed ||
-    (resetAt !== null && !Number.isFinite(resetAt));
-  const left = pending ? null : guardRemaining(value);
+  const left = guardRemaining(value, passed);
   return (
     <View style={{ flex: 1, gap: 7 }}>
       <View style={space}>
@@ -186,6 +181,10 @@ function Account({ a, c, state, data, first }: { a: GuardAccount; first: boolean
     open = state.expanded === a.id,
     issue = guardIssue(a);
   const entry = data.codes.find((e) => e.account === a.ref);
+  const subtitle =
+    [a.plan, a.slot?.country?.split(" · ")[0], a.tickets != null ? a.tickets + " 张重置券" : null]
+      .filter(Boolean)
+      .join(" · ") || (issue ? "" : a.state);
   return (
     <View
       style={{
@@ -209,15 +208,11 @@ function Account({ a, c, state, data, first }: { a: GuardAccount; first: boolean
           >
             {data.notes[a.id] || accountTitle(a)}
           </Text>
-          <Text numberOfLines={1} style={{ color: t.t3, fontSize: 12 }}>
-            {[
-              a.plan,
-              a.slot?.country?.split(" · ")[0],
-              a.tickets != null ? a.tickets + " 张重置券" : null,
-            ]
-              .filter(Boolean)
-              .join(" · ") || a.state}
-          </Text>
+          {subtitle ? (
+            <Text numberOfLines={1} style={{ color: t.t3, fontSize: 12 }}>
+              {subtitle}
+            </Text>
+          ) : null}
         </View>
         {issue ? (
           <Text style={{ color: a.state === "冷号" ? t.t2 : t.paceOverText, fontSize: 12 }}>
@@ -230,19 +225,26 @@ function Account({ a, c, state, data, first }: { a: GuardAccount; first: boolean
           tintColorClassName="accent-icon-muted"
         />
       </Pressable>
-      <Pressable onPress={() => c.expand(a.id)} style={{ ...row, gap: 20 }}>
-        {a.five ? <Meter title="5 小时" value={a.five} /> : null}
-        {a.week ? <Meter title="7 天" value={a.week} /> : null}
-      </Pressable>
-      {entry ? <Code entry={entry} c={c} /> : null}
+      {a.five || a.week ? (
+        <Pressable onPress={() => c.expand(a.id)} style={{ ...row, gap: 20 }}>
+          {a.five ? <Meter title="5 小时" value={a.five} /> : null}
+          {a.week ? <Meter title="7 天" value={a.week} /> : null}
+        </Pressable>
+      ) : null}
       {open ? (
         <>
+          {entry ? <LoginActions entry={entry} c={c} copied={state.copied} /> : null}
           <DetailRows rows={accountDetails(a)} />
           <View style={{ ...row, flexWrap: "wrap", columnGap: 20, rowGap: 0 }}>
             <Link label="备注" onPress={() => c.form({ kind: "note", account: a })} />
-            {!entry ? (
-              <Link label="绑定验证码" onPress={() => c.form({ kind: "add", account: a })} />
-            ) : null}
+            {entry ? (
+              <Link label="编辑登录信息" onPress={() => void c.editLogin(entry)} />
+            ) : (
+              <Link
+                label="保存登录信息"
+                onPress={() => c.form({ kind: "saveLogin", account: a })}
+              />
+            )}
             {a.slot ? (
               <Link
                 label="隔离浏览器"
@@ -518,37 +520,116 @@ function Warm({ c, state, data }: Controls) {
     </>
   );
 }
-function Codes({ c, data }: Controls) {
+function LoginVault({ c, data, state }: Controls) {
+  const t = useGlimmerDepthTokens();
+  const { saved, available } = guardLogins(data);
   return (
     <>
       <View style={space}>
-        <Link label="添加验证码" onPress={() => c.form({ kind: "add" })} />
-        <View style={row}>
+        <Link label="添加登录信息" onPress={() => c.form({ kind: "saveLogin" })} />
+        <View style={{ ...row, gap: 16 }}>
           <Link label="加密备份" onPress={() => c.form({ kind: "export" })} />
           <Link label="还原" onPress={() => c.form({ kind: "import" })} />
         </View>
       </View>
-      <Card>
-        {data.codes.length ? (
-          data.codes.map((e) => (
-            <View key={e.id} style={{ paddingVertical: 12 }}>
-              <View style={space}>
-                <Text className="flex-1 font-t3-medium">{e.label}</Text>
-                <Link
-                  destructive
-                  label="删除"
-                  onPress={() => c.form({ kind: "remove", entry: e })}
-                />
+      {saved.length ? (
+        <Card>
+          {saved.map(({ entry, account, title, hint }, index) => {
+            const open = state.expanded === entry.id;
+            return (
+              <View
+                key={entry.id}
+                style={{
+                  paddingVertical: 10,
+                  borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
+                  borderTopColor: t.hairline,
+                }}
+              >
+                <Pressable
+                  style={{ ...row, minHeight: 44 }}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: open }}
+                  onPress={() => c.expand(entry.id)}
+                >
+                  {account ? (
+                    <ProviderIcon provider={account.provider} size={22} />
+                  ) : (
+                    <SymbolView
+                      name="person.crop.circle"
+                      size={20}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  )}
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <Text
+                      numberOfLines={1}
+                      style={{ color: t.t1, fontSize: 16, fontWeight: "600" }}
+                    >
+                      {title}
+                    </Text>
+                    {hint ? (
+                      <Text numberOfLines={1} style={{ color: t.t2, fontSize: 13 }}>
+                        {hint}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <SymbolView
+                    name={open ? "chevron.up" : "chevron.down"}
+                    size={12}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                </Pressable>
+                <LoginActions entry={entry} c={c} copied={state.copied} />
+                {open ? (
+                  <View style={space}>
+                    <Link label="编辑登录信息" onPress={() => void c.editLogin(entry)} />
+                    <Link
+                      destructive
+                      label="删除"
+                      onPress={() => c.form({ kind: "remove", entry })}
+                    />
+                  </View>
+                ) : null}
               </View>
-              <Code entry={e} c={c} />
-            </View>
-          ))
-        ) : (
-          <Text className="text-foreground-muted py-5">
-            可在账号详情里绑定验证码，也可以单独添加。
-          </Text>
-        )}
-      </Card>
+            );
+          })}
+        </Card>
+      ) : null}
+      {available.length ? (
+        <>
+          <Text style={{ color: t.t2, fontSize: 13 }}>未保存登录信息</Text>
+          <Card>
+            {available.map(({ account, title }, index) => (
+              <Pressable
+                key={account.id}
+                accessibilityRole="button"
+                style={{
+                  ...row,
+                  minHeight: 54,
+                  borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
+                  borderTopColor: t.hairline,
+                }}
+                onPress={() => c.form({ kind: "saveLogin", account })}
+              >
+                <ProviderIcon provider={account.provider} size={20} />
+                <Text
+                  style={{ flex: 1, color: t.t1, fontSize: 15 }}
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                >
+                  {title}
+                </Text>
+                <Text style={{ color: t.accentText, fontSize: 14 }}>添加</Text>
+              </Pressable>
+            ))}
+          </Card>
+        </>
+      ) : null}
+      {!saved.length && !available.length ? (
+        <Text className="text-foreground-muted py-5">
+          可在这里保存登录账号、密码和两步验证密钥。
+        </Text>
+      ) : null}
     </>
   );
 }
@@ -571,14 +652,14 @@ function GuardSheet({ form, c, state, data }: { form: GuardForm } & Controls) {
     update("file", asset.name);
   }
   return (
-    <Sheet title={formTitles[form.kind]} onClose={() => c.form(null)} dismissDisabled={state.busy}>
+    <Sheet title={guardFormTitle(form)} onClose={() => c.form(null)} dismissDisabled={state.busy}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 20, gap: 16 }}
       >
         {formDescription(form) ? <Text selectable>{formDescription(form)}</Text> : null}
-        {guardFields(form).map((f) => (
+        {guardFields(form, fields).map((f) => (
           <View key={f.key} style={{ gap: 7 }}>
             {f.type === "toggle" ? (
               <View style={space}>
@@ -621,7 +702,7 @@ function GuardSheet({ form, c, state, data }: { form: GuardForm } & Controls) {
         {state.error ? <Text className="text-danger">{state.error}</Text> : null}
         <Button
           fullWidth
-          label={form.kind === "remove" ? "确认删除" : "确认"}
+          label={form.kind === "remove" ? "确认删除" : form.kind === "saveLogin" ? "保存" : "确认"}
           loading={state.busy}
           tone={form.kind === "remove" ? "danger" : "primary"}
           onPress={() => c.submit(fields, backup)}
@@ -685,7 +766,9 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
             response.status === 403
               ? "当前连接没有管理权限"
               : response.status === 400
-                ? "请检查输入、出口状态或备份口令"
+                ? op === "saveLogin"
+                  ? "请检查登录信息、两步验证密钥和周期"
+                  : "请检查输入、出口状态或备份口令"
                 : "请检查所选电脑上的微光版本和守卫状态",
           );
         return response.json();
@@ -747,7 +830,7 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
           ) : state.tab === "warm" ? (
             <Warm {...props} />
           ) : (
-            <Codes {...props} />
+            <LoginVault {...props} />
           )
         ) : !state.error ? (
           <View

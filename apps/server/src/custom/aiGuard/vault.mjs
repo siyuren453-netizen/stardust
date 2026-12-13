@@ -1,3 +1,4 @@
+import { maskedLogin, maskedLoginLabel } from "@t3tools/shared/custom/guard";
 import * as NodeCrypto from "node:crypto";
 const {
   createHash,
@@ -159,6 +160,44 @@ function settings(input) {
 export function accountRef(account) {
   return account ? createHash("sha256").update(account).digest("hex") : "";
 }
+function loginName(entry) {
+  return (
+    entry.login ??
+    entry.account.replace(/^(codex|claude|devin)\//i, "").replace(/\s*·\s*team$/iu, "")
+  );
+}
+function loginRecord(input, previous) {
+  const {
+    label = previous?.label ?? "",
+    login = previous ? loginName(previous) : "",
+    password = "",
+    secret = "",
+  } = input;
+  const account = previous?.account ?? input.account ?? "";
+  requireValid([label, login, account].every((s) => typeof s === "string" && s.length <= 240));
+  requireValid(typeof password === "string" && password.length <= 4096);
+  requireValid(typeof secret === "string" && secret.length < 4096);
+  const savedPassword = password || previous?.password || "";
+  const otp = secret.trim()
+    ? parseOTP({ ...input, account, label })
+    : previous?.secret
+      ? parseOTP({ ...previous, account, label })
+      : null;
+  const name = login.trim();
+  requireValid(name || otp || (savedPassword && label.trim()), "请填写登录账号或两步验证密钥");
+  if (otp)
+    requireValid(!name.toUpperCase().replace(/\s/g, "").includes(otp.secret), "账号不能包含密钥");
+  const title = label.trim() || (otp?.label !== account ? otp?.label : "") || "";
+  requireValid(!savedPassword || !title.includes(savedPassword), "备注不能包含密码");
+  return {
+    ...otp,
+    account,
+    label: title === "独立条目" ? "" : title,
+    login: name,
+    password: savedPassword,
+    id: previous?.id ?? randomUUID(),
+  };
+}
 export function vault(dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
@@ -178,18 +217,53 @@ export function vault(dir) {
   if (!existsSync(path)) save(state);
   else chmodSync(path, 0o600);
   function codes() {
-    return state.entries.map((e) => ({
-      id: e.id,
-      label: e.label.replace(/([^\s:]+)@[^\s]+/g, (_, s) => s.slice(0, 2) + "•••@•••"),
-      account: accountRef(e.account),
-      period: e.period,
-      digits: e.digits,
-      algorithm: e.algorithm,
-      ...totp(e),
-    }));
+    return state.entries.map((e) => {
+      const login = loginName(e);
+      const loginHint = maskedLogin(login);
+      const title = e.label === e.account ? "" : e.label;
+      const label = maskedLoginLabel(title, login);
+      return {
+        id: e.id,
+        label: label || loginHint || "两步验证",
+        loginHint,
+        account: accountRef(e.account),
+        hasPassword: !!e.password,
+        hasOtp: !!e.secret,
+        period: e.period ?? 30,
+        digits: e.digits ?? 6,
+        algorithm: e.algorithm ?? "SHA1",
+      };
+    });
+  }
+  function findEntry(id) {
+    const entry = state.entries.find((e) => e.id === id);
+    requireValid(entry, "条目不存在");
+    return entry;
+  }
+  function saveLogin(input) {
+    const previous = input.id === undefined ? undefined : findEntry(input.id);
+    const entry = loginRecord(input, previous);
+    requireValid(
+      !entry.account || !state.entries.some((e) => e !== previous && e.account === entry.account),
+      "该账号已绑定",
+    );
+    const entries = previous
+      ? state.entries.map((e) => (e === previous ? entry : e))
+      : [...state.entries, entry];
+    save({ ...state, entries });
+    return { id: entry.id };
   }
   return {
     codes,
+    saveLogin,
+    loginDetail({ id, field }) {
+      const entry = findEntry(id);
+      if (field === "details") return { login: loginName(entry), label: entry.label };
+      if (field === "login" && loginName(entry)) return { value: loginName(entry) };
+      if (field === "password" && entry.password) return { value: entry.password };
+      if (field === "otp" && entry.secret) return { value: totp(entry).code };
+      throw new InputError("未保存这项登录信息");
+    },
     get config() {
       return state.config;
     },
@@ -198,13 +272,8 @@ export function vault(dir) {
       return { codes: codes(), config: { ...config, configured: !!url }, notes: state.notes };
     },
     add(input) {
-      const entry = { ...parseOTP(input), id: randomUUID() };
-      requireValid(
-        !entry.account || !state.entries.some((e) => e.account === entry.account),
-        "该账号已绑定",
-      );
-      save({ ...state, entries: [...state.entries, entry] });
-      return { id: entry.id };
+      const entry = parseOTP(input);
+      return saveLogin({ ...entry, login: loginName(entry) });
     },
     remove(id) {
       requireValid(
@@ -234,7 +303,9 @@ export function vault(dir) {
         const salt = Buffer.from(blob.salt, "base64");
         requireValid(salt.length === 16);
         const raw = unseal(blob, await derive(password, salt));
-        const entries = raw.entries.map((e) => ({ ...parseOTP(e), id: randomUUID() }));
+        const entries = raw.entries.map((e) => loginRecord({ ...e, login: loginName(e) }));
+        const bound = entries.map((e) => e.account).filter(Boolean);
+        requireValid(new Set(bound).size === bound.length);
         const notes = Object.fromEntries(
           Object.entries(raw.notes).filter(
             ([k, v]) => k.length <= 240 && typeof v === "string" && v.length <= 100,

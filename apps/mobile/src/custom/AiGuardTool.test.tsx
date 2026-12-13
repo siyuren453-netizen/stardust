@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 const probe = vi.hoisted(() => ({
   scroll: vi.fn(),
   call: vi.fn(),
+  copy: vi.fn(),
   connection: { id: "mac" },
 }));
 vi.mock("../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
@@ -18,11 +19,12 @@ vi.mock("../features/assistants/AssistantHubWorkspaceView", () => ({
 }));
 vi.mock("../features/usage/UsageRouteScreen", () => ({ UsageRouteScreen: () => null }));
 vi.mock("../features/workflows/WorkflowsScreen", () => ({ WorkflowsScreen: () => null }));
-vi.mock("expo-clipboard", () => ({}));
+vi.mock("expo-clipboard", () => ({ setStringAsync: probe.copy }));
 vi.mock("expo-document-picker", () => ({}));
 vi.mock("expo-file-system", () => ({ File: vi.fn() }));
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
     <button onClick={onPress}>{children}</button>
   ),
@@ -36,9 +38,36 @@ vi.mock("../components/ProviderIcon", () => ({
 }));
 vi.mock("../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  AppTextInput: ({
+    secureTextEntry,
+    value,
+    onChangeText,
+  }: {
+    secureTextEntry: boolean;
+    value: string;
+    onChangeText: (s: string) => void;
+  }) => (
+    <input
+      type={secureTextEntry ? "password" : "text"}
+      value={value}
+      onInput={(e) => onChangeText(e.currentTarget.value)}
+      readOnly
+    />
+  ),
 }));
-vi.mock("../components/ui/Button", () => ({ Button: () => null }));
-vi.mock("../components/ui/Sheet", () => ({ Sheet: () => null }));
+vi.mock("../components/ui/Button", () => ({
+  Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
+    <button onClick={onPress}>{label}</button>
+  ),
+}));
+vi.mock("../components/ui/Sheet", () => ({
+  Sheet: ({ title, children }: { title: string; children: ReactNode }) => (
+    <aside>
+      {title}
+      {children}
+    </aside>
+  ),
+}));
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../components/ui/RefreshControl", () => ({ RefreshControl: () => null }));
 vi.mock("../components/ui/ScreenScrollView", () => ({
@@ -47,7 +76,23 @@ vi.mock("../components/ui/ScreenScrollView", () => ({
     return <main>{p.children}</main>;
   },
 }));
-vi.mock("../components/ui/SegmentedControl", () => ({ SegmentedControl: () => <nav>账号</nav> }));
+vi.mock("../components/ui/SegmentedControl", () => ({
+  SegmentedControl: ({
+    options,
+    onSelect,
+  }: {
+    options: { value: string; label: string }[];
+    onSelect: (key: string) => void;
+  }) => (
+    <nav>
+      {options.map((o) => (
+        <button key={o.value} onClick={() => onSelect(o.value)}>
+          {o.label}
+        </button>
+      ))}
+    </nav>
+  ),
+}));
 vi.mock("../features/layout/workspace/WorkspacePageBar", () => ({
   WorkspacePageBar: () => <header>守卫</header>,
 }));
@@ -68,13 +113,24 @@ vi.mock("../state/session", () => ({ usePreparedConnection: () => Option.some(pr
 vi.mock("./customApiClient", () => ({ resolveMobileCustomApiConnection: () => probe.connection }));
 vi.mock("./customHttp", () => ({ fetchCustomApi: probe.call }));
 
-function status(used: number, code = "") {
+function status(used: number, label = "") {
   return {
     ok: true,
     json: async () => ({
       guards: [],
       gateway: true,
-      codes: code ? [{ id: "test", code, account: "test", left: 15 }] : [],
+      codes: label
+        ? [
+            {
+              id: "record",
+              label,
+              account: "test",
+              loginHint: "sa•••",
+              hasOtp: true,
+              hasPassword: true,
+            },
+          ]
+        : [],
       notes: {},
       accounts: [
         {
@@ -110,12 +166,12 @@ it.each(["tab", "foreground"])(
     const next = Promise.withResolvers<ReturnType<typeof status>>();
     probe.call
       .mockReset()
-      .mockResolvedValueOnce(status(33, "old-code"))
+      .mockResolvedValueOnce(status(33, "saved"))
       .mockReturnValueOnce(next.promise);
     try {
       await render(true);
       const list = el.querySelector("main");
-      expect(list?.textContent).toContain("old-code");
+      expect(list?.textContent).toContain("67%");
       await act(async () =>
         Array.from(el.querySelectorAll("button"))
           .find((b) => b.textContent?.startsWith("sample"))
@@ -132,17 +188,16 @@ it.each(["tab", "foreground"])(
       expect(probe.call).toHaveBeenCalledTimes(2);
       expect(el.textContent).toContain("67%");
       expect(el.textContent).toContain("7 天重置");
-      expect(el.textContent).not.toContain("old-code");
       expect(el.querySelector("main")).toBe(list);
-      await act(async () => next.resolve(status(50, "fresh-code")));
+      await act(async () => next.resolve(status(50, "saved")));
       expect(el.textContent).toContain("50%");
-      expect(el.textContent).toContain("fresh-code");
+      expect(el.textContent).toContain("编辑登录信息");
       const other = Promise.withResolvers<ReturnType<typeof status>>();
       probe.call.mockReturnValueOnce(other.promise);
       probe.connection = { id: "other" };
       await render(true);
       expect(el.textContent).not.toContain("50%");
-      expect(el.textContent).not.toContain("fresh-code");
+      expect(el.textContent).not.toContain("编辑登录信息");
       await act(async () => other.resolve(status(20)));
       expect(el.textContent).toContain("80%");
     } finally {
@@ -266,9 +321,121 @@ it("uses the overview scroll insets once and renders native account groups witho
         .find((b) => b.textContent?.startsWith("codex"))
         ?.click();
     });
-    expect(el.textContent).toContain("绑定验证码");
+    expect(el.textContent).toContain("保存登录信息");
   } finally {
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+it("saves the first login from a masked account and reopens it without filling secrets", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const click = (label: string) =>
+    act(async () => {
+      const button = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.endsWith(label),
+      );
+      expect(button).toBeDefined();
+      button?.click();
+    });
+  const type = (input: HTMLInputElement, text: string) =>
+    act(async () => {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  probe.call
+    .mockReset()
+    .mockResolvedValueOnce(status(33))
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "record" }) })
+    .mockResolvedValueOnce(status(33, "笔记"))
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ login: "sample", label: "笔记" }) });
+  try {
+    await act(async () => root.render(<AiGuardTool />));
+    await click("密码库");
+    expect(el.textContent).not.toContain("sample");
+    await click("添加");
+    const fields = el.querySelectorAll("aside input");
+    expect(fields[1]).toHaveProperty("value", "sample");
+    const secrets = el.querySelectorAll<HTMLInputElement>("aside input[type=password]");
+    expect(secrets).toHaveLength(2);
+    await type(secrets[0]!, "fixture password");
+    await type(secrets[1]!, "fixture input");
+    await click("保存");
+    const request = probe.call.mock.calls[1]?.[0];
+    expect(request.pathname).toBe("/api/custom/ai-guard/saveLogin");
+    expect(JSON.parse(request.body)).toMatchObject({
+      account: "test",
+      login: "sample",
+      password: "fixture password",
+      secret: "fixture input",
+    });
+    expect(el.querySelector("aside")).toBeNull();
+    expect(el.textContent).not.toContain("未保存登录信息");
+    await click("sa•••");
+    await click("编辑登录信息");
+    expect(el.querySelector("aside")?.textContent).toContain("编辑登录信息");
+    expect(
+      Array.from(el.querySelectorAll<HTMLInputElement>("aside input"), (f) => f.value),
+    ).toEqual(["笔记", "sample", "", ""]);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+it("only reads a requested login field on tap and discards a late response after switching tabs", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const click = (label: string) =>
+    act(async () => {
+      const target = Array.from(el.querySelectorAll("button")).find((b) => b.textContent === label);
+      expect(target).toBeDefined();
+      target?.click();
+    });
+  probe.call.mockReset().mockResolvedValueOnce(status(33, "笔记"));
+  probe.copy.mockReset().mockResolvedValue(true);
+  try {
+    await act(async () => root.render(<AiGuardTool />));
+    await click("密码库");
+    expect(el.textContent).toContain("笔记");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(probe.call).toHaveBeenCalledTimes(1);
+    for (const [label, field] of [
+      ["复制账号", "login"],
+      ["复制密码", "password"],
+      ["复制验证码", "otp"],
+    ] as const) {
+      probe.call.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ value: `fixture-${field}` }),
+      });
+      await click(label);
+      expect(probe.call).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          pathname: "/api/custom/ai-guard/loginDetail",
+          body: JSON.stringify({ id: "record", field }),
+        }),
+      );
+      expect(probe.copy).toHaveBeenLastCalledWith(`fixture-${field}`);
+      expect(el.textContent).toContain("已复制");
+      expect(el.textContent).not.toContain(`fixture-${field}`);
+    }
+    const pending = Promise.withResolvers<{
+      ok: boolean;
+      json: () => Promise<{ value: string }>;
+    }>();
+    probe.call.mockReturnValueOnce(pending.promise);
+    await click("复制密码");
+    await click("账号");
+    await act(async () => pending.resolve({ ok: true, json: async () => ({ value: "late" }) }));
+    expect(probe.copy).toHaveBeenCalledTimes(3);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });

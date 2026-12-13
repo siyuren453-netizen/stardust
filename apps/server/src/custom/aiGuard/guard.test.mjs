@@ -1,12 +1,13 @@
 import { test, vi } from "vite-plus/test";
 import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 const { mkdtempSync, readFileSync, rmSync, statSync } = NodeFS;
 import * as NodeOS from "node:os";
 const { tmpdir } = NodeOS;
 import * as NodePath from "node:path";
 const { join } = NodePath;
-import { parseOTP, totp, vault } from "./vault.mjs";
+import { accountRef, parseOTP, totp, vault } from "./vault.mjs";
 import { usage, portOf, classify, overview } from "./accounts.mjs";
 import * as guardApi from "./guards.mjs";
 import { engine, verified, schedule, eligible } from "./warm.mjs";
@@ -76,6 +77,92 @@ test("加密落盘、口令还原、错误口令和篡改", async (t) => {
   NodeAssert.equal(b.view().notes.test, "note");
   NodeAssert.equal(b.codes().length, 1);
   NodeAssert.equal(vault(d).codes().length, 1);
+});
+test("原验证码可在同一条记录补全登录信息，列表与备份不含明文", async (t) => {
+  const dir = temp(t);
+  const store = vault(dir);
+  const account = "codex/fixture@example.org";
+  const login = "fixture.user@example.org";
+  const password = `  ${NodeCrypto.randomUUID()}  `;
+  const { id } = store.add({ account, secret: sample, period: 45, digits: 8, algorithm: "SHA256" });
+  store.saveLogin({ id, login, password, label: "工作", secret: "", period: 30, digits: 6 });
+  store.saveLogin({ id, login, password: "", label: "工作账号" });
+  const reopened = vault(dir);
+  const [record] = reopened.codes();
+  NodeAssert.equal(reopened.codes().length, 1);
+  NodeAssert.equal(record.account, accountRef(account));
+  NodeAssert.equal(record.id, id);
+  NodeAssert.equal(record.hasOtp, true);
+  NodeAssert.equal(record.hasPassword, true);
+  NodeAssert.equal(record.period, 45);
+  NodeAssert.equal(record.digits, 8);
+  NodeAssert.equal(record.algorithm, "SHA256");
+  NodeAssert.ok(record.loginHint);
+  NodeAssert.deepEqual(reopened.loginDetail({ id, field: "details" }), {
+    login,
+    label: "工作账号",
+  });
+  NodeAssert.equal(reopened.loginDetail({ id, field: "password" }).value, password);
+  NodeAssert.equal(reopened.loginDetail({ id, field: "otp" }).value.length, 8);
+  NodeAssert.equal(reopened.loginDetail({ id, field: "login" }).value, login);
+  NodeAssert.throws(() => reopened.loginDetail({ id, field: "secret" }));
+  NodeAssert.throws(() => reopened.loginDetail({ id: "*", field: "password" }));
+  NodeAssert.throws(() => reopened.saveLogin({ id, secret: "!" }));
+  NodeAssert.throws(() => reopened.saveLogin({ account, login }));
+  NodeAssert.throws(() => reopened.saveLogin({ id: "unknown", login, password }));
+  const passphrase = "test-backup-only";
+  const backup = await reopened.backup(passphrase);
+  for (const output of [
+    reopened.view(),
+    reopened.codes(),
+    backup,
+    readFileSync(join(dir, "config.json"), "utf8"),
+  ]) {
+    for (const privateValue of [login, password, sample, account])
+      NodeAssert.ok(!JSON.stringify(output).includes(privateValue));
+  }
+  NodeAssert.ok(!("code" in record || "secret" in record || "password" in record));
+  const restored = vault(temp(t));
+  await restored.restore(passphrase, backup);
+  const saved = restored.codes()[0];
+  NodeAssert.equal(restored.loginDetail({ id: saved.id, field: "password" }).value, password);
+  NodeAssert.equal(restored.loginDetail({ id: saved.id, field: "otp" }).value.length, 8);
+});
+test("同名的不同平台和同前缀的账号可分别识别，不公开登录名", (t) => {
+  const store = vault(temp(t));
+  const login = "example-alpha@example.org";
+  const other = "example-beta@example.org";
+  for (const provider of ["codex", "claude"]) {
+    store.saveLogin({ account: `${provider}/${login}`, login, label: login });
+  }
+  store.saveLogin({ login: other });
+  const [first, second, third] = store.codes();
+  NodeAssert.notEqual(first.account, second.account);
+  NodeAssert.equal(first.label, first.loginHint);
+  NodeAssert.notEqual(first.loginHint, third.loginHint);
+  NodeAssert.ok(!JSON.stringify(store.codes()).includes(login));
+  NodeAssert.ok(!JSON.stringify(store.codes()).includes(other));
+});
+test("支持无动态码的独立登录信息，允许同名登录，拒绝空白和无效编辑", async (t) => {
+  const store = vault(temp(t));
+  const login = "fixture-user";
+  const { id } = store.saveLogin({ login, label: "笔记", password: sample });
+  store.saveLogin({ login, label: "图库" });
+  NodeAssert.equal(store.codes().length, 2);
+  NodeAssert.equal(store.codes()[0].hasOtp, false);
+  NodeAssert.ok(!JSON.stringify(store.view()).includes(login));
+  NodeAssert.throws(() => store.loginDetail({ id, field: "otp" }));
+  NodeAssert.throws(() => store.saveLogin({ label: "仅备注" }));
+  NodeAssert.throws(() => store.saveLogin({ login, password: {} }));
+  const backup = await store.backup("test-backup-only");
+  const restored = vault(temp(t));
+  await restored.restore("test-backup-only", backup);
+  const [first, second] = restored.codes();
+  NodeAssert.equal(restored.loginDetail({ id: first.id, field: "password" }).value, sample);
+  NodeAssert.throws(() => restored.loginDetail({ id: second.id, field: "password" }));
+  restored.saveLogin({ id: first.id, secret: sample, login, label: "笔记" });
+  NodeAssert.equal(restored.codes()[0].hasOtp, true);
+  NodeAssert.equal(restored.codes()[0].hasPassword, true);
 });
 test("24 小时内独立统计 200、529 和 429", () => {
   const now = 1_735_689_600_000,
