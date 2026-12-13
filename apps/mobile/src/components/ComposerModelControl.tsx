@@ -72,7 +72,7 @@ export function ComposerModelControl(props: {
     <ComposerInlineControl
       accessibilityLabel={[
         effort ? gt("Switch model") : gt("Model and reasoning settings"),
-        fullLabel,
+        modelLabel,
         isPooledCodex
           ? tPool("Codex Smart Quota Pool")
           : badge?.showBadge

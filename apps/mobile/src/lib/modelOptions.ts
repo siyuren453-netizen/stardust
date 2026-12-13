@@ -22,6 +22,7 @@ import {
 } from "@t3tools/contracts";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
+  formatModelChoiceLabel,
   formatModelSlugName,
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
@@ -72,8 +73,7 @@ export function compactModelLabel(
   fullLabel: string,
   driver: ModelOption["providerDriver"] | undefined,
 ) {
-  const name = fullLabel.replace(/\s+[·•]\s+ChatGPT(?:\s.*)?$/iu, "").trim();
-  if (/^GPT-\d/iu.test(name)) return normalizeModelDisplayName(name);
+  const name = formatModelChoiceLabel(fullLabel);
   return (
     resolveModelShortName({ name }, driver && isProviderDriverKind(driver) ? driver : undefined) ??
     name
@@ -488,7 +488,7 @@ export function buildModelOptions(
       const key = `${provider.instanceId}:${model.slug}`;
       options.set(key, {
         key,
-        label: normalizeModelDisplayName(model.name),
+        label: formatModelChoiceLabel(model.name),
         subtitle: model.subProvider ?? "",
         providerKey: provider.instanceId,
         providerLabel,
@@ -554,7 +554,7 @@ export function buildModelOptions(
       });
       options.set(key, {
         key,
-        label: model?.name ?? fallbackModelSelection.model,
+        label: formatModelChoiceLabel(model?.name ?? fallbackModelSelection.model),
         subtitle: model?.subProvider ?? "",
         providerKey: fallbackModelSelection.instanceId,
         providerLabel,

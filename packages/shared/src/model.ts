@@ -392,6 +392,15 @@ export function formatCodexModelName(name: string): string {
   return name.replace(/^gpt/i, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase());
 }
 
+export function formatModelChoiceLabel(name: string): string {
+  const label = name.trim().replace(/\s*[·•]\s*ChatGPT(?:\s.*)?$/iu, "") || name;
+  return label
+    .replace(/^(?:(?:codex|openai)\/)?(gpt-\d[\w.-]*)/iu, (_, slug: string) =>
+      formatCodexModelName(slug).replaceAll("-", " "),
+    )
+    .replace(/^GPT\s+(?=\d)/iu, "");
+}
+
 export function formatModelSlugName(slug: string): string {
   const separator = slug.lastIndexOf("/") + 1;
   const prefix = slug.slice(0, separator);

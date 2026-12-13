@@ -226,8 +226,8 @@ it("keeps custom-endpoint Codex outside the grouped Codex pool tab", async () =>
   ]);
 
   const options = new Map([
-    [officialPrimary!.instanceId, [{ slug: "gpt-5.4", name: "GPT-5.4 Official" }]],
-    [officialBackup!.instanceId, [{ slug: "gpt-5.4", name: "GPT-5.4 Official" }]],
+    [officialPrimary!.instanceId, [{ slug: "gpt-5.4", name: "GPT-5.4 Official · ChatGPT" }]],
+    [officialBackup!.instanceId, [{ slug: "gpt-5.4", name: "GPT-5.4 Official · ChatGPT" }]],
     [thirdPartyCodex!.instanceId, [{ slug: "gpt-5.4-bb", name: "GPT-5.4 BB Relay" }]],
   ]);
 
@@ -254,17 +254,13 @@ it("keeps custom-endpoint Codex outside the grouped Codex pool tab", async () =>
   expect(tabs.element().querySelectorAll("[data-model-picker-provider]")).toHaveLength(2);
 
   await tabs.getByRole("button", { name: "Codex", exact: true }).click();
-  await expect.element(page.getByRole("option", { name: /GPT-5\.4 Official/ })).toBeVisible();
-  await expect
-    .element(page.getByRole("option", { name: /GPT-5\.4 BB Relay/ }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("option", { name: /^5\.4 Official\s*,/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /5\.4 BB Relay/ })).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: "Back to agents" }).click();
   await tabs.getByRole("button", { name: "ChatGPT - BB", exact: true }).click();
-  await expect.element(page.getByRole("option", { name: /GPT-5\.4 BB Relay/ })).toBeVisible();
-  await expect
-    .element(page.getByRole("option", { name: /GPT-5\.4 Official/ }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("option", { name: /^5\.4 BB Relay\s*,/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /5\.4 Official/ })).not.toBeInTheDocument();
 });
 
 it("keeps each registry image when adding a model from another ACP agent", async () => {

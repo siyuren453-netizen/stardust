@@ -186,6 +186,9 @@ it("clears the model filter on Escape", async () => {
   );
   const filter = page.getByRole("textbox", { name: "Filter models" });
   await userEvent.type(filter, "gpt 1");
+  await expect
+    .element(page.getByRole("switch", { name: "Show 1 in the model picker" }))
+    .toBeVisible();
   for (const composition of [
     { key: "Escape", isComposing: true, keyCode: 27 },
     { key: "Escape", isComposing: false, keyCode: 229 },

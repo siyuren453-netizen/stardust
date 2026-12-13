@@ -1,5 +1,5 @@
 import { useLocale } from "gt-react";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ChevronDownIcon,
   RefreshCwIcon,
@@ -36,7 +36,7 @@ import {
   warmAvailable,
   warmLabel,
   warmResult,
-  type GuardAccount,
+  type GuardBrand,
   type GuardLogin,
   type GuardController,
   type GuardForm,
@@ -44,6 +44,7 @@ import {
   type GuardView,
   type GuardWindow,
 } from "@t3tools/shared/custom/guard";
+import antigravityLogo from "../../../mobile/assets/antigravity.png";
 import { ClaudeAI, OpenAI } from "../components/Icons";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
@@ -90,11 +91,12 @@ function Pairs({ rows }: { rows: string[][] }) {
     </dl>
   );
 }
-function Provider({ id }: { id: GuardAccount["provider"] }) {
-  if (id === "codex") return <OpenAI className="size-5" />;
-  if (id === "claude") return <ClaudeAI className="size-5" />;
+function Provider({ id }: { id: GuardBrand }) {
+  if (id === "codex") return <OpenAI className="size-5 shrink-0" />;
+  if (id === "claude") return <ClaudeAI className="size-5 shrink-0" />;
+  if (id === "antigravity") return <img src={antigravityLogo} alt="" className="size-5 shrink-0" />;
   return (
-    <svg viewBox="0 0 263 300" fill="currentColor" className="size-5" aria-hidden>
+    <svg viewBox="0 0 263 300" fill="currentColor" className="size-5 shrink-0" aria-hidden>
       <path d="M1.84577e-10 100.797V38.6224C1.88813e-05 35.8899 1.45777 33.365 3.82414 31.9988L57.6539 0.920185C60.0203 -0.446051 62.9358 -0.446051 65.3022 0.920185L119.132 31.9988C121.498 33.3651 122.956 35.8899 122.956 38.6224V70.375C123.192 80.9262 128.769 91.103 138.577 96.7655C148.384 102.428 159.986 102.169 169.242 97.0979L196.74 81.2217C199.107 79.8554 202.022 79.8554 204.388 81.2217L258.218 112.3C260.585 113.667 262.042 116.191 262.042 118.924V181.081C262.042 183.814 260.585 186.339 258.218 187.705L204.388 218.783C202.022 220.15 199.107 220.15 196.74 218.783L169.464 203.036C160.173 197.847 148.465 197.536 138.579 203.244C128.772 208.906 123.195 219.083 122.959 229.634V261.378C122.959 264.111 121.501 266.635 119.135 268.002L65.3048 299.08C62.9384 300.447 60.0229 300.447 57.6566 299.08L3.82673 268.002C1.46036 266.635 0.00260562 264.111 0.00260562 261.378V199.221C0.0026245 196.488 1.46038 193.963 3.82675 192.597L57.6565 161.519C60.0229 160.152 62.9384 160.152 65.3048 161.519L92.8656 177.431C102.11 182.467 113.679 182.711 123.463 177.062C133.349 171.355 138.934 161.06 139.086 150.419C138.85 139.868 133.274 128.601 123.466 122.938C113.658 117.276 102.056 117.534 92.8007 122.606L65.1758 138.645C62.7991 140.025 59.8649 140.024 57.4894 138.642L3.80216 107.407C1.44816 106.038 -1.88809e-05 103.52 1.84577e-10 100.797Z" />
     </svg>
   );
@@ -147,7 +149,7 @@ function LoginActions({
         </Button>
       ))}
       {!entry.hasPassword ? (
-        <Button variant="outline" size="sm" onClick={() => void c.editLogin(entry)}>
+        <Button variant="outline" size="sm" onClick={() => void c.editLogin(entry, "addPassword")}>
           {text("Add password")}
         </Button>
       ) : null}
@@ -194,7 +196,7 @@ function Accounts({ c, data, state }: Controls) {
             </div>
             <Card>
               {accounts.map((a) => {
-                const open = state.expanded === a.id,
+                const open = !state.collapsedAccounts.has(a.id),
                   entry = data.codes.find((x) => x.account === a.ref),
                   issue = guardIssue(a),
                   name = data.notes[a.id]?.trim() || accountTitle(a);
@@ -205,10 +207,13 @@ function Accounts({ c, data, state }: Controls) {
                         type="button"
                         className="grid min-w-0 flex-1 cursor-pointer items-center gap-x-5 gap-y-2 text-left @xl/guard:grid-cols-[minmax(0,2fr)_1fr_1fr]"
                         aria-expanded={open}
-                        onClick={() => c.expand(a.id)}
+                        onClick={() => c.toggleAccount(a.id)}
                       >
                         <div className="min-w-0">
-                          <div className="truncate text-sm font-medium">{name}</div>
+                          <div className="flex items-center gap-2 text-sm font-medium">
+                            <Provider id={a.provider} />
+                            <span className="min-w-0 truncate">{name}</span>
+                          </div>
                           <div className="mt-1 truncate text-xs text-muted-foreground">
                             {[
                               a.plan,
@@ -232,7 +237,7 @@ function Accounts({ c, data, state }: Controls) {
                         size="icon-xs"
                         aria-label={open ? text("Collapse details") : text("Expand details")}
                         aria-expanded={open}
-                        onClick={() => c.expand(a.id)}
+                        onClick={() => c.toggleAccount(a.id)}
                       >
                         <ChevronDownIcon className={open ? "rotate-180" : ""} />
                       </Button>
@@ -468,6 +473,7 @@ function Warm({ c, state, data }: Controls) {
           .filter((a) => a.provider === "codex")
           .map((a) => (
             <div key={a.id} className={line + " px-4 py-3 text-sm"}>
+              <Provider id={a.provider} />
               <span className="min-w-0 flex-1 truncate">{accountTitle(a)}</span>
               <span className="text-xs text-muted-foreground">{a.state}</span>
               <Button
@@ -531,9 +537,9 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
       </div>
       {saved.length ? (
         <Card>
-          {saved.map(({ entry, account, title, hint }) => (
+          {saved.map(({ entry, provider, title, hint }) => (
             <div key={entry.id} className={line + " flex-wrap px-4 py-3"}>
-              {account ? <Provider id={account.provider} /> : null}
+              {provider ? <Provider id={provider} /> : null}
               <div className="min-w-32 flex-1">
                 <div className="truncate text-sm font-medium">{title}</div>
                 {hint ? (
@@ -587,6 +593,8 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
   );
 }
 function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const passwordOnly = form.kind === "saveLogin" && form.passwordOnly;
   const text = guardText(useLocale());
   const [fields, set] = useState(() => guardDefaults(form, data.notes));
   const [backup, saveBackup] = useState<unknown>();
@@ -602,10 +610,10 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
         if (!open && !state.busy) c.form(null);
       }}
     >
-      <DialogPopup>
+      <DialogPopup {...(passwordOnly ? { initialFocus: passwordRef } : {})}>
         <form
           className="grid gap-4"
-          autoComplete="off"
+          autoComplete={form.kind === "saveLogin" ? "on" : "off"}
           onSubmit={(e) => {
             e.preventDefault();
             c.submit(fields, backup);
@@ -681,9 +689,11 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
                 </select>
               ) : (
                 <input
+                  ref={f.autoComplete === "current-password" ? passwordRef : undefined}
+                  name={f.key}
                   className={fieldClass}
                   type={f.type === "secret" ? "password" : "text"}
-                  autoComplete="off"
+                  autoComplete={f.autoComplete ?? "off"}
                   placeholder={f.placeholder}
                   value={fields[f.key] ?? ""}
                   onChange={(e) => update(f.key, e.target.value)}

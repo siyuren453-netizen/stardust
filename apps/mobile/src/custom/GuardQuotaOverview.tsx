@@ -14,16 +14,15 @@ import {
 } from "@t3tools/shared/custom/guard";
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { ProviderIcon } from "../components/ProviderIcon";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText as Text } from "../components/ui/AppText";
 import { useNowMinuteMs } from "../lib/clock";
 import { CODEX_PLAN_WEIGHT } from "./codexPlanWeight";
+import { GuardAccountIcon } from "./GuardAccountIcon";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
 
 const row = { flexDirection: "row", alignItems: "center", gap: 6 } as const;
-const previewCount = 3;
 const time = (value?: string) => (value ? Date.parse(value) : NaN);
 
 function useQuotaTime(accounts: GuardAccount[]) {
@@ -231,8 +230,8 @@ type Props = {
   refreshing: boolean;
   busy: boolean;
   onRefresh: () => void;
-  expanded: string;
-  onExpand: (id: string) => void;
+  collapsedAccounts: ReadonlySet<string>;
+  onToggleAccount: (id: string) => void;
   onGuards: () => void;
   renderDetails: (
     account: GuardAccount,
@@ -246,29 +245,25 @@ function ProviderCard({
   accounts,
   now,
   data,
-  expanded,
-  onExpand,
+  collapsedAccounts,
+  onToggleAccount,
   renderDetails,
-}: Pick<Props, "data" | "expanded" | "onExpand" | "renderDetails"> & {
+}: Pick<Props, "data" | "collapsedAccounts" | "onToggleAccount" | "renderDetails"> & {
   provider: GuardAccount["provider"];
   accounts: Account[];
   now: number;
 }) {
   const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
-  const [showAccounts, setShowAccounts] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  const [showAccounts, setShowAccounts] = useState(true);
   const single = accounts.length === 1 ? accounts[0] : undefined;
-  const openGroup = single ? expanded === single.a.id : showAccounts;
   const current = accounts.filter((a) => !a.expired);
   const plans = [...new Set(current.map((a) => a.plan))];
   // A mix of unweighted tiers has no known capacity ratio. Label the mean explicitly.
   const average =
     current.length > 1 && (plans.length !== 1 || !plans[0]) && current.some((a) => !a.capacity);
   const planLabel = single ? single.plan : average ? text("Account average") : plans.join(" / ");
-  const extra = accounts.length - previewCount;
   const count = single ? "" : text("{count} accounts", { count: accounts.length });
-  const note = single ? (data.notes[single.a.id]?.trim() ?? "") : "";
   const divider = { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.hairlineStrong };
   return (
     <View
@@ -281,19 +276,9 @@ function ProviderCard({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityState={{ expanded: openGroup }}
+        accessibilityState={{ expanded: showAccounts }}
         style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
-        onPress={() => {
-          if (single) {
-            onExpand(single.a.id);
-            return;
-          }
-          if (showAccounts) {
-            if (accounts.some(({ a }) => a.id === expanded)) onExpand("");
-            setShowAll(false);
-          }
-          setShowAccounts(!showAccounts);
-        }}
+        onPress={() => setShowAccounts((expanded) => !expanded)}
       >
         <View style={{ ...row, minHeight: 49, gap: 9 }}>
           <View
@@ -311,7 +296,7 @@ function ProviderCard({
                     : t.surfaceSubtle,
             }}
           >
-            <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={23} />
+            <GuardAccountIcon provider={provider} size={23} />
           </View>
           <Text style={{ color: t.t1, fontSize: 17, fontWeight: "600" }}>
             {guardBrands[provider]}
@@ -323,7 +308,7 @@ function ProviderCard({
             {[count, planLabel].filter(Boolean).join(" · ")}
           </Text>
           <SymbolView
-            name={openGroup ? "chevron.down" : "chevron.right"}
+            name={showAccounts ? "chevron.down" : "chevron.right"}
             size={13}
             tintColorClassName="accent-icon-muted"
           />
@@ -336,96 +321,63 @@ function ProviderCard({
           />
         </View>
       </Pressable>
-      {openGroup && single ? (
-        <View style={{ ...divider, paddingBottom: 6 }}>
-          {note ? (
-            <Text style={{ color: t.t1, fontSize: 15, fontWeight: "600", paddingTop: 12 }}>
-              {note}
-            </Text>
-          ) : null}
-          {single.issue &&
-          single.issue !== single.a.state &&
-          single.issue !== text("Refresh due") &&
-          !single.expired ? (
-            <Text style={{ fontSize: 13, color: t.paceOverText, paddingTop: 8 }}>
-              {single.issue}
-            </Text>
-          ) : null}
-          {renderDetails(single.a, { title: note, plan: true })}
-        </View>
-      ) : openGroup ? (
-        <>
-          {(showAll ? accounts : accounts.slice(0, previewCount)).map(
-            ({ a, five, week, issue, expired }) => {
-              const open = expanded === a.id;
-              const title = data.notes[a.id]?.trim() || accountTitle(a);
-              return (
-                <View key={a.id} style={divider}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: open }}
-                    onPress={() => onExpand(a.id)}
-                    style={{ paddingVertical: 14, gap: 9 }}
-                  >
-                    <View style={{ ...row, gap: 9 }}>
+      {showAccounts
+        ? accounts.map(({ a, five, week, issue, expired }) => {
+            const open = !collapsedAccounts.has(a.id);
+            const title = data.notes[a.id]?.trim() || accountTitle(a);
+            const subtitle = issue || (single ? "" : a.plan);
+            return (
+              <View key={a.id} style={divider}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: open }}
+                  onPress={() => onToggleAccount(a.id)}
+                  style={{ paddingVertical: 12, gap: 9 }}
+                >
+                  <View style={{ ...row, gap: 9, minHeight: 20 }}>
+                    <GuardAccountIcon provider={a.provider} />
+                    <Text
+                      numberOfLines={open ? undefined : 1}
+                      ellipsizeMode="middle"
+                      style={{ flex: 1, color: t.t1, fontSize: 15, fontWeight: "600" }}
+                    >
+                      {title}
+                    </Text>
+                    {subtitle ? (
                       <Text
                         numberOfLines={1}
-                        ellipsizeMode="middle"
-                        style={{ flex: 1, color: t.t1, fontSize: 15, fontWeight: "600" }}
+                        style={{
+                          maxWidth: "45%",
+                          color:
+                            issue && issue !== "冷号" && issue !== text("Refresh due")
+                              ? t.paceOverText
+                              : t.t2,
+                          fontSize: 12,
+                        }}
                       >
-                        {title}
+                        {subtitle}
                       </Text>
-                      {issue || a.plan ? (
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            maxWidth: "45%",
-                            color:
-                              issue && issue !== "冷号" && issue !== text("Refresh due")
-                                ? t.paceOverText
-                                : t.t2,
-                            fontSize: 12,
-                          }}
-                        >
-                          {issue || a.plan}
-                        </Text>
-                      ) : null}
-                      <SymbolView
-                        name={open ? "chevron.up" : "chevron.down"}
-                        size={12}
-                        tintColorClassName="accent-icon-muted"
-                      />
-                    </View>
+                    ) : null}
+                    <SymbolView
+                      name={open ? "chevron.up" : "chevron.down"}
+                      size={12}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  </View>
+                  {!single ? (
                     <Windows
                       compact
                       five={detailValue(five, expired, now, text)}
                       week={detailValue(week, expired, now, text)}
                       {...(!expired ? { empty: text("No quota information") } : {})}
                     />
-                  </Pressable>
-                  {open ? renderDetails(a, { title, plan: !issue, status: issue }) : null}
-                </View>
-              );
-            },
-          )}
-          {extra > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: showAll }}
-              style={{ ...divider, minHeight: 46, alignItems: "center", justifyContent: "center" }}
-              onPress={() => {
-                if (showAll && accounts.slice(previewCount).some(({ a }) => a.id === expanded))
-                  onExpand("");
-                setShowAll(!showAll);
-              }}
-            >
-              <Text style={{ fontSize: 14, fontWeight: "500", color: t.accentText }}>
-                {showAll ? text("Collapse") : text("Show {count} more accounts", { count: extra })}
-              </Text>
-            </Pressable>
-          ) : null}
-        </>
-      ) : null}
+                  ) : null}
+                </Pressable>
+                {open ? renderDetails(a, { title, plan: !!single || !issue, status: issue }) : null}
+              </View>
+            );
+          })
+        : null}
     </View>
   );
 }
@@ -435,8 +387,8 @@ export function GuardQuotaOverview({
   refreshing,
   busy,
   onRefresh,
-  expanded,
-  onExpand,
+  collapsedAccounts,
+  onToggleAccount,
   onGuards,
   renderDetails,
   updatedAt,
@@ -487,8 +439,8 @@ export function GuardQuotaOverview({
             accounts={accounts}
             now={now}
             data={data}
-            expanded={expanded}
-            onExpand={onExpand}
+            collapsedAccounts={collapsedAccounts}
+            onToggleAccount={onToggleAccount}
             renderDetails={renderDetails}
           />
         ) : null;

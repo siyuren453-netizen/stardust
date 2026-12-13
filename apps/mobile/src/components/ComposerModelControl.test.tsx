@@ -102,7 +102,7 @@ function renderControl(disabled: boolean, iconOnly: boolean) {
 
 it("changes effort directly without opening the model sheet or editing the draft", () => {
   const { html, onPress, onUpdate, onPromptChange } = renderControl(false, false);
-  expect(html).toContain(">GPT-6.3 Astra</button>");
+  expect(html).toContain(">6.3 Astra</button>");
   expect(html.match(/Ultra/g)).toHaveLength(1);
   const menu = controls.effort.mock.calls[0]![0];
   expect(menu.actions).toMatchObject([
@@ -120,8 +120,8 @@ it("changes effort directly without opening the model sheet or editing the draft
 it("keeps the quick menu with attachments and removes it for read-only conversations", () => {
   const html = renderControl(false, true).html;
   expect(html).toContain("Ultra");
-  expect(html).toContain("GPT-6.3 Astra");
-  expect(html).not.toContain("ChatGPT");
+  expect(html).toContain("6.3 Astra");
+  expect(html).not.toContain("GPT");
   expect(controls.effort).toHaveBeenCalledOnce();
   const locked = renderControl(true, false).html;
   expect(locked).toContain("disabled");

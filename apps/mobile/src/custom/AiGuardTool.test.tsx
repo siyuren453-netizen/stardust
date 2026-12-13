@@ -24,6 +24,9 @@ vi.mock("../features/assistants/AssistantHubWorkspaceView", () => ({
 vi.mock("../features/usage/UsageRouteScreen", () => ({ UsageRouteScreen: () => null }));
 vi.mock("../features/workflows/WorkflowsScreen", () => ({ WorkflowsScreen: () => null }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: probe.copy }));
+vi.mock("../lib/contextChipIcons.generated", () => ({
+  PROVIDER_CHIP_ICONS: { antigravity: { source: "antigravity" } },
+}));
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: probe.pick }));
 vi.mock("expo-file-system", () => ({
   Paths: { cache: { uri: "file:///cache/" } },
@@ -35,6 +38,7 @@ vi.mock("expo-file-system", () => ({
   },
 }));
 vi.mock("react-native", () => ({
+  Image: ({ source }: { source: string }) => <i data-brand={source} />,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   Pressable: ({
@@ -71,15 +75,21 @@ vi.mock("../components/ProviderIcon", () => ({
 vi.mock("../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   AppTextInput: ({
+    autoComplete,
+    autoFocus,
     secureTextEntry,
     value,
     onChangeText,
   }: {
+    autoComplete?: string;
+    autoFocus?: boolean;
     secureTextEntry: boolean;
     value: string;
     onChangeText: (s: string) => void;
   }) => (
     <input
+      autoComplete={autoComplete}
+      data-focused={autoFocus}
       type={secureTextEntry ? "password" : "text"}
       value={value}
       onInput={(e) => onChangeText(e.currentTarget.value)}
@@ -233,12 +243,6 @@ it.each(["tab", "foreground"])(
       await render(true);
       const list = el.querySelector("main");
       expect(list?.textContent).toContain("67%");
-      expect(el.textContent).not.toContain("sample");
-      await act(async () =>
-        Array.from(el.querySelectorAll("button"))
-          .find((b) => b.textContent?.startsWith("Codex"))
-          ?.click(),
-      );
       expect(el.textContent).toContain("sample");
       expect(el.textContent).toContain("编辑登录信息");
       await render(false);
@@ -261,8 +265,18 @@ it.each(["tab", "foreground"])(
       await render(true);
       expect(el.textContent).not.toContain("50%");
       expect(el.textContent).not.toContain("编辑登录信息");
-      await act(async () => other.resolve(status(20)));
+      const empty = await status(20).json();
+      await act(async () =>
+        other.resolve({ ok: true, json: async () => ({ ...empty, accounts: [] }) }),
+      );
+      expect(el.textContent).toContain("暂无账号");
+      probe.call.mockResolvedValueOnce(status(20));
+      await act(async () =>
+        el.querySelector<HTMLButtonElement>('button[aria-label="刷新额度"]')?.click(),
+      );
       expect(el.textContent).toContain("80%");
+      expect(el.textContent).toContain("sample");
+      expect(el.textContent).not.toContain("暂无账号");
     } finally {
       await act(async () => root.unmount());
       probe.connection = { id: "mac", httpBaseUrl: "https://mac.example.org" };
@@ -323,7 +337,6 @@ it("refreshes real quotas from the visible button and pull gesture without blank
     const provider = Array.from(el.querySelectorAll("button")).find((b) =>
       b.textContent?.startsWith("Codex"),
     );
-    await act(async () => provider?.click());
     expect(refresh()?.textContent).toBe("刷新");
     await act(async () => refresh()?.click());
     expect(refresh()?.disabled).toBe(true);
@@ -370,7 +383,7 @@ it("refreshes real quotas from the visible button and pull gesture without blank
   }
 });
 
-it("shows all providers and both quota windows together, then expands accounts without switching providers", async () => {
+it("opens every provider and account and keeps their details independently collapsible on refresh", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
@@ -390,77 +403,87 @@ it("shows all providers and both quota windows together, then expands accounts w
     name: `fixture-${i}@example.org`,
     provider: "codex",
     plan: "Plus",
+    tickets: i + 11,
     ready: true,
     state: i === 2 ? "5h 限流" : i === 5 ? "守卫未就绪" : "运行中",
     five: { used: i === 2 ? 100 : 18, resetsAt: "2026-01-01T03:12:00Z" },
     week: { used: 36, resetsAt: "2026-01-05T06:00:00Z" },
   }));
-  probe.call.mockReset().mockResolvedValue({
-    ok: true,
-    json: async () => ({
-      ...data,
-      notes: { "codex/1": "我的备注" },
-      accounts: [
-        {
-          ...rows[0],
-          provider: "claude",
-          id: "claude/test",
-          ref: "claude",
-          name: "claude-fixture@example.org",
-          five: { used: 0, stale: true },
-        },
-        ...rows,
-        {
-          ...rows[0],
-          provider: "devin",
-          id: "devin/test",
-          ref: "devin",
-          name: "devin-fixture@example.org",
-          ready: false,
-          five: undefined,
-        },
-      ],
-    }),
-  });
+  const overview = {
+    ...data,
+    notes: { "codex/1": "我的备注" },
+    accounts: [
+      {
+        ...rows[0],
+        provider: "claude",
+        id: "claude/test",
+        ref: "claude",
+        name: "claude-fixture@example.org",
+        five: { used: 0, stale: true },
+      },
+      ...rows.slice(0, 6),
+      {
+        ...rows[0],
+        provider: "devin",
+        id: "devin/test",
+        ref: "devin",
+        name: "devin-fixture@example.org",
+        ready: false,
+        five: undefined,
+      },
+    ],
+  };
+  probe.call.mockReset().mockResolvedValue({ ok: true, json: async () => overview });
   try {
     await act(async () => root.render(<AiGuardTool />));
     expect(el.textContent).toContain("剩余额度");
     expect(el.textContent).not.toContain("/ 100%");
-    expect(el.textContent).not.toMatch(/可用|fixture-|我的备注/);
-    expect(button("Codex")?.getAttribute("aria-expanded")).toBe("false");
-    expect(button("Codex")?.textContent).toMatch(/7 个账号.*5 小时70%.*最早.*重置.*7 天64%/);
+    expect(button("Codex")?.getAttribute("aria-expanded")).toBe("true");
+    expect(button("Codex")?.textContent).toMatch(/6 个账号.*5 小时68%.*最早.*重置.*7 天64%/);
     expect(button("Claude")?.textContent).toContain("待刷新");
     expect(button("Devin")?.textContent).toContain("7 天64%");
     expect(button("Devin")?.textContent).not.toContain("5 小时");
-    await tap("Codex");
-    expect(el.textContent).toContain("fixture-0@example.org");
-    expect(el.textContent).toContain("我的备注");
-    expect(el.textContent).not.toMatch(
-      /fixture-1@|fixture-3@|claude-fixture|devin-fixture|全部预热/,
-    );
+    for (const account of [
+      "fixture-0@",
+      "我的备注",
+      "fixture-5@",
+      "claude-fixture",
+      "devin-fixture",
+    ]) {
+      expect(button(account)?.getAttribute("aria-expanded")).toBe("true");
+    }
+    expect(el.textContent).toContain("重置券16");
+    expect(el.textContent).toContain("fixture-1@example.org");
     expect(el.textContent).toContain("3 小时 12 分后重置");
     expect(el.textContent).toContain("4 天 6 小时后重置");
     expect(el.textContent).toContain("5 小时已用完");
+    expect(el.querySelector("aside, input")).toBeNull();
     await tap("我的备注");
-    expect(el.textContent).toContain("fixture-1@example.org");
-    expect(el.textContent).toContain("保存登录信息");
-    await tap("展开其余 4 个账号");
-    expect(el.textContent).toContain("fixture-6@example.org");
-    await tap("收起");
-    expect(el.textContent).not.toContain("fixture-6@example.org");
-    await tap("Claude");
-    expect(el.textContent).toContain("claude-fixture@example.org");
-    expect(el.textContent).toContain("我的备注");
-    expect(button("Codex")?.getAttribute("aria-expanded")).toBe("true");
-    await tap("Devin");
-    expect(el.textContent).toContain("devin-fixture@example.org");
-    expect(el.textContent?.match(/devin-fixture@example.org/g)).toHaveLength(1);
-    expect(el.textContent).not.toContain("7 天重置");
+    expect(el.textContent).not.toContain("fixture-1@example.org");
+    expect(button("fixture-5@")?.getAttribute("aria-expanded")).toBe("true");
     await tap("Codex");
     expect(el.textContent).not.toContain("我的备注");
+    expect(button("claude-fixture")?.getAttribute("aria-expanded")).toBe("true");
+    expect(button("devin-fixture")?.getAttribute("aria-expanded")).toBe("true");
     await tap("Codex");
-    expect(el.textContent).not.toContain("fixture-6@example.org");
+    expect(button("我的备注")?.getAttribute("aria-expanded")).toBe("false");
     expect(probe.call).toHaveBeenCalledTimes(1);
+    probe.call.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ...overview, accounts: [...overview.accounts, rows[6]] }),
+    });
+    await act(async () =>
+      el.querySelector<HTMLButtonElement>('button[aria-label="刷新额度"]')?.click(),
+    );
+    expect(button("我的备注")?.getAttribute("aria-expanded")).toBe("false");
+    expect(button("fixture-6@")?.getAttribute("aria-expanded")).toBe("true");
+    expect(el.textContent).toContain("重置券17");
+    await tap("我的备注");
+    expect(el.textContent).toContain("fixture-1@example.org");
+    expect(probe.call.mock.calls.map(([request]) => request.pathname)).toEqual([
+      "/api/custom/ai-guard/status",
+      "/api/custom/ai-guard/refreshQuotas",
+    ]);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60000);
     });
@@ -473,7 +496,7 @@ it("shows all providers and both quota windows together, then expands accounts w
     vi.unstubAllGlobals();
   }
 });
-it("invalidates a provider total as soon as any folded window resets without a network refresh", async () => {
+it("invalidates a provider total as soon as any account window resets without a network refresh", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-01-01T00:00:05Z"));
@@ -499,13 +522,12 @@ it("invalidates a provider total as soon as any folded window resets without a n
     const provider = () =>
       Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.startsWith("Devin"));
     expect(provider()?.textContent).toContain("67%");
-    await act(async () => provider()?.click());
-    expect(el.textContent?.match(/67%/g)).toHaveLength(4);
+    expect(el.textContent?.match(/67%/g)).toHaveLength(5);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
     expect(provider()?.textContent).toContain("待刷新");
-    expect(el.textContent?.match(/67%/g)).toHaveLength(2);
+    expect(el.textContent?.match(/67%/g)).toHaveLength(3);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
@@ -545,7 +567,6 @@ it("does not show full quota for stale, unread or reset windows", async () => {
     );
     expect(provider?.textContent).not.toMatch(/67%|100%|88%|NaN%/);
     expect(provider?.textContent?.match(/待刷新/g)).toHaveLength(2);
-    await act(async () => provider?.click());
     expect(el.textContent).toContain("67%");
     expect(el.textContent).not.toMatch(/100%|88%|NaN%/);
   } finally {
@@ -588,18 +609,19 @@ it("uses the overview scroll insets once and renders native account groups witho
     expect(el.querySelector("main")?.firstElementChild?.tagName).toBe("NAV");
     expect(Array.from(el.querySelectorAll("i"), (e) => e.getAttribute("data-brand"))).toEqual([
       "codex",
+      "codex",
       "claudeAgent",
+      "claudeAgent",
+      "devin",
       "devin",
     ]);
     expect(el.textContent).toContain("67%");
     expect(el.textContent).not.toContain("出口重复");
-    expect(el.textContent).not.toContain("隔离浏览器");
-    await act(async () =>
-      Array.from(el.querySelectorAll("button"))
-        .find((b) => b.textContent?.startsWith("Codex"))
-        ?.click(),
-    );
-
+    expect(
+      Array.from(el.querySelectorAll("button:disabled")).filter(
+        (b) => b.textContent === "隔离浏览器",
+      ),
+    ).toHaveLength(2);
     expect(el.textContent).toContain("保存登录信息");
   } finally {
     await act(async () => root.unmount());
@@ -636,8 +658,11 @@ it("saves the first login from a masked account and reopens it without filling s
     await click("添加");
     const fields = el.querySelectorAll("aside input");
     expect(fields[1]).toHaveProperty("value", "sample");
+    expect(fields[1]?.getAttribute("autocomplete")).toBe("username");
     const secrets = el.querySelectorAll<HTMLInputElement>("aside input[type=password]");
     expect(secrets).toHaveLength(2);
+    expect(secrets[0]?.getAttribute("autocomplete")).toBe("current-password");
+    expect(secrets[1]?.getAttribute("autocomplete")).toBe("off");
     await type(secrets[0]!, "fixture password");
     await type(secrets[1]!, "fixture input");
     await click("保存");
@@ -924,10 +949,11 @@ it("shows one quota and one login name, and lets a saved two-step entry add its 
     .mockResolvedValueOnce({
       ok: true,
       json: async () => ({ login: "sample", label: "sample · Plus" }),
-    });
+    })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "record" }) })
+    .mockResolvedValueOnce(status(43, "sa••• · Plus"));
   try {
     await act(async () => root.render(<AiGuardTool />));
-    await click("Codex");
     expect(el.textContent?.match(/57%/g)).toHaveLength(1);
     expect(el.textContent?.match(/Plus/g)).toHaveLength(1);
     expect(el.textContent?.match(/sample/g)).toHaveLength(1);
@@ -938,18 +964,39 @@ it("shows one quota and one login name, and lets a saved two-step entry add its 
     expect(el.textContent).toContain("未存密码");
     expect(el.textContent).toContain("复制验证码");
     await click("补填密码");
-    expect(el.querySelector("aside")?.textContent).toContain("编辑登录信息");
+    expect(el.querySelector("aside")?.textContent).toContain("补填密码");
     expect(JSON.parse(probe.call.mock.lastCall?.[0].body)).toEqual({
       id: "record",
       field: "details",
     });
+    const fields = el.querySelectorAll<HTMLInputElement>("aside input");
+    expect(fields).toHaveLength(2);
+    expect(fields[0]?.value).toBe("sample");
+    expect(fields[1]?.getAttribute("autocomplete")).toBe("current-password");
+    expect(fields[1]?.dataset.focused).toBe("true");
+    const submit = () =>
+      act(async () => el.querySelector<HTMLButtonElement>("aside button")?.click());
+    await submit();
+    expect(el.textContent).toContain("请填写密码");
+    await act(async () => {
+      fields[1]!.value = "fixture password";
+      fields[1]!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await submit();
+    expect(JSON.parse(probe.call.mock.calls[2]![0].body)).toEqual({
+      id: "record",
+      password: "fixture password",
+    });
+    expect(el.textContent).toContain("复制密码");
+    expect(el.textContent).toContain("复制验证码");
+    expect(el.textContent).not.toContain("未存密码");
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
   }
 });
 
-it("folds unsaved accounts separately and keeps encrypted restore out of password import", async () => {
+it("uses service brands for saved and unsaved entries while keeping the vault masked", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("div"),
     root = createRoot(el);
@@ -968,16 +1015,24 @@ it("folds unsaved accounts separately and keeps encrypted restore out of passwor
       ...data,
       accounts: [
         ...data.accounts,
-        { ...data.accounts[0], id: "other", ref: "ref-other", name: "unlinked" },
+        { ...data.accounts[0], id: "other", ref: "ref-other", name: "unlinked", provider: "devin" },
+      ],
+      codes: [
+        ...data.codes,
+        { ...data.codes[0], id: "other-login", account: "", label: "Antigravity · 备用" },
       ],
     }),
   });
   try {
     await act(async () => root.render(<AiGuardTool />));
     await click("密码库");
+    const brands = () => Array.from(el.querySelectorAll("i"), (e) => e.getAttribute("data-brand"));
+    expect(brands()).toEqual(["codex", "antigravity"]);
     expect(el.textContent).not.toContain("un•••ed");
     await click("未保存登录信息");
+    expect(brands()).toEqual(["codex", "antigravity", "devin"]);
     expect(el.textContent).toContain("un•••ed");
+    expect(el.textContent).not.toContain("unlinked");
     await click("还原备份");
     expect(el.querySelector("aside")?.textContent).toContain("选择加密备份");
     expect(el.querySelector("aside")?.textContent).not.toContain("选择 CSV 文件");

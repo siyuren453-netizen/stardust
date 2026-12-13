@@ -72,6 +72,8 @@ const guardChinese = {
   "Warm-up history": "预热记录",
   "Add login": "添加登录信息",
   "Add password": "补填密码",
+  "Enter a password.": "请填写密码",
+  "Choose the password for {login}.": "请选择 {login} 的密码",
   "No password saved": "未存密码",
   "Backup and restore": "备份与还原",
   "Import passwords": "导入密码",
@@ -128,11 +130,9 @@ const guardChinese = {
     "请检查所选电脑上的微光版本和守卫状态",
   Retry: "重试",
   "Loading guard accounts": "加载守卫账号",
-  Collapse: "收起",
   "{count} reset tickets": "{count} 张重置券",
   "Blocked {count}": "已阻断 {count}",
   "Slot {id}": "槽位 {id}",
-  "Show {count} more accounts": "展开其余 {count} 个账号",
   "5-hour quota exhausted": "5 小时已用完",
   Expired: "已到期",
   " / {count} available": " / {count} 可用",
@@ -145,7 +145,7 @@ export function guardText(locale: string | null | undefined) {
     return text.replace(/\{(\w+)\}/g, (match, name: string) => String(values[name] ?? match));
   };
 }
-export const guardWarmModel = "GPT-6.3 Astra";
+export const guardWarmModel = "6.3 Astra";
 export type GuardId = "claude1" | "claude2" | "codex";
 export type GuardTab = "accounts" | "guards" | "warm" | "codes";
 export const guardTabs = [
@@ -290,6 +290,7 @@ export type GuardForm =
       entry?: GuardLogin;
       login?: string;
       label?: string;
+      passwordOnly?: boolean;
     }
   | { kind: "remove"; entry: GuardLogin }
   | { kind: "importLogins"; computer: string; count?: number; skipped?: number; reading?: boolean }
@@ -308,6 +309,7 @@ const formTitles = {
 };
 export function guardFormTitle(form: GuardForm, text = guardText("zh")) {
   if (form.kind === "importLogins") return text("Import passwords");
+  if (form.kind === "saveLogin" && form.passwordOnly) return text("Add password");
   return form.kind === "saveLogin" && form.entry ? "编辑登录信息" : formTitles[form.kind];
 }
 const loginLabels = { login: "账号", password: "密码", otp: "验证码" };
@@ -336,6 +338,16 @@ export function maskedLoginLabel(title: string, login: string) {
     .map((part) => part.replace(/[^\s:]+@[^\s]+/g, maskedLogin))
     .join(maskedLogin(login));
 }
+export type GuardBrand = GuardAccount["provider"] | "antigravity";
+function loginBrand(label: string): GuardBrand | undefined {
+  const name = label
+    .trim()
+    .split(/\s*[·:：]/u, 1)[0]
+    ?.toLowerCase();
+  if (name === "chatgpt" || name === "openai") return "codex";
+  if (name === "antigravity") return name;
+  return guardGroups.find((id) => id === name);
+}
 export function guardLogins(data: GuardOverview) {
   const remaining = new Map(data.accounts.map((a) => [a.ref, a]));
   const saved = data.codes.map((entry) => {
@@ -343,7 +355,7 @@ export function guardLogins(data: GuardOverview) {
     if (account) remaining.delete(account.ref);
     const title = entry.label;
     const hint = title.includes(entry.loginHint) ? "" : entry.loginHint;
-    return { account, entry, title, hint };
+    return { provider: account?.provider ?? loginBrand(title), entry, title, hint };
   });
   const available = [...remaining.values()].map((account) => {
     const login = accountTitle(account);
@@ -482,6 +494,7 @@ export function warmLabel(x: GuardHistory) {
 function guardSubmission(
   form: Exclude<GuardForm, { kind: "importLogins" }>,
   fields: Record<string, string>,
+  text: ReturnType<typeof guardText>,
   backup?: unknown,
 ): GuardPayload {
   switch (form.kind) {
@@ -490,6 +503,17 @@ function guardSubmission(
     case "note":
       return { account: form.account?.id, note: fields.note || "" };
     case "saveLogin":
+      if (form.passwordOnly && form.entry) {
+        if (!fields.password) throw Error(text("Enter a password."));
+        const login = fields.login?.trim();
+        if (form.login && login?.toLowerCase() !== form.login.toLowerCase())
+          throw Error(text("Choose the password for {login}.", { login: form.login }));
+        return {
+          id: form.entry.id,
+          password: fields.password,
+          ...(!form.login && login ? { login } : {}),
+        };
+      }
       if (
         !form.entry &&
         !fields.login?.trim() &&
@@ -582,6 +606,7 @@ export interface GuardField {
   key: string;
   label: string;
   type?: "secret" | "toggle" | "file";
+  autoComplete?: "username" | "current-password";
   options?: readonly string[];
   placeholder?: string;
 }
@@ -592,6 +617,19 @@ export function guardFields(f: GuardForm, fields: Record<string, string>): Guard
     case "note":
       return [{ key: "note", label: "备注" }];
     case "saveLogin": {
+      const login: GuardField = {
+        key: "login",
+        label: "登录账号",
+        placeholder: "邮箱或用户名",
+        autoComplete: "username",
+      };
+      const password: GuardField = {
+        key: "password",
+        label: "密码",
+        type: "secret",
+        autoComplete: "current-password",
+      };
+      if (f.passwordOnly) return [login, password];
       const extra: GuardField[] =
         fields.secret?.trim() && !/^otpauth:/i.test(fields.secret.trim())
           ? [
@@ -602,11 +640,9 @@ export function guardFields(f: GuardForm, fields: Record<string, string>): Guard
           : [];
       return [
         { key: "label", label: "名称", placeholder: "网站或应用名称" },
-        { key: "login", label: "登录账号", placeholder: "邮箱或用户名" },
+        login,
         {
-          key: "password",
-          label: "密码",
-          type: "secret",
+          ...password,
           placeholder: f.entry?.hasPassword ? "已保存，留空保留原密码" : "选填",
         },
         {
@@ -673,6 +709,7 @@ export interface GuardView {
   data: GuardOverview | null;
   tab: GuardTab;
   expanded: string;
+  collapsedAccounts: ReadonlySet<string>;
   selected: GuardId;
   channel: keyof typeof guardLogKinds;
   logs: GuardLog[];
@@ -694,6 +731,7 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
     data: null,
     tab: "accounts",
     expanded: "",
+    collapsedAccounts: new Set(),
     selected: "claude1",
     channel: "connections",
     logs: [],
@@ -816,13 +854,14 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
   }
   async function readLogin(
     entry: GuardLogin,
-    field: LoginField | "details",
+    action: LoginField | "details" | "addPassword",
     write?: (value: string) => Promise<unknown>,
   ) {
     if (state.busy || controller.signal.aborted) return;
     loginRead?.abort();
     const read = new AbortController();
     loginRead = read;
+    const field = action === "addPassword" ? "details" : action;
     try {
       const result = (await request("loginDetail", { id: entry.id, field }, read.signal)) as Record<
         string,
@@ -832,7 +871,13 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
       if (field === "details") {
         if (typeof result.login !== "string" || typeof result.label !== "string") throw Error();
         patch({
-          form: { kind: "saveLogin", entry, login: result.login, label: result.label },
+          form: {
+            kind: "saveLogin",
+            entry,
+            login: result.login,
+            label: result.label,
+            passwordOnly: action === "addPassword",
+          },
           error: "",
           message: "",
         });
@@ -950,16 +995,29 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
     copyLogin(entry: GuardLogin, field: LoginField, write: (value: string) => Promise<unknown>) {
       return readLogin(entry, field, write);
     },
-    editLogin(entry: GuardLogin) {
-      return readLogin(entry, "details");
+    editLogin(entry: GuardLogin, action: "details" | "addPassword" = "details") {
+      return readLogin(entry, action);
     },
     expand(key: string) {
       patch({ expanded: key === state.expanded ? "" : key });
     },
+    toggleAccount(id: string) {
+      const collapsedAccounts = new Set(state.collapsedAccounts);
+      if (!collapsedAccounts.delete(id)) collapsedAccounts.add(id);
+      patch({ collapsedAccounts });
+    },
     tab(tab: GuardTab) {
       loginRead?.abort();
       importItems = [];
-      patch({ tab, expanded: "", message: "", error: "", copied: null, form: null });
+      patch({
+        tab,
+        expanded: "",
+        collapsedAccounts: new Set(),
+        message: "",
+        error: "",
+        copied: null,
+        form: null,
+      });
       if (tab === "guards") void logs();
     },
     guard(selected: GuardId, channel: GuardView["channel"] = "connections") {
@@ -982,7 +1040,7 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
       try {
         void run(
           form.kind === "edit" || form.kind === "adopt" ? "guard" : form.kind,
-          guardSubmission(form, fields, backup),
+          guardSubmission(form, fields, text, backup),
         );
       } catch (e) {
         fail(e);

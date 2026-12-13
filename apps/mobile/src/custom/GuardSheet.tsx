@@ -132,7 +132,10 @@ export function GuardSheet({
                     secureTextEntry={f.type === "secret"}
                     autoCorrect={false}
                     autoCapitalize="none"
-                    autoComplete="off"
+                    autoComplete={f.autoComplete ?? "off"}
+                    autoFocus={
+                      form.kind === "saveLogin" && !!form.passwordOnly && f.key === "password"
+                    }
                     value={fields[f.key] ?? ""}
                     placeholder={f.placeholder}
                     onChangeText={(v) => update(f.key, v)}

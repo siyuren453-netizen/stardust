@@ -28,6 +28,37 @@ import {
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 
 describe("mobile model options", () => {
+  it("uses the same short names for catalog and restored picks while keeping the exact model id", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const selection = { instanceId, model: "codex/gpt-6.3-astra" };
+    const provider = {
+      instanceId,
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      models: [
+        { slug: selection.model, name: "GPT-6.3 Astra · ChatGPT", capabilities: null },
+        { slug: "gpt-6.2-sol", name: "GPT-6.2-Sol", capabilities: null },
+      ],
+    };
+    const options = (installed: boolean) =>
+      buildModelOptions(
+        { providers: [{ ...provider, installed }] } as unknown as ServerConfig,
+        selection,
+        undefined,
+        null,
+      );
+    expect(options(true)).toMatchObject([
+      { label: "6.3 Astra", selection },
+      { label: "6.2 Sol", selection: { model: "gpt-6.2-sol" } },
+    ]);
+    expect(options(false)).toMatchObject([{ label: "6.3 Astra", selection }]);
+    expect(buildModelOptions(undefined, selection, undefined, null)).toMatchObject([
+      { label: "6.3 Astra", selection },
+    ]);
+  });
+
   it("distinguishes same-name OpenCode models without changing their routing", () => {
     const sources = [
       { id: "anthropic", label: "Anthropic" },
@@ -1012,8 +1043,9 @@ describe("synchronized mobile model visibility", () => {
 
 describe("formatMobileModelDisplayName", () => {
   it("keeps model variants without the redundant ChatGPT channel in the compact composer", () => {
-    expect(compactModelLabel("GPT-6.3 Astra · ChatGPT", "codex")).toBe("GPT-6.3 Astra");
-    expect(compactModelLabel("GPT-6.2 Sol · ChatGPT", "codex")).toBe("GPT-6.2 Sol");
+    expect(compactModelLabel("GPT-6.3 Astra · ChatGPT", "codex")).toBe("6.3 Astra");
+    expect(compactModelLabel("GPT-6.2 Sol · ChatGPT", "codex")).toBe("6.2 Sol");
+    expect(compactModelLabel("GPT 6.2 Astra • ChatGPT", "codex")).toBe("6.2 Astra");
     expect(compactModelLabel("GPT-6.3 Astra · Preview", "codex")).toContain("Astra · Preview");
     expect(compactModelLabel("Custom · ChatGPT", "opencode")).toBe("Custom");
   });

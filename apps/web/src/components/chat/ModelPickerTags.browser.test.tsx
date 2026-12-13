@@ -291,7 +291,7 @@ it("omits the side cascading effort column when docked so model names never crus
 
     await screen.getByRole("button", { name: "Codex" }).click();
     expect(screen.container.querySelector("[data-cascading-effort-column]")).toBeNull();
-    expect(screen.container.textContent).toContain("GPT-5.4 Very Long Model Name");
+    expect(screen.container.textContent).toContain("5.4 Very Long Model Name");
   } finally {
     vi.mocked(useUsage).mockReset();
   }

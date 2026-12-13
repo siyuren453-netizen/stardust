@@ -7,7 +7,11 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
-import { type CustomModelDefinition, normalizeCustomModelSlug } from "@t3tools/shared/model";
+import {
+  type CustomModelDefinition,
+  formatModelChoiceLabel,
+  normalizeCustomModelSlug,
+} from "@t3tools/shared/model";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { MessageResolver } from "../../i18n/messages";
@@ -185,6 +189,7 @@ export function ProviderModelsSection({
     ? displayModels.filter(
         (model) =>
           model.name.toLowerCase().includes(normalizedFilter) ||
+          formatModelChoiceLabel(model.name).toLowerCase().includes(normalizedFilter) ||
           model.slug.toLowerCase().includes(normalizedFilter),
       )
     : displayModels;
@@ -544,6 +549,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   const gt = useGT();
   const m = useMessages();
   const capLabels = describeModelCapabilities(model, flagMissingReasoning, m);
+  const name = formatModelChoiceLabel(model.name);
   const nameClassName = cn("text-xs", isHidden ? "text-muted-foreground" : "text-foreground/90");
   const pickerTooltip = model.isCustom
     ? gt("Custom models are always shown in the picker")
@@ -568,8 +574,8 @@ const ProviderModelRow = memo(function ProviderModelRow({
             onClick={() => onToggleFavorite(model.slug)}
             aria-label={
               isFavorite
-                ? gt("Remove {name} from favorites", { name: model.name })
-                : gt("Add {name} to favorites", { name: model.name })
+                ? gt("Remove {name} from favorites", { name })
+                : gt("Add {name} to favorites", { name })
             }
           />
         }
@@ -584,16 +590,16 @@ const ProviderModelRow = memo(function ProviderModelRow({
           }
           label={
             <>
-              <div>{model.name}</div>
-              {model.name !== model.slug ? (
+              <div>{name}</div>
+              {name !== model.slug ? (
                 <code className="font-mono text-2xs text-muted-foreground">{model.slug}</code>
               ) : null}
             </>
           }
           align="start"
         >
-          <span className={cn(nameClassName, "max-w-full shrink-0 truncate")}>{model.name}</span>
-          {model.name !== model.slug ? (
+          <span className={cn(nameClassName, "max-w-full shrink-0 truncate")}>{name}</span>
+          {name !== formatModelChoiceLabel(model.slug) ? (
             <code className="truncate font-mono text-2xs text-muted-foreground/70">
               {model.slug}
             </code>
@@ -620,7 +626,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
                   variant="ghost-muted"
                   disabled={!canWritePreferences || !canMoveUp}
                   onClick={() => onMove(model.slug, -1)}
-                  aria-label={gt("Move {name} up", { name: model.name })}
+                  aria-label={gt("Move {name} up", { name })}
                 />
               }
               label={
@@ -638,7 +644,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
                   variant="ghost-muted"
                   disabled={!canWritePreferences || !canMoveDown}
                   onClick={() => onMove(model.slug, 1)}
-                  aria-label={gt("Move {name} down", { name: model.name })}
+                  aria-label={gt("Move {name} down", { name })}
                 />
               }
               label={
@@ -702,7 +708,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           checked={!isHidden}
           disabled={!canWritePreferences || model.isCustom}
           onCheckedChange={(checked) => onSetHidden(model.slug, !checked)}
-          aria-label={gt("Show {name} in the model picker", { name: model.name })}
+          aria-label={gt("Show {name} in the model picker", { name })}
         />
       </SharedTooltipTrigger>
     </div>

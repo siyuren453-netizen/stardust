@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
   importLogins: vi.fn(),
   requests: vi.fn(),
   saved: false,
+  hasPassword: true,
 }));
 vi.mock("../env", () => ({ isElectron: true }));
 vi.mock("./multiHostEnvironments", () => ({
@@ -31,6 +32,7 @@ vi.mock("./customHttpClient", () => ({
     if (path.endsWith("/saveLogin")) {
       fixture.save(body);
       fixture.saved = true;
+      fixture.hasPassword = true;
       return Response.json({ id: "saved" });
     }
     if (path.endsWith("/loginDetail"))
@@ -67,7 +69,7 @@ vi.mock("./customHttpClient", () => ({
               label: "工作账号",
               loginHint: "sa•••@•••",
               hasOtp: true,
-              hasPassword: true,
+              hasPassword: fixture.hasPassword,
               account: "1",
             },
           ]
@@ -78,6 +80,34 @@ vi.mock("./customHttpClient", () => ({
     });
   },
 }));
+it("opens just the missing password and refuses autofill for a different account", async () => {
+  using _locale = testUiLocale("zh-CN");
+  fixture.saved = true;
+  fixture.hasPassword = false;
+  fixture.save.mockReset();
+  await using screen = await render(<AiGuardPage />);
+  await page.getByText("密码库", { exact: true }).click();
+  await page.getByRole("button", { name: "补填密码" }).click();
+  const password = page.getByLabelText("密码", { exact: true });
+  const login = page.getByLabelText("登录账号");
+  const save = page.getByRole("button", { name: "保存", exact: true });
+  await expect.element(password).toHaveFocus();
+  await expect.element(login).toHaveValue("sample1@example.org");
+  await expect.element(page.getByLabelText("两步验证密钥")).not.toBeInTheDocument();
+  await login.fill("another@example.org");
+  await password.fill("fixture value");
+  await save.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("请选择 sample1@example.org 的密码");
+  expect(fixture.save).not.toHaveBeenCalled();
+  await login.fill("sample1@example.org");
+  await save.click();
+  await expect.element(page.getByRole("button", { name: "复制密码" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "复制验证码" })).toBeVisible();
+  expect(fixture.save).toHaveBeenCalledExactlyOnceWith({ id: "saved", password: "fixture value" });
+  expect(screen.container.textContent).not.toContain("fixture value");
+});
 it("previews only matching accounts in a password export, then refreshes the vault after confirmation", async () => {
   using _locale = testUiLocale("zh-CN");
   fixture.saved = false;
@@ -127,12 +157,27 @@ it("renders a native overview with real provider marks, expandable actions and n
   await expect.element(page.getByText("sample1@example.org")).toBeVisible();
   expect(screen.container.querySelector("iframe")).toBeNull();
   expect(screen.container.querySelectorAll("section h2 svg")).toHaveLength(3);
-  await page.getByText("sample1@example.org").click();
+  for (const element of screen.container.querySelectorAll("section h2")) {
+    const logo = element.querySelector("svg");
+    expect(
+      element.closest("section")?.querySelector("button[aria-expanded] svg")?.isEqualNode(logo),
+    ).toBe(true);
+  }
+  const saveActions = page.getByRole("button", { name: "保存登录信息" });
+  expect(saveActions.elements()).toHaveLength(3);
+  await page.getByText("sample0@example.org").click();
+  expect(saveActions.elements()).toHaveLength(2);
+  await page.getByText("sample2@example.org").click();
+  expect(saveActions.elements()).toHaveLength(1);
   expect(screen.container.textContent?.match(/sample1@example.org/g)).toHaveLength(1);
   await expect.element(page.getByRole("button", { name: "保存登录信息" })).toBeVisible();
   await page.getByRole("button", { name: "保存登录信息" }).click();
   await expect.element(page.getByRole("dialog")).toBeVisible();
   await expect.element(page.getByLabelText("登录账号")).toHaveValue("sample1@example.org");
+  await expect.element(page.getByLabelText("登录账号")).toHaveAttribute("autocomplete", "username");
+  await expect
+    .element(page.getByLabelText("密码", { exact: true }))
+    .toHaveAttribute("autocomplete", "current-password");
   await expect
     .element(page.getByLabelText("密码", { exact: true }))
     .toHaveAttribute("type", "password");

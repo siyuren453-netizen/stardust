@@ -36,6 +36,7 @@ import { SymbolView } from "../components/ui/AppSymbol";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { GuardSheet } from "./GuardSheet";
+import { GuardAccountIcon } from "./GuardAccountIcon";
 import { GuardQuotaOverview } from "./GuardQuotaOverview";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
@@ -130,7 +131,7 @@ function LoginActions({
     actions.splice(entry.loginHint ? 1 : 0, 0, {
       field: "password",
       label: text("Add password"),
-      onPress: () => void c.editLogin(entry),
+      onPress: () => void c.editLogin(entry, "addPassword"),
     });
   return (
     <View style={{ ...row, gap: 7, paddingBottom: 6 }}>
@@ -501,6 +502,7 @@ function Warm({ c, state, data }: Controls) {
                 borderTopColor: t.hairline,
               }}
             >
+              <GuardAccountIcon provider={a.provider} />
               <Text className="min-w-0 flex-1" numberOfLines={1} ellipsizeMode="middle">
                 {accountTitle(a)}
               </Text>
@@ -592,7 +594,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
       </View>
       {saved.length ? (
         <Card>
-          {saved.map(({ entry, account, title, hint }, index) => {
+          {saved.map(({ entry, provider, title, hint }, index) => {
             const open = state.expanded === entry.id;
             return (
               <View
@@ -609,27 +611,21 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
                   accessibilityState={{ expanded: open }}
                   onPress={() => c.expand(entry.id)}
                 >
-                  {account ? (
-                    <ProviderIcon
-                      provider={account.provider === "claude" ? "claudeAgent" : account.provider}
-                      size={22}
-                    />
-                  ) : (
-                    <SymbolView
-                      name="person.crop.circle"
-                      size={20}
-                      tintColorClassName="accent-icon-muted"
-                    />
-                  )}
+                  <GuardAccountIcon provider={provider} />
                   <View style={{ flex: 1, gap: 3 }}>
                     <Text
                       numberOfLines={1}
+                      ellipsizeMode="middle"
                       style={{ color: t.t1, fontSize: 16, fontWeight: "600" }}
                     >
                       {title}
                     </Text>
                     {hint ? (
-                      <Text numberOfLines={1} style={{ color: t.t2, fontSize: 13 }}>
+                      <Text
+                        numberOfLines={1}
+                        ellipsizeMode="middle"
+                        style={{ color: t.t2, fontSize: 13 }}
+                      >
                         {hint}
                       </Text>
                     ) : null}
@@ -700,10 +696,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
                 }}
                 onPress={() => c.form({ kind: "saveLogin", account })}
               >
-                <ProviderIcon
-                  provider={account.provider === "claude" ? "claudeAgent" : account.provider}
-                  size={20}
-                />
+                <GuardAccountIcon provider={account.provider} />
                 <Text
                   style={{ flex: 1, color: t.t1, fontSize: 15 }}
                   numberOfLines={1}
@@ -922,8 +915,8 @@ function GuardClient({
               busy={state.busy}
               onRefresh={c.manualRefresh}
               updatedAt={state.updatedAt}
-              expanded={state.expanded}
-              onExpand={c.expand}
+              collapsedAccounts={state.collapsedAccounts}
+              onToggleAccount={c.toggleAccount}
               onGuards={() => c.tab("guards")}
               renderDetails={(a, visible) => (
                 <AccountDetails

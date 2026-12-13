@@ -10,6 +10,7 @@ import {
   type ProviderDriverKind,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import { formatModelChoiceLabel } from "@t3tools/shared/model";
 import { RegistryContext } from "@effect/atom-react";
 import {
   createContext,
@@ -201,7 +202,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ? getTriggerDisplayModelName(selectedModel, activeEntry?.driverKind)
     : props.model === ANTIGRAVITY_DEFAULT_MODEL
       ? uiText("Choose model")
-      : props.model || uiText("Choose model");
+      : props.model
+        ? formatModelChoiceLabel(props.model)
+        : uiText("Choose model");
   const triggerLabel = selectedModel
     ? selectedModel.isUnavailable
       ? uiText("{model} (Unavailable)", { model: getDisplayModelName(selectedModel) })
@@ -293,10 +296,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     });
     const baseLabel = model
       ? getTriggerDisplayModelName(model, entry?.driverKind)
-      : (humanizeModelSlug(selection.model) ?? selection.model);
-    const baseFullLabel = model
-      ? getDisplayModelName(model)
-      : (humanizeModelSlug(selection.model) ?? selection.model);
+      : formatModelChoiceLabel(humanizeModelSlug(selection.model) ?? selection.model);
+    const baseFullLabel = model ? getDisplayModelName(model) : baseLabel;
     return {
       ...selection,
       entry,
@@ -328,7 +329,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerTooltipContent = [
     useChip ? activeEntry?.displayName : null,
     accountNumber > 0 ? uiText("Account {number}", { number: accountNumber }) : null,
-    props.triggerLabel ?? allModelNames ?? (useChip ? selectedModel?.name : null) ?? triggerLabel,
+    props.triggerLabel ?? allModelNames ?? triggerLabel,
     props.triggerDetail ?? null,
     shortcutLabel,
   ]

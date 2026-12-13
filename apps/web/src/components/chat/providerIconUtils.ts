@@ -1,4 +1,5 @@
 import type { ProviderDriverKind } from "@t3tools/contracts";
+import { formatModelChoiceLabel } from "@t3tools/shared/model";
 
 export type ModelEsque = {
   slug: string;
@@ -31,10 +32,9 @@ export function getDisplayModelName(
   options?: { preferShortName?: boolean },
 ): string {
   const name = options?.preferShortName && model.shortName ? model.shortName : model.name;
-  return stripLeadingQualifier(name, model.subProvider);
+  return formatModelChoiceLabel(stripLeadingQualifier(name, model.subProvider));
 }
 
-// Glimmer shows the full model name ("GPT-6.2 Astra", not "6 Astra") wherever a trigger names it.
 export function getTriggerDisplayModelName(
   model: ModelEsque,
   _driverKind?: ProviderDriverKind | null,
