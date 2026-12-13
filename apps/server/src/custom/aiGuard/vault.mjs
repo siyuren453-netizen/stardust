@@ -1,4 +1,10 @@
-import { maskedLogin, maskedLoginLabel } from "@t3tools/shared/custom/guard";
+import {
+  accountTitle,
+  guardBrands,
+  guardLoginMatcher,
+  maskedLogin,
+  maskedLoginLabel,
+} from "@t3tools/shared/custom/guard";
 import * as NodeCrypto from "node:crypto";
 const {
   createHash,
@@ -253,9 +259,58 @@ export function vault(dir) {
     save({ ...state, entries });
     return { id: entry.id };
   }
+  function importLogins(items, accounts) {
+    requireValid(Array.isArray(items) && items.length > 0 && items.length <= 1000);
+    const match = guardLoginMatcher(accounts);
+    const seen = new Set();
+    const entries = [...state.entries];
+    const positions = new Map(entries.map((entry, index) => [entry.account, index]));
+    let updated = 0;
+    for (const item of items) {
+      requireValid(
+        item &&
+          typeof item.account === "string" &&
+          item.account.length <= 240 &&
+          typeof item.site === "string" &&
+          /^[a-z0-9.-]{1,100}$/.test(item.site) &&
+          typeof item.login === "string" &&
+          item.login.length <= 240 &&
+          !seen.has(item.account),
+      );
+      seen.add(item.account);
+      const account = match(item.site, item.login);
+      if (!account || account.id !== item.account || accountTitle(account) !== item.login) continue;
+      const index = positions.get(account.id);
+      const previous = index === undefined ? undefined : entries[index];
+      const login = (previous && loginName(previous)) || accountTitle(account);
+      if (match(item.site, login)?.id !== account.id) continue;
+      const password = previous?.password ? undefined : item.password;
+      const secret = previous?.secret ? undefined : item.secret;
+      if (!password && !secret) continue;
+      try {
+        const entry = loginRecord(
+          {
+            account: account.id,
+            label: previous?.label ?? (state.notes[account.id] || guardBrands[account.provider]),
+            login,
+            password,
+            secret,
+          },
+          previous,
+        );
+        entries[index ?? entries.length] = entry;
+        updated++;
+      } catch (error) {
+        if (!(error instanceof InputError)) throw error;
+      }
+    }
+    if (updated > 0) save({ ...state, entries });
+    return { updated, skipped: items.length - updated };
+  }
   return {
     codes,
     saveLogin,
+    importLogins,
     loginDetail({ id, field }) {
       const entry = findEntry(id);
       if (field === "details") return { login: loginName(entry), label: entry.label };

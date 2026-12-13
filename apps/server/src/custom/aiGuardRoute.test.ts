@@ -56,11 +56,18 @@ async function post(operation: string, mode = "paired", body: unknown = {}) {
 }
 describe("AI guard on a paired device", () => {
   it("rejects missing credentials, cookies, partial scopes and unknown operations before contacting the service", async () => {
-    for (const operation of ["status", "refreshQuotas", "loginDetail", "saveLogin"])
+    for (const operation of ["status", "refreshQuotas", "loginDetail", "saveLogin", "importLogins"])
       for (const mode of ["missing", "cookie", "read", "partial"])
         expect((await post(operation, mode)).status).toBe(mode === "missing" ? 401 : 403);
     expect((await post("unknown")).status).toBe(404);
     expect(stub).not.toHaveBeenCalled();
+  });
+  it("only returns import counts to an authorized client without caching", async () => {
+    stub.mockResolvedValueOnce({ updated: 1, skipped: 0 });
+    const response = await post("importLogins", "paired", { items: [] });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ updated: 1, skipped: 0 });
   });
   it("dispatches a manual quota read on paired devices without caching it", async () => {
     stub.mockResolvedValueOnce({ accounts: [], quotaFailures: ["claude"] });

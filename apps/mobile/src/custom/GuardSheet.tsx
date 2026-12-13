@@ -1,0 +1,165 @@
+import { useLocale } from "gt-react-native";
+import {
+  formDescription,
+  guardFormTitle,
+  guardImportFileLimit,
+  guardDefaults,
+  guardFields,
+  guardText,
+  type GuardForm,
+  type GuardController,
+  type GuardView,
+  type GuardOverview,
+} from "@t3tools/shared/custom/guard";
+import * as DocumentPicker from "expo-document-picker";
+import { File, Paths } from "expo-file-system";
+import { useState } from "react";
+import { View, ScrollView, Switch } from "react-native";
+import { AppText as Text, AppTextInput } from "../components/ui/AppText";
+import { Button } from "../components/ui/Button";
+import { Sheet } from "../components/ui/Sheet";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { isDocumentPickerSandboxUri } from "./localStorageCleanup";
+
+const space = {
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 10,
+} as const;
+async function pickGuardLogins() {
+  const result = await DocumentPicker.getDocumentAsync({
+    type: ["text/csv", "text/plain", "application/vnd.ms-excel"],
+    copyToCacheDirectory: true,
+  });
+  const asset = result.assets?.[0];
+  if (result.canceled || !asset) return null;
+  if (!isDocumentPickerSandboxUri(asset.uri, Paths.cache.uri)) throw Error();
+  const file = new File(asset.uri);
+  try {
+    if (file.size > guardImportFileLimit) throw Error();
+    return await file.text();
+  } finally {
+    file.delete();
+  }
+}
+export function GuardSheet({
+  form,
+  c,
+  state,
+  data,
+}: { form: GuardForm } & { c: GuardController; state: GuardView; data: GuardOverview }) {
+  const text = guardText(useLocale());
+  const [fields, set] = useState(() => guardDefaults(form, data.notes));
+  const [backup, saveBackup] = useState<unknown>();
+  const update = (key: string, value: string) => set((prev) => ({ ...prev, [key]: value }));
+  async function pick() {
+    const result = await DocumentPicker.getDocumentAsync({
+      type: "application/json",
+      copyToCacheDirectory: true,
+    });
+    if (result.canceled) return;
+    const asset = result.assets?.[0];
+    if (!asset) return;
+    saveBackup(undefined);
+    const file = new File(asset.uri);
+    if (file.size > 2000000) throw Error(text("File too large"));
+    saveBackup(JSON.parse(await file.text()));
+    update("file", asset.name);
+  }
+  return (
+    <Sheet
+      title={guardFormTitle(form, text)}
+      onClose={() => c.form(null)}
+      dismissDisabled={state.busy}
+    >
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 20, gap: 16 }}
+      >
+        {formDescription(form, text) ? <Text selectable>{formDescription(form, text)}</Text> : null}
+        {form.kind === "importLogins" ? (
+          <>
+            <Button
+              label={text("Choose CSV file")}
+              disabled={state.busy || form.reading}
+              onPress={() => void c.pickLogins(pickGuardLogins)}
+            />
+            {form.count ? (
+              <Text>
+                {text(
+                  "Matched {count} accounts. Skipped {skipped} rows. Matches will be checked again on import.",
+                  {
+                    count: form.count,
+                    skipped: form.skipped ?? 0,
+                  },
+                )}
+              </Text>
+            ) : null}
+          </>
+        ) : null}
+        {guardFields(form, fields).map((f) => (
+          <View key={f.key} style={{ gap: 7 }}>
+            {f.type === "toggle" ? (
+              <View style={space}>
+                <Text>{f.label}</Text>
+                <Switch
+                  value={fields[f.key] === "true"}
+                  onValueChange={(v) => update(f.key, String(v))}
+                />
+              </View>
+            ) : f.type === "file" ? (
+              <Button
+                tone="text"
+                label={fields.file || f.label}
+                onPress={() =>
+                  void pick().catch(() => c.fail(Error(text("Check the backup file."))))
+                }
+              />
+            ) : (
+              <>
+                <Text className="text-sm text-foreground-muted">{f.label}</Text>
+                {f.options ? (
+                  <SegmentedControl
+                    options={f.options.map((value) => ({ label: value, value }))}
+                    selected={fields[f.key] ?? f.options[0] ?? ""}
+                    onSelect={(v) => update(f.key, v)}
+                  />
+                ) : (
+                  <AppTextInput
+                    className="rounded-xl bg-subtle px-3 py-3 text-base"
+                    secureTextEntry={f.type === "secret"}
+                    autoCorrect={false}
+                    autoCapitalize="none"
+                    autoComplete="off"
+                    value={fields[f.key] ?? ""}
+                    placeholder={f.placeholder}
+                    onChangeText={(v) => update(f.key, v)}
+                  />
+                )}
+              </>
+            )}
+          </View>
+        ))}
+        {state.error ? <Text className="text-danger">{state.error}</Text> : null}
+        <Button
+          fullWidth
+          label={
+            form.kind === "importLogins"
+              ? text("Confirm import")
+              : form.kind === "remove"
+                ? text("Confirm deletion")
+                : form.kind === "saveLogin"
+                  ? text("Save")
+                  : text("Confirm")
+          }
+          loading={state.busy}
+          disabled={form.kind === "importLogins" && !form.count}
+          tone={form.kind === "remove" ? "danger" : "primary"}
+          onPress={() => c.submit(fields, backup)}
+        />
+      </ScrollView>
+    </Sheet>
+  );
+}

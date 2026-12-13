@@ -7,13 +7,10 @@ import {
   guardSummary,
   guardWarmModel,
   createGuardView,
-  formDescription,
-  guardFormTitle,
+  guardImportConnectionAllowed,
   guardLogins,
   loginActions,
   guardDate,
-  guardDefaults,
-  guardFields,
   guardLogKinds,
   guardSlotLabel,
   guardTabs,
@@ -24,25 +21,21 @@ import {
   type GuardAccount,
   type GuardLogin,
   type GuardController,
-  type GuardForm,
   type GuardOverview,
   type GuardView,
 } from "@t3tools/shared/custom/guard";
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
-import * as DocumentPicker from "expo-document-picker";
-import { File } from "expo-file-system";
 import { useState, useSyncExternalStore, useMemo, type ReactNode } from "react";
-import { Pressable, View, ScrollView, Switch, StyleSheet } from "react-native";
+import { Pressable, View, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProviderIcon } from "../components/ProviderIcon";
-import { AppText as Text, AppTextInput } from "../components/ui/AppText";
-import { Button } from "../components/ui/Button";
-import { Sheet } from "../components/ui/Sheet";
+import { AppText as Text } from "../components/ui/AppText";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { RefreshControl } from "../components/ui/RefreshControl";
+import { GuardSheet } from "./GuardSheet";
 import { GuardQuotaOverview } from "./GuardQuotaOverview";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
@@ -103,6 +96,7 @@ function Link({
 }
 function DetailRows({ rows }: { rows: string[][] }) {
   const t = useGlimmerDepthTokens();
+  if (!rows.length) return null;
   return (
     <View style={{ gap: 9, paddingVertical: 10 }}>
       {rows.map(([name, value]) => (
@@ -125,25 +119,64 @@ function LoginActions({
   c: GuardController;
   copied: GuardView["copied"];
 }) {
+  const text = guardText(useLocale());
+  const t = useGlimmerDepthTokens();
+  const actions = loginActions(entry, copied).map(({ field, label }) => ({
+    field,
+    label,
+    onPress: () => void c.copyLogin(entry, field, (value) => Clipboard.setStringAsync(value)),
+  }));
+  if (!entry.hasPassword)
+    actions.splice(entry.loginHint ? 1 : 0, 0, {
+      field: "password",
+      label: text("Add password"),
+      onPress: () => void c.editLogin(entry),
+    });
   return (
-    <View style={{ ...row, flexWrap: "wrap", columnGap: 22, rowGap: 0 }}>
-      {loginActions(entry, copied).map(({ field, label }) => (
-        <Link
-          key={field}
-          label={label}
-          onPress={() => void c.copyLogin(entry, field, (value) => Clipboard.setStringAsync(value))}
-        />
-      ))}
+    <View style={{ ...row, gap: 7, paddingBottom: 6 }}>
+      {actions.map(({ field, label, onPress }) => {
+        const missing = field === "password" && !entry.hasPassword;
+        return (
+          <Pressable
+            key={field}
+            accessibilityRole="button"
+            style={({ pressed }) => ({
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              minHeight: 42,
+              borderRadius: 11,
+              backgroundColor: missing ? t.accentSoft : t.surfaceSubtle,
+              opacity: pressed ? 0.65 : 1,
+            })}
+            onPress={onPress}
+          >
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={{ fontSize: 13, fontWeight: "500", color: missing ? t.accentText : t.t1 }}
+            >
+              {label}
+            </Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
-function AccountDetails({ a, c, state, data }: { a: GuardAccount } & Controls) {
+function AccountDetails({
+  a,
+  c,
+  state,
+  data,
+  rows,
+}: { a: GuardAccount; rows: string[][] } & Controls) {
   const text = guardText(useLocale());
   const entry = data.codes.find((e) => e.account === a.ref);
   return (
     <>
+      <DetailRows rows={rows} />
       {entry ? <LoginActions entry={entry} c={c} copied={state.copied} /> : null}
-      <DetailRows rows={accountDetails(a)} />
       <View style={{ ...row, flexWrap: "wrap", columnGap: 20, rowGap: 0 }}>
         <Link label={text("Note")} onPress={() => c.form({ kind: "note", account: a })} />
         {entry ? (
@@ -523,17 +556,38 @@ function Warm({ c, state, data }: Controls) {
     </>
   );
 }
-function LoginVault({ c, data, state }: Controls) {
+function LoginVault({ c, data, state, computer }: Controls & { computer: string }) {
   const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
   const { saved, available } = guardLogins(data);
+  const [showAvailable, setShowAvailable] = useState(false);
+  const expanded = !saved.length || showAvailable;
   return (
     <>
-      <View style={space}>
+      <View style={{ ...space, flexWrap: "wrap", rowGap: 0, paddingLeft: 3 }}>
         <Link label={text("Add login")} onPress={() => c.form({ kind: "saveLogin" })} />
-        <View style={{ ...row, gap: 16 }}>
-          <Link label={text("Encrypted backup")} onPress={() => c.form({ kind: "export" })} />
-          <Link label={text("Restore")} onPress={() => c.form({ kind: "import" })} />
+        <View style={{ ...row, gap: 8 }}>
+          <Link
+            label={text("Import passwords")}
+            onPress={() => c.form({ kind: "importLogins", computer })}
+          />
+          <Menu
+            actions={[
+              { id: "export", title: text("Encrypted backup") },
+              { id: "import", title: text("Restore backup") },
+            ]}
+            onPressAction={({ nativeEvent: { event } }) => {
+              if (event === "export" || event === "import") c.form({ kind: event });
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={text("Backup and restore")}
+              style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+            >
+              <SymbolView name="ellipsis.circle" size={22} tintColor={t.accentText} />
+            </Pressable>
+          </Menu>
         </View>
       </View>
       {saved.length ? (
@@ -544,7 +598,7 @@ function LoginVault({ c, data, state }: Controls) {
               <View
                 key={entry.id}
                 style={{
-                  paddingVertical: 10,
+                  paddingVertical: 6,
                   borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
                   borderTopColor: t.hairline,
                 }}
@@ -556,7 +610,10 @@ function LoginVault({ c, data, state }: Controls) {
                   onPress={() => c.expand(entry.id)}
                 >
                   {account ? (
-                    <ProviderIcon provider={account.provider} size={22} />
+                    <ProviderIcon
+                      provider={account.provider === "claude" ? "claudeAgent" : account.provider}
+                      size={22}
+                    />
                   ) : (
                     <SymbolView
                       name="person.crop.circle"
@@ -577,6 +634,9 @@ function LoginVault({ c, data, state }: Controls) {
                       </Text>
                     ) : null}
                   </View>
+                  {!entry.hasPassword ? (
+                    <Text style={{ color: t.warn, fontSize: 12 }}>{text("No password saved")}</Text>
+                  ) : null}
                   <SymbolView
                     name={open ? "chevron.up" : "chevron.down"}
                     size={12}
@@ -600,22 +660,50 @@ function LoginVault({ c, data, state }: Controls) {
         </Card>
       ) : null}
       {available.length ? (
-        <>
-          <Text style={{ color: t.t2, fontSize: 13 }}>{text("Accounts without saved logins")}</Text>
-          <Card>
-            {available.map(({ account, title }, index) => (
+        <Card>
+          {saved.length ? (
+            <Pressable
+              style={{ ...row, minHeight: 52 }}
+              accessibilityRole="button"
+              accessibilityState={{ expanded }}
+              onPress={() => setShowAvailable(!showAvailable)}
+            >
+              <Text style={{ flex: 1, color: t.t1, fontSize: 15 }}>
+                {text("Accounts without saved logins")}
+              </Text>
+              <Text style={{ color: t.t2, fontSize: 13 }}>
+                {available.length === 1
+                  ? text("1 account")
+                  : text("{count} accounts", { count: available.length })}
+              </Text>
+              <SymbolView
+                name={expanded ? "chevron.down" : "chevron.right"}
+                size={12}
+                tintColorClassName="accent-icon-muted"
+              />
+            </Pressable>
+          ) : (
+            <Text style={{ color: t.t2, paddingTop: 14, paddingBottom: 4, fontSize: 13 }}>
+              {text("Accounts without saved logins")}
+            </Text>
+          )}
+          {expanded &&
+            available.map(({ account, title }, index) => (
               <Pressable
                 key={account.id}
                 accessibilityRole="button"
                 style={{
                   ...row,
                   minHeight: 54,
-                  borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
+                  borderTopWidth: index || saved.length ? StyleSheet.hairlineWidth : 0,
                   borderTopColor: t.hairline,
                 }}
                 onPress={() => c.form({ kind: "saveLogin", account })}
               >
-                <ProviderIcon provider={account.provider} size={20} />
+                <ProviderIcon
+                  provider={account.provider === "claude" ? "claudeAgent" : account.provider}
+                  size={20}
+                />
                 <Text
                   style={{ flex: 1, color: t.t1, fontSize: 15 }}
                   numberOfLines={1}
@@ -626,8 +714,7 @@ function LoginVault({ c, data, state }: Controls) {
                 <Text style={{ color: t.accentText, fontSize: 14 }}>{text("Add")}</Text>
               </Pressable>
             ))}
-          </Card>
-        </>
+        </Card>
       ) : null}
       {!saved.length && !available.length ? (
         <Text className="text-foreground-muted py-5">
@@ -635,93 +722,6 @@ function LoginVault({ c, data, state }: Controls) {
         </Text>
       ) : null}
     </>
-  );
-}
-function GuardSheet({ form, c, state, data }: { form: GuardForm } & Controls) {
-  const text = guardText(useLocale());
-  const [fields, set] = useState(() => guardDefaults(form, data.notes));
-  const [backup, saveBackup] = useState<unknown>();
-  const update = (key: string, value: string) => set((prev) => ({ ...prev, [key]: value }));
-  async function pick() {
-    const result = await DocumentPicker.getDocumentAsync({
-      type: "application/json",
-      copyToCacheDirectory: true,
-    });
-    if (result.canceled) return;
-    const asset = result.assets?.[0];
-    if (!asset) return;
-    saveBackup(undefined);
-    const file = new File(asset.uri);
-    if (file.size > 2000000) throw Error(text("File too large"));
-    saveBackup(JSON.parse(await file.text()));
-    update("file", asset.name);
-  }
-  return (
-    <Sheet title={guardFormTitle(form)} onClose={() => c.form(null)} dismissDisabled={state.busy}>
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 20, gap: 16 }}
-      >
-        {formDescription(form) ? <Text selectable>{formDescription(form)}</Text> : null}
-        {guardFields(form, fields).map((f) => (
-          <View key={f.key} style={{ gap: 7 }}>
-            {f.type === "toggle" ? (
-              <View style={space}>
-                <Text>{f.label}</Text>
-                <Switch
-                  value={fields[f.key] === "true"}
-                  onValueChange={(v) => update(f.key, String(v))}
-                />
-              </View>
-            ) : f.type === "file" ? (
-              <Link
-                label={fields.file || f.label}
-                onPress={() =>
-                  void pick().catch(() => c.fail(Error(text("Check the backup file."))))
-                }
-              />
-            ) : (
-              <>
-                <Text className="text-sm text-foreground-muted">{f.label}</Text>
-                {f.options ? (
-                  <SegmentedControl
-                    options={f.options.map((value) => ({ label: value, value }))}
-                    selected={fields[f.key] ?? f.options[0] ?? ""}
-                    onSelect={(v) => update(f.key, v)}
-                  />
-                ) : (
-                  <AppTextInput
-                    className="rounded-xl bg-subtle px-3 py-3 text-base"
-                    secureTextEntry={f.type === "secret"}
-                    autoCorrect={false}
-                    autoCapitalize="none"
-                    autoComplete="off"
-                    value={fields[f.key] ?? ""}
-                    placeholder={f.placeholder}
-                    onChangeText={(v) => update(f.key, v)}
-                  />
-                )}
-              </>
-            )}
-          </View>
-        ))}
-        {state.error ? <Text className="text-danger">{state.error}</Text> : null}
-        <Button
-          fullWidth
-          label={
-            form.kind === "remove"
-              ? text("Confirm deletion")
-              : form.kind === "saveLogin"
-                ? text("Save")
-                : text("Confirm")
-          }
-          loading={state.busy}
-          tone={form.kind === "remove" ? "danger" : "primary"}
-          onPress={() => c.submit(fields, backup)}
-        />
-      </ScrollView>
-    </Sheet>
   );
 }
 export function AiGuardTool() {
@@ -803,7 +803,11 @@ export function AiGuardTool() {
               iosTitleContent={header}
               optionsVersion={host.environments.map((h) => [h.environmentId, h.label, h.connected])}
             />
-            <GuardClient key={host.environmentId} environmentId={host.environmentId} />
+            <GuardClient
+              key={host.environmentId}
+              environmentId={host.environmentId}
+              computer={host.label}
+            />
           </>
         );
       }}
@@ -811,7 +815,13 @@ export function AiGuardTool() {
   );
 }
 const pauseGuard = () => () => {};
-function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
+function GuardClient({
+  environmentId,
+  computer,
+}: {
+  environmentId: EnvironmentId;
+  computer: string;
+}) {
   const locale = useLocale();
   const text = useMemo(() => guardText(locale), [locale]);
   const active = useTabScreenActive();
@@ -822,6 +832,8 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
         if (!prepared) throw Error(text("Computer disconnected"));
         const connection = resolveMobileCustomApiConnection(prepared);
         if (!connection) throw Error(text("Computer disconnected"));
+        if (op === "importLogins" && !guardImportConnectionAllowed(connection.httpBaseUrl))
+          throw Error(text("Import on the host computer or use an encrypted connection."));
         const response = await fetchCustomApi({
           connection,
           pathname: "/api/custom/ai-guard/" + op,
@@ -832,6 +844,12 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
           timeoutMs:
             op === "warm" ? 300000 : op === "guard" || op === "refreshQuotas" ? 95000 : 18000,
         });
+        if (op === "importLogins" && response.status === 404)
+          throw Error(text("Update and restart Glimmer on this computer to import passwords."));
+        if (op === "importLogins" && response.status === 400)
+          throw Error(
+            text("Could not import passwords. Check the accounts and select the file again."),
+          );
         if (op === "refreshQuotas" && response.status === 404)
           throw Error(
             text("Update and restart Glimmer on the selected computer to refresh quotas."),
@@ -907,14 +925,20 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
               expanded={state.expanded}
               onExpand={c.expand}
               onGuards={() => c.tab("guards")}
-              renderDetails={(a) => <AccountDetails {...props} a={a} />}
+              renderDetails={(a, visible) => (
+                <AccountDetails
+                  {...props}
+                  a={a}
+                  rows={accountDetails(a, { ...visible, resets: true })}
+                />
+              )}
             />
           ) : state.tab === "guards" ? (
             <Guards {...props} />
           ) : state.tab === "warm" ? (
             <Warm {...props} />
           ) : (
-            <LoginVault {...props} />
+            <LoginVault {...props} computer={computer} />
           )
         ) : !state.error ? (
           <View

@@ -7,7 +7,7 @@ const { existsSync } = NodeFS;
 import { engine } from "./warm.mjs";
 import { vault, requireValid, InputError, atomic } from "./vault.mjs";
 import { guardAction } from "./guards.mjs";
-import { refreshQuotas } from "./accounts.mjs";
+import { guardLoginTargets, refreshQuotas } from "./accounts.mjs";
 
 export { InputError };
 
@@ -44,6 +44,8 @@ export function createGuard(dir = join(homedir(), ".config/magpie"), { runMagpie
           return v.add(b);
         case "saveLogin":
           return v.saveLogin(b);
+        case "importLogins":
+          return v.importLogins(b.items, guardLoginTargets(dir));
         case "loginDetail":
           return v.loginDetail(b);
         case "remove":

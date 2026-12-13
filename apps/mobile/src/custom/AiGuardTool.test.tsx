@@ -9,7 +9,10 @@ const probe = vi.hoisted(() => ({
   scroll: vi.fn(),
   call: vi.fn(),
   copy: vi.fn(),
-  connection: { id: "mac" },
+  pick: vi.fn(),
+  read: vi.fn(),
+  clean: vi.fn(),
+  connection: { id: "mac", httpBaseUrl: "https://mac.example.org" },
 }));
 vi.mock("gt-react-native", () => ({ useLocale: () => "zh-CN" }));
 vi.mock("../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
@@ -21,8 +24,16 @@ vi.mock("../features/assistants/AssistantHubWorkspaceView", () => ({
 vi.mock("../features/usage/UsageRouteScreen", () => ({ UsageRouteScreen: () => null }));
 vi.mock("../features/workflows/WorkflowsScreen", () => ({ WorkflowsScreen: () => null }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: probe.copy }));
-vi.mock("expo-document-picker", () => ({}));
-vi.mock("expo-file-system", () => ({ File: vi.fn() }));
+vi.mock("expo-document-picker", () => ({ getDocumentAsync: probe.pick }));
+vi.mock("expo-file-system", () => ({
+  Paths: { cache: { uri: "file:///cache/" } },
+  File: class {
+    constructor(readonly uri: string) {}
+    size = 120;
+    text = probe.read;
+    delete = probe.clean;
+  },
+}));
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -228,12 +239,8 @@ it.each(["tab", "foreground"])(
           .find((b) => b.textContent?.startsWith("Codex"))
           ?.click(),
       );
-      await act(async () =>
-        Array.from(el.querySelectorAll("button"))
-          .find((b) => b.textContent?.startsWith("sample"))
-          ?.click(),
-      );
-      expect(el.textContent).toContain("7 天重置");
+      expect(el.textContent).toContain("sample");
+      expect(el.textContent).toContain("编辑登录信息");
       await render(false);
       expect(probe.call.mock.calls[0]?.[0].signal.aborted).toBe(true);
       await act(async () => {
@@ -243,14 +250,14 @@ it.each(["tab", "foreground"])(
       await render(true);
       expect(probe.call).toHaveBeenCalledTimes(2);
       expect(el.textContent).toContain("67%");
-      expect(el.textContent).toContain("7 天重置");
+      expect(el.textContent).toContain("编辑登录信息");
       expect(el.querySelector("main")).toBe(list);
       await act(async () => next.resolve(status(50, "saved")));
       expect(el.textContent).toContain("50%");
       expect(el.textContent).toContain("编辑登录信息");
       const other = Promise.withResolvers<ReturnType<typeof status>>();
       probe.call.mockReturnValueOnce(other.promise);
-      probe.connection = { id: "other" };
+      probe.connection = { id: "other", httpBaseUrl: "https://other.example.org" };
       await render(true);
       expect(el.textContent).not.toContain("50%");
       expect(el.textContent).not.toContain("编辑登录信息");
@@ -258,7 +265,7 @@ it.each(["tab", "foreground"])(
       expect(el.textContent).toContain("80%");
     } finally {
       await act(async () => root.unmount());
-      probe.connection = { id: "mac" };
+      probe.connection = { id: "mac", httpBaseUrl: "https://mac.example.org" };
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
@@ -417,12 +424,14 @@ it("shows all providers and both quota windows together, then expands accounts w
   });
   try {
     await act(async () => root.render(<AiGuardTool />));
-    expect(el.textContent).toContain("剩余 / 总额度");
+    expect(el.textContent).toContain("剩余额度");
+    expect(el.textContent).not.toContain("/ 100%");
     expect(el.textContent).not.toMatch(/可用|fixture-|我的备注/);
     expect(button("Codex")?.getAttribute("aria-expanded")).toBe("false");
     expect(button("Codex")?.textContent).toMatch(/7 个账号.*5 小时70%.*最早.*重置.*7 天64%/);
     expect(button("Claude")?.textContent).toContain("待刷新");
-    expect(button("Devin")?.textContent).toMatch(/5 小时未提供.*7 天64%/);
+    expect(button("Devin")?.textContent).toContain("7 天64%");
+    expect(button("Devin")?.textContent).not.toContain("5 小时");
     await tap("Codex");
     expect(el.textContent).toContain("fixture-0@example.org");
     expect(el.textContent).toContain("我的备注");
@@ -444,7 +453,9 @@ it("shows all providers and both quota windows together, then expands accounts w
     expect(el.textContent).toContain("我的备注");
     expect(button("Codex")?.getAttribute("aria-expanded")).toBe("true");
     await tap("Devin");
-    expect(button("devin-fixture")?.textContent).toMatch(/5 小时未提供.*7 天64%/);
+    expect(el.textContent).toContain("devin-fixture@example.org");
+    expect(el.textContent?.match(/devin-fixture@example.org/g)).toHaveLength(1);
+    expect(el.textContent).not.toContain("7 天重置");
     await tap("Codex");
     expect(el.textContent).not.toContain("我的备注");
     await tap("Codex");
@@ -588,11 +599,7 @@ it("uses the overview scroll insets once and renders native account groups witho
         .find((b) => b.textContent?.startsWith("Codex"))
         ?.click(),
     );
-    await act(async () => {
-      Array.from(el.querySelectorAll("button"))
-        .find((b) => b.textContent?.startsWith("codex"))
-        ?.click();
-    });
+
     expect(el.textContent).toContain("保存登录信息");
   } finally {
     await act(async () => root.unmount());
@@ -650,6 +657,60 @@ it("saves the first login from a masked account and reopens it without filling s
     expect(
       Array.from(el.querySelectorAll<HTMLInputElement>("aside input"), (f) => f.value),
     ).toEqual(["笔记", "sample", "", ""]);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+it("matches a local password export before confirming, cleans up its temporary copy and drops late reads", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const click = (label: string) =>
+    act(async () => {
+      const button = Array.from(el.querySelectorAll("button")).find((b) => b.textContent === label);
+      expect(button).toBeDefined();
+      button?.click();
+    });
+  const csv =
+    "name,url,username,password,note\nNote,https://chatgpt.com,sample,fixture-value,ignore\nOther,https://example.org,sample,private-other,";
+  const delayed = Promise.withResolvers<string>();
+  probe.pick.mockReset().mockResolvedValue({
+    canceled: false,
+    assets: [{ uri: "file:///cache/DocumentPicker/fixture.csv", name: "fixture.csv" }],
+  });
+  probe.read.mockReset().mockResolvedValueOnce(csv).mockReturnValueOnce(delayed.promise);
+  probe.clean.mockClear();
+  probe.call
+    .mockReset()
+    .mockResolvedValueOnce(status(33))
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ updated: 1, skipped: 0 }) })
+    .mockResolvedValueOnce(status(33, "已导入"));
+  try {
+    await act(async () => root.render(<AiGuardTool />));
+    await click("密码库");
+    await click("导入密码");
+    expect(el.querySelector("aside")?.textContent).toContain("Mac Mini");
+    await click("选择 CSV 文件");
+    expect(probe.clean).toHaveBeenCalledOnce();
+    expect(el.textContent).toContain("匹配到 1 个账号");
+    expect(el.textContent).not.toContain("fixture-value");
+    expect(probe.call).toHaveBeenCalledTimes(1);
+    await click("确认导入");
+    const request = probe.call.mock.calls[1]?.[0];
+    expect(request.pathname).toBe("/api/custom/ai-guard/importLogins");
+    expect(JSON.parse(request.body)).toEqual({
+      items: [{ account: "test", site: "chatgpt.com", login: "sample", password: "fixture-value" }],
+    });
+    expect(el.textContent).toContain("已补全 1 个账号");
+    expect(el.textContent).toContain("复制密码");
+    await click("导入密码");
+    await click("选择 CSV 文件");
+    await click("账号");
+    await act(async () => delayed.resolve(csv));
+    expect(el.querySelector("aside")).toBeNull();
+    expect(probe.clean).toHaveBeenCalledTimes(2);
+    expect(probe.call).toHaveBeenCalledTimes(3);
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
@@ -753,7 +814,8 @@ it("weights Codex plans without omitting exhausted accounts, and never presents 
     const find = (name: string) =>
       Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.startsWith(name));
     expect(find("Codex")?.textContent).toMatch(/5 小时17%.*7 天数据不全/);
-    expect(find("Claude")?.textContent).toMatch(/5 小时未提供.*7 天0%/);
+    expect(find("Claude")?.textContent).toContain("7 天0%");
+    expect(find("Claude")?.textContent).not.toContain("5 小时");
     expect(el.textContent).not.toContain("可用");
     expect(probe.call).toHaveBeenCalledTimes(1);
   } finally {
@@ -832,6 +894,143 @@ it("opens live guards from the summary, keeps real slots and logs, and never fab
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows one quota and one login name, and lets a saved two-step entry add its missing password", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div"),
+    root = createRoot(el);
+  const click = (name: string) =>
+    act(async () => {
+      const button = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes(name),
+      );
+      expect(button).toBeDefined();
+      button?.click();
+    });
+  const data = await status(43, "sa••• · Plus").json();
+  probe.call
+    .mockReset()
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ...data,
+        accounts: [{ ...data.accounts[0], plan: "Plus" }],
+        codes: [{ ...data.codes[0], hasPassword: false }],
+      }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ login: "sample", label: "sample · Plus" }),
+    });
+  try {
+    await act(async () => root.render(<AiGuardTool />));
+    await click("Codex");
+    expect(el.textContent?.match(/57%/g)).toHaveLength(1);
+    expect(el.textContent?.match(/Plus/g)).toHaveLength(1);
+    expect(el.textContent?.match(/sample/g)).toHaveLength(1);
+    expect(el.textContent).not.toContain("未提供");
+    await click("密码库");
+    expect(el.textContent?.match(/sa•••/g)).toHaveLength(1);
+    expect(el.textContent).not.toContain("复制密码");
+    expect(el.textContent).toContain("未存密码");
+    expect(el.textContent).toContain("复制验证码");
+    await click("补填密码");
+    expect(el.querySelector("aside")?.textContent).toContain("编辑登录信息");
+    expect(JSON.parse(probe.call.mock.lastCall?.[0].body)).toEqual({
+      id: "record",
+      field: "details",
+    });
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("folds unsaved accounts separately and keeps encrypted restore out of password import", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div"),
+    root = createRoot(el);
+  const click = (label: string) =>
+    act(async () => {
+      const button = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes(label),
+      );
+      expect(button).toBeDefined();
+      button?.click();
+    });
+  const data = await status(42, "示例登录").json();
+  probe.call.mockReset().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      ...data,
+      accounts: [
+        ...data.accounts,
+        { ...data.accounts[0], id: "other", ref: "ref-other", name: "unlinked" },
+      ],
+    }),
+  });
+  try {
+    await act(async () => root.render(<AiGuardTool />));
+    await click("密码库");
+    expect(el.textContent).not.toContain("un•••ed");
+    await click("未保存登录信息");
+    expect(el.textContent).toContain("un•••ed");
+    await click("还原备份");
+    expect(el.querySelector("aside")?.textContent).toContain("选择加密备份");
+    expect(el.querySelector("aside")?.textContent).not.toContain("选择 CSV 文件");
+    expect(probe.call).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not send chosen credentials to a cleartext remote or a newly selected computer", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div"),
+    root = createRoot(el);
+  const click = (label: string) =>
+    act(async () => {
+      const button = Array.from(el.querySelectorAll("button")).find((b) => b.textContent === label);
+      expect(button).toBeDefined();
+      button?.click();
+    });
+  const initial = probe.connection;
+  const selected = {
+    canceled: false,
+    assets: [{ uri: "file:///cache/DocumentPicker/example.csv" }],
+  };
+  const csv = "URL,Username,Password\nhttps://chatgpt.com,sample,fixture";
+  const next = Promise.withResolvers<string>();
+  probe.pick.mockReset().mockResolvedValue(selected);
+  probe.read.mockReset().mockResolvedValueOnce(csv).mockReturnValueOnce(next.promise);
+  probe.call.mockReset().mockResolvedValue(status(33));
+  probe.clean.mockClear();
+  try {
+    probe.connection = { id: "first", httpBaseUrl: "http://192.0.2.1" };
+    await act(async () => root.render(<AiGuardTool />));
+    await click("密码库");
+    await click("导入密码");
+    await click("选择 CSV 文件");
+    await click("确认导入");
+    expect(el.textContent).toContain("使用加密连接");
+    expect(probe.call).toHaveBeenCalledTimes(1);
+    await click("选择 CSV 文件");
+    probe.connection = { id: "second", httpBaseUrl: "https://other.example.org" };
+    await act(async () => root.render(<AiGuardTool />));
+    await act(async () => next.resolve(csv));
+    expect(el.querySelector("aside")).toBeNull();
+    expect(probe.clean).toHaveBeenCalledTimes(2);
+    expect(probe.call.mock.calls.map((call) => call[0].pathname)).toEqual([
+      "/api/custom/ai-guard/status",
+      "/api/custom/ai-guard/status",
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+    probe.connection = initial;
     vi.unstubAllGlobals();
   }
 });

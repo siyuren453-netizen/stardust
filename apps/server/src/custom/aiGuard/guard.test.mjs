@@ -165,6 +165,92 @@ test("支持无动态码的独立登录信息，允许同名登录，拒绝空�
   NodeAssert.equal(restored.codes()[0].hasOtp, true);
   NodeAssert.equal(restored.codes()[0].hasPassword, true);
 });
+test("导入只补全当前守卫的匹配账号，保留已有登录信息，重复导入不重复写入", async (t) => {
+  const dir = temp(t);
+  const login = "synthetic@example.org";
+  const codex = "codex/" + login + " · Team";
+  const claude = "claude/" + login;
+  const devin = "devin/other";
+  const other = "codex/changed";
+  const selected = [codex, claude, devin, other];
+  NodeFS.writeFileSync(
+    join(dir, "quotas.json"),
+    JSON.stringify(Object.fromEntries(selected.map((id) => [id, { quota: {} }]))),
+  );
+  const service = createGuard(dir);
+  const { id } = await service.run("saveLogin", {
+    account: codex,
+    login,
+    label: "保留备注",
+    secret: sample,
+    digits: 8,
+    period: 45,
+  });
+  const password = " " + NodeCrypto.randomUUID() + " ";
+  await service.run("saveLogin", { account: devin, login: "other", password });
+  await service.run("saveLogin", { account: other, login: "custom" });
+  const items = [
+    { account: codex, login, site: "auth.openai.com", password, secret: "invalid!" },
+    { account: claude, login, site: "claude.ai", password, secret: sample },
+    {
+      account: devin,
+      login: "other",
+      site: "app.devin.ai",
+      password: "replacement",
+      secret: sample,
+    },
+    { account: other, login: "changed", site: "chatgpt.com", password },
+  ];
+  const result = await service.run("importLogins", { items });
+  NodeAssert.deepEqual(result, { updated: 3, skipped: 1 });
+  const path = join(dir, "magpie-ai-guard", "config.json");
+  const encrypted = readFileSync(path, "utf8");
+  NodeAssert.deepEqual(await service.run("importLogins", { items }), { updated: 0, skipped: 4 });
+  NodeAssert.equal(readFileSync(path, "utf8"), encrypted);
+  const reopened = createGuard(dir);
+  const records = await reopened.run("codes", {});
+  NodeAssert.equal(records.length, 4);
+  const preserved = records.find((r) => r.id === id);
+  NodeAssert.equal(preserved.label, "保留备注");
+  NodeAssert.equal(preserved.period, 45);
+  NodeAssert.equal(preserved.digits, 8);
+  for (const account of [codex, claude, devin]) {
+    const record = records.find((r) => r.account === accountRef(account));
+    NodeAssert.ok(record.hasPassword && record.hasOtp);
+    NodeAssert.equal(
+      (await reopened.run("loginDetail", { id: record.id, field: "password" })).value,
+      password,
+    );
+  }
+  for (const value of [password, login, sample]) {
+    NodeAssert.ok(!JSON.stringify([result, records, encrypted]).includes(value));
+  }
+});
+test("导入跳过错站、失效绑定和无效密钥，不替换已有库", async (t) => {
+  const dir = temp(t);
+  NodeFS.writeFileSync(join(dir, "quotas.json"), JSON.stringify({ "codex/sample": { quota: {} } }));
+  const service = createGuard(dir);
+  const item = {
+    account: "codex/sample",
+    site: "chatgpt.com",
+    login: "sample",
+    password: NodeCrypto.randomUUID(),
+  };
+  const items = [
+    { ...item, site: "claude.ai" },
+    { ...item, account: "codex/removed" },
+    { ...item, login: "different" },
+    { ...item, secret: "invalid!" },
+  ];
+  for (const row of items)
+    NodeAssert.deepEqual(await service.run("importLogins", { items: [row] }), {
+      updated: 0,
+      skipped: 1,
+    });
+  await NodeAssert.rejects(service.run("importLogins", { items: [item, item] }));
+  await NodeAssert.rejects(service.run("importLogins", { items: [item, null] }));
+  NodeAssert.deepEqual(await service.run("codes", {}), []);
+});
 test("24 小时内独立统计 200、529 和 429", () => {
   const now = 1_735_689_600_000,
     events = [200, 529, 529, 429, 500].map((status, i) => ({

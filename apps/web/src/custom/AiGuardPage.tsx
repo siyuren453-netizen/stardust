@@ -17,6 +17,8 @@ import {
   createGuardView,
   formDescription,
   guardFormTitle,
+  guardImportConnectionAllowed,
+  guardImportFileLimit,
   guardLogins,
   loginActions,
   guardBrands,
@@ -60,7 +62,7 @@ import { isElectron } from "../env";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useCustomText } from "./i18n/customText";
 import { useMultiHostEnvironments } from "./multiHostEnvironments";
-import { fetchWebCustomApi } from "./customHttpClient";
+import { fetchWebCustomApi, resolveWebCustomApiTarget } from "./customHttpClient";
 
 export function isGuardHost() {
   return isElectron;
@@ -128,6 +130,7 @@ function LoginActions({
   c: GuardController;
   copied: GuardView["copied"];
 }) {
+  const text = guardText(useLocale());
   return (
     <div className="flex flex-wrap items-center gap-1">
       {loginActions(entry, copied).map(({ field, label }) => (
@@ -143,6 +146,11 @@ function LoginActions({
           {label}
         </Button>
       ))}
+      {!entry.hasPassword ? (
+        <Button variant="outline" size="sm" onClick={() => void c.editLogin(entry)}>
+          {text("Add password")}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -188,7 +196,8 @@ function Accounts({ c, data, state }: Controls) {
               {accounts.map((a) => {
                 const open = state.expanded === a.id,
                   entry = data.codes.find((x) => x.account === a.ref),
-                  issue = guardIssue(a);
+                  issue = guardIssue(a),
+                  name = data.notes[a.id]?.trim() || accountTitle(a);
                 return (
                   <div key={a.id}>
                     <div className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40">
@@ -199,9 +208,7 @@ function Accounts({ c, data, state }: Controls) {
                         onClick={() => c.expand(a.id)}
                       >
                         <div className="min-w-0">
-                          <div className="truncate text-sm font-medium">
-                            {data.notes[a.id] || accountTitle(a)}
-                          </div>
+                          <div className="truncate text-sm font-medium">{name}</div>
                           <div className="mt-1 truncate text-xs text-muted-foreground">
                             {[
                               a.plan,
@@ -233,7 +240,14 @@ function Accounts({ c, data, state }: Controls) {
                     {open ? (
                       <div className="space-y-3 border-t bg-muted/30 p-4">
                         {entry ? <LoginActions entry={entry} c={c} copied={state.copied} /> : null}
-                        <Pairs rows={accountDetails(a)} />
+                        <Pairs
+                          rows={accountDetails(a, {
+                            title: name,
+                            plan: true,
+                            resets: false,
+                            status: issue,
+                          })}
+                        />
                         <div className="flex flex-wrap gap-2">
                           <Button
                             variant="outline"
@@ -492,7 +506,7 @@ function Warm({ c, state, data }: Controls) {
     </>
   );
 }
-function LoginVault({ c, data, state }: Controls) {
+function LoginVault({ c, data, state, computer }: Controls & { computer: string }) {
   const text = guardText(useLocale());
   const { saved, available } = guardLogins(data);
   return (
@@ -500,6 +514,13 @@ function LoginVault({ c, data, state }: Controls) {
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => c.form({ kind: "saveLogin" })}>
           {text("Add login")}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => c.form({ kind: "importLogins", computer })}
+        >
+          {text("Import passwords")}
         </Button>
         <Button size="sm" variant="outline" onClick={() => c.form({ kind: "export" })}>
           {text("Encrypted backup")}
@@ -519,6 +540,9 @@ function LoginVault({ c, data, state }: Controls) {
                   <div className="mt-1 truncate text-xs text-muted-foreground">{hint}</div>
                 ) : null}
               </div>
+              {!entry.hasPassword ? (
+                <span className="text-xs text-(--glimmer-warn)">{text("No password saved")}</span>
+              ) : null}
               <LoginActions entry={entry} c={c} copied={state.copied} />
               <Button variant="outline" size="sm" onClick={() => void c.editLogin(entry)}>
                 {text("Edit")}
@@ -587,9 +611,42 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
             c.submit(fields, backup);
           }}
         >
-          <DialogTitle>{guardFormTitle(form)}</DialogTitle>
-          {formDescription(form) ? (
-            <DialogDescription>{formDescription(form)}</DialogDescription>
+          <DialogTitle>{guardFormTitle(form, text)}</DialogTitle>
+          {formDescription(form, text) ? (
+            <DialogDescription>{formDescription(form, text)}</DialogDescription>
+          ) : null}
+          {form.kind === "importLogins" ? (
+            <>
+              <label className={line + " text-sm"}>
+                {text("Choose CSV file")}
+                <input
+                  type="file"
+                  className="max-w-56"
+                  accept=".csv,text/csv"
+                  disabled={state.busy || form.reading}
+                  onChange={(e) => {
+                    const file = e.currentTarget.files?.[0];
+                    e.currentTarget.value = "";
+                    void c.pickLogins(async () => {
+                      if (!file) return null;
+                      if (file.size > guardImportFileLimit) throw Error();
+                      return file.text();
+                    });
+                  }}
+                />
+              </label>
+              {form.count ? (
+                <div role="status" className="text-sm">
+                  {text(
+                    "Matched {count} accounts. Skipped {skipped} rows. Matches will be checked again on import.",
+                    {
+                      count: form.count,
+                      skipped: form.skipped ?? 0,
+                    },
+                  )}
+                </div>
+              ) : null}
+            </>
           ) : null}
           {guardFields(form, fields).map((f) => (
             <label key={f.key} className={line + " text-sm"}>
@@ -648,12 +705,17 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
             >
               {text("Cancel")}
             </Button>
-            <Button type="submit" disabled={state.busy}>
-              {form.kind === "remove"
-                ? text("Confirm deletion")
-                : form.kind === "saveLogin"
-                  ? text("Save")
-                  : text("Confirm")}
+            <Button
+              type="submit"
+              disabled={state.busy || (form.kind === "importLogins" && !form.count)}
+            >
+              {form.kind === "importLogins"
+                ? text("Confirm import")
+                : form.kind === "remove"
+                  ? text("Confirm deletion")
+                  : form.kind === "saveLogin"
+                    ? text("Save")
+                    : text("Confirm")}
             </Button>
           </DialogFooter>
         </form>
@@ -661,12 +723,20 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
     </Dialog>
   );
 }
-function GuardContent({ id }: { id: EnvironmentId | null }) {
+function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: string }) {
   const text = guardText(useLocale());
   const [c] = useState(() =>
     createGuardView(async (op, body, signal) => {
+      const target = op === "importLogins" ? resolveWebCustomApiTarget(id) : undefined;
+      if (
+        target &&
+        !(target.isPrimaryTarget && !target.httpBaseUrl) &&
+        !guardImportConnectionAllowed(target.httpBaseUrl ?? "")
+      )
+        throw Error(text("Import on the host computer or use an encrypted connection."));
       const response = await fetchWebCustomApi("/api/custom/ai-guard/" + op, {
         environmentId: id,
+        target,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -675,6 +745,12 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
           op === "warm" ? 300000 : op === "guard" || op === "refreshQuotas" ? 95000 : 18000,
         throwOnHttpError: false,
       });
+      if (op === "importLogins" && response.status === 404)
+        throw Error(text("Update and restart Glimmer on this computer to import passwords."));
+      if (op === "importLogins" && response.status === 400)
+        throw Error(
+          text("Could not import passwords. Check the accounts and select the file again."),
+        );
       if (op === "refreshQuotas" && response.status === 404)
         throw Error(text("Update and restart Glimmer on the selected computer to refresh quotas."));
       if (!response.ok)
@@ -742,7 +818,7 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
           ) : state.tab === "warm" ? (
             <Warm {...props} />
           ) : (
-            <LoginVault {...props} />
+            <LoginVault {...props} computer={computer} />
           )
         ) : !state.error ? (
           <p className="text-sm text-muted-foreground">{text("Loading accounts…")}</p>
@@ -778,7 +854,11 @@ export function AiGuardPage() {
         ) : null}
       </WorkspacePageHeader>
       {isGuardHost() ? (
-        <GuardContent key={id} id={id} />
+        <GuardContent
+          key={id}
+          id={id}
+          computer={allTargets.find((x) => x.environmentId === id)?.label ?? text("Computer")}
+        />
       ) : (
         <p className="m-auto text-sm text-muted-foreground">
           {text("Open Guard in the Glimmer desktop or mobile app.")}

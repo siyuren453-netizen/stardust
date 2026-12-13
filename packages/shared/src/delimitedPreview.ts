@@ -13,7 +13,13 @@ export function filePreviewDelimiter(file: { name: string; mimeType?: string }):
 export function parseDelimitedPreview(
   text: string,
   delimiter: "," | ";" | "\t",
-  limits: { maxRows: number; maxColumns: number; maxCellLength: number; detectCsv?: boolean } = {
+  limits: {
+    maxRows: number;
+    maxColumns: number;
+    maxCellLength: number;
+    detectCsv?: boolean;
+    strictQuotes?: boolean;
+  } = {
     maxRows: 100,
     maxColumns: 30,
     maxCellLength: 2000,
@@ -51,9 +57,20 @@ export function parseDelimitedPreview(
         continue;
       }
       if (quoted || cell === "") {
+        const next = text[index + 1];
+        if (
+          limits.strictQuotes &&
+          quoted &&
+          next !== undefined &&
+          next !== delimiter &&
+          next !== "\n" &&
+          next !== "\r"
+        )
+          throw Error("Invalid CSV quoting");
         quoted = !quoted;
         continue;
       }
+      if (limits.strictQuotes) throw Error("Invalid CSV quoting");
     }
     if (!quoted && (char === delimiter || char === "\n" || char === "\r")) {
       endCell();

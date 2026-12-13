@@ -115,8 +115,7 @@ function summarize(
   average: boolean,
   now: number,
   text: Copy,
-): MeterValue {
-  if (!accounts.length) return { left: text("Expired"), reset: "" };
+): MeterValue | undefined {
   let total = 0,
     remaining = 0,
     reset = Infinity,
@@ -131,7 +130,7 @@ function summarize(
     remaining += reading.left * weight;
     if (reading.at < reset) reset = reading.at;
   }
-  if (!reported) return { left: text("Not provided"), reset: "" };
+  if (!reported) return undefined;
   if (reported !== accounts.length) return { left: text("Incomplete data"), reset: "" };
   return { left: Math.round(remaining / total), reset: resetAt(reset, now, reported > 1, text) };
 }
@@ -141,9 +140,8 @@ function detailValue(
   expired: boolean,
   now: number,
   text: Copy,
-): MeterValue {
-  if (expired) return { left: text("Expired"), reset: "" };
-  if (!reading) return { left: text("Not provided"), reset: "" };
+): MeterValue | undefined {
+  if (!reading || expired) return undefined;
   if (reading.left === null) return { left: text("Refresh due"), reset: "" };
   return {
     left: Math.round(reading.left),
@@ -167,26 +165,21 @@ function Meter({
   const color = amount === null ? t.t2 : amount <= 10 ? t.bad : t.t1;
   return (
     <View style={{ flex: 1, gap: 5 }}>
-      <Text style={{ color: t.t2, fontSize: compact ? 12 : 14 }}>{title}</Text>
-      <View style={{ ...row, alignItems: "baseline", minHeight: compact ? 21 : 30 }}>
+      <View style={{ ...row, alignItems: "baseline", justifyContent: "space-between" }}>
+        <Text style={{ color: t.t2, fontSize: compact ? 12 : 13 }}>{title}</Text>
         <Text
           className="tabular-nums"
           numberOfLines={1}
           adjustsFontSizeToFit
           style={{
             flexShrink: 1,
-            fontSize: amount === null ? 15 : compact ? 17 : 25,
+            fontSize: amount === null ? 13 : compact ? 16 : 21,
             fontWeight: amount === null ? "500" : "700",
             color,
           }}
         >
           {amount === null ? left : `${amount}%`}
         </Text>
-        {!compact && amount !== null ? (
-          <Text className="tabular-nums" style={{ fontSize: 14, color: t.t2 }}>
-            / 100%
-          </Text>
-        ) : null}
       </View>
       {amount !== null ? (
         <View style={{ height: 5, borderRadius: 3, backgroundColor: t.trackBg }}>
@@ -209,6 +202,30 @@ function Meter({
   );
 }
 
+function Windows({
+  five,
+  week,
+  compact = false,
+  empty,
+}: {
+  five: MeterValue | undefined;
+  week: MeterValue | undefined;
+  compact?: boolean;
+  empty?: string;
+}) {
+  const text = guardText(useLocale());
+  const t = useGlimmerDepthTokens();
+  if (!five && !week) {
+    return empty ? <Text style={{ fontSize: 13, color: t.t2 }}>{empty}</Text> : null;
+  }
+  return (
+    <View style={{ ...row, gap: 20, alignItems: "flex-start" }}>
+      {five ? <Meter compact={compact} title={text("5 hours")} value={five} /> : null}
+      {week ? <Meter compact={compact} title={text("7 days")} value={week} /> : null}
+    </View>
+  );
+}
+
 type Props = {
   data: GuardOverview;
   refreshing: boolean;
@@ -217,7 +234,10 @@ type Props = {
   expanded: string;
   onExpand: (id: string) => void;
   onGuards: () => void;
-  renderDetails: (account: GuardAccount) => ReactNode;
+  renderDetails: (
+    account: GuardAccount,
+    visible: { title: string; plan: boolean; status?: string },
+  ) => ReactNode;
   updatedAt?: number | undefined;
 };
 
@@ -238,17 +258,17 @@ function ProviderCard({
   const t = useGlimmerDepthTokens();
   const [showAccounts, setShowAccounts] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const single = accounts.length === 1 ? accounts[0] : undefined;
+  const openGroup = single ? expanded === single.a.id : showAccounts;
   const current = accounts.filter((a) => !a.expired);
   const plans = [...new Set(current.map((a) => a.plan))];
   // A mix of unweighted tiers has no known capacity ratio. Label the mean explicitly.
   const average =
     current.length > 1 && (plans.length !== 1 || !plans[0]) && current.some((a) => !a.capacity);
-  const planLabel = average ? text("Account average") : plans.join(" / ");
+  const planLabel = single ? single.plan : average ? text("Account average") : plans.join(" / ");
   const extra = accounts.length - previewCount;
-  const count =
-    accounts.length === 1
-      ? text("1 account")
-      : text("{count} accounts", { count: accounts.length });
+  const count = single ? "" : text("{count} accounts", { count: accounts.length });
+  const note = single ? (data.notes[single.a.id]?.trim() ?? "") : "";
   const divider = { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.hairlineStrong };
   return (
     <View
@@ -261,9 +281,13 @@ function ProviderCard({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityState={{ expanded: showAccounts }}
+        accessibilityState={{ expanded: openGroup }}
         style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
         onPress={() => {
+          if (single) {
+            onExpand(single.a.id);
+            return;
+          }
           if (showAccounts) {
             if (accounts.some(({ a }) => a.id === expanded)) onExpand("");
             setShowAll(false);
@@ -271,11 +295,11 @@ function ProviderCard({
           setShowAccounts(!showAccounts);
         }}
       >
-        <View style={{ ...row, minHeight: 53, gap: 10 }}>
+        <View style={{ ...row, minHeight: 49, gap: 9 }}>
           <View
             style={{
-              width: 32,
-              height: 32,
+              width: 29,
+              height: 29,
               borderRadius: 9,
               alignItems: "center",
               justifyContent: "center",
@@ -289,7 +313,7 @@ function ProviderCard({
           >
             <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={23} />
           </View>
-          <Text style={{ color: t.t1, fontSize: 18, fontWeight: "700" }}>
+          <Text style={{ color: t.t1, fontSize: 17, fontWeight: "600" }}>
             {guardBrands[provider]}
           </Text>
           <Text
@@ -299,30 +323,42 @@ function ProviderCard({
             {[count, planLabel].filter(Boolean).join(" · ")}
           </Text>
           <SymbolView
-            name={showAccounts ? "chevron.down" : "chevron.right"}
+            name={openGroup ? "chevron.down" : "chevron.right"}
             size={13}
             tintColorClassName="accent-icon-muted"
           />
         </View>
-        <View
-          style={{
-            ...row,
-            ...divider,
-            alignItems: "flex-start",
-            gap: 22,
-            paddingTop: 8,
-            paddingBottom: 15,
-          }}
-        >
-          <Meter title={text("5 hours")} value={summarize(current, "five", average, now, text)} />
-          <Meter title={text("7 days")} value={summarize(current, "week", average, now, text)} />
+        <View style={{ paddingBottom: 14 }}>
+          <Windows
+            five={summarize(current, "five", average, now, text)}
+            week={summarize(current, "week", average, now, text)}
+            empty={text(current.length ? "No quota information" : "Expired")}
+          />
         </View>
       </Pressable>
-      {showAccounts ? (
+      {openGroup && single ? (
+        <View style={{ ...divider, paddingBottom: 6 }}>
+          {note ? (
+            <Text style={{ color: t.t1, fontSize: 15, fontWeight: "600", paddingTop: 12 }}>
+              {note}
+            </Text>
+          ) : null}
+          {single.issue &&
+          single.issue !== single.a.state &&
+          single.issue !== text("Refresh due") &&
+          !single.expired ? (
+            <Text style={{ fontSize: 13, color: t.paceOverText, paddingTop: 8 }}>
+              {single.issue}
+            </Text>
+          ) : null}
+          {renderDetails(single.a, { title: note, plan: true })}
+        </View>
+      ) : openGroup ? (
         <>
           {(showAll ? accounts : accounts.slice(0, previewCount)).map(
             ({ a, five, week, issue, expired }) => {
               const open = expanded === a.id;
+              const title = data.notes[a.id]?.trim() || accountTitle(a);
               return (
                 <View key={a.id} style={divider}>
                   <Pressable
@@ -337,7 +373,7 @@ function ProviderCard({
                         ellipsizeMode="middle"
                         style={{ flex: 1, color: t.t1, fontSize: 15, fontWeight: "600" }}
                       >
-                        {data.notes[a.id]?.trim() || accountTitle(a)}
+                        {title}
                       </Text>
                       {issue || a.plan ? (
                         <Text
@@ -360,20 +396,14 @@ function ProviderCard({
                         tintColorClassName="accent-icon-muted"
                       />
                     </View>
-                    <View style={{ ...row, gap: 22, alignItems: "flex-start" }}>
-                      <Meter
-                        compact
-                        title={text("5 hours")}
-                        value={detailValue(five, expired, now, text)}
-                      />
-                      <Meter
-                        compact
-                        title={text("7 days")}
-                        value={detailValue(week, expired, now, text)}
-                      />
-                    </View>
+                    <Windows
+                      compact
+                      five={detailValue(five, expired, now, text)}
+                      week={detailValue(week, expired, now, text)}
+                      {...(!expired ? { empty: text("No quota information") } : {})}
+                    />
                   </Pressable>
-                  {open ? renderDetails(a) : null}
+                  {open ? renderDetails(a, { title, plan: !issue, status: issue }) : null}
                 </View>
               );
             },
@@ -421,12 +451,9 @@ export function GuardQuotaOverview({
         style={{ ...row, justifyContent: "space-between", paddingHorizontal: 3, paddingTop: 3 }}
       >
         <Text accessibilityRole="header" style={{ color: t.t1, fontSize: 20, fontWeight: "700" }}>
-          {text("All AI")}
+          {text("Remaining quota")}
         </Text>
         <View style={{ ...row, flexShrink: 1, gap: 12 }}>
-          <Text numberOfLines={1} style={{ flexShrink: 1, color: t.t2, fontSize: 14 }}>
-            {text("Remaining / Total quota")}
-          </Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={text("Refresh quotas")}

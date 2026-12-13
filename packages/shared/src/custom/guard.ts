@@ -1,11 +1,20 @@
 // @effect-diagnostics globalTimers:off globalDate:off -- This React store runs outside Effect. Local display times and polling follow the screen lifecycle.
+import {
+  accountTitle,
+  prepareGuardLoginImport,
+  type GuardLoginImport,
+} from "./guardLoginImport.ts";
+export {
+  accountTitle,
+  guardImportConnectionAllowed,
+  guardImportFileLimit,
+  guardLoginMatcher,
+} from "./guardLoginImport.ts";
 
 const guardChinese = {
   "Refresh due": "待刷新",
   "Remaining quota": "剩余额度",
-  "All AI": "全部 AI",
-  "Remaining / Total quota": "剩余 / 总额度",
-  "Not provided": "未提供",
+  "No quota information": "暂无额度信息",
   "Incomplete data": "数据不全",
   "Reset unknown": "重置时间未知",
   "Resets in {duration}": "{duration}后重置",
@@ -62,6 +71,27 @@ const guardChinese = {
   "Warm up cold accounts only": "仅预热冷号",
   "Warm-up history": "预热记录",
   "Add login": "添加登录信息",
+  "Add password": "补填密码",
+  "No password saved": "未存密码",
+  "Backup and restore": "备份与还原",
+  "Import passwords": "导入密码",
+  "Choose CSV file": "选择 CSV 文件",
+  "Confirm import": "确认导入",
+  "Use a password manager CSV to fill in missing passwords and two-step verification for matching Guard accounts on {computer}. Existing values stay unchanged.":
+    "选择密码管理器导出的 CSV，按网站和账号匹配「{computer}」上的守卫账号。只补缺少的密码和两步验证，保留已存内容。",
+  "Matched {count} accounts. Skipped {skipped} rows. Matches will be checked again on import.":
+    "匹配到 {count} 个账号，跳过 {skipped} 行。导入时会再次核对。",
+  "Updated {count} accounts. Skipped {skipped} rows.": "已补全 {count} 个账号，跳过 {skipped} 行",
+  "No accounts to update. Check the website and username. Existing or conflicting entries are skipped.":
+    "没有可补全的账号。请核对网站和登录名，已保存或有冲突的记录会跳过。",
+  "Choose a CSV under 2 MB with URL, Username and Password or OTPAuth columns.":
+    "请选择 2 MB 以内的 CSV，需包含网址、用户名和密码或两步验证密钥列。",
+  "Import on the host computer or use an encrypted connection.":
+    "请在目标电脑上导入，或使用加密连接。",
+  "Update and restart Glimmer on this computer to import passwords.":
+    "请先在所选电脑上更新并重启微光，再导入密码。",
+  "Could not import passwords. Check the accounts and select the file again.":
+    "导入失败，请核对账号并重新选择文件。",
   "Encrypted backup": "加密备份",
   "Restore backup": "还原备份",
   Restore: "还原",
@@ -246,6 +276,7 @@ export type GuardAction =
   | "warm"
   | "note"
   | "saveLogin"
+  | "importLogins"
   | "remove"
   | "config"
   | "export"
@@ -261,6 +292,7 @@ export type GuardForm =
       label?: string;
     }
   | { kind: "remove"; entry: GuardLogin }
+  | { kind: "importLogins"; computer: string; count?: number; skipped?: number; reading?: boolean }
   | { kind: "config"; settings: GuardSettings }
   | { kind: "edit" | "adopt"; slot: GuardSlot }
   | { kind: "export" | "import" };
@@ -274,10 +306,8 @@ const formTitles = {
   export: "加密备份",
   import: "还原备份",
 };
-export function accountTitle(a: GuardAccount) {
-  return a.name.replace(/\s*·\s*team$/iu, "");
-}
-export function guardFormTitle(form: GuardForm) {
+export function guardFormTitle(form: GuardForm, text = guardText("zh")) {
+  if (form.kind === "importLogins") return text("Import passwords");
   return form.kind === "saveLogin" && form.entry ? "编辑登录信息" : formTitles[form.kind];
 }
 const loginLabels = { login: "账号", password: "密码", otp: "验证码" };
@@ -312,7 +342,7 @@ export function guardLogins(data: GuardOverview) {
     const account = entry.account ? remaining.get(entry.account) : undefined;
     if (account) remaining.delete(account.ref);
     const title = entry.label;
-    const hint = entry.loginHint === title ? "" : entry.loginHint;
+    const hint = title.includes(entry.loginHint) ? "" : entry.loginHint;
     return { account, entry, title, hint };
   });
   const available = [...remaining.values()].map((account) => {
@@ -380,15 +410,17 @@ function reset(w: GuardWindow) {
     "分"
   );
 }
-export function accountDetails(a: GuardAccount) {
+export function accountDetails(
+  a: GuardAccount,
+  visible: { title: string; plan: boolean; resets: boolean; status?: string },
+) {
   const stats = a.stats;
-  const rows = [
-    ["账号", a.name],
-    ["状态", a.state],
-    ["套餐", a.plan ?? "–"],
-  ];
-  if (a.five) rows.push(["5 小时重置", reset(a.five)]);
-  if (a.week) rows.push(["7 天重置", reset(a.week)]);
+  const rows: string[][] = [];
+  if (visible.title !== accountTitle(a)) rows.push(["账号", accountTitle(a)]);
+  if (a.state && visible.status !== a.state) rows.push(["状态", a.state]);
+  if (!visible.plan && a.plan) rows.push(["套餐", a.plan]);
+  if (!visible.resets && a.five) rows.push(["5 小时重置", reset(a.five)]);
+  if (!visible.resets && a.week) rows.push(["7 天重置", reset(a.week)]);
   if (a.until) rows.push(["到期时间", guardDate(a.until)]);
   if (a.tickets != null) rows.push(["重置券", String(a.tickets)]);
   if (a.slot)
@@ -448,7 +480,7 @@ export function warmLabel(x: GuardHistory) {
       ] ?? "历史");
 }
 function guardSubmission(
-  form: GuardForm,
+  form: Exclude<GuardForm, { kind: "importLogins" }>,
   fields: Record<string, string>,
   backup?: unknown,
 ): GuardPayload {
@@ -555,6 +587,8 @@ export interface GuardField {
 }
 export function guardFields(f: GuardForm, fields: Record<string, string>): GuardField[] {
   switch (f.kind) {
+    case "importLogins":
+      return [];
     case "note":
       return [{ key: "note", label: "备注" }];
     case "saveLogin": {
@@ -618,7 +652,12 @@ export function guardFields(f: GuardForm, fields: Record<string, string>): Guard
       return [];
   }
 }
-export function formDescription(f: GuardForm) {
+export function formDescription(f: GuardForm, text = guardText("zh")) {
+  if (f.kind === "importLogins")
+    return text(
+      "Use a password manager CSV to fill in missing passwords and two-step verification for matching Guard accounts on {computer}. Existing values stay unchanged.",
+      { computer: f.computer },
+    );
   if (f.kind === "adopt")
     return [f.slot.node, f.slot.ip, "确认后更新此槽位的出口策略。"].join(" · ");
   if (f.kind === "remove")
@@ -693,7 +732,7 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
       )) as GuardOverview;
       if (id === generation && !signal.aborted) {
         lastStatusAt = Date.now();
-        patch({ data, updatedAt: lastStatusAt, error: "" });
+        patch({ data, updatedAt: lastStatusAt, error: state.form ? state.error : "" });
         if (quotas && state.tab === "accounts" && !state.form) {
           const missing = guardGroups.filter((p) => data.quotaFailures?.includes(p));
           say(
@@ -706,7 +745,13 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
         }
       }
     } catch (e) {
-      if (id === generation && !signal.aborted && (!quotas || state.tab === "accounts")) fail(e);
+      if (
+        id === generation &&
+        !signal.aborted &&
+        !state.form &&
+        (!quotas || state.tab === "accounts")
+      )
+        fail(e);
     } finally {
       if (quotas && !signal.aborted) patch({ refreshingQuotas: false });
     }
@@ -727,6 +772,48 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
     }
   }
   let loginRead: AbortController | undefined;
+  let importItems: GuardLoginImport[] = [];
+  async function pickLogins(read: () => Promise<string | null>) {
+    if (state.busy || state.form?.kind !== "importLogins" || state.form.reading || !state.data)
+      return;
+    const { data, form: previous, error } = state;
+    const form = { kind: "importLogins", computer: previous.computer } as const;
+    const reading = { ...form, reading: true };
+    patch({ form: reading, error: "" });
+    try {
+      const csv = await read();
+      if (state.form !== reading) return;
+      if (csv === null) {
+        patch({ form: previous, error });
+        return;
+      }
+      importItems = [];
+      const { items, skipped } = prepareGuardLoginImport(csv, data.accounts, data.codes);
+      if (!items.length) {
+        patch({ form });
+        fail(
+          Error(
+            text(
+              "No accounts to update. Check the website and username. Existing or conflicting entries are skipped.",
+            ),
+          ),
+        );
+        return;
+      }
+      importItems = items;
+      patch({ form: { ...form, count: items.length, skipped } });
+    } catch {
+      if (state.form === reading) {
+        importItems = [];
+        patch({ form });
+        fail(
+          Error(
+            text("Choose a CSV under 2 MB with URL, Username and Password or OTPAuth columns."),
+          ),
+        );
+      }
+    }
+  }
   async function readLogin(
     entry: GuardLogin,
     field: LoginField | "details",
@@ -773,14 +860,32 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
     }
   }
   async function run(op: GuardAction, body: GuardPayload) {
-    if (state.busy) return;
+    if (state.busy || controller.signal.aborted) return;
     const signal = controller.signal;
+    const form = state.form;
     patch({ busy: true, error: "", message: "" });
     try {
       const result = await request(op, body, signal);
       if (signal.aborted) return;
+      if (op === "importLogins" && form?.kind === "importLogins") {
+        const counts = result as { updated: number; skipped: number };
+        if (
+          !Number.isInteger(counts?.updated) ||
+          !Number.isInteger(counts?.skipped) ||
+          counts.updated + counts.skipped !== form.count
+        )
+          throw Error(
+            text("Could not import passwords. Check the accounts and select the file again."),
+          );
+        importItems = [];
+        say(
+          text("Updated {count} accounts. Skipped {skipped} rows.", {
+            count: counts.updated,
+            skipped: counts.skipped + (form.skipped ?? 0),
+          }),
+        );
+      } else say(guardFeedback(op, result));
       patch({ form: null });
-      say(guardFeedback(op, result));
       await refresh();
     } catch (e) {
       if (!signal.aborted) fail(e);
@@ -813,6 +918,7 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
     return () => {
       controller.abort();
       loginRead?.abort();
+      importItems = [];
       clearInterval(timer);
       clearTimeout(toast);
       generation++;
@@ -840,6 +946,7 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
     refresh,
     manualRefresh: () => refresh(state.tab === "accounts" && !!state.data),
     run,
+    pickLogins,
     copyLogin(entry: GuardLogin, field: LoginField, write: (value: string) => Promise<unknown>) {
       return readLogin(entry, field, write);
     },
@@ -851,7 +958,8 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
     },
     tab(tab: GuardTab) {
       loginRead?.abort();
-      patch({ tab, expanded: "", message: "", error: "", copied: null });
+      importItems = [];
+      patch({ tab, expanded: "", message: "", error: "", copied: null, form: null });
       if (tab === "guards") void logs();
     },
     guard(selected: GuardId, channel: GuardView["channel"] = "connections") {
@@ -860,11 +968,17 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
     },
     form(form: GuardForm | null) {
       loginRead?.abort();
+      importItems = [];
       patch({ form, error: "", message: "", copied: null });
     },
     submit(fields: Record<string, string>, backup?: unknown) {
       const form = state.form;
       if (!form) return;
+      if (form.kind === "importLogins") {
+        if (importItems.length && form.count === importItems.length)
+          void run("importLogins", { items: importItems });
+        return;
+      }
       try {
         void run(
           form.kind === "edit" || form.kind === "adopt" ? "guard" : form.kind,

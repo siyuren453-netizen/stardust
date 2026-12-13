@@ -1,5 +1,5 @@
 import { it, expect, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { testUiLocale } from "../../test/uiLocale";
 import { render } from "../../test/render";
@@ -7,6 +7,7 @@ import { AiGuardPage } from "./AiGuardPage";
 
 const fixture = vi.hoisted(() => ({
   save: vi.fn(),
+  importLogins: vi.fn(),
   requests: vi.fn(),
   saved: false,
 }));
@@ -18,9 +19,15 @@ vi.mock("./multiHostEnvironments", () => ({
   }),
 }));
 vi.mock("./customHttpClient", () => ({
+  resolveWebCustomApiTarget: () => ({ isPrimaryTarget: true, httpBaseUrl: "http://127.0.0.1" }),
   fetchWebCustomApi: async (path: string, options: { body: string }) => {
     fixture.requests(path);
     const body = JSON.parse(options.body);
+    if (path.endsWith("/importLogins")) {
+      fixture.importLogins(body);
+      fixture.saved = true;
+      return Response.json({ updated: 1, skipped: 0 });
+    }
     if (path.endsWith("/saveLogin")) {
       fixture.save(body);
       fixture.saved = true;
@@ -71,6 +78,32 @@ vi.mock("./customHttpClient", () => ({
     });
   },
 }));
+it("previews only matching accounts in a password export, then refreshes the vault after confirmation", async () => {
+  using _locale = testUiLocale("zh-CN");
+  fixture.saved = false;
+  fixture.importLogins.mockReset();
+  await using screen = await render(<AiGuardPage />);
+  await page.getByText("密码库", { exact: true }).click();
+  await page.getByRole("button", { name: "导入密码" }).click();
+  const input = page.getByLabelText("选择 CSV 文件");
+  const file = (csv: string) => new File([csv], "export.csv", { type: "text/csv" });
+  await userEvent.upload(input, file("bad-format"));
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  const csv =
+    "Title,URL,Username,Password,Notes,OTPAuth\r\nWork,https://chatgpt.com,sample1@example.org,test-value,irrelevant,\r\nOther,https://example.org,sample1@example.org,unrelated,,";
+  await userEvent.upload(input, file(csv));
+  await expect.element(page.getByText(/匹配到 1 个账号/)).toBeVisible();
+  expect(fixture.importLogins).not.toHaveBeenCalled();
+  expect(screen.container.textContent).not.toContain("test-value");
+  await page.getByRole("button", { name: "确认导入" }).click();
+  await expect.element(page.getByText(/已补全 1 个账号/)).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "复制密码" })).toBeVisible();
+  expect(fixture.importLogins).toHaveBeenCalledExactlyOnceWith({
+    items: [
+      { account: "1", site: "chatgpt.com", login: "sample1@example.org", password: "test-value" },
+    ],
+  });
+});
 it("reads provider quotas only when the user refreshes the account overview", async () => {
   using _locale = testUiLocale("zh-CN");
   fixture.requests.mockClear();
@@ -95,6 +128,7 @@ it("renders a native overview with real provider marks, expandable actions and n
   expect(screen.container.querySelector("iframe")).toBeNull();
   expect(screen.container.querySelectorAll("section h2 svg")).toHaveLength(3);
   await page.getByText("sample1@example.org").click();
+  expect(screen.container.textContent?.match(/sample1@example.org/g)).toHaveLength(1);
   await expect.element(page.getByRole("button", { name: "保存登录信息" })).toBeVisible();
   await page.getByRole("button", { name: "保存登录信息" }).click();
   await expect.element(page.getByRole("dialog")).toBeVisible();

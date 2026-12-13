@@ -16,6 +16,13 @@ function quotaEntries(dir) {
     ([id, entry]) => entry?.quota && providers.includes(id.split("/")[0]),
   );
 }
+function accountIdentity(id) {
+  const slash = id.indexOf("/");
+  return { id, ref: accountRef(id), provider: id.slice(0, slash), name: id.slice(slash + 1) };
+}
+export function guardLoginTargets(dir) {
+  return quotaEntries(dir).map(([id]) => accountIdentity(id));
+}
 function hasCurrentQuota(card, now) {
   if (card?.error || !Array.isArray(card?.windows)) return false;
   const windows = card.windows.filter((w) => w.name === "5 hours" || w.name === "7 days");
@@ -161,8 +168,8 @@ export async function overview(dir, history) {
   const stats = usage(rows(join(dir, "usage.jsonl")));
   const accounts = [];
   for (const [id, { quota: q }] of quotaEntries(dir)) {
-    const provider = id.split("/")[0];
-    const name = id.slice(provider.length + 1);
+    const identity = accountIdentity(id);
+    const { provider, name } = identity;
     const key = id.toLowerCase(),
       alias = (provider + "/" + q.user).toLowerCase();
     const port = proxies.get(key) ?? proxies.get(alias);
@@ -179,10 +186,7 @@ export async function overview(dir, history) {
         };
     };
     const a = {
-      id,
-      ref: accountRef(id),
-      provider,
-      name,
+      ...identity,
       port,
       slot,
       ready,
