@@ -25,8 +25,22 @@ vi.mock("expo-file-system", () => ({ File: vi.fn() }));
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  Pressable: ({ children, onPress }: { children: ReactNode; onPress: () => void }) => (
-    <button onClick={onPress}>{children}</button>
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityState,
+  }: {
+    children: ReactNode;
+    onPress: () => void;
+    accessibilityState?: { selected?: boolean; expanded?: boolean };
+  }) => (
+    <button
+      onClick={onPress}
+      aria-pressed={accessibilityState?.selected}
+      aria-expanded={accessibilityState?.expanded}
+    >
+      {children}
+    </button>
   ),
   StyleSheet: { hairlineWidth: 1 },
 }));
@@ -119,6 +133,9 @@ function status(used: number, label = "") {
     json: async () => ({
       guards: [],
       gateway: true,
+      config: {},
+      busy: false,
+      history: [],
       codes: label
         ? [
             {
@@ -245,6 +262,141 @@ it("does not fetch the entire overview again on quick switches or postpone the n
   }
 });
 
+it("shows only the selected provider's first three real accounts, with aligned windows and expandable details", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const button = (name: string) =>
+    Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.startsWith(name));
+  const tap = (name: string) =>
+    act(async () => {
+      expect(button(name)).toBeDefined();
+      button(name)?.click();
+    });
+  const data = await status(33).json();
+  const rows = Array.from({ length: 7 }, (_, i) => ({
+    id: `codex/${i}`,
+    ref: String(i),
+    name: `fixture-${i}@example.org`,
+    provider: "codex",
+    plan: "Plus",
+    ready: true,
+    state: i === 2 ? "5h 限流" : i === 5 ? "守卫未就绪" : "运行中",
+    five: { used: i === 2 ? 100 : 18, resetsAt: "2026-01-01T03:12:00Z" },
+    week: { used: 36, resetsAt: "2026-01-05T06:00:00Z" },
+  }));
+  probe.call.mockReset().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      ...data,
+      notes: { "codex/1": "我的备注" },
+      accounts: [
+        {
+          ...rows[0],
+          provider: "claude",
+          id: "claude/test",
+          ref: "claude",
+          name: "claude-fixture@example.org",
+          five: { used: 0, stale: true },
+        },
+        ...rows,
+        {
+          ...rows[0],
+          provider: "devin",
+          id: "devin/test",
+          ref: "devin",
+          name: "devin-fixture@example.org",
+          ready: false,
+          five: undefined,
+        },
+      ],
+    }),
+  });
+  try {
+    await act(async () => root.render(<AiGuardTool />));
+    expect(button("Codex")?.getAttribute("aria-pressed")).toBe("true");
+    expect(button("Codex")?.textContent).toContain("5 / 7 可用");
+    expect(button("Claude")?.textContent).toContain("待刷新");
+    expect(button("Devin")?.textContent).toContain("1 / 1 可用");
+    expect(el.textContent).toContain("fixture-0@example.org");
+    expect(el.textContent).toContain("我的备注");
+    expect(el.textContent).not.toMatch(
+      /fixture-1@|fixture-3@|claude-fixture|devin-fixture|全部预热/,
+    );
+    expect(el.textContent).toContain("3 小时 12 分后重置");
+    expect(el.textContent).toContain("4 天 6 小时后重置");
+    expect(el.textContent).toContain("5 小时已用完");
+    await tap("我的备注");
+    expect(el.textContent).toContain("fixture-1@example.org");
+    expect(el.textContent).toContain("保存登录信息");
+    await tap("展开其余 4 个账号");
+    expect(el.textContent).toContain("fixture-6@example.org");
+    await tap("收起");
+    expect(el.textContent).not.toContain("fixture-6@example.org");
+    await tap("Claude");
+    expect(el.textContent).toContain("claude-fixture@example.org");
+    expect(el.textContent).not.toMatch(/写作|我的备注|保存登录信息/);
+    await tap("Devin");
+    expect(button("devin-fixture")?.textContent).toContain("5 小时–7 天64%");
+    await tap("Codex");
+    expect(el.textContent).not.toContain("fixture-6@example.org");
+    expect(probe.call).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(el.textContent).toContain("3 小时 11 分后重置");
+    await tap("预热");
+    expect(el.textContent).toContain("全部预热");
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+it("expires the selected and folded quotas and provider count together without a network refresh", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T00:00:05Z"));
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const data = await status(33).json();
+  probe.call.mockReset().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      ...data,
+      accounts: [6, 7, 8, 9].map((second, i) => ({
+        ...data.accounts[0],
+        id: `devin/${i}`,
+        ref: String(i),
+        ready: false,
+        provider: "devin",
+        week: { used: 33, resetsAt: `2026-01-01T00:00:0${second}Z` },
+      })),
+    }),
+  });
+  try {
+    await act(async () => root.render(<AiGuardTool />));
+    expect(el.textContent).toContain("4 / 4 可用");
+    expect(el.textContent?.match(/67%/g)).toHaveLength(3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(el.textContent).not.toContain("4 / 4 可用");
+    expect(el.textContent?.match(/67%/g)).toHaveLength(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(el.textContent).not.toContain("67%");
+    expect(el.querySelector("[aria-pressed=true]")?.textContent).toContain("待刷新");
+    expect(probe.call).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 it("does not show full quota for stale, unread or reset windows", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("div");
@@ -268,7 +420,11 @@ it("does not show full quota for stale, unread or reset windows", async () => {
   try {
     await act(async () => root.render(<AiGuardTool />));
     expect(el.textContent).toContain("67%");
-    expect(el.textContent?.match(/待刷新/g)).toHaveLength(3);
+    expect(
+      Array.from(el.querySelectorAll("button[aria-expanded]"), (b) => b.textContent)
+        .join("")
+        .match(/待刷新/g),
+    ).toHaveLength(3);
     expect(el.textContent).not.toMatch(/100%|88%|NaN%/);
   } finally {
     await act(async () => root.unmount());

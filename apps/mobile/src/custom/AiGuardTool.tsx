@@ -8,16 +8,11 @@ import {
   guardFormTitle,
   guardLogins,
   loginActions,
-  guardBrands,
   guardDate,
   guardDefaults,
   guardFields,
-  guardGroups,
-  guardIssue,
   guardLogKinds,
-  guardRemaining,
   guardSlotLabel,
-  guardSummary,
   guardTabs,
   slotDetails,
   warmAvailable,
@@ -29,7 +24,6 @@ import {
   type GuardForm,
   type GuardOverview,
   type GuardView,
-  type GuardWindow,
 } from "@t3tools/shared/custom/guard";
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
@@ -46,7 +40,7 @@ import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { RefreshControl } from "../components/ui/RefreshControl";
-import { useDeadlinePassed } from "../lib/clock";
+import { GuardQuotaOverview } from "./GuardQuotaOverview";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { ToolHost } from "../features/layout/workspace/ToolHost";
@@ -141,186 +135,36 @@ function LoginActions({
     </View>
   );
 }
-function Meter({ title, value }: { title: string; value: GuardWindow }) {
-  const t = useGlimmerDepthTokens();
-  const resetAt = value.resetsAt ? Date.parse(value.resetsAt) : null;
-  const passed = useDeadlinePassed(resetAt);
-  const left = guardRemaining(value, passed);
-  return (
-    <View style={{ flex: 1, gap: 7 }}>
-      <View style={space}>
-        <Text style={{ color: t.t2, fontSize: 12 }}>{title}</Text>
-        <Text
-          className="tabular-nums"
-          style={{
-            fontSize: 13,
-            fontWeight: "500",
-            color: left === null ? t.t3 : left <= 10 ? t.bad : t.t1,
-          }}
-        >
-          {left === null ? "待刷新" : `${left}%`}
-        </Text>
-      </View>
-      <View style={{ height: 5, borderRadius: 4, backgroundColor: t.trackBg }}>
-        {left !== null ? (
-          <View
-            style={{
-              height: 5,
-              width: `${left}%`,
-              borderRadius: 4,
-              backgroundColor: left <= 10 ? t.bad : t.quotaFill,
-            }}
-          />
-        ) : null}
-      </View>
-    </View>
-  );
-}
-function Account({ a, c, state, data, first }: { a: GuardAccount; first: boolean } & Controls) {
-  const t = useGlimmerDepthTokens(),
-    open = state.expanded === a.id,
-    issue = guardIssue(a);
+function AccountDetails({ a, c, state, data }: { a: GuardAccount } & Controls) {
   const entry = data.codes.find((e) => e.account === a.ref);
-  const subtitle =
-    [a.plan, a.slot?.country?.split(" · ")[0], a.tickets != null ? a.tickets + " 张重置券" : null]
-      .filter(Boolean)
-      .join(" · ") || (issue ? "" : a.state);
-  return (
-    <View
-      style={{
-        borderTopColor: t.hairline,
-        borderTopWidth: first ? 0 : StyleSheet.hairlineWidth,
-        paddingVertical: 14,
-        gap: 11,
-      }}
-    >
-      <Pressable
-        style={row}
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        onPress={() => c.expand(a.id)}
-      >
-        <View style={{ flex: 1, gap: 4 }}>
-          <Text
-            numberOfLines={1}
-            ellipsizeMode="middle"
-            style={{ color: t.t1, fontSize: 15, fontWeight: "500" }}
-          >
-            {data.notes[a.id] || accountTitle(a)}
-          </Text>
-          {subtitle ? (
-            <Text numberOfLines={1} style={{ color: t.t3, fontSize: 12 }}>
-              {subtitle}
-            </Text>
-          ) : null}
-        </View>
-        {issue ? (
-          <Text style={{ color: a.state === "冷号" ? t.t2 : t.paceOverText, fontSize: 12 }}>
-            {issue}
-          </Text>
-        ) : null}
-        <SymbolView
-          name={open ? "chevron.up" : "chevron.down"}
-          size={12}
-          tintColorClassName="accent-icon-muted"
-        />
-      </Pressable>
-      {a.five || a.week ? (
-        <Pressable onPress={() => c.expand(a.id)} style={{ ...row, gap: 20 }}>
-          {a.five ? <Meter title="5 小时" value={a.five} /> : null}
-          {a.week ? <Meter title="7 天" value={a.week} /> : null}
-        </Pressable>
-      ) : null}
-      {open ? (
-        <>
-          {entry ? <LoginActions entry={entry} c={c} copied={state.copied} /> : null}
-          <DetailRows rows={accountDetails(a)} />
-          <View style={{ ...row, flexWrap: "wrap", columnGap: 20, rowGap: 0 }}>
-            <Link label="备注" onPress={() => c.form({ kind: "note", account: a })} />
-            {entry ? (
-              <Link label="编辑登录信息" onPress={() => void c.editLogin(entry)} />
-            ) : (
-              <Link
-                label="保存登录信息"
-                onPress={() => c.form({ kind: "saveLogin", account: a })}
-              />
-            )}
-            {a.slot ? (
-              <Link
-                label="隔离浏览器"
-                disabled={state.busy || !a.ready}
-                onPress={() => {
-                  if (a.slot) c.browser(a.slot);
-                }}
-              />
-            ) : null}
-            {a.provider === "codex" ? (
-              <Link
-                label="预热"
-                disabled={state.busy || !warmAvailable(a)}
-                onPress={() => c.warm("one", a.id)}
-              />
-            ) : null}
-          </View>
-        </>
-      ) : null}
-    </View>
-  );
-}
-function Accounts(props: Controls) {
-  const { c, data } = props,
-    t = useGlimmerDepthTokens(),
-    summary = guardSummary(data);
   return (
     <>
-      <View style={space}>
-        <Pressable onPress={() => c.tab("guards")} style={{ ...row, gap: 6, minHeight: 36 }}>
-          <View
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: 4,
-              backgroundColor: summary.ok ? t.ok : t.warn,
+      {entry ? <LoginActions entry={entry} c={c} copied={state.copied} /> : null}
+      <DetailRows rows={accountDetails(a)} />
+      <View style={{ ...row, flexWrap: "wrap", columnGap: 20, rowGap: 0 }}>
+        <Link label="备注" onPress={() => c.form({ kind: "note", account: a })} />
+        {entry ? (
+          <Link label="编辑登录信息" onPress={() => void c.editLogin(entry)} />
+        ) : (
+          <Link label="保存登录信息" onPress={() => c.form({ kind: "saveLogin", account: a })} />
+        )}
+        {a.slot ? (
+          <Link
+            label="隔离浏览器"
+            disabled={state.busy || !a.ready}
+            onPress={() => {
+              if (a.slot) c.browser(a.slot);
             }}
           />
-          <Text style={{ fontSize: 13, color: t.t2 }}>{summary.text}</Text>
-          <SymbolView name="chevron.right" size={10} tintColorClassName="accent-icon-muted" />
-        </Pressable>
-        <Text style={{ color: t.t3, fontSize: 12 }}>剩余额度</Text>
+        ) : null}
+        {a.provider === "codex" ? (
+          <Link
+            label="预热"
+            disabled={state.busy || !warmAvailable(a)}
+            onPress={() => c.warm("one", a.id)}
+          />
+        ) : null}
       </View>
-      {guardGroups.map((provider) => {
-        const accounts = data.accounts.filter((a) => a.provider === provider);
-        if (!accounts.length) return null;
-        return (
-          <View key={provider} style={{ gap: 6 }}>
-            <View style={{ ...space, minHeight: 36, paddingHorizontal: 2 }}>
-              <View style={row}>
-                <ProviderIcon
-                  provider={provider === "claude" ? "claudeAgent" : provider}
-                  size={21}
-                />
-                <Text style={{ fontSize: 17, fontWeight: "600", color: t.t1 }}>
-                  {guardBrands[provider]}
-                </Text>
-                <Text style={{ color: t.t3, fontSize: 14 }}>{accounts.length}</Text>
-              </View>
-              {provider === "codex" ? (
-                <Link
-                  label={props.state.busy ? "处理中…" : "全部预热"}
-                  disabled={props.state.busy || data.busy}
-                  onPress={() => c.warm("all")}
-                />
-              ) : null}
-            </View>
-            <Card>
-              {accounts.map((a, i) => (
-                <Account key={a.id} {...props} a={a} first={i === 0} />
-              ))}
-            </Card>
-          </View>
-        );
-      })}
-      {!data.accounts.length ? <Text>暂无账号</Text> : null}
     </>
   );
 }
@@ -824,7 +668,13 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
         ) : null}
         {props ? (
           state.tab === "accounts" ? (
-            <Accounts {...props} />
+            <GuardQuotaOverview
+              data={props.data}
+              expanded={state.expanded}
+              onExpand={c.expand}
+              onGuards={() => c.tab("guards")}
+              renderDetails={(a) => <AccountDetails {...props} a={a} />}
+            />
           ) : state.tab === "guards" ? (
             <Guards {...props} />
           ) : state.tab === "warm" ? (
