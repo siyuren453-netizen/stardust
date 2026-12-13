@@ -4,7 +4,6 @@ import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3to
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
-import * as NodePath from "node:path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -39,6 +38,7 @@ import {
 import {
   HOST_FS_MAX_UPLOAD_CHUNK_BYTES,
   createHostFsUploadSessions,
+  hostFsUploadRegistryDir,
 } from "./fileTransferHostFsUploadSessions.ts";
 
 const validListQuery = Input.queryValidator({
@@ -308,9 +308,7 @@ export function makeHostFsRoutes(options: HostFsRuntimeOptions = {}) {
   return Layer.unwrap(
     Effect.gen(function* () {
       const config = yield* Effect.serviceOption(ServerConfig);
-      const registryDir = Option.map(config, ({ stateDir }) =>
-        NodePath.join(stateDir, "host-fs-uploads"),
-      );
+      const registryDir = Option.map(config, ({ stateDir }) => hostFsUploadRegistryDir(stateDir));
       return hostFsRoutes(options, Option.getOrUndefined(registryDir));
     }),
   );

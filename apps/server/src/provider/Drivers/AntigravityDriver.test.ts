@@ -1028,7 +1028,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           displayName: "macOS CLI usage probe",
           enabled: true,
           config: AntigravityDriver.defaultConfig(),
-          environment: [{ name: "GEMINI_API_KEY", value: "must-be-stripped" }],
+          environment: [{ name: "GEMINI_API_KEY", value: "must-be-stripped", sensitive: true }],
         }).pipe(
           Effect.provideService(HostProcess.Platform, "darwin"),
           Effect.provide(

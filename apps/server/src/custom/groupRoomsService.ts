@@ -20,6 +20,7 @@ const Room = Schema.StructWithRest(
 const Rooms = Schema.Array(Room).check(Schema.isMaxLength(100));
 const RoomsJson = Schema.fromJsonString(Rooms);
 const encodeRooms = Schema.encodeEffect(RoomsJson);
+const encodeRoomOrder = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const Version = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const Update = Schema.Struct({ expectedVersion: Schema.optionalKey(Version), rooms: Rooms });
 const Snapshot = Schema.Struct({ version: Version, updatedAt: Schema.String, rooms: Rooms });
@@ -99,7 +100,9 @@ export const layer = Layer.effect(
         const serialized = yield* encodeRooms(input.rooms).pipe(
           Effect.mapError((cause) => new GroupRoomsStorageError({ cause })),
         );
-        const roomOrder = JSON.stringify(input.rooms.map(({ id }) => id));
+        const roomOrder = yield* encodeRoomOrder(input.rooms.map(({ id }) => id)).pipe(
+          Effect.mapError((cause) => new GroupRoomsStorageError({ cause })),
+        );
         const version = yield* sql
           .withTransaction(
             Effect.gen(function* () {
