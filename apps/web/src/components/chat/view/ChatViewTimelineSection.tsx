@@ -153,7 +153,6 @@ export interface ChatViewTimelineSectionProps {
   readonly providerStatuses: ReadonlyArray<ServerProvider>;
   readonly activeActivityRun: EnvironmentThreadShell["latestRun"];
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
-  readonly usageLimitRunId: RunId | null;
   readonly activeRunningTurnId: RunId | null;
   readonly turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   readonly isProviderSubagent: boolean;
@@ -430,7 +429,6 @@ export function ChatViewTimelineSection({
               props.assistantConversation ? props.activeThread.modelSelection : undefined
             }
             latestRun={props.activeActivityRun}
-            usageLimitRunId={props.usageLimitRunId}
             announcedRun={announcedRun(props.activeActivityRun, props.serverProjection?.runs ?? [])}
             detailBehindShell={isDetailBehindShell(
               props.activeLatestRun,

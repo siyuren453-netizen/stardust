@@ -1279,7 +1279,6 @@ export default function ChatView(props: ChatViewProps) {
               providerStatuses={data.providerStatuses}
               activeActivityRun={data.activeActivityRun}
               activeLatestRun={data.activeLatestRun}
-              usageLimitRunId={data.usageLimitRunId}
               activeRunningTurnId={workspace.activeRunningTurnId}
               turnDiffSummaries={workspace.turnDiffSummaries}
               isProviderSubagent={data.isProviderSubagent}

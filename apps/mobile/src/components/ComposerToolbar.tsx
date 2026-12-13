@@ -26,6 +26,7 @@ const COMPOSER_TOOLBAR_SCROLL_EPSILON = 4;
 const INLINE_CONTROL_LABEL_ENTERING = FadeIn.duration(160);
 export function ComposerInlineControl(props: {
   readonly size?: "regular" | "large";
+  readonly compact?: boolean | undefined;
   readonly accessibilityHint?: string;
   readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
@@ -67,7 +68,10 @@ export function ComposerInlineControl(props: {
         accessibilityState={
           props.static ? undefined : { disabled: props.disabled, selected: props.selected }
         }
-        className="h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
+        className={cn(
+          "h-[44px] flex-row items-center rounded-xl active:bg-subtle",
+          props.compact ? "min-w-11 justify-center gap-1 px-1" : "gap-2 px-2",
+        )}
         disabled={props.disabled || props.static}
         onPress={props.onPress}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
@@ -100,7 +104,8 @@ export function ComposerInlineControl(props: {
           >
             <Text
               className={cn(
-                props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
+                "font-t3-medium",
+                props.size === "large" ? "text-base" : props.compact ? "text-xs" : "text-sm",
                 props.tone === "warning"
                   ? "text-warning-foreground"
                   : props.emphasized || props.selected
@@ -108,6 +113,8 @@ export function ComposerInlineControl(props: {
                     : "text-foreground-muted",
               )}
               numberOfLines={1}
+              adjustsFontSizeToFit={props.compact}
+              minimumFontScale={0.86}
               ellipsizeMode={props.labelEllipsizeMode}
             >
               {props.label}

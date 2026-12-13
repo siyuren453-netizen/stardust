@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AiGuardTool } from "../../custom/AiGuardTool";
 import { UsageCustomApiBalancesSection } from "./UsageCustomApiBalancesSection";
@@ -51,6 +52,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useReduceMotionEnabled } from "../../lib/appState";
+import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
@@ -175,10 +177,13 @@ function UsageScreen(props: {
   }));
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(() =>
-      props.environmentIdParam ? new Set([props.environmentIdParam]) : null,
-    );
+  const workspaceHosts = useWorkspaceEnvironments();
+  const preferred = props.environmentIdParam ?? preferredMac(workspaceHosts)?.environmentId;
+  const [manualIds, setSelectedEnvironmentIds] = useState<
+    ReadonlySet<EnvironmentId> | null | undefined
+  >();
+  const selectedEnvironmentIds =
+    manualIds === undefined ? (preferred ? new Set([preferred]) : null) : manualIds;
   const screenActive = useTabScreenActive();
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
@@ -265,7 +270,13 @@ function UsageScreen(props: {
       return;
     }
     const id = EnvironmentId.make(value);
-    setSelectedEnvironmentIds((selected) => toggleUsageEnvironment(selected, environments, id));
+    setSelectedEnvironmentIds((selected) =>
+      toggleUsageEnvironment(
+        selected === undefined ? selectedEnvironmentIds : selected,
+        environments,
+        id,
+      ),
+    );
   };
   const environmentMenu = {
     title: gt("Filter usage environments"),

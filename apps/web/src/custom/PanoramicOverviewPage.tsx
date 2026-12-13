@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { OverviewTaskList } from "./OverviewTaskList";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -281,7 +282,11 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
   const { archiveThread, unarchiveThread } = useThreadActions();
 
   const [activeTab, setActiveTab] = useState<PanoramicTab>("sessions");
-  const [selectedHostId, setSelectedHostId] = useState<string>(ALL_HOSTS_VALUE);
+  const [chosenHost, setSelectedHostId] = useState<string>();
+  const selectedHostId =
+    chosenHost ??
+    preferredMac(multiHostTargets.map((t) => t.presentation ?? t))?.environmentId ??
+    ALL_HOSTS_VALUE;
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [sessionGroupBy, setSessionGroupBy] = useState<PanoramicSessionGroupBy>("project");

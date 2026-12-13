@@ -91,7 +91,7 @@ describe("thread-feed-item-size", () => {
     expect(detailSource).toContain("resolveThreadFeedOverlayCoverage({");
     expect(detailSource).toContain("Math.max(FEED_END_GAP, floatingCoverageTarget)");
     expect(detailSource).toContain("inlineTrailingAccessory={");
-    expect(detailSource).toContain("hideCompactModelControl={false}");
+    expect(detailSource).toMatch(/inlineTrailingAccessory=\{\s*<ContextUsagePill\s+inlineComposer/);
     expect(detailSource).not.toContain("stepsButtonAnimatedStyle");
   });
   it("clears the top bar in both placeholders and lets iOS dismiss the keyboard interactively", () => {

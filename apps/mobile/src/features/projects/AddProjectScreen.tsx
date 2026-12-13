@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -502,6 +503,7 @@ function useSelectedEnvironment(requestedEnvironmentId: EnvironmentId | null): {
   const environmentOptions = useEnvironmentOptions(selectedEnvironmentId);
   const selectedEnvironment =
     environmentOptions.find((environment) => environment.environmentId === selectedEnvironmentId) ??
+    preferredMac(environmentOptions) ??
     environmentOptions.find((environment) =>
       canCreateProjectInEnvironment(environment.connectionState),
     ) ??

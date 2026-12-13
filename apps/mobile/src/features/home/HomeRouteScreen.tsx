@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
@@ -201,7 +202,10 @@ export function HomeRouteScreen() {
     options: listOptions,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
-  } = useHomeListOptions(availableEnvironmentIds);
+  } = useHomeListOptions(
+    availableEnvironmentIds,
+    preferredMac(workspaceEnvironments)?.environmentId,
+  );
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const projectScopes = useMemo(
     () =>

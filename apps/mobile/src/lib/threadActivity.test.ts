@@ -2158,6 +2158,69 @@ it("settles thinking after a steer and lets each segment disclose its details", 
   expect(first.status).toBe("running");
 });
 
+it.each(["failed", "running", "completed"] as const)(
+  "keeps consecutive commands collapsed even in a %s turn with the process visible",
+  (status) => {
+    const at = "2026-06-20T00:00:02.000Z";
+    const commands = Array.from({ length: 30 }, (_, index) =>
+      projected(
+        {
+          ...command(at),
+          ordinal: index + 1,
+          id: TurnItemId.make("check-" + index),
+          status: index === 2 ? "failed" : "completed",
+          exitCode: index === 2 ? 1 : 0,
+        },
+        index + 1,
+      ),
+    );
+    const source = buildThreadFeed([
+      projected(userMessage(), 0),
+      ...commands,
+      projected(
+        {
+          ...base("approval", at, 31),
+          type: "approval_request",
+          status: "waiting",
+          completedAt: null,
+          requestId: RuntimeRequestId.make("approval"),
+          requestKind: "command",
+          prompt: "Confirm",
+        },
+        31,
+      ),
+    ]);
+    const show = (groups: Set<string>) =>
+      deriveThreadFeedPresentation(
+        source,
+        { runId, status, startedAt: at, completedAt: status === "running" ? null : at },
+        new Set(),
+        groups,
+        status === "running" ? at : null,
+        false,
+        undefined,
+        {
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+          expandProcessByDefault: status !== "failed",
+        },
+      );
+    const rows = show(new Set());
+    const toggle = rows.find((row) => row.type === "work-toggle");
+    expect(toggle).toMatchObject({ hiddenCount: 30, expanded: false, hasFailure: true });
+    const activities = (list: typeof rows) =>
+      list.flatMap((row) =>
+        row.type === "activity-group" ? row.activities.map((a) => a.projectedItem.item.id) : [],
+      );
+    expect(activities(rows)).toEqual(["approval"]);
+    expect(activities(show(new Set([toggle!.groupId])))).toEqual([
+      ...commands.map((c) => c.item.id),
+      "approval",
+    ]);
+    expect(activities(show(new Set()))).toEqual(["approval"]);
+  },
+);
+
 it.each(["provider_error", "usage_limit"] as const)(
   "keeps a historical %s failure and preceding work visible without disclosures",
   (failureClass) => {

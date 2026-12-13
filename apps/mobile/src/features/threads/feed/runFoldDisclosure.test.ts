@@ -128,7 +128,13 @@ describe("live run fold on mobile", () => {
 
   it("starts open when the person chose to expand the process by default", () => {
     const initial = createInitialInteractionState();
-    expect(processRows(present(initial, true)).length).toBeGreaterThan(0);
+    expect(present(initial, true)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "run-fold", expanded: true }),
+        expect.objectContaining({ type: "work-toggle", expanded: false, hiddenCount: 4 }),
+      ]),
+    );
+    expect(processRows(present(initial, true))).toEqual([]);
 
     const closed = toggleRunFold(initial, runId, true);
     expect(processRows(present(closed, true))).toEqual([]);

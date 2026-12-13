@@ -416,10 +416,6 @@ export function useChatViewThreadData(input: {
     recovery: activeThreadShell?.limitRecovery,
     snoozedUntil: activeThreadShell?.snoozedUntil,
   });
-  const usageLimitRunId =
-    serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
-      ? (serverLatestRun?.runId ?? null)
-      : null;
   const timelineThreadError =
     limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
       ? null
@@ -612,7 +608,6 @@ export function useChatViewThreadData(input: {
     activeThreadShell,
     limitRecoveryRun,
     limitRecoveryHoldsSnooze,
-    usageLimitRunId,
     timelineThreadError,
     activeProjectRef,
     activeProject,

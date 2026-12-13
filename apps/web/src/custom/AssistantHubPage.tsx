@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { resolveEnvironmentMachineName } from "@t3tools/client-runtime/connection";
 import { useCreateBotThread } from "./botConversations";
 import type { BotHomeSummary } from "@t3tools/shared/custom/orca-bot-types";
@@ -735,7 +736,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
     connected.map((environmentId) => ({ environmentId })),
     AuthOrchestrationReadScope,
   );
-  const initialEnvironmentId = primaryEnvironmentId ?? connected[0] ?? null;
+  const initialEnvironmentId =
+    preferredMac(environments)?.environmentId ?? primaryEnvironmentId ?? connected[0] ?? null;
   const environmentId = search.host ? EnvironmentId.make(search.host) : initialEnvironmentId;
   const environment = useEnvironment(environmentId);
   const machineName =

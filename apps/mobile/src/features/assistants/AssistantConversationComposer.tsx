@@ -16,8 +16,11 @@ import { AppText } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 
 import { setComposerDraftText } from "../../state/use-composer-drafts";
+import { selectThreadModelOptions } from "../../state/thread-model-selection";
 import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
 import { ComposerCommandPopover } from "../threads/ComposerCommandPopover";
+import { ContextUsagePill } from "../../custom/ContextUsagePill";
+import { deriveMobileContextLiquidState } from "../../custom/contextLiquid";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
 
 import type { ComponentProps } from "react";
@@ -247,8 +250,8 @@ export function AssistantConversationComposer({
             onTakePhoto={attachmentActions.onTakeDraftPhoto}
             onPickFiles={attachmentActions.onPickDraftFiles}
           />
-          <View className="min-w-0 flex-1 flex-row items-center justify-end">
-            <View className="min-w-0 shrink">
+          <View className="min-w-0 flex-1 flex-row items-center">
+            <View className="min-w-0 flex-1 flex-row items-center">
               <ComposerModelControl
                 modelOption={currentModelOption}
                 selection={currentModelSelection}
@@ -260,10 +263,27 @@ export function AssistantConversationComposer({
                 disabled={operateDenied || sending}
                 iconOnly={false}
                 compact
+                onPromptChange={(text) => setComposerDraftText(draftKey, text)}
+                onUpdateOptionSelections={(options) => {
+                  if (!currentModelSelection) return;
+                  selectThreadModelOptions(
+                    { environmentId, threadId, draftKey },
+                    currentModelSelection,
+                    options,
+                    currentModelOption?.providerDriver,
+                  );
+                }}
                 onPress={onOpenModelSettings}
               />
             </View>
           </View>
+          <ContextUsagePill
+            inlineComposer
+            state={deriveMobileContextLiquidState(conversation.projection)}
+            appearance={depthTokens.isDark ? "dark" : "light"}
+            canCompact={conversation.canCompact}
+            onCompact={conversation.compactContext}
+          />
           {runtimeActive && activeRunId ? (
             <Pressable
               accessibilityRole="button"

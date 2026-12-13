@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
@@ -39,6 +40,10 @@ interface ScopedSettingsEnvironment {
   readonly label: string;
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
+    readonly environment?: {
+      readonly capabilities?: unknown;
+      readonly platform?: { readonly os: string; readonly machine?: string | undefined };
+    };
     readonly settings: ServerSettings;
   } | null;
 }
@@ -136,6 +141,7 @@ export function selectScopedSettingsEnvironments<T extends ScopedSettingsEnviron
   );
   const connectedEnvironments = environments.filter(isConnectedWithConfig);
   const environment =
+    preferredMac(connectedEnvironments) ??
     connectedEnvironments.find((candidate) => candidate.environmentId === primaryEnvironmentId) ??
     connectedEnvironments[0] ??
     null;

@@ -562,6 +562,11 @@ it("follows the route or calling thread without redirecting an unavailable host"
   try {
     show();
     expect(container.textContent).toBe("env-2");
+    mockEnvironmentsRef.current = [remote, { ...local, label: "Mac mini" }];
+    show();
+    expect(container.textContent).toBe("env-1");
+    show("env-2");
+    expect(container.textContent).toBe("env-2");
     show("env-1");
     expect(container.textContent).toBe("env-1");
     mockEnvironmentsRef.current = [local, { ...remote, connection: { phase: "offline" } }];

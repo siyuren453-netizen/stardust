@@ -108,13 +108,15 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(homeThreadListSource).toContain("if (isAssistantOwnedThread(thread)) continue;");
   });
 
-  it("keeps model selection in reach and the context accessory in expanded controls", () => {
-    expect(threadDetailSource).toContain("hideCompactModelControl={false}");
+  it("keeps model selection in reach and the context accessory in the permanent toolbar", () => {
+    expect(threadComposerSource).not.toContain("hideCompactModelControl");
     expect(threadDetailSource).toContain("<ContextUsagePill");
+    expect(threadComposerSource).not.toContain("compactEditor.isExpanded");
+    expect(threadComposerSource).not.toContain("modelControlIconOnly");
+    expect(threadComposerSource).not.toContain("showMicAction");
+    expect(threadDetailSource).toContain('props.onSendCommand("/compact")');
     expect(threadDetailSource).toContain('gt("Conversation tools")');
     expect(threadDetailSource).not.toContain("<PixelPetStage");
-    expect(threadComposerSource).toContain(
-      "compactEditor.isExpanded ? props.inlineTrailingAccessory : null",
-    );
+    expect(threadComposerSource).toContain("{props.inlineTrailingAccessory}");
   });
 });

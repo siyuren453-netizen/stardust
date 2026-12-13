@@ -1,7 +1,7 @@
 import { useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { useNavigationState, useRoute } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { preferredMac, type EnvironmentId } from "@t3tools/contracts";
 import { View } from "react-native";
 import { AppText } from "../../../components/ui/AppText";
 import { ListRow } from "../../../components/ui/ListRow";
@@ -30,7 +30,8 @@ export function useRequestedToolHost(value?: string | readonly string[]) {
     const params = caller.params as ReactNavigation.RootParamList["Thread"];
     return toolRouteEnvironment(params?.environmentId ?? params?.draft?.environmentId);
   });
-  return toolRouteEnvironment(value) ?? sessionHost;
+  const { environments } = useEnvironments();
+  return toolRouteEnvironment(value) ?? (preferredMac(environments) ? null : sessionHost);
 }
 
 export function ToolHost(props: ToolHostProps) {

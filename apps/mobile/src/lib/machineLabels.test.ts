@@ -74,7 +74,7 @@ describe("machineLabels", () => {
     ];
     const ctx = buildMobileMachineContext(envs);
     expect(ctx.showMachineLabels).toBe(true);
-    expect(ctx.primaryEnvironmentId).toBe(envLocal);
+    expect(ctx.primaryEnvironmentId).toBe(envMac);
 
     expect(
       resolveProjectGroupMachineLabel(
@@ -90,13 +90,13 @@ describe("machineLabels", () => {
         { environmentIds: [envMac, envLocal, envLocal], context: ctx },
         identityResolve,
       ),
-    ).toBe("DESKTOP-GKL51MT + rensiyu的Mac Mini");
+    ).toBe("rensiyu的Mac Mini + DESKTOP-GKL51MT");
     expect(
       resolveProjectGroupMachineLabel(
         { environmentIds: [envLocal, envMac, envLinux], context: ctx },
         identityResolve,
       ),
-    ).toBe("DESKTOP-GKL51MT +2");
+    ).toBe("rensiyu的Mac Mini +2");
     expect(
       resolveProjectGroupMachineLabel(
         { environmentIds: [envMac, envLinux], context: ctx },

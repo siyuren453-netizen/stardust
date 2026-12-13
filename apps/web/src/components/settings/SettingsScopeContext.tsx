@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { type EnvironmentId, T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { useAtomValue } from "@effect/atom-react";
@@ -64,7 +65,8 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
 function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironment: boolean) {
   const groups = useSettingsProjectGroups();
   const { environments: availableEnvironments } = useEnvironments();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primary = usePrimaryEnvironmentId();
+  const primaryEnvironmentId = preferredMac(availableEnvironments)?.environmentId ?? primary;
   const m = useMessages();
   const search = singleEnvironment
     ? selectSingleEnvironmentScope(

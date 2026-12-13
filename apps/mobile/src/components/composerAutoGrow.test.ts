@@ -137,7 +137,14 @@ describe("ComposerEditor auto-grow guard", () => {
       const wiresHeightGrowth =
         source.includes("useCompactComposerEditor") ||
         source.includes("useAutoGrowComposerEditor") ||
-        source.includes("onContentSizeChange");
+        source.includes("onContentSizeChange") ||
+        (source.includes("{...autoGrowEditor.editorProps}") &&
+          source.includes("height: autoGrowEditor.height") &&
+          source.includes('from "./use-assistant-conversation"') &&
+          NodeFS.readFileSync(
+            NodePath.join(NodePath.dirname(filePath), "use-assistant-conversation.ts"),
+            "utf8",
+          ).includes("const autoGrowEditor = useAutoGrowComposerEditor("));
       if (!wiresHeightGrowth) {
         offenders.push(NodePath.relative(srcRoot, filePath));
       }

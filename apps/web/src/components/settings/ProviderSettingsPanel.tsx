@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { ProviderFallbackSettings } from "./ProviderFallbackSettings";
 
 import { SettingsGroup } from "./SettingsGroup";
@@ -338,7 +339,8 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
   const gt = useGT();
   const m = useMessages();
   const { environments, isReady } = useEnvironments();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primary = usePrimaryEnvironmentId();
+  const primaryEnvironmentId = preferredMac(environments)?.environmentId ?? primary;
   const searchTargetId = useSettingsSearchTargetId();
   const options = buildProviderEnvironmentOptions(
     environments,
@@ -346,7 +348,7 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
     target.environmentIds,
   );
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(
-    target.environmentId ?? primaryEnvironmentId,
+    target.environmentId ?? null,
   );
   const targetEnvironmentMissing =
     target.environmentId !== undefined &&

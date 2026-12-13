@@ -72,12 +72,12 @@ export function compactModelLabel(
   fullLabel: string,
   driver: ModelOption["providerDriver"] | undefined,
 ) {
-  const name = driver === "codex" ? fullLabel.replace(/\s+·\s+ChatGPT$/iu, "") : fullLabel;
-  const compact =
+  const name = fullLabel.replace(/\s+[·•]\s+ChatGPT(?:\s.*)?$/iu, "").trim();
+  if (/^GPT-\d/iu.test(name)) return normalizeModelDisplayName(name);
+  return (
     resolveModelShortName({ name }, driver && isProviderDriverKind(driver) ? driver : undefined) ??
-    name;
-  if (driver === "codex" && /^\d+(?:\.\d+)?\s/iu.test(compact)) return "GPT-" + compact;
-  return compact;
+    name
+  );
 }
 
 const UPPERCASE_MODEL_SLUG_TOKENS = new Set(["ai", "gpt", "oss", "swe"]);

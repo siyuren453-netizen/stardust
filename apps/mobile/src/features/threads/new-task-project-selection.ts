@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
@@ -103,6 +104,7 @@ export function resolveNewTaskScratchOption(input: {
   const candidates = ready.length > 0 ? ready : offering;
   const environment =
     candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
+    preferredMac(candidates) ??
     candidates[0];
   return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
 }

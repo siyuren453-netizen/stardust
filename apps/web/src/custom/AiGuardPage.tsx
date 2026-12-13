@@ -1,153 +1,704 @@
-/* oxlint-disable t3code/no-untranslated-copy -- Local guard labels match the paired iOS controls. */
-import {useEffect,useState,useSyncExternalStore,type ReactNode} from "react";
-import {ChevronDownIcon, RefreshCwIcon, ShieldCheckIcon,ShieldAlertIcon,CopyIcon,ArrowUpRightIcon} from "lucide-react";
-import {EnvironmentId} from "@t3tools/contracts";
-import {accountDetails,accountTitle,createGuardView,formDescription,formTitles,guardBrands,guardDate,guardDefaults,guardFields,guardGroups,guardIssue,guardLogKinds,guardRemaining,guardSummary,guardTabs,slotDetails,warmAvailable,warmLabel,warmResult,type GuardAccount,type GuardCode,type GuardController,type GuardForm,type GuardOverview,type GuardView,type GuardWindow} from "@t3tools/shared/custom/guard";
-import { ClaudeAI,OpenAI } from "../components/Icons";
+/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- Local guard labels match the paired iOS controls. */
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  ChevronDownIcon,
+  RefreshCwIcon,
+  ShieldCheckIcon,
+  ShieldAlertIcon,
+  CopyIcon,
+  ArrowUpRightIcon,
+} from "lucide-react";
+import { EnvironmentId } from "@t3tools/contracts";
+import {
+  accountDetails,
+  accountTitle,
+  createGuardView,
+  formDescription,
+  formTitles,
+  guardBrands,
+  guardDate,
+  guardDefaults,
+  guardFields,
+  guardGroups,
+  guardIssue,
+  guardLogKinds,
+  guardRemaining,
+  guardSummary,
+  guardTabs,
+  slotDetails,
+  warmAvailable,
+  warmLabel,
+  warmResult,
+  type GuardAccount,
+  type GuardCode,
+  type GuardController,
+  type GuardForm,
+  type GuardOverview,
+  type GuardView,
+  type GuardWindow,
+} from "@t3tools/shared/custom/guard";
+import { ClaudeAI, OpenAI } from "../components/Icons";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { Button } from "../components/ui/button";
-import { Dialog,DialogPopup,DialogTitle,DialogDescription,DialogFooter } from "../components/ui/dialog";
+import {
+  Dialog,
+  DialogPopup,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "../components/ui/dialog";
 import { SidebarInset } from "../components/ui/sidebar";
 import { ScrollArea } from "../components/ui/scroll-area";
-import { Toggle,ToggleGroup } from "../components/ui/toggle-group";
+import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { isElectron } from "../env";
 import { useCustomText } from "./i18n/customText";
 import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { fetchWebCustomApi } from "./customHttpClient";
 
-export function isGuardHost(){return isElectron}
-type Controls={c:GuardController;state:GuardView;data:GuardOverview};
-const line="flex items-center justify-between gap-3";
-const title="text-sm font-medium";
-const fieldClass="h-8 min-w-0 rounded-lg border bg-background px-2 text-sm";
-function Card({children}:{children:ReactNode}){return <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card text-card-foreground">{children}</div>}
-function Pairs({rows}:{rows:string[][]}){return <dl className="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">{rows.map(([key,value])=><div key={key} className={line}><dt className="shrink-0 text-muted-foreground">{key}</dt><dd className="text-right wrap-anywhere select-text">{value||"—"}</dd></div>)}</dl>}
-function Provider({id}:{id:GuardAccount["provider"]}){
- if(id==="codex")return <OpenAI className="size-5"/>;
- if(id==="claude")return <ClaudeAI className="size-5"/>;
- return <svg viewBox="0 0 263 300" fill="currentColor" className="size-5" aria-hidden><path d="M1.84577e-10 100.797V38.6224C1.88813e-05 35.8899 1.45777 33.365 3.82414 31.9988L57.6539 0.920185C60.0203 -0.446051 62.9358 -0.446051 65.3022 0.920185L119.132 31.9988C121.498 33.3651 122.956 35.8899 122.956 38.6224V70.375C123.192 80.9262 128.769 91.103 138.577 96.7655C148.384 102.428 159.986 102.169 169.242 97.0979L196.74 81.2217C199.107 79.8554 202.022 79.8554 204.388 81.2217L258.218 112.3C260.585 113.667 262.042 116.191 262.042 118.924V181.081C262.042 183.814 260.585 186.339 258.218 187.705L204.388 218.783C202.022 220.15 199.107 220.15 196.74 218.783L169.464 203.036C160.173 197.847 148.465 197.536 138.579 203.244C128.772 208.906 123.195 219.083 122.959 229.634V261.378C122.959 264.111 121.501 266.635 119.135 268.002L65.3048 299.08C62.9384 300.447 60.0229 300.447 57.6566 299.08L3.82673 268.002C1.46036 266.635 0.00260562 264.111 0.00260562 261.378V199.221C0.0026245 196.488 1.46038 193.963 3.82675 192.597L57.6565 161.519C60.0229 160.152 62.9384 160.152 65.3048 161.519L92.8656 177.431C102.11 182.467 113.679 182.711 123.463 177.062C133.349 171.355 138.934 161.06 139.086 150.419C138.85 139.868 133.274 128.601 123.466 122.938C113.658 117.276 102.056 117.534 92.8007 122.606L65.1758 138.645C62.7991 140.025 59.8649 140.024 57.4894 138.642L3.80216 107.407C1.44816 106.038 -1.88809e-05 103.52 1.84577e-10 100.797Z"/></svg>;
+export function isGuardHost() {
+  return isElectron;
 }
-function Meter({w,label}:{w?:GuardWindow|undefined;label:string}){
- if(!w)return <span className="text-xs text-muted-foreground">—</span>;
- const n=guardRemaining(w);
- return <div className="min-w-0" title={w.stale?"待刷新":guardDate(w.resetsAt)}><div className={line+" mb-1.5 text-xs"}><span className="text-muted-foreground">{label}</span><span className="tabular-nums">{n}%</span></div>
- <div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className={"h-full rounded-full "+(n<=10?"bg-destructive":"bg-foreground/60")} style={{width:n+"%"}}/></div></div>
+type Controls = { c: GuardController; state: GuardView; data: GuardOverview };
+const line = "flex items-center justify-between gap-3";
+const title = "text-sm font-medium";
+const fieldClass = "h-8 min-w-0 rounded-lg border bg-background px-2 text-sm";
+function Card({ children }: { children: ReactNode }) {
+  return (
+    <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card text-card-foreground">
+      {children}
+    </div>
+  );
 }
-function Code({entry,c}:{entry:GuardCode;c:GuardController}){
- return <Button size="sm" variant="ghost" aria-label="复制验证码" onClick={()=>void navigator.clipboard.writeText(entry.code).then(()=>c.say("已复制"),c.fail)}>
- <span className="font-mono tracking-wider">{entry.code}</span><span className="text-xs text-muted-foreground tabular-nums">{entry.left}s</span><CopyIcon/></Button>
+function Pairs({ rows }: { rows: string[][] }) {
+  return (
+    <dl className="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
+      {rows.map(([key, value]) => (
+        <div key={key} className={line}>
+          <dt className="shrink-0 text-muted-foreground">{key}</dt>
+          <dd className="text-right wrap-anywhere select-text">{value || "–"}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
-function Accounts({c,data,state}:Controls){
- const summary=guardSummary(data);
- return <div className="flex flex-col gap-5">
- <div className={line}><Button variant="ghost-muted" size="sm" onClick={()=>c.tab("guards")}>{summary.ok?<ShieldCheckIcon className="text-(--glimmer-ok)"/>:<ShieldAlertIcon className="text-destructive"/>}{summary.text}</Button><span className="text-xs text-muted-foreground">剩余额度</span></div>
- {guardGroups.map(id=>{
-  const accounts=data.accounts.filter(a=>a.provider===id);
-  if(!accounts.length)return null;
-  return <section key={id} className="space-y-2">
-   <div className={line+" min-h-8"}><h2 className="flex items-center gap-2 text-sm font-semibold"><Provider id={id}/>{guardBrands[id]}<span className="font-normal text-muted-foreground">{accounts.length}</span></h2>
-   {id==="codex"?<Button variant="outline" size="sm" disabled={state.busy||data.busy} onClick={()=>c.warm("all")}>{data.busy?"预热中…":"全部预热"}</Button>:null}</div>
-   <Card>{accounts.map(a=>{
-     const open=state.expanded===a.id,entry=data.codes.find(x=>x.account===a.ref),issue=guardIssue(a);
-     return <div key={a.id}>
-      <div className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40">
-       <button type="button" className="grid min-w-0 flex-1 cursor-pointer items-center gap-x-5 gap-y-2 text-left @xl/guard:grid-cols-[minmax(0,2fr)_1fr_1fr]" aria-expanded={open} onClick={()=>c.expand(a.id)}>
-        <div className="min-w-0"><div className="truncate text-sm font-medium" title={a.name}>{data.notes[a.id]||accountTitle(a)}</div>
-        <div className="mt-1 truncate text-xs text-muted-foreground">{[a.plan,a.slot?.country?.split(" · ")[0],a.tickets!=null?a.tickets+" 张重置券":null].filter(Boolean).join(" · ")}{issue?<span className="ml-2 text-(--glimmer-warn)">{issue}</span>:null}</div></div>
-        <Meter label="5 小时" w={a.five}/><Meter label="7 天" w={a.week}/>
-       </button>
-       {entry?<Code entry={entry} c={c}/>:null}
-       <Button variant="ghost-muted" size="icon-xs" aria-label={open?"收起详情":"展开详情"} aria-expanded={open} onClick={()=>c.expand(a.id)}><ChevronDownIcon className={open?"rotate-180":""}/></Button>
+function Provider({ id }: { id: GuardAccount["provider"] }) {
+  if (id === "codex") return <OpenAI className="size-5" />;
+  if (id === "claude") return <ClaudeAI className="size-5" />;
+  return (
+    <svg viewBox="0 0 263 300" fill="currentColor" className="size-5" aria-hidden>
+      <path d="M1.84577e-10 100.797V38.6224C1.88813e-05 35.8899 1.45777 33.365 3.82414 31.9988L57.6539 0.920185C60.0203 -0.446051 62.9358 -0.446051 65.3022 0.920185L119.132 31.9988C121.498 33.3651 122.956 35.8899 122.956 38.6224V70.375C123.192 80.9262 128.769 91.103 138.577 96.7655C148.384 102.428 159.986 102.169 169.242 97.0979L196.74 81.2217C199.107 79.8554 202.022 79.8554 204.388 81.2217L258.218 112.3C260.585 113.667 262.042 116.191 262.042 118.924V181.081C262.042 183.814 260.585 186.339 258.218 187.705L204.388 218.783C202.022 220.15 199.107 220.15 196.74 218.783L169.464 203.036C160.173 197.847 148.465 197.536 138.579 203.244C128.772 208.906 123.195 219.083 122.959 229.634V261.378C122.959 264.111 121.501 266.635 119.135 268.002L65.3048 299.08C62.9384 300.447 60.0229 300.447 57.6566 299.08L3.82673 268.002C1.46036 266.635 0.00260562 264.111 0.00260562 261.378V199.221C0.0026245 196.488 1.46038 193.963 3.82675 192.597L57.6565 161.519C60.0229 160.152 62.9384 160.152 65.3048 161.519L92.8656 177.431C102.11 182.467 113.679 182.711 123.463 177.062C133.349 171.355 138.934 161.06 139.086 150.419C138.85 139.868 133.274 128.601 123.466 122.938C113.658 117.276 102.056 117.534 92.8007 122.606L65.1758 138.645C62.7991 140.025 59.8649 140.024 57.4894 138.642L3.80216 107.407C1.44816 106.038 -1.88809e-05 103.52 1.84577e-10 100.797Z" />
+    </svg>
+  );
+}
+function Meter({ w, label }: { w?: GuardWindow | undefined; label: string }) {
+  if (!w) return <span className="text-xs text-muted-foreground">–</span>;
+  const n = guardRemaining(w);
+  return (
+    <div className="min-w-0" aria-label={w.stale ? "待刷新" : guardDate(w.resetsAt)}>
+      <div className={line + " mb-1.5 text-xs"}>
+        <span className="text-muted-foreground">{label}</span>
+        <span className="tabular-nums">{n}%</span>
       </div>
-      {open?<div className="space-y-3 border-t bg-muted/30 p-4"><Pairs rows={accountDetails(a)}/><div className="flex flex-wrap gap-2">
-       <Button variant="outline" size="sm" onClick={()=>c.form({kind:"note",account:a})}>编辑备注</Button>
-       {!entry?<Button variant="outline" size="sm" onClick={()=>c.form({kind:"add",account:a})}>绑定验证码</Button>:null}
-       {a.slot?<Button variant="outline" size="sm" disabled={!a.ready||state.busy} onClick={()=>{if(a.slot)c.browser(a.slot)}}>隔离浏览器<ArrowUpRightIcon/></Button>:null}
-       {id==="codex"?<Button size="sm" disabled={!warmAvailable(a)||state.busy} onClick={()=>c.warm("one",a.id)}>预热</Button>:null}
-      </div></div>:null}
-     </div>
-   })}</Card></section>
- })}
- {!data.accounts.length?<p className="text-muted-foreground">暂无账号</p>:null}
- </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <div
+          className={"h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-foreground/60")}
+          style={{ width: n + "%" }}
+        />
+      </div>
+    </div>
+  );
 }
-function Guards({c,data,state}:Controls){
- const g=data.guards.find(x=>x.id===state.selected);
- const channels=state.selected==="codex"?["connections","blocked","events"] as const:["connections","blocked","checks","incidents"] as const;
- return <>
- <div className={line+" flex-wrap"}><div className="flex gap-1">{data.guards.map(x=><Button key={x.id} size="sm" variant={x.id===state.selected?"secondary":"ghost-muted"} onClick={()=>c.guard(x.id)}>{x.name}</Button>)}</div>
- <Button size="sm" variant="outline" disabled={state.busy} onClick={c.probe}>刷新探测</Button></div>
- <div className="space-y-2"><div className="text-xs text-muted-foreground">网关{data.gateway?"在线":"离线"} · {g?.online?"已阻断 "+g.blocked:"守卫离线"}</div>
- <Card>{g?.slots.map(s=><div key={s.id}>
- <button type="button" className={line+" w-full cursor-pointer p-4 text-sm hover:bg-muted/40"} onClick={()=>c.expand(String(s.id))}><span className="shrink-0">槽位 {s.id}</span><span className="min-w-0 flex-1 truncate text-left">{s.ip||"未核验"} · {s.country} · {s.node}</span><span className="shrink-0 text-xs">{s.standby?"备用":s.duplicate?"出口重复":s.ready?"正常":"阻断"}</span><ChevronDownIcon className="size-4"/></button>
- {state.expanded===String(s.id)?<div className="space-y-4 bg-muted/30 p-4"><Pairs rows={slotDetails(s)}/><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={!s.ready||state.busy} onClick={()=>c.browser(s)}>隔离浏览器</Button><Button variant="outline" size="sm" disabled={!s.ip} onClick={()=>c.form({kind:"adopt",slot:s})}>采纳出口</Button><Button variant="outline" size="sm" onClick={()=>c.form({kind:"edit",slot:s})}>编辑策略</Button></div></div>:null}</div>)}</Card></div>
- <div className="space-y-3"><div className={line}><h2 className={title}>实时日志</h2><div className="flex gap-1">{channels.map(k=><Button key={k} size="xs" variant={state.channel===k?"secondary":"ghost-muted"} onClick={()=>c.guard(state.selected,k)}>{guardLogKinds[k]}</Button>)}</div></div>
- <Card>{state.logs.length?state.logs.map((l,i)=><div key={i} className={line+" px-4 py-2 text-xs"}><span className="text-muted-foreground">{guardDate(l.at)} · 槽位 {l.slot??state.selected.slice(-1)}</span><span className="flex-1 wrap-anywhere">{l.target} {l.result} {l.reason}</span><span>{l.ms!=null?l.ms+" ms":""}</span></div>):<p className="p-4 text-sm text-muted-foreground">暂无记录</p>}</Card></div></>
+function Code({ entry, c }: { entry: GuardCode; c: GuardController }) {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      aria-label="复制验证码"
+      onClick={() =>
+        void navigator.clipboard.writeText(entry.code).then(() => c.say("已复制"), c.fail)
+      }
+    >
+      <span className="font-mono tracking-wider">{entry.code}</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{entry.left}s</span>
+      <CopyIcon />
+    </Button>
+  );
 }
-function Warm({c,state,data}:Controls){
- const busy=state.busy||data.busy;
- return <>
- <div className={line+" flex-wrap"}><h2 className={title}>GPT-6.3 Astra</h2><div className="flex flex-wrap gap-2"><Button variant="ghost-muted" size="sm" onClick={()=>c.form({kind:"config",settings:data.config})}>定时与提醒</Button>
- <Button size="sm" variant="outline" disabled={busy} onClick={()=>c.warm("all",undefined,true)}>演练</Button>
- <Button size="sm" variant="outline" disabled={busy} onClick={()=>c.warm("cold")}>仅预热冷号</Button>
- <Button size="sm" disabled={busy} onClick={()=>c.warm("all")}>全部预热</Button></div></div>
- <Card>{data.accounts.filter(a=>a.provider==="codex").map(a=><div key={a.id} className={line+" px-4 py-3 text-sm"}><span className="min-w-0 flex-1 truncate">{accountTitle(a)}</span><span className="text-xs text-muted-foreground">{a.state}</span><Button variant="outline" size="xs" disabled={busy||!warmAvailable(a)} onClick={()=>c.warm("one",a.id)}>预热</Button></div>)}</Card>
- <h2 className={title}>预热记录</h2>{data.error?<p className="text-destructive">{data.error}</p>:null}
- <Card>{data.history.length?data.history.map((x,i)=><div key={i} className={line+" px-4 py-2 text-xs"}><span className="shrink-0 text-muted-foreground">{guardDate(x.at)} · {warmLabel(x)}</span><span className="flex-1 truncate">{x.account}</span><span>{warmResult(x)} {x.status||""}</span></div>):<p className="p-4 text-muted-foreground">暂无记录</p>}</Card></>
+function Accounts({ c, data, state }: Controls) {
+  const summary = guardSummary(data);
+  return (
+    <div className="flex flex-col gap-5">
+      <div className={line}>
+        <Button variant="ghost-muted" size="sm" onClick={() => c.tab("guards")}>
+          {summary.ok ? (
+            <ShieldCheckIcon className="text-(--glimmer-ok)" />
+          ) : (
+            <ShieldAlertIcon className="text-destructive" />
+          )}
+          {summary.text}
+        </Button>
+        <span className="text-xs text-muted-foreground">剩余额度</span>
+      </div>
+      {guardGroups.map((id) => {
+        const accounts = data.accounts.filter((a) => a.provider === id);
+        if (!accounts.length) return null;
+        return (
+          <section key={id} className="space-y-2">
+            <div className={line + " min-h-8"}>
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <Provider id={id} />
+                {guardBrands[id]}
+                <span className="font-normal text-muted-foreground">{accounts.length}</span>
+              </h2>
+              {id === "codex" ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={state.busy || data.busy}
+                  onClick={() => c.warm("all")}
+                >
+                  {data.busy ? "预热中…" : "全部预热"}
+                </Button>
+              ) : null}
+            </div>
+            <Card>
+              {accounts.map((a) => {
+                const open = state.expanded === a.id,
+                  entry = data.codes.find((x) => x.account === a.ref),
+                  issue = guardIssue(a);
+                return (
+                  <div key={a.id}>
+                    <div className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40">
+                      <button
+                        type="button"
+                        className="grid min-w-0 flex-1 cursor-pointer items-center gap-x-5 gap-y-2 text-left @xl/guard:grid-cols-[minmax(0,2fr)_1fr_1fr]"
+                        aria-expanded={open}
+                        onClick={() => c.expand(a.id)}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium">
+                            {data.notes[a.id] || accountTitle(a)}
+                          </div>
+                          <div className="mt-1 truncate text-xs text-muted-foreground">
+                            {[
+                              a.plan,
+                              a.slot?.country?.split(" · ")[0],
+                              a.tickets != null ? a.tickets + " 张重置券" : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                            {issue ? (
+                              <span className="ml-2 text-(--glimmer-warn)">{issue}</span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <Meter label="5 小时" w={a.five} />
+                        <Meter label="7 天" w={a.week} />
+                      </button>
+                      {entry ? <Code entry={entry} c={c} /> : null}
+                      <Button
+                        variant="ghost-muted"
+                        size="icon-xs"
+                        aria-label={open ? "收起详情" : "展开详情"}
+                        aria-expanded={open}
+                        onClick={() => c.expand(a.id)}
+                      >
+                        <ChevronDownIcon className={open ? "rotate-180" : ""} />
+                      </Button>
+                    </div>
+                    {open ? (
+                      <div className="space-y-3 border-t bg-muted/30 p-4">
+                        <Pairs rows={accountDetails(a)} />
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => c.form({ kind: "note", account: a })}
+                          >
+                            编辑备注
+                          </Button>
+                          {!entry ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => c.form({ kind: "add", account: a })}
+                            >
+                              绑定验证码
+                            </Button>
+                          ) : null}
+                          {a.slot ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={!a.ready || state.busy}
+                              onClick={() => {
+                                if (a.slot) c.browser(a.slot);
+                              }}
+                            >
+                              隔离浏览器
+                              <ArrowUpRightIcon />
+                            </Button>
+                          ) : null}
+                          {id === "codex" ? (
+                            <Button
+                              size="sm"
+                              disabled={!warmAvailable(a) || state.busy}
+                              onClick={() => c.warm("one", a.id)}
+                            >
+                              预热
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </Card>
+          </section>
+        );
+      })}
+      {!data.accounts.length ? <p className="text-muted-foreground">暂无账号</p> : null}
+    </div>
+  );
 }
-function Codes({c,data}:Controls){
- return <><div className="flex flex-wrap gap-2"><Button size="sm" onClick={()=>c.form({kind:"add"})}>添加验证码</Button>
- <Button size="sm" variant="outline" onClick={()=>c.form({kind:"export"})}>加密备份</Button><Button size="sm" variant="outline" onClick={()=>c.form({kind:"import"})}>还原备份</Button></div>
- <Card>{data.codes.length?data.codes.map(e=><div key={e.id} className={line+" p-4"}><span className="flex-1 truncate">{e.label}</span><Code entry={e} c={c}/><Button variant="ghost-destructive" size="sm" onClick={()=>c.form({kind:"remove",entry:e})}>删除</Button></div>):<p className="p-5 text-sm text-muted-foreground">可在账号详情里绑定验证码，也可以单独添加。</p>}</Card></>
+function Guards({ c, data, state }: Controls) {
+  const g = data.guards.find((x) => x.id === state.selected);
+  const channels =
+    state.selected === "codex"
+      ? (["connections", "blocked", "events"] as const)
+      : (["connections", "blocked", "checks", "incidents"] as const);
+  return (
+    <>
+      <div className={line + " flex-wrap"}>
+        <div className="flex gap-1">
+          {data.guards.map((x) => (
+            <Button
+              key={x.id}
+              size="sm"
+              variant={x.id === state.selected ? "secondary" : "ghost-muted"}
+              onClick={() => c.guard(x.id)}
+            >
+              {x.name}
+            </Button>
+          ))}
+        </div>
+        <Button size="sm" variant="outline" disabled={state.busy} onClick={c.probe}>
+          刷新探测
+        </Button>
+      </div>
+      <div className="space-y-2">
+        <div className="text-xs text-muted-foreground">
+          网关{data.gateway ? "在线" : "离线"} · {g?.online ? "已阻断 " + g.blocked : "守卫离线"}
+        </div>
+        <Card>
+          {g?.slots.map((s) => (
+            <div key={s.id}>
+              <button
+                type="button"
+                className={line + " w-full cursor-pointer p-4 text-sm hover:bg-muted/40"}
+                onClick={() => c.expand(String(s.id))}
+              >
+                <span className="shrink-0">槽位 {s.id}</span>
+                <span className="min-w-0 flex-1 truncate text-left">
+                  {s.ip || "未核验"} · {s.country} · {s.node}
+                </span>
+                <span className="shrink-0 text-xs">
+                  {s.standby ? "备用" : s.duplicate ? "出口重复" : s.ready ? "正常" : "阻断"}
+                </span>
+                <ChevronDownIcon className="size-4" />
+              </button>
+              {state.expanded === String(s.id) ? (
+                <div className="space-y-4 bg-muted/30 p-4">
+                  <Pairs rows={slotDetails(s)} />
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!s.ready || state.busy}
+                      onClick={() => c.browser(s)}
+                    >
+                      隔离浏览器
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!s.ip}
+                      onClick={() => c.form({ kind: "adopt", slot: s })}
+                    >
+                      采纳出口
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => c.form({ kind: "edit", slot: s })}
+                    >
+                      编辑策略
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </Card>
+      </div>
+      <div className="space-y-3">
+        <div className={line}>
+          <h2 className={title}>实时日志</h2>
+          <div className="flex gap-1">
+            {channels.map((k) => (
+              <Button
+                key={k}
+                size="xs"
+                variant={state.channel === k ? "secondary" : "ghost-muted"}
+                onClick={() => c.guard(state.selected, k)}
+              >
+                {guardLogKinds[k]}
+              </Button>
+            ))}
+          </div>
+        </div>
+        <Card>
+          {state.logs.length ? (
+            state.logs.map((l) => (
+              <div
+                key={[l.at, l.slot, l.target, l.result, l.ms, l.reason].join(":")}
+                className={line + " px-4 py-2 text-xs"}
+              >
+                <span className="text-muted-foreground">
+                  {guardDate(l.at)} · 槽位 {l.slot ?? state.selected.slice(-1)}
+                </span>
+                <span className="flex-1 wrap-anywhere">
+                  {l.target} {l.result} {l.reason}
+                </span>
+                <span>{l.ms != null ? l.ms + " ms" : ""}</span>
+              </div>
+            ))
+          ) : (
+            <p className="p-4 text-sm text-muted-foreground">暂无记录</p>
+          )}
+        </Card>
+      </div>
+    </>
+  );
 }
-function Form({form,state,c,data}:{form:GuardForm}&Controls){
- const [fields,set]=useState(()=>guardDefaults(form,data.notes));
- const [backup,saveBackup]=useState<unknown>();
- const update=(key:string,value:string)=>set(prev=>({...prev,[key]:value}));
- async function read(file?:File){
-  if(!file||file.size>2000000)throw Error("请检查备份文件");
-  saveBackup(JSON.parse(await file.text()))
- }
- return <Dialog open onOpenChange={open=>{if(!open&&!state.busy)c.form(null)}}><DialogPopup>
- <form className="grid gap-4" autoComplete="off" onSubmit={e=>{e.preventDefault();c.submit(fields,backup)}}>
- <DialogTitle>{formTitles[form.kind]}</DialogTitle>
- {formDescription(form)?<DialogDescription>{formDescription(form)}</DialogDescription>:null}
- {guardFields(form).map(f=><label key={f.key} className={line+" text-sm"}>{f.label}
- {f.type==="file"?<input type="file" className="max-w-56" accept=".json" onChange={e=>{saveBackup(undefined);void read(e.target.files?.[0]).catch(()=>c.fail(Error("无法读取备份")))}}/>:f.type==="toggle"?<input type="checkbox" checked={fields[f.key]==="true"} onChange={e=>update(f.key,String(e.target.checked))}/>:f.options?<select className={fieldClass} value={fields[f.key]??f.options[0]} onChange={e=>update(f.key,e.target.value)}>{f.options.map(v=><option key={v}>{v}</option>)}</select>:<input className={fieldClass} type={f.type==="secret"?"password":"text"} autoComplete="off" placeholder={f.placeholder} value={fields[f.key]??""} onChange={e=>update(f.key,e.target.value)}/>}</label>)}
- {state.error?<div role="alert" className="text-destructive">{state.error}</div>:null}
- <DialogFooter><Button type="button" variant="outline" disabled={state.busy} onClick={()=>c.form(null)}>取消</Button><Button type="submit" disabled={state.busy}>{form.kind==="remove"?"确认删除":"确认"}</Button></DialogFooter>
- </form></DialogPopup></Dialog>
+function Warm({ c, state, data }: Controls) {
+  const busy = state.busy || data.busy;
+  return (
+    <>
+      <div className={line + " flex-wrap"}>
+        <h2 className={title}>GPT-6.3 Astra</h2>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="ghost-muted"
+            size="sm"
+            onClick={() => c.form({ kind: "config", settings: data.config })}
+          >
+            定时与提醒
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => c.warm("all", undefined, true)}
+          >
+            演练
+          </Button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => c.warm("cold")}>
+            仅预热冷号
+          </Button>
+          <Button size="sm" disabled={busy} onClick={() => c.warm("all")}>
+            全部预热
+          </Button>
+        </div>
+      </div>
+      <Card>
+        {data.accounts
+          .filter((a) => a.provider === "codex")
+          .map((a) => (
+            <div key={a.id} className={line + " px-4 py-3 text-sm"}>
+              <span className="min-w-0 flex-1 truncate">{accountTitle(a)}</span>
+              <span className="text-xs text-muted-foreground">{a.state}</span>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={busy || !warmAvailable(a)}
+                onClick={() => c.warm("one", a.id)}
+              >
+                预热
+              </Button>
+            </div>
+          ))}
+      </Card>
+      <h2 className={title}>预热记录</h2>
+      {data.error ? <p className="text-destructive">{data.error}</p> : null}
+      <Card>
+        {data.history.length ? (
+          data.history.map((x) => (
+            <div
+              key={[x.at, x.account, x.mode, x.status].join(":")}
+              className={line + " px-4 py-2 text-xs"}
+            >
+              <span className="shrink-0 text-muted-foreground">
+                {guardDate(x.at)} · {warmLabel(x)}
+              </span>
+              <span className="flex-1 truncate">{x.account}</span>
+              <span>
+                {warmResult(x)} {x.status || ""}
+              </span>
+            </div>
+          ))
+        ) : (
+          <p className="p-4 text-muted-foreground">暂无记录</p>
+        )}
+      </Card>
+    </>
+  );
 }
-function GuardContent({id}:{id:EnvironmentId|null}){
- const [c]=useState(()=>createGuardView(async(op,body,signal)=>{
- const response=await fetchWebCustomApi("/api/custom/ai-guard/"+op,{environmentId:id,method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal,timeoutMs:op==="warm"?300000:op==="guard"?95000:18000,throwOnHttpError:false});
- if(!response.ok)throw Error(response.status===403?"当前连接没有管理权限":response.status===400?"请检查输入、出口状态或备份口令":"请检查所选电脑上的微光和守卫服务");
- return response.json();
- }));
- const state=useSyncExternalStore(c.subscribe,c.snapshot);
- // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop polling and cancel requests when the page or selected computer changes.
- useEffect(()=>c.start(),[c]);
- const {data}=state;
- const props=data?{data,state,c}:null;
- return <ScrollArea className="min-h-0 flex-1" observeContent><WorkspacePageContainer width="wide" className="@container/guard gap-4">
- <div className={line}><ToggleGroup aria-label="守卫功能" variant="segmented" value={[state.tab]} onValueChange={v=>{const tab=guardTabs.find(x=>x.value===v[0]);if(tab)c.tab(tab.value)}}>{guardTabs.map(x=><Toggle value={x.value} key={x.value}>{x.label}</Toggle>)}</ToggleGroup>
- <Button aria-label="刷新" size="icon-sm" variant="ghost-muted" onClick={()=>void c.refresh()}><RefreshCwIcon/></Button></div>
- {state.error&&!state.form?<div role="alert" className="text-sm text-destructive">{state.error}</div>:null}
- {state.message?<p role="status" className="text-sm text-muted-foreground select-text">{state.message}</p>:null}
- {props?(state.tab==="accounts"?<Accounts {...props}/>:state.tab==="guards"?<Guards {...props}/>:state.tab==="warm"?<Warm {...props}/>:<Codes {...props}/>):!state.error?<p className="text-sm text-muted-foreground">正在读取账号…</p>:null}
- {props&&state.form?<Form form={state.form} {...props}/>:null}
- </WorkspacePageContainer></ScrollArea>
+function Codes({ c, data }: Controls) {
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => c.form({ kind: "add" })}>
+          添加验证码
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => c.form({ kind: "export" })}>
+          加密备份
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => c.form({ kind: "import" })}>
+          还原备份
+        </Button>
+      </div>
+      <Card>
+        {data.codes.length ? (
+          data.codes.map((e) => (
+            <div key={e.id} className={line + " p-4"}>
+              <span className="flex-1 truncate">{e.label}</span>
+              <Code entry={e} c={c} />
+              <Button
+                variant="ghost-destructive"
+                size="sm"
+                onClick={() => c.form({ kind: "remove", entry: e })}
+              >
+                删除
+              </Button>
+            </div>
+          ))
+        ) : (
+          <p className="p-5 text-sm text-muted-foreground">
+            可在账号详情里绑定验证码，也可以单独添加。
+          </p>
+        )}
+      </Card>
+    </>
+  );
 }
-export function AiGuardPage(){
- const t=useCustomText();
- const {allTargets,primaryEnvironmentId}=useMultiHostEnvironments();
- const [selection,select]=useState<EnvironmentId|null>(null);
- const id=selection??primaryEnvironmentId??allTargets[0]?.environmentId??null;
- return <SidebarInset className="h-dvh min-h-0 overflow-hidden"><WorkspacePageHeader electron={isElectron} className="border-b">
- <h1 className="text-sm font-medium">{t("AI Guard")}</h1>
- {allTargets.length>1?<select className="max-w-48 rounded-md bg-transparent text-xs text-muted-foreground [-webkit-app-region:no-drag]" aria-label="电脑" value={id??""} onChange={e=>select(EnvironmentId.make(e.target.value))}>{allTargets.map(x=><option value={x.environmentId} key={x.environmentId}>{x.label}</option>)}</select>:null}
- </WorkspacePageHeader>
- {isGuardHost()?<GuardContent key={id} id={id}/>:<p className="m-auto text-sm text-muted-foreground">请在微光桌面端或手机端打开守卫。</p>}
- </SidebarInset>
+function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
+  const [fields, set] = useState(() => guardDefaults(form, data.notes));
+  const [backup, saveBackup] = useState<unknown>();
+  const update = (key: string, value: string) => set((prev) => ({ ...prev, [key]: value }));
+  async function read(file?: File) {
+    if (!file || file.size > 2000000) throw Error("请检查备份文件");
+    saveBackup(JSON.parse(await file.text()));
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !state.busy) c.form(null);
+      }}
+    >
+      <DialogPopup>
+        <form
+          className="grid gap-4"
+          autoComplete="off"
+          onSubmit={(e) => {
+            e.preventDefault();
+            c.submit(fields, backup);
+          }}
+        >
+          <DialogTitle>{formTitles[form.kind]}</DialogTitle>
+          {formDescription(form) ? (
+            <DialogDescription>{formDescription(form)}</DialogDescription>
+          ) : null}
+          {guardFields(form).map((f) => (
+            <label key={f.key} className={line + " text-sm"}>
+              {f.label}
+              {f.type === "file" ? (
+                <input
+                  type="file"
+                  className="max-w-56"
+                  accept=".json"
+                  onChange={(e) => {
+                    saveBackup(undefined);
+                    void read(e.target.files?.[0]).catch(() => c.fail(Error("无法读取备份")));
+                  }}
+                />
+              ) : f.type === "toggle" ? (
+                <input
+                  type="checkbox"
+                  checked={fields[f.key] === "true"}
+                  onChange={(e) => update(f.key, String(e.target.checked))}
+                />
+              ) : f.options ? (
+                <select
+                  className={fieldClass}
+                  value={fields[f.key] ?? f.options[0]}
+                  onChange={(e) => update(f.key, e.target.value)}
+                >
+                  {f.options.map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  className={fieldClass}
+                  type={f.type === "secret" ? "password" : "text"}
+                  autoComplete="off"
+                  placeholder={f.placeholder}
+                  value={fields[f.key] ?? ""}
+                  onChange={(e) => update(f.key, e.target.value)}
+                />
+              )}
+            </label>
+          ))}
+          {state.error ? (
+            <div role="alert" className="text-destructive">
+              {state.error}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={state.busy}
+              onClick={() => c.form(null)}
+            >
+              取消
+            </Button>
+            <Button type="submit" disabled={state.busy}>
+              {form.kind === "remove" ? "确认删除" : "确认"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+function GuardContent({ id }: { id: EnvironmentId | null }) {
+  const [c] = useState(() =>
+    createGuardView(async (op, body, signal) => {
+      const response = await fetchWebCustomApi("/api/custom/ai-guard/" + op, {
+        environmentId: id,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+        timeoutMs: op === "warm" ? 300000 : op === "guard" ? 95000 : 18000,
+        throwOnHttpError: false,
+      });
+      if (!response.ok)
+        throw Error(
+          response.status === 403
+            ? "当前连接没有管理权限"
+            : response.status === 400
+              ? "请检查输入、出口状态或备份口令"
+              : "请检查所选电脑上的微光和守卫服务",
+        );
+      return response.json();
+    }),
+  );
+  const state = useSyncExternalStore(c.subscribe, c.snapshot);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop polling and cancel requests when the page or selected computer changes.
+  useEffect(() => c.start(), [c]);
+  const { data } = state;
+  const props = data ? { data, state, c } : null;
+  return (
+    <ScrollArea className="min-h-0 flex-1" observeContent>
+      <WorkspacePageContainer width="wide" className="@container/guard gap-4">
+        <div className={line}>
+          <ToggleGroup
+            aria-label="守卫功能"
+            variant="segmented"
+            value={[state.tab]}
+            onValueChange={(v) => {
+              const tab = guardTabs.find((x) => x.value === v[0]);
+              if (tab) c.tab(tab.value);
+            }}
+          >
+            {guardTabs.map((x) => (
+              <Toggle value={x.value} key={x.value}>
+                {x.label}
+              </Toggle>
+            ))}
+          </ToggleGroup>
+          <Button
+            aria-label="刷新"
+            size="icon-sm"
+            variant="ghost-muted"
+            onClick={() => void c.refresh()}
+          >
+            <RefreshCwIcon />
+          </Button>
+        </div>
+        {state.error && !state.form ? (
+          <div role="alert" className="text-sm text-destructive">
+            {state.error}
+          </div>
+        ) : null}
+        {state.message ? (
+          <p role="status" className="text-sm text-muted-foreground select-text">
+            {state.message}
+          </p>
+        ) : null}
+        {props ? (
+          state.tab === "accounts" ? (
+            <Accounts {...props} />
+          ) : state.tab === "guards" ? (
+            <Guards {...props} />
+          ) : state.tab === "warm" ? (
+            <Warm {...props} />
+          ) : (
+            <Codes {...props} />
+          )
+        ) : !state.error ? (
+          <p className="text-sm text-muted-foreground">正在读取账号…</p>
+        ) : null}
+        {props && state.form ? <Form form={state.form} {...props} /> : null}
+      </WorkspacePageContainer>
+    </ScrollArea>
+  );
+}
+export function AiGuardPage() {
+  const t = useCustomText();
+  const { allTargets, primaryEnvironmentId } = useMultiHostEnvironments();
+  const [selection, select] = useState<EnvironmentId | null>(null);
+  const id = selection ?? primaryEnvironmentId ?? allTargets[0]?.environmentId ?? null;
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      <WorkspacePageHeader electron={isElectron} className="border-b">
+        <h1 className="text-sm font-medium">{t("AI Guard")}</h1>
+        {allTargets.length > 1 ? (
+          <select
+            className="max-w-48 rounded-md bg-transparent text-xs text-muted-foreground [-webkit-app-region:no-drag]"
+            aria-label="电脑"
+            value={id ?? ""}
+            onChange={(e) => select(EnvironmentId.make(e.target.value))}
+          >
+            {allTargets.map((x) => (
+              <option value={x.environmentId} key={x.environmentId}>
+                {x.label}
+              </option>
+            ))}
+          </select>
+        ) : null}
+      </WorkspacePageHeader>
+      {isGuardHost() ? (
+        <GuardContent key={id} id={id} />
+      ) : (
+        <p className="m-auto text-sm text-muted-foreground">请在微光桌面端或手机端打开守卫。</p>
+      )}
+    </SidebarInset>
+  );
 }

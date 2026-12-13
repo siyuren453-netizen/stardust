@@ -48,6 +48,18 @@ const pages = NodeFS.readdirSync(sourceDirectory, { recursive: true, encoding: "
   .sort((left, right) => left.file.localeCompare(right.file));
 
 it.each(pages)("$file clears the native workspace header", ({ file, source }) => {
+  // The assistant transcript uses the measured overlay so its scroll anchor includes the header.
+  if (file === "features/assistants/AssistantConversationView.tsx") {
+    expect(source).toContain('contentInsetAdjustmentBehavior="never"');
+    expect(source).toContain("paddingTop: props.topOverlap + 12");
+    const route = NodeFS.readFileSync(
+      NodePath.join(sourceDirectory, "features/assistants/AssistantChatRouteScreen.tsx"),
+      "utf8",
+    );
+    expect(route).toContain("const barOverlap = useBarOverlap()");
+    expect(route).toContain("topOverlap={barOverlap}");
+    return;
+  }
   const ast = babel.parseSync(source, {
     babelrc: false,
     configFile: false,

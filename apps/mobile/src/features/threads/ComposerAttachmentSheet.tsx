@@ -31,6 +31,7 @@ export interface ComposerAttachmentSheetProps {
   readonly onPickVideos?: () => Promise<void>;
   readonly onTakePhoto?: () => Promise<void>;
   readonly onPickFiles: () => Promise<void>;
+  readonly dictation?: { readonly label: string; readonly start: () => void } | undefined;
   readonly onAttachRecentPhotos?: (items: ReadonlyArray<RecentPhotoItem>) => Promise<void>;
 }
 
@@ -195,7 +196,7 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
 
   const showFilesRow = props.supportsFiles;
   const showVideosRow = props.supportsFiles && props.onPickVideos !== undefined;
-  const showActionCard = showFilesRow || showVideosRow;
+  const showActionCard = showFilesRow || showVideosRow || props.dictation !== undefined;
   const hasPhotoAccess = permission === "granted" || permission === "limited";
 
   return (
@@ -439,6 +440,30 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
               className="mx-4 mt-4 overflow-hidden rounded-[20px] bg-subtle"
               style={{ borderCurve: "continuous" }}
             >
+              {props.dictation ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={props.dictation.label}
+                  disabled={attaching}
+                  onPress={() => {
+                    if (props.dictation) runAfterClose(props.dictation.start);
+                  }}
+                  className="min-h-[54px] flex-row items-center gap-3.5 px-4 active:opacity-70"
+                >
+                  <SymbolView
+                    name="mic"
+                    size={20}
+                    tintColorClassName="accent-foreground"
+                    type="monochrome"
+                  />
+                  <AppText className="text-[16px] font-t3-medium text-foreground">
+                    {props.dictation.label}
+                  </AppText>
+                </Pressable>
+              ) : null}
+              {props.dictation && (showFilesRow || showVideosRow) ? (
+                <View className="ml-[50px] h-px bg-border/60" />
+              ) : null}
               {showFilesRow ? (
                 <Pressable
                   accessibilityRole="button"

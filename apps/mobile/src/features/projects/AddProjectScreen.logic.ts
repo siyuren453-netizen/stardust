@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { canCreateProjectInEnvironment } from "@t3tools/client-runtime/operations/projects";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { type EnvironmentId, FilesystemBrowseError } from "@t3tools/contracts";
@@ -38,9 +39,15 @@ export function resolveAddProjectEnvironment<
   }
 
   return (
+    preferredMac(
+      environmentOptions.filter((environment) =>
+        canCreateProjectInEnvironment(environment.connectionState),
+      ),
+    ) ??
     environmentOptions.find((environment) =>
       canCreateProjectInEnvironment(environment.connectionState),
-    ) ?? null
+    ) ??
+    null
   );
 }
 

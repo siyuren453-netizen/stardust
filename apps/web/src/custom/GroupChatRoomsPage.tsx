@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { GroupRoomRuntimePanel } from "./GroupRoomRuntimePanel";
 import { BotGroupApprovalDock } from "./BotGroupApprovalDock";
 import { BotGroupMemberAvatar } from "./BotGroupFaceCluster";
@@ -148,7 +149,14 @@ function GroupChatRoomsContent() {
     threadShellByKey.set(`${thread.environmentId}:${thread.id}`, thread);
   }
 
+  const mac = preferredMac(
+    connectedEnvironmentIds.map((environmentId) => ({
+      environmentId,
+      serverConfig: serverConfigsByEnv.get(environmentId),
+    })),
+  );
   const defaultProject =
+    liveProjects.find((p) => p.environmentId === mac?.environmentId) ??
     liveProjects.find((project) => connectedSet.has(project.environmentId)) ??
     liveProjects[0] ??
     null;

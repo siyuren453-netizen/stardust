@@ -3045,14 +3045,14 @@ describe("deriveMessagesTimelineRows", () => {
   });
 
   it.each([
-    ["the later success is hidden", ["failed", "completed", "info"], false],
-    ["the later success is visible", ["failed", "info", "completed"], false],
+    ["the later success is hidden", ["failed", "completed", "info"], true],
+    ["the later success is visible", ["failed", "info", "completed"], true],
     ["an error-toned entry recovers", ["error", "info", "completed"], false],
     ["the final failure is hidden", ["completed", "failed", "info"], true],
     ["the final failure is visible", ["failed", "info", "failed"], true],
     ["the only failure is visible", ["completed", "info", "failed"], true],
   ] as const)(
-    "uses the final tool call for mixed work groups when %s",
+    "marks any failed tool inside a collapsed group when %s",
     (_, statuses, hasFailure) => {
       const timelineEntries = statuses.map((status, index) => {
         const id = `work-${index}`;
@@ -4820,11 +4820,12 @@ describe("failed turn transcript", () => {
     { position: "historical", failureClass: "provider_error" },
     { position: "historical", failureClass: "usage_limit" },
     { position: "latest", failureClass: "usage_limit" },
+    { position: "latest", failureClass: "provider_error" },
   ] as const)(
     "keeps $position $failureClass failures visible with preceding work grouped appropriately",
     ({ position, failureClass }) => {
       const isLatest = position === "latest";
-      const commands = isLatest ? ["pwd", "ls", "false"] : ["pwd"];
+      const commands = ["pwd", "ls", "false"];
       const runId = RunId.make("failed-run");
       const threadId = ThreadId.make("failed-thread");
       const at = DateTime.makeUnsafe("2026-09-20T12:00:00Z");
@@ -4930,11 +4931,9 @@ describe("failed turn transcript", () => {
       );
       const work = rows.flatMap((row) => (row.kind === "work" ? row.groupedEntries : []));
       expect(rows.find((row) => row.kind === "work-toggle")).toEqual(
-        isLatest ? expect.objectContaining({ hiddenCount: 3, expanded: false }) : undefined,
+        expect.objectContaining({ hiddenCount: 3, expanded: false }),
       );
-      expect(work.map((entry) => entry.id)).toEqual(
-        isLatest ? ["failure"] : ["command", "failure"],
-      );
+      expect(work.map((entry) => entry.id)).toEqual(["failure"]);
       expect(work.at(-1)?.detail).toBe("The provider stopped this turn.\nRetry later.");
       expect(work.at(-1)?.createdAt).toBe("2026-09-20T12:00:00.000Z");
       if (isLatest) {
@@ -4950,7 +4949,6 @@ describe("failed turn transcript", () => {
             startedAt: DateTime.formatIso(at),
             completedAt: DateTime.formatIso(at),
           },
-          usageLimitRunId: runId,
           isWorking: false,
           turnDiffSummaries: [],
           supportsConversationRollback: false,

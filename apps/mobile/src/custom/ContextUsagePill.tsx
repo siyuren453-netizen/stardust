@@ -1,10 +1,11 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
 import { AppText } from "../components/ui/AppText";
+import * as Dialog from "../components/ui/Dialog";
 import { Button } from "../components/ui/Button";
 import { Sheet } from "../components/ui/Sheet";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
@@ -106,11 +107,12 @@ export interface ContextUsagePillProps {
 
 export function ContextUsagePill(props: ContextUsagePillProps) {
   const gt = useGT();
+  const inFlight = useRef(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [submittingCompact, setSubmittingCompact] = useState(false);
 
   const displayLabel =
-    props.state.hasData && props.state.compactLabel.length > 0 ? props.state.compactLabel : "—";
+    props.state.hasData && props.state.compactLabel.length > 0 ? props.state.compactLabel : "–";
 
   const palette = getMobileContextPalette(props.state.level, props.appearance);
   const effectivePercent = props.state.usedPercent ?? props.state.displayPercent;
@@ -127,19 +129,20 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
   };
 
   const triggerCompact = () => {
-    if (!props.onCompact || !compactAvailable) return;
+    if (!props.onCompact || !compactAvailable || inFlight.current) return;
+    inFlight.current = true;
     const onCompact = props.onCompact;
     void Haptics.selectionAsync();
     setSubmittingCompact(true);
     void Promise.resolve()
       .then(() => onCompact())
-      .then(
-        () => {
-          setSheetOpen(false);
-        },
-        () => undefined,
-      )
+      .then((result) => {
+        if (result === null) throw Error();
+        setSheetOpen(false);
+      })
+      .catch(() => Dialog.alert(gt("Message failed to send"), gt("Try again in a moment.")))
       .finally(() => {
+        inFlight.current = false;
         setSubmittingCompact(false);
       });
   };
@@ -148,17 +151,20 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
     <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Context usage {label}, tap for details", {
-          label: displayLabel,
-        })}
-        onPress={() => {
-          void Haptics.selectionAsync();
-          setSheetOpen(true);
-        }}
+        accessibilityLabel={
+          compactAvailable
+            ? gt("Compact context (/compact)")
+            : gt("Context usage {label}, tap for details", {
+                label: displayLabel,
+              })
+        }
+        accessibilityState={{ busy: compactBusy }}
+        onPress={compactAvailable ? triggerCompact : () => setSheetOpen(true)}
+        onLongPress={() => setSheetOpen(true)}
         hitSlop={6}
         className={
           props.inlineComposer
-            ? "h-8 shrink-0 flex-row items-center gap-1.5 rounded-full px-1.5 active:opacity-65"
+            ? "h-11 shrink-0 flex-row items-center gap-1 rounded-full px-1 active:opacity-65"
             : "h-[30px] shrink-0 flex-row items-center gap-1.5 rounded-full px-2 active:opacity-65"
         }
       >
@@ -173,7 +179,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
           className="font-t3-medium tabular-nums"
           style={{ color: ringColors.text }}
         >
-          {displayLabel}
+          {compactBusy ? "…" : displayLabel}
         </AppText>
       </Pressable>
 
@@ -198,7 +204,7 @@ export function ContextUsagePill(props: ContextUsagePillProps) {
                   className="font-t3-bold text-2xl tabular-nums"
                   style={{ color: palette.text }}
                 >
-                  {displayLabel}
+                  {compactBusy ? "…" : displayLabel}
                 </AppText>
                 <View
                   className="rounded-full px-2.5 py-0.5"

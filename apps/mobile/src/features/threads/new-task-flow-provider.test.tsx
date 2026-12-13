@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   savedConnections: vi.fn(),
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
+  restoreModel: vi.fn((value: unknown) => value),
 }));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
@@ -82,7 +83,7 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 }));
 vi.mock("../../state/use-model-option-memory", () => ({
   rememberModelOptions: vi.fn(),
-  withRememberedModelOptions: (value: unknown) => value,
+  withRememberedModelOptions: mocks.restoreModel,
 }));
 vi.mock("../../state/use-composer-drafts", () => ({
   composerDraftsLoadedAtom: Atom.make(true),
@@ -267,7 +268,7 @@ function setup(projects = [project("one", "a"), project("one", "b"), project("tw
       );
       // The draft screen applies a project whenever it shows without a draft.
       if (active && current.draftKey === null) {
-        await act(async () => current.setProject(projects[0]!));
+        await act(async () => current.setProject(current.selectedProject ?? projects[0]!));
       }
     },
     async emit(cwd: string, branch: string, isRepo = true) {
@@ -294,9 +295,61 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
   });
 });
 
+it("keeps an explicit effort picked with a new model ahead of its remembered effort", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: ["first", "second"].map((slug) => ({
+          slug,
+          name: slug,
+          capabilities: null,
+          isCustom: false,
+        })),
+      },
+    ],
+    settings: DEFAULT_SERVER_SETTINGS,
+  });
+  await screen.render(true);
+  const remembered = [{ id: "effort", value: "low" }];
+  const explicit = [{ id: "effort", value: "high" }];
+  mocks.restoreModel.mockReturnValueOnce({
+    instanceId: "codex",
+    model: "second",
+    options: remembered,
+  });
+  act(() => screen.current.setSelectedModelKey("codex:second", explicit));
+  expect(screen.snapshot(screen.current.draftKey).modelSelection).toMatchObject({
+    model: "second",
+    options: explicit,
+  });
+  act(() => screen.current.setSelectedModelKey("codex:second"));
+  expect(screen.snapshot(screen.current.draftKey).modelSelection?.options).toEqual(remembered);
+});
+
 function machine(id: string, connectionState = "connected") {
   return { environmentId: EnvironmentId.make(id), environmentLabel: id, connectionState };
 }
+
+it("defaults to the Mac even when a PC is listed first and keeps a manual switch", async () => {
+  using screen = setup();
+  mocks.workspaceEnvironments.mockReturnValue([
+    machine("one"),
+    { ...machine("two"), platform: "darwin" },
+  ]);
+  await screen.render(true);
+  expect(screen.current.selectedProject?.environmentId).toBe("two");
+  await act(async () => {
+    expect(await screen.current.switchEnvironment(EnvironmentId.make("one"))).toBe(true);
+  });
+  await screen.render(true);
+  expect(screen.current.selectedProject?.environmentId).toBe("one");
+});
 
 it("lists a saved machine without the current project and switches to its first open project", async () => {
   const original = project("one", "a");

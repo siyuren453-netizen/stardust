@@ -17,6 +17,7 @@ export function ComposerAttachmentButton(props: {
   readonly onPickVideos?: () => Promise<void>;
   readonly onTakePhoto?: () => Promise<void>;
   readonly onPickFiles: () => Promise<void>;
+  readonly dictation?: { readonly label: string; readonly start: () => void } | undefined;
   readonly onAttachRecentPhotos?: (items: ReadonlyArray<RecentPhotoItem>) => Promise<void>;
 }) {
   const gt = useGT();
@@ -56,6 +57,7 @@ export function ComposerAttachmentButton(props: {
         onPickVideos={props.onPickVideos}
         onTakePhoto={props.onTakePhoto}
         onPickFiles={props.onPickFiles}
+        dictation={props.dictation}
         onAttachRecentPhotos={props.onAttachRecentPhotos}
       />
     </>

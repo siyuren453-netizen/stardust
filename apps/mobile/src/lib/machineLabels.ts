@@ -1,4 +1,5 @@
-import { isPhoneLocalEnvironmentId, resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
+import { preferredMac } from "@t3tools/contracts";
+import { isPhoneLocalEnvironmentId, type EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -53,12 +54,7 @@ export function buildMobileMachineContext(
         ? enabledComputerEnvironments
         : computerEnvironments;
   const primaryEnv =
-    primaryCandidates.find((env) => {
-      const machine = resolveEnvironmentMachineKind(
-        (env as { readonly serverConfig?: Parameters<typeof resolveEnvironmentMachineKind>[0] }).serverConfig ?? null,
-      );
-      return machine === "mac-mini" || machine === "mac-studio";
-    }) ??
+    preferredMac(primaryCandidates) ??
     primaryCandidates.find((env) => env.relayManaged !== true) ??
     primaryCandidates[0] ??
     null;

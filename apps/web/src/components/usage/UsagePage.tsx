@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import "./usagePresentation.css";
 import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { useQuotaPanelText } from "../../custom/i18n/quotaPanelText";
@@ -220,8 +221,20 @@ export function UsagePage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const refreshingRef = useRef(false);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const defaultMac = preferredMac(
+    [...presentations].map(([environmentId, p]) => ({
+      environmentId,
+      label: p.entry.target.label,
+      serverConfig: p.serverConfig,
+      connection: p.connection,
+    })),
+  )?.environmentId;
+  const [manualIds, setSelectedEnvironmentIds] = useState<
+    ReadonlySet<EnvironmentId> | null | undefined
+  >();
+  const selectedEnvironmentIds =
+    manualIds === undefined ? (defaultMac ? new Set([defaultMac]) : null) : manualIds;
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
@@ -237,7 +250,7 @@ export function UsagePage() {
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
   const showingKept = shown !== null && shown.window !== window;
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+
   const diskEnvironmentId =
     platformProfile.id === "mac"
       ? selectedEnvironments.find(

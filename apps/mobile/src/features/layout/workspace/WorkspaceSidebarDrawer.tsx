@@ -346,10 +346,7 @@ export function WorkspaceSidebarContent(props: {
       : null);
 
   const connectedEnvironments = machineContext.connectedComputerEnvironments;
-  const primaryEnvironmentId =
-    (activeThreadMatch ? decodeURIComponent(activeThreadMatch[1]!) : null) ??
-    threads.find((thread) => `${thread.environmentId}:${thread.id}` === activeThreadKey)
-      ?.environmentId;
+  const primaryEnvironmentId = machineContext.primaryEnvironmentId;
   const displayedHostEnvironments =
     machineContext.computerEnvironments.length > 0
       ? machineContext.computerEnvironments

@@ -372,10 +372,6 @@ const localMessageEntriesCache = new WeakMap<
   Extract<RawThreadFeedEntry, { readonly type: "message" }>
 >();
 const activityGroupsCache = new WeakMap<ThreadFeedActivity, ThreadFeedActivityGroup>();
-const failedActivityGroupsCache = new WeakMap<
-  ThreadFeedActivityGroup,
-  ReadonlyArray<ThreadFeedActivityGroup>
->();
 const presentedActivityGroupsCache = new WeakMap<
   ThreadFeedActivityGroup,
   {
@@ -2156,6 +2152,7 @@ export function deriveThreadFeedPresentation(
       if (
         entry.type === "activity-group" &&
         expandedEntryIds.has(entry.id) &&
+        !(display.expandProcessByDefault && entry.activities.length > 1) &&
         !isContextCompactionActivityGroup(entry) &&
         !isContextHandoffActivityGroup(entry)
       ) {
@@ -2184,26 +2181,14 @@ export function deriveThreadFeedPresentation(
         }
         continue;
       }
+      // A failure stays visible, but the commands that preceded it still form one disclosure.
       if (
         entry.type === "activity-group" &&
         entry.runId !== null &&
-        failedRunIds.has(entry.runId)
+        failedRunIds.has(entry.runId) &&
+        entry.activities.length === 1
       ) {
-        let rows = failedActivityGroupsCache.get(entry);
-        if (!rows) {
-          rows =
-            entry.activities.length === 1
-              ? [entry]
-              : entry.activities.map((activity) => ({
-                  type: "activity-group" as const,
-                  id: activity.id,
-                  createdAt: activity.createdAt,
-                  runId: activity.runId,
-                  activities: [activity],
-                }));
-          failedActivityGroupsCache.set(entry, rows);
-        }
-        result.push(...rows);
+        result.push(entry);
         continue;
       }
       appendPresentedFeedEntry(
@@ -2639,12 +2624,9 @@ function appendToolGroupRows(
     ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),
     ...(summaryToolIcon ? { summaryToolIcon } : {}),
     ...(thought ? { thought } : {}),
-    hasFailure: (() => {
-      const lastToolLike = activities.findLast((activity) => activity.toolLike);
-      return (
-        lastToolLike !== undefined && workEntryDisplayIndicatesToolFailure(lastToolLike.workEntry)
-      );
-    })(),
+    hasFailure: activities.some(
+      (activity) => activity.toolLike && workEntryDisplayIndicatesToolFailure(activity.workEntry),
+    ),
     live,
     shimmer,
   });

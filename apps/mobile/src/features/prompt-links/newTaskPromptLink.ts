@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import {
@@ -288,19 +289,21 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
 
 async function openScratchDraft(request: LinkedDraftRequest) {
   const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
-  const environmentId = promptLinkScratchEnvironmentId(
-    latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
-    appAtomRegistry
-      .get(workspaceConnections.environmentsAtom)
-      .filter(
-        (environment) =>
-          availableScratchWorkspaceRoot(
-            environment.connectionState,
-            serverConfigs.get(environment.environmentId),
-          ) !== null,
-      )
-      .map((environment) => environment.environmentId),
-  );
+  const eligible = appAtomRegistry
+    .get(workspaceConnections.environmentsAtom)
+    .filter(
+      (environment) =>
+        availableScratchWorkspaceRoot(
+          environment.connectionState,
+          serverConfigs.get(environment.environmentId),
+        ) !== null,
+    );
+  const environmentId =
+    preferredMac(eligible)?.environmentId ??
+    promptLinkScratchEnvironmentId(
+      latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
+      eligible.map((environment) => environment.environmentId),
+    );
   if (environmentId === null) {
     Dialog.alert(
       m(msg("Could not start without a project")),
@@ -332,6 +335,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
 function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftRequest) {
   // The clone screen lets the user pick another environment before cloning.
   const environmentId =
+    preferredMac(appAtomRegistry.get(workspaceConnections.environmentsAtom))?.environmentId ??
     appAtomRegistry.get(environmentProjects.projectsAtom)[0]?.environmentId ??
     appAtomRegistry.get(workspaceConnections.environmentsAtom)[0]?.environmentId ??
     null;

@@ -408,14 +408,25 @@ describe("mobile Swarm board client & selector", () => {
 describe("mobile rainy-window bubbles, localization & one-tap photo attachment guards", () => {
   const mobileSrcRoot = NodePath.resolve(import.meta.dirname, "..");
 
-  it("keeps Cobalt B user bubbles (14/14/14/4) and clean frameless assistant prose in ThreadFeed", () => {
-    const feedSource = NodeFS.readFileSync(
-      NodePath.join(mobileSrcRoot, "features/threads/ThreadFeed.tsx"),
-      "utf8",
-    );
-    expect(feedSource).toContain('userBackground: "#F1F3F6"');
-    expect(feedSource).toContain('userBackground: "#1E222A"');
-    expect(feedSource).toContain("borderBottomRightRadius: 4");
+  function readFeedSource() {
+    const root = NodePath.join(mobileSrcRoot, "features/threads");
+    return [
+      "ThreadFeed.tsx",
+      "feed/types.ts",
+      "feed/UserMessageRow.tsx",
+      "feed/FeedRowRenderers.tsx",
+      "feed/MessageActionButtons.tsx",
+      "feed/AssistantMarkdownContent.tsx",
+    ]
+      .map((name) => NodeFS.readFileSync(NodePath.join(root, name), "utf8"))
+      .join("\n");
+  }
+
+  it("keeps themed user bubbles and clean frameless assistant prose in ThreadFeed", () => {
+    const feedSource = readFeedSource();
+    expect(feedSource).toContain('userBackground: "#E6EDF6"');
+    expect(feedSource).toContain('userBackground: "#1E283A"');
+    expect(feedSource).toContain("borderBottomRightRadius: 6");
     expect(feedSource).not.toContain("assistantBackground:");
     expect(feedSource).not.toContain("#0F1A2C");
     expect(feedSource).toContain(
@@ -483,7 +494,7 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
 
     expect(detailSource).toContain("{props.draftMode || showContent ? (");
     expect(detailSource).toContain("inlineTrailingAccessory={");
-    expect(detailSource).toContain("compactRail");
+    expect(detailSource).toContain("inlineComposer");
     expect(draftSource).toContain(
       'const headingFirstLine = headingBreak < 0 ? "" : headingBefore.slice(0, headingBreak);',
     );
@@ -505,10 +516,7 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
       NodePath.join(mobileSrcRoot, "features/threads/ThreadDetailScreen.tsx"),
       "utf8",
     );
-    const feedSource = NodeFS.readFileSync(
-      NodePath.join(mobileSrcRoot, "features/threads/ThreadFeed.tsx"),
-      "utf8",
-    );
+    const feedSource = readFeedSource();
     const composerSource = NodeFS.readFileSync(
       NodePath.join(mobileSrcRoot, "features/threads/ThreadComposer.tsx"),
       "utf8",
@@ -538,10 +546,7 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
       NodePath.join(mobileSrcRoot, "features/threads/ThreadDetailScreen.tsx"),
       "utf8",
     );
-    const feedSource = NodeFS.readFileSync(
-      NodePath.join(mobileSrcRoot, "features/threads/ThreadFeed.tsx"),
-      "utf8",
-    );
+    const feedSource = readFeedSource();
 
     expect(detailSource).toContain(
       "outlineOpen && !props.draftMode ? extractConversationOutlineItems(selectedThreadFeed) : []",
@@ -555,10 +560,7 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
       NodePath.join(mobileSrcRoot, "features/threads/ThreadDetailScreen.tsx"),
       "utf8",
     );
-    const feedSource = NodeFS.readFileSync(
-      NodePath.join(mobileSrcRoot, "features/threads/ThreadFeed.tsx"),
-      "utf8",
-    );
+    const feedSource = readFeedSource();
     const composerSource = NodeFS.readFileSync(
       NodePath.join(mobileSrcRoot, "features/threads/ThreadComposer.tsx"),
       "utf8",
@@ -581,7 +583,7 @@ describe("mobile rainy-window bubbles, localization & one-tap photo attachment g
     expect(detailSource).toContain("onInteractiveTouch={handleFeedInteractiveTouch}");
     expect(detailSource).not.toContain("railCardStyle");
 
-    expect(composerSource).toContain("const showMicAction");
+    expect(composerSource).toContain("dictation={");
     expect(composerSource).toContain("key={trailingActionKey}");
 
     expect(contextPillSource).toContain("MiniContextRing");

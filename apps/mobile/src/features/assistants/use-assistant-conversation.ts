@@ -407,6 +407,39 @@ export function useAssistantConversation(
     composerMenu.trigger !== null &&
     (composerMenu.items.length > 0 || composerMenu.isLoading || composerMenu.error !== null);
 
+  const canCompact =
+    !operateDenied &&
+    !sending &&
+    !runtimeActive &&
+    !activePendingApproval &&
+    !activePendingUserInput &&
+    chatBubbles.length > 0 &&
+    serverConfig?.providers.some(
+      (provider) =>
+        provider.instanceId === projection?.thread.modelSelection.instanceId &&
+        provider.slashCommands.some((cmd) => cmd.name === "compact"),
+    ) === true;
+  const compactContext = async () => {
+    if (!canCompact || !projection || sendingRef.current) return null;
+    sendingRef.current = true;
+    setSending(true);
+    try {
+      const attempt = await resolveAssistantTurnAttempt(null, {
+        threadId,
+        draft: { text: "/compact", attachments: [] },
+        settings: projection.thread,
+        dispatchMode: undefined,
+        prepareMessage: async () => ({ text: "/compact", attachments: [] }),
+      });
+      if (!attempt) return null;
+      const result = await startTurn({ environmentId, input: attempt.input });
+      if (result._tag === "Failure") return null;
+      return attempt.input.message.messageId;
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  };
   const handleSend = async (overrideMode?: AssistantFollowUpMode) => {
     if (sendingRef.current || operateDenied) return;
     const threadSettings = projection?.thread;
@@ -915,6 +948,8 @@ export function useAssistantConversation(
     composerMenu,
     showSlashCommandPopover,
     handleSend,
+    canCompact,
+    compactContext,
     handleStop,
     handleRespondToApproval,
     activeUserInputDraftMap,

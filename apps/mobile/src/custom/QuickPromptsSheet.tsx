@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile quick prompts sheet intentionally renders concise Chinese UI copy */
 import { isPhoneLocalEnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -39,16 +40,11 @@ export function QuickPromptsSheet(props: QuickPromptsSheetProps) {
   const hostEnvironments = environments.filter(
     (entry) => !isPhoneLocalEnvironmentId(entry.environmentId),
   );
+  const connected = hostEnvironments.filter((entry) => entry.connection.phase === "connected");
   const syncEnvironment =
-    hostEnvironments.find((entry) => {
-      const machine = entry.serverConfig?.environment.platform.machine;
-      return (machine === "mac-mini" || machine === "mac-studio") && entry.connection.phase === "connected";
-    }) ??
-    hostEnvironments.find((entry) => entry.connection.phase === "connected") ??
-    hostEnvironments.find((entry) => {
-      const machine = entry.serverConfig?.environment.platform.machine;
-      return machine === "mac-mini" || machine === "mac-studio";
-    }) ??
+    preferredMac(connected) ??
+    connected[0] ??
+    preferredMac(hostEnvironments) ??
     hostEnvironments[0] ??
     null;
   const syncEnvironmentId = syncEnvironment?.environmentId ?? null;

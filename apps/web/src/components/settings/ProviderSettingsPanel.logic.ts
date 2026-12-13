@@ -1,3 +1,4 @@
+import { preferredMac } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   AuthProvidersManageScope,
@@ -54,6 +55,8 @@ export function resolveSelectedProviderEnvironmentId(
   ) {
     return selectedEnvironmentId;
   }
+  const mac = preferredMac(environments);
+  if (mac) return mac.environmentId;
   if (
     primaryEnvironmentId !== null &&
     environments.some((environment) => environment.environmentId === primaryEnvironmentId)

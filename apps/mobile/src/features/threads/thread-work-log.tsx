@@ -1669,7 +1669,7 @@ export function ThreadWorkGroupToggle(props: {
             }}
             rowSizing={props.rowSizing}
           >
-            {props.shimmer ? (
+            {props.shimmer && !props.hasFailure ? (
               <ShimmeringWorkContent
                 environmentId={props.environmentId}
                 icon={icon}
@@ -1682,7 +1682,14 @@ export function ThreadWorkGroupToggle(props: {
             ) : (
               <>
                 <WorkLogIconSlot>
-                  {!props.hasFailure && !props.expanded ? (
+                  {props.hasFailure ? (
+                    <SymbolView
+                      name="exclamationmark.circle"
+                      size={14}
+                      tintColorClassName="accent-danger-foreground"
+                      type="monochrome"
+                    />
+                  ) : !props.expanded ? (
                     <NeutralStatusMark kind="done" appearance={props.themeAppearance} size={14} />
                   ) : (
                     <ToolActivityIconView

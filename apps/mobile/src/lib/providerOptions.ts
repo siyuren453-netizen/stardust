@@ -8,9 +8,51 @@ import type {
 } from "@t3tools/contracts";
 import {
   buildProviderOptionSelectionsFromDescriptors,
+  getProviderOptionCurrentLabel,
   getProviderOptionDescriptors,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
+import {
+  getDescriptorStringValue,
+  getPromptControlledTraits,
+  getTraitSelectChange,
+  isReasoningSelect,
+  selectableProviderOptionChoices,
+} from "@t3tools/client-runtime/model-traits";
+
+export function modelEffortMenu(input: {
+  readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
+  readonly selection: ModelSelection;
+  readonly reportedSelection?: ModelSelection | null | undefined;
+  readonly prompt: string;
+}) {
+  const { descriptors, selection, reportedSelection, prompt } = input;
+  const candidates = descriptors.filter(isReasoningSelect);
+  const descriptor =
+    candidates.find((candidate) => candidate.role === "reasoning") ?? candidates[0];
+  if (!descriptor) return null;
+  const choices = selectableProviderOptionChoices(descriptor);
+  const traits = getPromptControlledTraits(descriptors, prompt);
+  const promptControlled =
+    traits.ultrathinkPromptControlled && descriptor.id === traits.primarySelectDescriptor?.id;
+  if (choices.length < 2 && !(promptControlled && choices.length === 1)) return null;
+  const currentValue = promptControlled
+    ? "ultrathink"
+    : getDescriptorStringValue(descriptor, selection, reportedSelection);
+  return {
+    descriptor,
+    choices,
+    currentValue,
+    currentLabel: promptControlled
+      ? (descriptor.options.find((choice) => choice.id === currentValue)?.label ?? currentValue)
+      : getProviderOptionCurrentLabel(descriptor, selection, reportedSelection),
+    locked: promptControlled && traits.ultrathinkInBodyText,
+    change(value: string) {
+      if (!choices.some((choice) => choice.id === value)) return null;
+      return getTraitSelectChange({ ...traits, descriptors }, descriptor, prompt, value);
+    },
+  };
+}
 
 export function resolveProviderOptionDescriptors(input: {
   readonly capabilities: ModelCapabilities | null | undefined;

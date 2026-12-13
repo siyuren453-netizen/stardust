@@ -1,219 +1,234 @@
-import { join } from 'node:path'
-import { openSync, closeSync, readSync, statSync, existsSync, readFileSync } from 'node:fs'
-import { spawn } from 'node:child_process'
-import { setTimeout as delay } from 'node:timers/promises'
-import { overview, lines } from './accounts.mjs'
-import { atomic, requireValid } from './vault.mjs'
+import * as NodePath from "node:path";
+const { join } = NodePath;
+import * as NodeFS from "node:fs";
+const { openSync, closeSync, readSync, statSync, existsSync, readFileSync } = NodeFS;
+import * as NodeChildProcess from "node:child_process";
+const { spawn } = NodeChildProcess;
+import * as NodeTimersPromises from "node:timers/promises";
+const { setTimeout: delay } = NodeTimersPromises;
+import { overview, lines } from "./accounts.mjs";
+import { atomic, requireValid } from "./vault.mjs";
 
-const model = 'codex/gpt-6.3-astra'
+const model = "codex/gpt-6.3-astra";
 export function eligible(a, cold = false) {
   return (
-    a.provider === 'codex' &&
+    a.provider === "codex" &&
     a.ready &&
     a.slot?.port === 18900 + a.slot?.id &&
-    (a.state === '冷号' || (!cold && a.state === '运行中'))
-  )
+    (a.state === "冷号" || (!cold && a.state === "运行中"))
+  );
 }
 export function schedule(config, date, previous) {
-  const day = date.toDateString()
-  const time = [date.getHours(), date.getMinutes()].map((x) => String(x).padStart(2, '0')).join(':')
-  if (config.daily && time === config.time && previous !== day) return 'daily'
-  if (config.reset) return 'cold'
+  const day = date.toDateString();
+  const time = [date.getHours(), date.getMinutes()]
+    .map((x) => String(x).padStart(2, "0"))
+    .join(":");
+  if (config.daily && time === config.time && previous !== day) return "daily";
+  if (config.reset) return "cold";
 }
 function curl(args, stdin) {
   return new Promise((resolve, reject) => {
-    const p = spawn('/usr/bin/curl', ['-q', '-s', '--max-time', '45', ...args], {
-      stdio: ['pipe', 'pipe', 'ignore'],
-    })
-    let data = ''
-    p.stdout.setEncoding('utf8')
-    p.stdout.on('data', (x) => {
-      data += x
-      if (data.length > 1048576) p.kill()
-    })
-    p.stdin.on('error', () => {})
-    p.once('error', reject)
-    p.once('close', (code) => (code ? reject(Error()) : resolve(data)))
-    p.stdin.end(stdin)
-  })
+    const p = spawn("/usr/bin/curl", ["-q", "-s", "--max-time", "45", ...args], {
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    let data = "";
+    p.stdout.setEncoding("utf8");
+    p.stdout.on("data", (x) => {
+      data += x;
+      if (data.length > 1048576) p.kill();
+    });
+    p.stdin.on("error", () => {});
+    p.once("error", reject);
+    p.once("close", (code) => (code ? reject(Error()) : resolve(data)));
+    p.stdin.end(stdin);
+  });
 }
 export function verified(entries, account, responseId) {
   return (
     !!responseId &&
     entries.some(
       (e) =>
-        e.provider === 'codex' &&
+        e.provider === "codex" &&
         e.providerAccount === account &&
         e.status === 200 &&
         [model, model.slice(6)].includes(e.model) &&
         e.response_id === responseId,
     )
-  )
+  );
 }
 async function ignite(path, account) {
-  requireValid(!/[\r\n\0]/.test(account))
-  const offset = statSync(path).size
+  requireValid(!/[\r\n\0]/.test(account));
+  const offset = statSync(path).size;
   const body = JSON.stringify({
     model,
-    input: 'Reply with OK.',
-    reasoning: { effort: 'low' },
+    input: "Reply with OK.",
+    reasoning: { effort: "low" },
     max_output_tokens: 16,
-  })
+  });
   // curl 保留账号名中间点的 UTF-8 字节。网关标记是本机协议固定值。
   const raw = String(
     await curl(
       [
-        '--noproxy',
-        '*',
-        '-w',
-        '\n%{http_code}',
-        '-H',
-        'Content-Type: application/json',
-        '-H',
-        'Authorization: Bearer magpie',
-        '-H',
-        'X-Magpie-Account: ' + account,
-        '-H',
-        'X-Magpie-Agent: codex-warmup-bot',
-        '--data-binary',
-        '@-',
-        'http://127.0.0.1:3425/v1/responses',
+        "--noproxy",
+        "*",
+        "-w",
+        "\n%{http_code}",
+        "-H",
+        "Content-Type: application/json",
+        "-H",
+        "Authorization: Bearer magpie",
+        "-H",
+        "X-Magpie-Account: " + account,
+        "-H",
+        "X-Magpie-Agent: codex-warmup-bot",
+        "--data-binary",
+        "@-",
+        "http://127.0.0.1:3425/v1/responses",
       ],
       body,
     ),
-  )
-  const status = Number(raw.slice(-3))
+  );
+  const status = Number(raw.slice(-3));
   if (status !== 200) {
-    const until = Date.parse(raw.match(/rests until ([0-9T:+Z.-]+)/)?.[1] || '')
-    return { status, ok: false, ...(Number.isFinite(until) ? { until } : {}) }
+    const until = Date.parse(raw.match(/rests until ([0-9T:+Z.-]+)/)?.[1] || "");
+    return { status, ok: false, ...(Number.isFinite(until) ? { until } : {}) };
   }
-  let id
+  let id;
   try {
-    id = JSON.parse(raw.slice(0, -4)).id
+    id = JSON.parse(raw.slice(0, -4)).id;
   } catch {}
-  for (let i = 0; i < 8 && id; i++) {
-    await delay(300)
-    const fd = openSync(path, 'r')
+  if (!id) return { status, ok: false };
+  for (let i = 0; i < 8; i++) {
+    await delay(300);
+    const fd = openSync(path, "r");
     try {
-      const buffer = Buffer.alloc(262144)
-      const n = readSync(fd, buffer, 0, buffer.length, offset)
-      if (verified(lines(buffer.toString('utf8', 0, n)), account, id)) return { status, ok: true }
+      const buffer = Buffer.alloc(262144);
+      const n = readSync(fd, buffer, 0, buffer.length, offset);
+      if (verified(lines(buffer.toString("utf8", 0, n)), account, id)) return { status, ok: true };
     } finally {
-      closeSync(fd)
+      closeSync(fd);
     }
   }
-  return { status, ok: false }
+  return { status, ok: false };
 }
 async function notify(config, a, remaining) {
-  const title = 'AI 守卫 · 额度提醒',
-    body = a.provider + ' · 槽位 ' + (a.slot?.id || '—') + ' 剩余 ' + remaining + '%'
-  const url = new URL(config.url)
-  if (config.kind === 'Bark')
+  const title = "AI 守卫 · 额度提醒",
+    body = a.provider + " · 槽位 " + (a.slot?.id || "–") + " 剩余 " + remaining + "%";
+  const url = new URL(config.url);
+  if (config.kind === "Bark")
     url.pathname =
-      url.pathname.replace(/\/$/, '') + '/' + encodeURIComponent(title) + '/' + encodeURIComponent(body)
+      url.pathname.replace(/\/$/, "") +
+      "/" +
+      encodeURIComponent(title) +
+      "/" +
+      encodeURIComponent(body);
   const args =
-    config.kind === 'Bark'
+    config.kind === "Bark"
       ? []
-      : ['-H', 'Content-Type: application/json', '--data', JSON.stringify({ title, body })]
+      : ["-H", "Content-Type: application/json", "--data", JSON.stringify({ title, body })];
   // 通知地址可能含私密路径，不能出现在命令行。
   await curl(
     [
-      '--fail',
-      '--noproxy',
-      '',
-      '--proxy',
-      'http://127.0.0.1:' + a.port,
-      '-o',
-      '/dev/null',
+      "--fail",
+      "--noproxy",
+      "",
+      "--proxy",
+      "http://127.0.0.1:" + a.port,
+      "-o",
+      "/dev/null",
       ...args,
-      '-K',
-      '-',
+      "-K",
+      "-",
     ],
     'url = "' + url.href + '"\n',
-  )
+  );
 }
 export function engine(dir, store, v, { inspect = overview, send = ignite, alert = notify } = {}) {
-  const file = join(store, 'history.json')
-  const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { history: [], alerts: {} }
-  const save = () => atomic(file, state)
-  if (!existsSync(file)) save()
+  const file = join(store, "history.json");
+  const state = existsSync(file)
+    ? JSON.parse(readFileSync(file, "utf8"))
+    : { history: [], alerts: {} };
+  const save = () => atomic(file, state);
+  if (!existsSync(file)) save();
   let busy = false,
-    ticking = false
-  const status = () => inspect(dir, state.history)
-  async function warm({ mode, account = '', dry = false }, auto = false) {
-    requireValid(!busy, '已有预热任务进行中')
-    requireValid(['all', 'cold', 'one', 'daily'].includes(mode) && typeof dry === 'boolean')
-    busy = true
+    ticking = false;
+  const status = () => inspect(dir, state.history);
+  async function warm({ mode, account = "", dry = false }, auto = false) {
+    requireValid(!busy, "已有预热任务进行中");
+    requireValid(["all", "cold", "one", "daily"].includes(mode) && typeof dry === "boolean");
+    busy = true;
     try {
-      const snapshot = await status()
-      const results = []
+      const snapshot = await status();
+      const results = [];
       const list = snapshot.accounts.filter(
-        (a) => a.provider === 'codex' && (mode !== 'one' || a.id === account),
-      )
-      requireValid(list.length, '未找到账号')
+        (a) => a.provider === "codex" && (mode !== "one" || a.id === account),
+      );
+      requireValid(list.length, "未找到账号");
       for (const target of list) {
-        if (auto && !(mode === 'cold' ? v.config.reset : v.config.daily)) break
-        if (auto && mode === 'cold' && !eligible(target, true)) continue
-        const now = dry ? snapshot : await status()
-        const a = now.accounts.find((x) => x.id === target.id)
-        const item = { at: Date.now(), account: target.name, mode, dry }
-        let result
-        if (!now.gateway || !a || !eligible(a, mode === 'cold') || a.port !== target.port) {
-          if (auto && mode === 'cold') continue
-          result = { skip: !now.gateway ? '网关离线' : a?.port === target.port ? a?.state : '出口变动' }
-        } else if (dry) result = { plan: true }
+        if (auto && !(mode === "cold" ? v.config.reset : v.config.daily)) break;
+        if (auto && mode === "cold" && !eligible(target, true)) continue;
+        const now = dry ? snapshot : await status();
+        const a = now.accounts.find((x) => x.id === target.id);
+        const item = { at: Date.now(), account: target.name, mode, dry };
+        let result;
+        if (!now.gateway || !a || !eligible(a, mode === "cold") || a.port !== target.port) {
+          if (auto && mode === "cold") continue;
+          result = {
+            skip: !now.gateway ? "网关离线" : a?.port === target.port ? a?.state : "出口变动",
+          };
+        } else if (dry) result = { plan: true };
         else {
           try {
-            result = await send(join(dir, 'usage.jsonl'), a.name)
+            result = await send(join(dir, "usage.jsonl"), a.name);
           } catch {
-            result = { status: 0, ok: false }
+            result = { status: 0, ok: false };
           }
         }
-        const row = { ...item, ...result }
-        results.push(row)
-        state.history.unshift(row)
-        state.history.length = Math.min(state.history.length, 200)
-        save()
+        const row = { ...item, ...result };
+        results.push(row);
+        state.history.unshift(row);
+        state.history.length = Math.min(state.history.length, 200);
+        save();
       }
-      return results
+      return results;
     } finally {
-      busy = false
+      busy = false;
     }
   }
   async function tick(date = new Date()) {
-    const c = v.config
-    if (ticking || busy || !(c.daily || c.reset || c.notify)) return
-    ticking = true
-    state.error = ''
+    const c = v.config;
+    if (ticking || busy || !(c.daily || c.reset || c.notify)) return;
+    ticking = true;
+    state.error = "";
     try {
-      const mode = schedule(c, date, state.day)
-      if (mode === 'daily') {
-        state.day = date.toDateString()
-        save()
+      const mode = schedule(c, date, state.day);
+      if (mode === "daily") {
+        state.day = date.toDateString();
+        save();
       }
-      if (mode) await warm({ mode }, true)
+      if (mode) await warm({ mode }, true);
       if (c.notify) {
         for (const a of (await status()).accounts) {
-          const remaining = 100 - Math.max(a.five?.used ?? 0, a.week?.used ?? 0)
-          const level = remaining <= 0 ? 2 : remaining <= c.threshold ? 1 : 0
+          const remaining = 100 - Math.max(a.five?.used ?? 0, a.week?.used ?? 0);
+          const level = remaining <= 0 ? 2 : remaining <= c.threshold ? 1 : 0;
           if (level && level !== state.alerts[a.id]) {
             if (!a.ready) {
-              state.error = '有账号未绑定在线守卫，已跳过该账号的通知'
-              continue
+              state.error = "有账号未绑定在线守卫，已跳过该账号的通知";
+              continue;
             }
-            await alert(c, a, remaining)
+            await alert(c, a, remaining);
           }
           if (state.alerts[a.id] !== level) {
-            state.alerts[a.id] = level
-            save()
+            state.alerts[a.id] = level;
+            save();
           }
         }
       }
     } catch {
-      state.error = '自动任务未完成，请检查守卫、额度和通知地址'
+      state.error = "自动任务未完成，请检查守卫、额度和通知地址";
     } finally {
-      ticking = false
+      ticking = false;
     }
   }
-  return { status, warm, tick, view: () => ({ busy, history: state.history, error: state.error }) }
+  return { status, warm, tick, view: () => ({ busy, history: state.history, error: state.error }) };
 }

@@ -1,19 +1,23 @@
-import type { ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import type {
+  ModelSelection,
+  ProviderDriverKind,
+  ProviderOptionSelection,
+} from "@t3tools/contracts";
+import * as Haptics from "expo-haptics";
+import { useGT } from "gt-react-native";
 import { View } from "react-native";
-import {
-  buildTraitsTriggerDisplay,
-  getPromptControlledTraits,
-  isReasoningControl,
-} from "@t3tools/client-runtime/model-traits";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+
 import { useCodexQuotaPoolText } from "../custom/codexQuotaPool";
-import { formatMobileModelDisplayName, type ModelOption } from "../lib/modelOptions";
-import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
-import { SymbolView } from "./ui/AppSymbol";
-import { AppText as Text } from "./ui/AppText";
+import {
+  compactModelLabel,
+  formatMobileModelDisplayName,
+  type ModelOption,
+} from "../lib/modelOptions";
+import { modelEffortMenu, resolveProviderOptionDescriptors } from "../lib/providerOptions";
+
 import { ComposerInlineControl } from "./ComposerToolbar";
-import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
+import { ModelEffortMenu } from "./ModelEffortMenu";
+import { ProviderIcon } from "./ProviderIcon";
 
 export interface ComposerCodexQuotaPoolInfo {
   readonly accountCount: number;
@@ -34,27 +38,25 @@ export function ComposerModelControl(props: {
   /** Shows a compact model and reasoning summary for the collapsed composer. */
   readonly compact?: boolean;
   readonly onPress: () => void;
+  readonly onPromptChange: (prompt: string) => void;
+  readonly onUpdateOptionSelections: (options: ReadonlyArray<ProviderOptionSelection>) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
+
   const tPool = useCodexQuotaPoolText();
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: props.modelOption?.capabilities,
     selections: props.selection?.options,
   });
-  const promptTraits = getPromptControlledTraits(descriptors, props.prompt);
-  const summary = props.provider
-    ? buildTraitsTriggerDisplay(
-        {
-          descriptors: props.compact ? descriptors.filter(isReasoningControl) : descriptors,
-          primarySelectDescriptorId: promptTraits.primarySelectDescriptor?.id ?? null,
-          ultrathinkPromptControlled: promptTraits.ultrathinkPromptControlled,
-          modelSelection: props.selection,
-          reportedModelSelection: props.reportedSelection,
-        },
-        m,
-      ).label
-    : "";
+  const effort =
+    props.selection && !props.modelOption?.isUnavailable
+      ? modelEffortMenu({
+          descriptors,
+          selection: props.selection,
+          reportedSelection: props.reportedSelection,
+          prompt: props.prompt,
+        })
+      : null;
   const isPooledCodex =
     props.codexQuotaPool != null &&
     props.codexQuotaPool.accountCount >= 2 &&
@@ -62,94 +64,60 @@ export function ComposerModelControl(props: {
   const badge = isPooledCodex ? undefined : props.modelOption?.providerBadge;
   const fullLabel =
     formatMobileModelDisplayName(props.selection?.model, props.modelOption) ?? gt("Choose model");
-  const compactLabel = props.compact && resolveModelShortName({ name: fullLabel }, props.provider);
-  const providerNameLabel = badge
-    ? providerInstanceNameLabel({
-        provider: props.modelOption?.providerDriver,
-        iconUrl: props.modelOption?.providerIconUrl,
-        displayName: badge.displayName,
-        showBadge: badge.showBadge,
-      })
-    : null;
-  const poolBadgeText = isPooledCodex ? tPool("Smart pool") : null;
-  const textClassName =
-    props.size === "large" ? "text-sm text-foreground-muted" : "text-xs text-foreground-muted";
-  const summaryText = summary ? (
-    <Text className={textClassName} numberOfLines={1}>
-      {summary}
-    </Text>
-  ) : undefined;
-  return (
+  const modelLabel = compactModelLabel(
+    fullLabel,
+    props.provider ?? props.modelOption?.providerDriver,
+  );
+  const model = (
     <ComposerInlineControl
       accessibilityLabel={[
-        gt("Model and reasoning settings"),
+        effort ? gt("Switch model") : gt("Model and reasoning settings"),
         fullLabel,
         isPooledCodex
           ? tPool("Codex Smart Quota Pool")
           : badge?.showBadge
             ? badge.displayName
             : null,
-        summary,
       ]
         .filter(Boolean)
         .join(", ")}
       size={props.size}
+      compact={props.compact}
       disabled={props.disabled}
       emphasized
-      renderIcon={(size) =>
-        badge?.showBadge ? (
-          <ProviderInstanceIcon
-            iconUrl={props.modelOption?.providerIconUrl}
-            provider={props.modelOption?.providerDriver}
-            displayName={badge.displayName}
-            accentColor={badge.accentColor}
-            showBadge
-            surfaceColor={props.surfaceColor}
-            size={size}
-          />
-        ) : (
-          <ProviderIcon
-            iconUrl={props.modelOption?.providerIconUrl}
-            provider={props.modelOption?.providerDriver}
-            size={size}
-          />
-        )
-      }
-      label={props.compact ? compactLabel || fullLabel : (providerNameLabel ?? fullLabel)}
-      labelEllipsizeMode={!props.compact && providerNameLabel ? "middle" : undefined}
-      iconOnly={props.iconOnly}
-      suffixWidth={!props.compact && providerNameLabel ? 96 : undefined}
-      preserveSuffix={props.compact === true}
-      showChevron={!props.compact}
-      suffix={
-        props.compact ? (
-          summaryText
-        ) : providerNameLabel ? (
-          <Text className={textClassName} numberOfLines={1}>
-            {fullLabel}
-            {summary ? ` · ${summary}` : ""}
-          </Text>
-        ) : isPooledCodex ? (
-          <View className="flex-row items-center gap-1">
-            {summaryText}
-            <View className="shrink-0 flex-row items-center gap-0.5 rounded-full bg-subtle px-1.5 py-0.5">
-              <SymbolView
-                name="arrow.left.arrow.right"
-                size={9}
-                tintColorClassName="accent-primary"
-                type="monochrome"
-              />
-              <Text className="text-3xs font-t3-medium text-foreground-muted" numberOfLines={1}>
-                {poolBadgeText}
-              </Text>
-            </View>
-          </View>
-        ) : (
-          summaryText
-        )
-      }
-      maxWidth={props.compact ? 152 : "100%"}
+      renderIcon={(size) => (
+        <ProviderIcon
+          provider={props.modelOption?.providerDriver ?? props.provider}
+          iconUrl={props.modelOption?.providerIconUrl}
+          size={size}
+        />
+      )}
+      label={modelLabel}
+      showChevron={false}
+      maxWidth="100%"
       onPress={props.onPress}
     />
+  );
+  if (!effort) return model;
+  return (
+    <View
+      className="min-w-0 flex-1 flex-row items-center justify-between"
+      style={{ maxWidth: "100%" }}
+    >
+      <View className="min-w-0 shrink">{model}</View>
+      <ModelEffortMenu
+        key={props.modelOption?.key}
+        menu={effort}
+        disabled={props.disabled}
+        compact={props.compact}
+        modelLabel={modelLabel}
+        onChange={(change) => {
+          if (props.disabled) return;
+          void Haptics.selectionAsync();
+          if (change.prompt !== props.prompt) props.onPromptChange(change.prompt);
+          props.onUpdateOptionSelections(change.modelOptions ?? []);
+        }}
+      />
+    </View>
   );
 }

@@ -339,6 +339,7 @@ export interface ThreadDetailScreenProps {
     ) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
+    readonly setSelectedModelOptions: NonNullable<ThreadComposerProps["onUpdateDraftModelOptions"]>;
     readonly interactionLocked: boolean;
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -2987,22 +2988,33 @@ function ThreadDetailBody(
                   ) : (
                     <ThreadComposer
                       isDraft={Boolean(props.draftMode)}
-                      hideCompactModelControl={false}
+                      onUpdateDraftModelOptions={props.draftMode?.setSelectedModelOptions}
                       inlineTrailingAccessory={
-                        !props.draftMode ? (
-                          <ContextUsagePill
-                            state={contextLiquidState}
-                            appearance={themeAppearance}
-                            canCompact={
-                              props.canOperateThread &&
-                              hasCompactableConversation &&
-                              !props.isCompacting &&
-                              !props.activeThreadBusy
-                            }
-                            isCompacting={props.isCompacting}
-                            onCompact={() => props.onSendCommand("/compact")}
-                          />
-                        ) : null
+                        <ContextUsagePill
+                          inlineComposer
+                          state={contextLiquidState}
+                          appearance={themeAppearance}
+                          canCompact={
+                            !props.draftMode &&
+                            !props.activePendingApproval &&
+                            !props.activePendingUserInput &&
+                            props.connectionStateLabel === "connected" &&
+                            props.canOperateThread &&
+                            props.serverConfig?.providers.some(
+                              (provider) =>
+                                provider.instanceId ===
+                                  props.selectedThread.modelSelection.instanceId &&
+                                provider.slashCommands.some((cmd) => cmd.name === "compact"),
+                            ) === true &&
+                            hasCompactableConversation &&
+                            !props.isCompacting &&
+                            !props.activeThreadBusy
+                          }
+                          isCompacting={props.isCompacting}
+                          onCompact={
+                            props.draftMode ? undefined : () => props.onSendCommand("/compact")
+                          }
+                        />
                       }
                       canOperateThread={props.canOperateThread}
                       reportedModelSelection={reportedModelSelection}

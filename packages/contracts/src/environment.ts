@@ -298,3 +298,62 @@ export const ScopedThreadRef = Schema.Struct({
   threadId: ThreadId,
 });
 export type ScopedThreadRef = typeof ScopedThreadRef.Type;
+
+interface DefaultComputer {
+  readonly environmentId: string;
+  readonly label?: string | null | undefined;
+  readonly environmentLabel?: string | undefined;
+  readonly platform?: string | undefined;
+  readonly machine?: string | undefined;
+  readonly serverConfig?:
+    | {
+        readonly environment?:
+          | {
+              readonly platform?:
+                | { readonly os?: string | undefined; readonly machine?: string | undefined }
+                | undefined;
+            }
+          | undefined;
+      }
+    | null
+    | undefined;
+  readonly connection?: { readonly phase?: string | undefined } | undefined;
+  readonly connectionState?: string | undefined;
+  readonly entry?: { readonly enabled?: boolean | undefined } | undefined;
+  readonly isEnabled?: boolean | undefined;
+}
+
+// The display icon is user-editable. Prefer the reported OS; paired names are useful before the first snapshot.
+export function preferredMac<T extends DefaultComputer>(computers: readonly T[]): T | undefined {
+  let best: T | undefined;
+  let bestScore = 0;
+  for (const computer of computers) {
+    if (
+      computer.environmentId === "phone-local" ||
+      computer.entry?.enabled === false ||
+      computer.isEnabled === false
+    )
+      continue;
+    const platform = computer.serverConfig?.environment?.platform;
+    const os = platform?.os ?? computer.platform;
+    if (os && os !== "unknown" && !/^(darwin|macintel|macos)$/i.test(os)) continue;
+    const machine = platform?.machine ?? computer.machine;
+    const label = computer.label ?? computer.environmentLabel ?? "";
+    const mini = machine === "mac-mini" || /mac[\s_-]*mini\b/iu.test(label);
+    const known = !!os && os !== "unknown";
+    if (
+      !known &&
+      !mini &&
+      machine !== "mac-studio" &&
+      !/(?:^|[^a-z])(?:i?mac(?:book|[\s_-]*studio)?|macos)(?:\b|$)/iu.test(label)
+    )
+      continue;
+    const connected = (computer.connection?.phase ?? computer.connectionState) === "connected";
+    const score = (connected ? 10 : 0) + (mini ? 4 : 0) + (known ? 2 : 1);
+    if (score > bestScore) {
+      bestScore = score;
+      best = computer;
+    }
+  }
+  return best;
+}

@@ -1,0 +1,257 @@
+import { test } from "vite-plus/test";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFS from "node:fs";
+const { mkdtempSync, readFileSync, rmSync, statSync } = NodeFS;
+import * as NodeOS from "node:os";
+const { tmpdir } = NodeOS;
+import * as NodePath from "node:path";
+const { join } = NodePath;
+import { parseOTP, totp, vault } from "./vault.mjs";
+import { usage, portOf, classify } from "./accounts.mjs";
+import { command, normalize } from "./guards.mjs";
+import { engine, verified, schedule, eligible } from "./warm.mjs";
+function temp(t) {
+  const d = mkdtempSync(join(tmpdir(), "guard-"));
+  t.onTestFinished(() => rmSync(d, { recursive: true, force: true }));
+  return d;
+}
+function base32(text) {
+  const bits = [...Buffer.from(text)].map((x) => x.toString(2).padStart(8, "0")).join("");
+  return bits
+    .match(/.{1,5}/g)
+    .map((x) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[parseInt(x.padEnd(5, "0"), 2)])
+    .join("");
+}
+test("RFC 6238 Appendix B", () => {
+  const times = [59, 1111111109, 1111111111, 1234567890, 2000000000, 20000000000];
+  for (const [i, algorithm] of ["SHA1", "SHA256", "SHA512"].entries()) {
+    const expected = [
+      ["94287082", "07081804", "14050471", "89005924", "69279037", "65353130"],
+      ["46119246", "68084774", "67062674", "91819424", "90698825", "77737706"],
+      ["90693936", "25091201", "99943326", "93441116", "38618901", "47863826"],
+    ][i];
+    const secret = base32("1234567890".repeat(7).slice(0, [20, 32, 64][i]));
+    NodeAssert.deepEqual(
+      times.map((t) => totp(parseOTP({ secret, digits: 8, algorithm }), t).code),
+      expected,
+    );
+  }
+});
+const sample = base32("example only");
+test("动态码链接与异常参数", () => {
+  const e = parseOTP({
+    secret: "otpauth://totp/A%20B?secret=" + sample + "&period=45&algorithm=SHA256&digits=8",
+  });
+  NodeAssert.equal(e.label, "A B");
+  NodeAssert.equal(e.algorithm, "SHA256");
+  NodeAssert.equal(totp(e, 46).left, 44);
+  NodeAssert.equal(totp(e).code.length, 8);
+  for (const secret of [
+    "!",
+    "otpauth://hotp/x?secret=" + sample,
+    "otpauth://totp/x?secret=" + sample + "&period=0",
+  ])
+    NodeAssert.throws(() => parseOTP({ secret }));
+});
+test("加密落盘、口令还原、错误口令和篡改", async (t) => {
+  const d = temp(t),
+    a = vault(d),
+    b = vault(temp(t));
+  a.add({ secret: sample, account: "test", label: "private@example.org" });
+  a.note("test", "note");
+  a.configure({ daily: true, url: "https://example.org/private" });
+  const pass = "sample password",
+    blob = await a.backup(pass);
+  NodeAssert.equal(statSync(d).mode & 511, 448);
+  for (const name of ["master.key", "config.json"])
+    NodeAssert.equal(statSync(join(d, name)).mode & 511, 384);
+  NodeAssert.ok(!readFileSync(join(d, "config.json"), "utf8").includes(sample));
+  NodeAssert.ok(!JSON.stringify([a.view(), blob]).includes(sample));
+  NodeAssert.ok(!JSON.stringify(a.view()).includes("private"));
+  await NodeAssert.rejects(b.restore(pass + "x", blob));
+  await NodeAssert.rejects(b.restore(pass, { ...blob, tag: "AA==" }));
+  await b.restore(pass, blob);
+  NodeAssert.deepEqual(b.config, a.config);
+  NodeAssert.equal(b.view().notes.test, "note");
+  NodeAssert.equal(b.codes().length, 1);
+  NodeAssert.equal(vault(d).codes().length, 1);
+});
+test("24 小时内独立统计 200、529 和 429", () => {
+  const now = 1_735_689_600_000,
+    events = [200, 529, 529, 429, 500].map((status, i) => ({
+      status,
+      provider: "codex",
+      providerAccount: "A",
+      t: new Date(now - (i === 4 ? 86400000 : i)).toISOString(),
+    }));
+  const s = usage(events, now).get("codex/a");
+  NodeAssert.deepEqual([s.count, s.success, s.errors, s.limited], [4, 1, 2, 1]);
+});
+test("守卫命令仅允许指定槽位与日志", () => {
+  const input = {
+    id: "codex",
+    slot: 3,
+    action: "browser",
+    channel: "",
+    ip: "",
+    node: "",
+    confirm: false,
+  };
+  NodeAssert.deepEqual(command(input), ["browser-launch", "--slot", "3"]);
+  for (const b of [
+    { slot: 0 },
+    { id: "../" },
+    { action: "save-ip" },
+    { action: "logs", channel: "stderr" },
+  ])
+    NodeAssert.throws(() => command({ ...input, ...b }));
+  NodeAssert.equal(
+    normalize("claude2", { snapshot: { gateway_port: 12453, healthy: true, ready: true } }).slots[0]
+      .port,
+    12453,
+  );
+  NodeAssert.equal(portOf("http://127.0.0.1:18901"), 18901);
+  NodeAssert.equal(portOf("http://example.org:18901"), 0);
+});
+test("定时去重、冷号、限流、离线、核实请求", () => {
+  const at = new Date(2025, 1, 1, 6),
+    c = { daily: true, time: "06:00", reset: true };
+  NodeAssert.equal(schedule(c, at, ""), "daily");
+  NodeAssert.equal(schedule(c, at, at.toDateString()), "cold");
+  const a = {
+    provider: "codex",
+    port: 18901,
+    slot: { id: 1, port: 18901 },
+    ready: true,
+    week: { used: 1 },
+    five: { used: 0, resetSecs: 18000 },
+  };
+  NodeAssert.equal(classify(a), "冷号");
+  NodeAssert.equal(classify({ ...a, week: { used: 100 } }), "周额度用完");
+  NodeAssert.equal(
+    classify({ ...a, last: { status: 429, at: at.getTime() } }, at.getTime()),
+    "429 限流",
+  );
+  NodeAssert.ok(!eligible({ ...a, state: "运行中" }, true));
+  NodeAssert.ok(!eligible({ ...a, state: "冷号", ready: false }));
+  NodeAssert.ok(eligible({ ...a, state: "冷号" }, true));
+  const e = {
+    provider: "codex",
+    providerAccount: "x",
+    model: "gpt-6.3-astra",
+    status: 200,
+    response_id: "r",
+  };
+  NodeAssert.ok(verified([e], "x", "r"));
+  NodeAssert.ok(!verified([e], "y", "r"));
+  NodeAssert.ok(!verified([e], "x", "z"));
+  NodeAssert.ok(!verified([{ ...e, status: 429 }], "x", "r"));
+});
+test("旧额度快照不能解除限流，已核实的新窗口可以点火", () => {
+  const now = 1_735_689_600_000,
+    at = now - 3600000;
+  const a = {
+    provider: "codex",
+    port: 18901,
+    ready: true,
+    week: { used: 1 },
+    five: { used: 0, resetSecs: 18000 },
+    last: { status: 429, at },
+    readAt: new Date(at - 1).toISOString(),
+  };
+  NodeAssert.equal(classify(a, now), "429 限流");
+  a.readAt = new Date(now).toISOString();
+  NodeAssert.equal(classify(a, now), "冷号");
+  NodeAssert.equal(classify({ ...a, last: { ...a.last, until: now + 60000 } }, now), "冷静期");
+  NodeAssert.equal(classify({ ...a, last: { status: 200, ok: false, at: now } }, now), "待核实");
+});
+const fixtureAccount = {
+  ref: "fixture",
+  plan: "team",
+  until: null,
+  readAt: null,
+  tickets: 0,
+  five: undefined,
+  week: { used: 93, resetsAt: null, resetSecs: null, stale: false },
+  stats: undefined,
+  last: undefined,
+};
+test("定时任务重启后不重复，自动巡检跳过热号、离线与限流，提醒仅跨阈值触发", async (t) => {
+  const dir = temp(t);
+  const v = vault(dir);
+  v.configure({ daily: true, time: "06:00", notify: true, url: "https://example.org/hook" });
+  const calls = [],
+    alerts = [];
+  const base = {
+    ...fixtureAccount,
+    provider: "codex",
+    ready: true,
+    port: 18901,
+    slot: { port: 18901, id: 1 },
+  };
+  const accounts = ["冷号", "运行中", "429 限流", "守卫未就绪"].map((state, i) => ({
+    ...base,
+    id: "codex/" + i,
+    name: String(i),
+    ready: i !== 3,
+    state,
+  }));
+  const adapters = {
+    inspect: async () => ({ gateway: true, guards: [], accounts }),
+    send: async (_, account) => {
+      calls.push(account);
+      return { ok: true, status: 200 };
+    },
+    alert: async (_, a) => {
+      alerts.push(a.name);
+    },
+  };
+  const start = () => engine(dir, dir, v, adapters);
+  const at = new Date(2025, 5, 1, 6, 0);
+  const first = start();
+  await first.warm({ mode: "all", dry: true });
+  NodeAssert.equal(calls.length, 0);
+  await first.tick(at);
+  await start().tick(at);
+  NodeAssert.deepEqual(calls, ["0", "1"]);
+  NodeAssert.deepEqual(alerts, ["0", "1", "2"]);
+  v.configure({ reset: true });
+  const next = start();
+  await next.tick(at);
+  NodeAssert.deepEqual(calls, ["0", "1", "0"]);
+  accounts[0].ready = false;
+  await next.tick(at);
+  NodeAssert.equal(calls.length, 3);
+  NodeAssert.equal(start().view().history[0].mode, "cold");
+});
+test("优先阻止检查后更换的代理槽位", async (t) => {
+  const dir = temp(t);
+  let count = 0;
+  const inspect = async () => {
+    const id = ++count;
+    return {
+      gateway: true,
+      guards: [],
+      accounts: [
+        {
+          ...fixtureAccount,
+          id: "codex/x",
+          provider: "codex",
+          ready: true,
+          name: "x",
+          state: "冷号",
+          port: 18900 + id,
+          slot: { id, port: 18900 + id },
+        },
+      ],
+    };
+  };
+  const runner = engine(dir, dir, vault(dir), {
+    inspect,
+    send: async () => {
+      throw Error();
+    },
+  });
+  const [row] = await runner.warm({ mode: "one", account: "codex/x" });
+  NodeAssert.ok("skip" in row && row.skip === "出口变动");
+});

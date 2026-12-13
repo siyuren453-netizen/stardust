@@ -202,6 +202,8 @@ export function createEnvironmentPresentationAtoms<E>(input: {
 }
 
 export interface EnvironmentConnectionSummary {
+  readonly platform?: string | undefined;
+  readonly machine?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly displayUrl: string;
@@ -221,6 +223,8 @@ export function projectEnvironmentConnectionSummary(
   return {
     environmentId,
     environmentLabel: environment.entry.target.label,
+    platform: environment.serverConfig?.environment?.platform?.os,
+    machine: environment.serverConfig?.environment?.platform?.machine,
     displayUrl: connectionCatalogDisplayUrl(environment.entry) ?? "",
     isRelayManaged: hasRelayRoute(environment.entry),
     isEnabled: environment.entry.enabled,
@@ -276,6 +280,8 @@ export function createEnvironmentSummaryAtoms(input: {
         previous !== null &&
         previous.environmentId === next.environmentId &&
         previous.environmentLabel === next.environmentLabel &&
+        previous.platform === next.platform &&
+        previous.machine === next.machine &&
         previous.displayUrl === next.displayUrl &&
         previous.isRelayManaged === next.isRelayManaged &&
         previous.isEnabled === next.isEnabled &&

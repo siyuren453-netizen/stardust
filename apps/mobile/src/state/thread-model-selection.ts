@@ -4,6 +4,7 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type ModelSelection,
+  type ProviderOptionSelection,
   type ThreadId,
 } from "@t3tools/contracts";
 
@@ -19,16 +20,26 @@ import {
   releaseComposerDraftModelSelection,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
+import { rememberModelOptions } from "./use-model-option-memory";
+
+type ThreadModelRef = {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly draftKey?: string;
+};
+
+export function selectThreadModelOptions(
+  ref: ThreadModelRef,
+  selection: ModelSelection,
+  options: ReadonlyArray<ProviderOptionSelection>,
+  driver: string | undefined,
+) {
+  rememberModelOptions(selection.instanceId, selection.model, options, driver);
+  selectThreadModel(ref, { ...selection, options });
+}
 
 /** Sets an existing thread's pick on the thread, so any next turn runs on it. */
-export function selectThreadModel(
-  ref: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly draftKey?: string;
-  },
-  value: ModelSelection,
-): void {
+export function selectThreadModel(ref: ThreadModelRef, value: ModelSelection): void {
   const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
   // Its own object, so an older reply for an equal pick cannot release this one.
   const modelSelection = { ...value };
