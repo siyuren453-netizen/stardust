@@ -671,9 +671,12 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
         signal,
-        timeoutMs: op === "warm" ? 300000 : op === "guard" ? 95000 : 18000,
+        timeoutMs:
+          op === "warm" ? 300000 : op === "guard" || op === "refreshQuotas" ? 95000 : 18000,
         throwOnHttpError: false,
       });
+      if (op === "refreshQuotas" && response.status === 404)
+        throw Error(text("Update and restart Glimmer on the selected computer to refresh quotas."));
       if (!response.ok)
         throw Error(
           response.status === 403
@@ -685,7 +688,7 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
               : text("Check Glimmer and the guard service on the selected computer."),
         );
       return response.json();
-    }),
+    }, text),
   );
   const state = useSyncExternalStore(c.subscribe, c.snapshot);
   const { data } = state;
@@ -710,12 +713,15 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
             ))}
           </ToggleGroup>
           <Button
-            aria-label={text("Refresh")}
+            aria-label={state.tab === "accounts" ? text("Refresh quotas") : text("Refresh")}
+            title={state.tab === "accounts" ? text("Refresh quotas") : text("Refresh")}
+            aria-busy={state.refreshingQuotas}
+            disabled={state.busy || state.refreshingQuotas}
             size="icon-sm"
             variant="ghost-muted"
-            onClick={() => void c.refresh()}
+            onClick={() => void c.manualRefresh()}
           >
-            <RefreshCwIcon />
+            <RefreshCwIcon className={state.refreshingQuotas ? "animate-spin" : undefined} />
           </Button>
         </div>
         {state.error && !state.form ? (

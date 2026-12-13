@@ -18,6 +18,14 @@ const guardChinese = {
   "1 account": "1 个账号",
   "Account average": "账号均值",
   "Updated {time}": "{time} 更新",
+  "Synced {time}": "{time} 同步",
+  "Refresh quotas": "刷新额度",
+  "Refreshing…": "刷新中…",
+  "Quota check complete": "已查询额度",
+  ", ": "、",
+  "{providers} quotas did not fully update": "{providers} 额度未完全更新",
+  "Update and restart Glimmer on the selected computer to refresh quotas.":
+    "请在所选电脑上更新并重启微光，再刷新额度",
   "Running normally": "运行正常",
   "Needs attention": "待检查",
   "No guards": "暂无守卫",
@@ -213,6 +221,7 @@ export interface GuardOverview {
   gateway: boolean;
   guards: GuardStatus[];
   accounts: GuardAccount[];
+  quotaFailures?: GuardAccount["provider"][];
   codes: GuardLogin[];
   notes: Record<string, string>;
   config: GuardSettings;
@@ -231,6 +240,7 @@ export const guardLogKinds = {
 };
 export type GuardAction =
   | "status"
+  | "refreshQuotas"
   | "loginDetail"
   | "guard"
   | "warm"
@@ -618,6 +628,7 @@ export function formDescription(f: GuardForm) {
   return "";
 }
 export interface GuardView {
+  refreshingQuotas: boolean;
   updatedAt?: number;
   logsUpdatedAt?: number | undefined;
   data: GuardOverview | null;
@@ -638,8 +649,9 @@ export type GuardRequest = (
   signal: AbortSignal,
 ) => Promise<unknown>;
 const statusIntervalSeconds = 30;
-export function createGuardView(request: GuardRequest) {
+export function createGuardView(request: GuardRequest, text: ReturnType<typeof guardText>) {
   let state: GuardView = {
+    refreshingQuotas: false,
     data: null,
     tab: "accounts",
     expanded: "",
@@ -667,17 +679,36 @@ export function createGuardView(request: GuardRequest) {
     toast = setTimeout(() => patch({ message: "" }), 6000);
   };
   const fail = (e: unknown) => patch({ error: e instanceof Error ? e.message : "请检查电脑连接" });
-  async function refresh() {
+  async function refresh(quotas = false) {
+    if (quotas && (state.refreshingQuotas || state.busy)) return;
     const id = ++generation;
+    const { signal } = controller;
     lastStatusAt = null;
+    if (quotas) patch({ refreshingQuotas: true, message: "", error: "" });
     try {
-      const data = (await request("status", {}, controller.signal)) as GuardOverview;
-      if (id === generation && !controller.signal.aborted) {
+      const data = (await request(
+        quotas ? "refreshQuotas" : "status",
+        {},
+        signal,
+      )) as GuardOverview;
+      if (id === generation && !signal.aborted) {
         lastStatusAt = Date.now();
         patch({ data, updatedAt: lastStatusAt, error: "" });
+        if (quotas && state.tab === "accounts" && !state.form) {
+          const missing = guardGroups.filter((p) => data.quotaFailures?.includes(p));
+          say(
+            missing.length
+              ? text("{providers} quotas did not fully update", {
+                  providers: missing.map((p) => guardBrands[p]).join(text(", ")),
+                })
+              : text("Quota check complete"),
+          );
+        }
       }
     } catch (e) {
-      if (id === generation && !controller.signal.aborted) fail(e);
+      if (id === generation && !signal.aborted && (!quotas || state.tab === "accounts")) fail(e);
+    } finally {
+      if (quotas && !signal.aborted) patch({ refreshingQuotas: false });
     }
   }
   async function logs() {
@@ -776,7 +807,7 @@ export function createGuardView(request: GuardRequest) {
     const timer = setInterval(() => {
       ticks++;
       if (state.busy || state.form) return;
-      if (ticks % statusIntervalSeconds === 0) void refresh();
+      if (ticks % statusIntervalSeconds === 0 && !state.refreshingQuotas) void refresh();
       if (ticks % 5 === 0 && state.tab === "guards") void logs();
     }, 1000);
     return () => {
@@ -786,8 +817,8 @@ export function createGuardView(request: GuardRequest) {
       clearTimeout(toast);
       generation++;
       if (state.busy) lastStatusAt = null;
-      if (state.form || state.busy || state.message || state.copied)
-        patch({ busy: false, form: null, message: "", copied: null });
+      if (state.form || state.busy || state.refreshingQuotas || state.message || state.copied)
+        patch({ busy: false, refreshingQuotas: false, form: null, message: "", copied: null });
     };
   }
   let stop: (() => void) | undefined;
@@ -807,6 +838,7 @@ export function createGuardView(request: GuardRequest) {
     say,
     fail,
     refresh,
+    manualRefresh: () => refresh(state.tab === "accounts" && !!state.data),
     run,
     copyLogin(entry: GuardLogin, field: LoginField, write: (value: string) => Promise<unknown>) {
       return readLogin(entry, field, write);

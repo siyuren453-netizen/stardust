@@ -9,6 +9,7 @@ import { createGuard, InputError, installed } from "./aiGuard/service.mjs";
 
 const operations = new Set([
   "status",
+  "refreshQuotas",
   "codes",
   "history",
   "warm",

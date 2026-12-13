@@ -29,14 +29,20 @@ vi.mock("react-native", () => ({
   Pressable: ({
     children,
     onPress,
+    accessibilityLabel,
+    disabled,
     accessibilityState,
   }: {
     children: ReactNode;
     onPress: () => void;
+    accessibilityLabel?: string;
+    disabled?: boolean;
     accessibilityState?: { selected?: boolean; expanded?: boolean };
   }) => (
     <button
       onClick={onPress}
+      aria-label={accessibilityLabel}
+      disabled={disabled}
       aria-pressed={accessibilityState?.selected}
       aria-expanded={accessibilityState?.expanded}
     >
@@ -288,6 +294,68 @@ it("does not fetch the entire overview again on quick switches or postpone the n
     });
     expect(probe.call).toHaveBeenCalledTimes(2);
     expect(el.textContent).toContain("82%");
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("refreshes real quotas from the visible button and pull gesture without blanking or closing accounts", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const refresh = () => el.querySelector<HTMLButtonElement>('button[aria-label="刷新额度"]');
+  const pull = () => probe.scroll.mock.lastCall?.[0].refreshControl.props.onRefresh();
+  const pending = Promise.withResolvers<ReturnType<typeof status>>();
+  probe.call.mockReset().mockResolvedValueOnce(status(33)).mockReturnValueOnce(pending.promise);
+  try {
+    await act(async () => root.render(<AiGuardTool />));
+    expect(probe.call.mock.calls[0]?.[0].pathname).toMatch(/\/status$/);
+    const provider = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.startsWith("Codex"),
+    );
+    await act(async () => provider?.click());
+    expect(refresh()?.textContent).toBe("刷新");
+    await act(async () => refresh()?.click());
+    expect(refresh()?.disabled).toBe(true);
+    expect(el.textContent).toContain("67%");
+    await act(async () => {
+      pull();
+      await vi.advanceTimersByTimeAsync(31000);
+    });
+    expect(probe.call).toHaveBeenCalledTimes(2);
+    expect(probe.call.mock.lastCall?.[0].pathname).toMatch(/\/refreshQuotas$/);
+    const updated = status(12);
+    await act(async () =>
+      pending.resolve({
+        ...updated,
+        json: async () => ({ ...(await updated.json()), quotaFailures: ["claude", "devin"] }),
+      }),
+    );
+    expect(el.textContent).toContain("88%");
+    expect(el.textContent).toContain("Claude、Devin 额度未完全更新");
+    expect(provider?.getAttribute("aria-expanded")).toBe("true");
+    expect(refresh()?.disabled).toBe(false);
+    probe.call.mockResolvedValueOnce(status(15));
+    await act(async () => pull());
+    expect(probe.call.mock.lastCall?.[0].pathname).toMatch(/\/refreshQuotas$/);
+    expect(el.textContent).toContain("85%");
+    expect(el.textContent).not.toContain("未完全更新");
+    probe.call.mockResolvedValueOnce({ ok: false, status: 404 });
+    await act(async () => refresh()?.click());
+    expect(el.textContent).toContain("更新并重启微光");
+    expect(el.textContent).toContain("85%");
+    expect(refresh()?.disabled).toBe(false);
+    await act(async () =>
+      Array.from(el.querySelectorAll<HTMLButtonElement>("nav button"))
+        .find((b) => b.textContent === "预热")
+        ?.click(),
+    );
+    probe.call.mockResolvedValueOnce(status(18));
+    await act(async () => pull());
+    expect(probe.call.mock.lastCall?.[0].pathname).toMatch(/\/status$/);
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();

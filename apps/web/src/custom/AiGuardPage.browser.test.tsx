@@ -7,6 +7,7 @@ import { AiGuardPage } from "./AiGuardPage";
 
 const fixture = vi.hoisted(() => ({
   save: vi.fn(),
+  requests: vi.fn(),
   saved: false,
 }));
 vi.mock("../env", () => ({ isElectron: true }));
@@ -18,6 +19,7 @@ vi.mock("./multiHostEnvironments", () => ({
 }));
 vi.mock("./customHttpClient", () => ({
   fetchWebCustomApi: async (path: string, options: { body: string }) => {
+    fixture.requests(path);
     const body = JSON.parse(options.body);
     if (path.endsWith("/saveLogin")) {
       fixture.save(body);
@@ -31,6 +33,7 @@ vi.mock("./customHttpClient", () => ({
           : { value: "synthetic-clipboard-value" },
       );
     return Response.json({
+      quotaFailures: path.endsWith("/refreshQuotas") ? ["devin"] : [],
       gateway: true,
       guards: ["Claude 1", "Claude 2", "Codex"].map((name, i) => ({
         id: ["claude1", "claude2", "codex"][i],
@@ -68,6 +71,20 @@ vi.mock("./customHttpClient", () => ({
     });
   },
 }));
+it("reads provider quotas only when the user refreshes the account overview", async () => {
+  using _locale = testUiLocale("zh-CN");
+  fixture.requests.mockClear();
+  await using screen = await render(<AiGuardPage />);
+  await expect.element(page.getByText("sample0@example.org")).toBeVisible();
+  expect(fixture.requests).toHaveBeenCalledExactlyOnceWith("/api/custom/ai-guard/status");
+  await page.getByRole("button", { name: "刷新额度" }).click();
+  await expect.element(page.getByText("Devin 额度未完全更新")).toBeVisible();
+  expect(fixture.requests).toHaveBeenLastCalledWith("/api/custom/ai-guard/refreshQuotas");
+  await page.getByText("密码库", { exact: true }).click();
+  expect(screen.container.textContent).not.toContain("未完全更新");
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  expect(fixture.requests).toHaveBeenLastCalledWith("/api/custom/ai-guard/status");
+});
 it("renders a native overview with real provider marks, expandable actions and no iframe", async () => {
   using _locale = testUiLocale("zh-CN");
   fixture.saved = false;

@@ -1,9 +1,70 @@
 import * as NodeFS from "node:fs";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
+import * as NodeUtil from "node:util";
 const { readFileSync } = NodeFS;
 import * as NodePath from "node:path";
 const { join } = NodePath;
 import { accountRef } from "./vault.mjs";
 import { guards, listening } from "./guards.mjs";
+
+const run = NodeUtil.promisify(NodeChildProcess.execFile);
+const providers = ["codex", "claude", "devin"];
+function quotaEntries(dir) {
+  const quotas = JSON.parse(readFileSync(join(dir, "quotas.json"), "utf8"));
+  return Object.entries(quotas).filter(
+    ([id, entry]) => entry?.quota && providers.includes(id.split("/")[0]),
+  );
+}
+function hasCurrentQuota(card, now) {
+  if (card?.error || !Array.isArray(card?.windows)) return false;
+  const windows = card.windows.filter((w) => w.name === "5 hours" || w.name === "7 days");
+  return (
+    windows.length > 0 &&
+    windows.every(
+      (w) =>
+        !w.notReadSince &&
+        Number.isFinite(w.used) &&
+        w.used >= 0 &&
+        (!w.resetsAt || Date.parse(w.resetsAt) > now),
+    )
+  );
+}
+export async function refreshQuotas(dir, runMagpie = run) {
+  const entries = quotaEntries(dir);
+  const home = NodeOS.homedir();
+  const results = await Promise.all(
+    providers.map(async (provider) => {
+      const expected = entries.filter(([id]) => id.startsWith(provider + "/")).length;
+      if (!expected) return;
+      try {
+        const { stdout } = await runMagpie(
+          join(home, ".local/bin/magpie"),
+          ["quota", "refresh", provider, "--json"],
+          {
+            timeout: 60000,
+            env: {
+              HOME: home,
+              PATH: home + "/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+              LANG: "en_US.UTF-8",
+            },
+          },
+        );
+        const cards = JSON.parse(stdout);
+        const now = Date.now();
+        if (
+          !Array.isArray(cards) ||
+          cards.length < expected ||
+          cards.some((card) => !hasCurrentQuota(card, now))
+        )
+          return provider;
+      } catch {
+        return provider;
+      }
+    }),
+  );
+  return results.filter(Boolean);
+}
 
 function rows(path) {
   let file;
@@ -99,9 +160,8 @@ export async function overview(dir, history) {
   }
   const stats = usage(rows(join(dir, "usage.jsonl")));
   const accounts = [];
-  for (const [id, { quota: q }] of Object.entries(json("quotas"))) {
+  for (const [id, { quota: q }] of quotaEntries(dir)) {
     const provider = id.split("/")[0];
-    if (!q || !["claude", "codex", "devin"].includes(provider)) continue;
     const name = id.slice(provider.length + 1);
     const key = id.toLowerCase(),
       alias = (provider + "/" + q.user).toLowerCase();

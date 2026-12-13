@@ -7,19 +7,30 @@ const { existsSync } = NodeFS;
 import { engine } from "./warm.mjs";
 import { vault, requireValid, InputError, atomic } from "./vault.mjs";
 import { guardAction } from "./guards.mjs";
+import { refreshQuotas } from "./accounts.mjs";
 
 export { InputError };
 
-export function createGuard(dir = join(homedir(), ".config/magpie")) {
+export function createGuard(dir = join(homedir(), ".config/magpie"), { runMagpie } = {}) {
   const store = join(dir, "magpie-ai-guard");
   const v = vault(store);
   const warm = engine(dir, store, v);
+  const status = async () => ({ ...(await warm.status()), ...v.view(), ...warm.view() });
+  let refreshing;
+  async function refresh() {
+    const quotaFailures = await refreshQuotas(dir, runMagpie);
+    return { ...(await status()), quotaFailures };
+  }
   return {
     tick: warm.tick,
     async run(operation, b) {
       switch (operation) {
         case "status":
-          return { ...(await warm.status()), ...v.view(), ...warm.view() };
+          return status();
+        case "refreshQuotas":
+          return (refreshing ??= refresh().finally(() => {
+            refreshing = undefined;
+          }));
         case "codes":
           return v.codes();
         case "history":

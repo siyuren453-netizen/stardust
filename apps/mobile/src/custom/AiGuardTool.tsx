@@ -829,8 +829,13 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
           includeJsonContentType: true,
           body: JSON.stringify(body),
           signal,
-          timeoutMs: op === "warm" ? 300000 : op === "guard" ? 95000 : 18000,
+          timeoutMs:
+            op === "warm" ? 300000 : op === "guard" || op === "refreshQuotas" ? 95000 : 18000,
         });
+        if (op === "refreshQuotas" && response.status === 404)
+          throw Error(
+            text("Update and restart Glimmer on the selected computer to refresh quotas."),
+          );
         if (!response.ok)
           throw Error(
             response.status === 403
@@ -842,7 +847,7 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
                 : text("Check the Glimmer version and guard status on the selected computer."),
           );
         return response.json();
-      }),
+      }, text),
     [prepared, text],
   );
   const state = useSyncExternalStore(active ? c.subscribe : pauseGuard, c.snapshot);
@@ -870,8 +875,9 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => {
+              if (refreshing || state.refreshingQuotas || state.busy) return;
               setRefreshing(true);
-              void c.refresh().finally(() => setRefreshing(false));
+              void c.manualRefresh().finally(() => setRefreshing(false));
             }}
           />
         }
@@ -882,7 +888,7 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
             <Text className="flex-1" style={{ color: t.bad }}>
               {state.error}
             </Text>
-            <Link label={text("Retry")} onPress={() => void c.refresh()} />
+            <Link label={text("Retry")} onPress={() => void c.manualRefresh()} />
           </View>
         ) : null}
         {state.message ? (
@@ -894,6 +900,9 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
           state.tab === "accounts" ? (
             <GuardQuotaOverview
               data={props.data}
+              refreshing={state.refreshingQuotas}
+              busy={state.busy}
+              onRefresh={c.manualRefresh}
               updatedAt={state.updatedAt}
               expanded={state.expanded}
               onExpand={c.expand}

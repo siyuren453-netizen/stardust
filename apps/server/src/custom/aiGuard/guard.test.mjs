@@ -11,6 +11,7 @@ import { accountRef, parseOTP, totp, vault } from "./vault.mjs";
 import { usage, portOf, classify, overview } from "./accounts.mjs";
 import * as guardApi from "./guards.mjs";
 import { engine, verified, schedule, eligible } from "./warm.mjs";
+import { createGuard } from "./service.mjs";
 const { command, normalize } = guardApi;
 function temp(t) {
   const d = mkdtempSync(join(tmpdir(), "guard-"));
@@ -174,6 +175,60 @@ test("24 小时内独立统计 200、529 和 429", () => {
     }));
   const s = usage(events, now).get("codex/a");
   NodeAssert.deepEqual([s.count, s.success, s.errors, s.limited], [4, 1, 2, 1]);
+});
+test("主动刷新只查询已有平台，共用一次读取，部分失败仍带回更新后的额度", async (t) => {
+  const dir = temp(t);
+  const guards = vi.spyOn(guardApi, "guards").mockResolvedValue([]);
+  const listening = vi.spyOn(guardApi, "listening").mockResolvedValue(true);
+  t.onTestFinished(() => {
+    guards.mockRestore();
+    listening.mockRestore();
+  });
+  NodeFS.writeFileSync(join(dir, "providers.json"), '{"providers":[]}');
+  const quota = (used) => ({
+    readAt: "2026-01-01T00:00:00Z",
+    windows: [{ name: "7 days", used }],
+  });
+  const save = (used) =>
+    NodeFS.writeFileSync(
+      join(dir, "quotas.json"),
+      JSON.stringify({
+        "codex/a": { quota: quota(used) },
+        "codex/b": { quota: quota(used) },
+        "claude/a": { quota: quota(43) },
+        "devin/a": { quota: quota(33) },
+        "other/not-allowed": { quota: quota(15) },
+      }),
+    );
+  save(41);
+  const runMagpie = vi.fn(async (_file, args) => {
+    if (args[2] === "claude") throw new Error("private command output");
+    if (args[2] === "devin") return { stdout: '[{"error":"private upstream error"}]' };
+    save(52);
+    return { stdout: JSON.stringify([quota(52), quota(52)]) };
+  });
+  const service = createGuard(dir, { runMagpie });
+  NodeAssert.equal((await service.run("status", {})).accounts[0].week.used, 41);
+  NodeAssert.equal(runMagpie.mock.calls.length, 0);
+  const refresh = () => service.run("refreshQuotas", { provider: "other", action: "reset" });
+  const [first, second] = await Promise.all([refresh(), refresh()]);
+  NodeAssert.deepEqual(first, second);
+  NodeAssert.equal(first.accounts[0].week.used, 52);
+  NodeAssert.equal(first.accounts[2].week.used, 43);
+  NodeAssert.deepEqual(first.quotaFailures.sort(), ["claude", "devin"]);
+  NodeAssert.ok(!JSON.stringify(first).includes("private"));
+  NodeAssert.deepEqual(
+    runMagpie.mock.calls.map(([, args]) => args.join(" ")).sort(),
+    ["claude", "codex", "devin"].map((p) => `quota refresh ${p} --json`),
+  );
+  runMagpie.mockImplementation(async () => ({ stdout: "[]" }));
+  NodeAssert.deepEqual((await refresh()).quotaFailures.sort(), ["claude", "codex", "devin"]);
+  runMagpie.mockImplementation(async () => ({
+    stdout: JSON.stringify([
+      { windows: [{ name: "5 hours", used: 0, notReadSince: "2026-01-01T00:00:00Z" }] },
+    ]),
+  }));
+  NodeAssert.deepEqual((await refresh()).quotaFailures.sort(), ["claude", "codex", "devin"]);
 });
 test("Codex 和 Claude 使用相同出口地址时，各自保留真实状态，不给旧客户端发送重复标记", async (t) => {
   const dir = temp(t);

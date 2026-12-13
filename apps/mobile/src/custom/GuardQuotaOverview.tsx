@@ -211,6 +211,9 @@ function Meter({
 
 type Props = {
   data: GuardOverview;
+  refreshing: boolean;
+  busy: boolean;
+  onRefresh: () => void;
   expanded: string;
   onExpand: (id: string) => void;
   onGuards: () => void;
@@ -399,6 +402,9 @@ function ProviderCard({
 
 export function GuardQuotaOverview({
   data,
+  refreshing,
+  busy,
+  onRefresh,
   expanded,
   onExpand,
   onGuards,
@@ -417,7 +423,31 @@ export function GuardQuotaOverview({
         <Text accessibilityRole="header" style={{ color: t.t1, fontSize: 20, fontWeight: "700" }}>
           {text("All AI")}
         </Text>
-        <Text style={{ color: t.t2, fontSize: 14 }}>{text("Remaining / Total quota")}</Text>
+        <View style={{ ...row, flexShrink: 1, gap: 12 }}>
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: t.t2, fontSize: 14 }}>
+            {text("Remaining / Total quota")}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={text("Refresh quotas")}
+            accessibilityState={{ busy: refreshing, disabled: busy || refreshing }}
+            disabled={busy || refreshing}
+            hitSlop={{ top: 8, bottom: 8, left: 5, right: 5 }}
+            style={({ pressed }) => ({
+              ...row,
+              gap: 4,
+              minHeight: 30,
+              minWidth: 44,
+              opacity: pressed || busy || refreshing ? 0.55 : 1,
+            })}
+            onPress={onRefresh}
+          >
+            <SymbolView name="arrow.clockwise" tintColor={t.accentText} size={15} />
+            <Text style={{ color: t.accentText, fontSize: 14, fontWeight: "600" }}>
+              {refreshing ? text("Refreshing…") : text("Refresh")}
+            </Text>
+          </Pressable>
+        </View>
       </View>
       {guardGroups.map((provider) => {
         const accounts = data.accounts
@@ -458,7 +488,7 @@ export function GuardQuotaOverview({
         </Pressable>
         {updatedAt ? (
           <Text style={{ fontSize: 12.5, color: t.t2 }}>
-            {text("Updated {time}", { time: new Date(updatedAt).toTimeString().slice(0, 5) })}
+            {text("Synced {time}", { time: new Date(updatedAt).toTimeString().slice(0, 5) })}
           </Text>
         ) : null}
       </View>
