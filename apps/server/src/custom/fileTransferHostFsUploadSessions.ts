@@ -6,6 +6,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { forkParked } from "../serverActivation.ts";
@@ -30,6 +31,20 @@ import {
   promotePartFileWithoutOverwrite,
 } from "./fileTransferHostFsTransfer.ts";
 import { isMissingFile } from "./fileTransferStorage.ts";
+
+export const hostFsUploadRegistryDir = (stateDir: string) =>
+  NodePath.join(stateDir, "host-fs-uploads");
+
+const decodeUploadRecord = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      partPath: Schema.String,
+      dirDevice: Schema.Finite,
+      dirInode: Schema.Finite,
+      expiresAtMs: Schema.Finite,
+    }),
+  ),
+);
 
 export const HOST_FS_MAX_UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024;
 
@@ -540,16 +555,12 @@ export function createHostFsUploadSessions({
           continue;
         const record = NodePath.join(root, entry.name);
         try {
-          const data = JSON.parse(
-            await NodeFSP.readFile(record, "utf8"),
-          ) as Partial<HostFsUploadSession>;
+          const decoded = decodeUploadRecord(await NodeFSP.readFile(record, "utf8"));
+          if (decoded._tag === "None") continue;
+          const data = decoded.value;
           if (
-            typeof data.partPath !== "string" ||
             !NodePath.isAbsolute(data.partPath) ||
             NodePath.basename(data.partPath) !== `.glimmer-upload-${id}.part` ||
-            typeof data.dirDevice !== "number" ||
-            typeof data.dirInode !== "number" ||
-            typeof data.expiresAtMs !== "number" ||
             data.expiresAtMs > now ||
             activeParts.has(data.partPath) ||
             uploadLocks.has(id)

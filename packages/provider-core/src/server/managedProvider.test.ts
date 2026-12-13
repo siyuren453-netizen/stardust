@@ -706,6 +706,7 @@ describe("makeManagedServerProvider", () => {
 
         yield* provider.refresh;
         assert.equal(yield* Ref.get(enrichmentCalls), 1);
+        assert.deepStrictEqual((yield* provider.getSnapshot).models, enrichedSnapshot.models);
         yield* TestClock.adjust("31 minutes");
         yield* provider.refresh;
         yield* Effect.yieldNow;

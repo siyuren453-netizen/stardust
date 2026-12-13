@@ -27,6 +27,7 @@ import type { ManagedServerProvider } from "./snapshot.ts";
 
 interface ProviderSnapshotState {
   readonly snapshot: ServerProvider;
+  readonly enrichedCatalog: Partial<Pick<ServerProvider, "models" | "skills" | "slashCommands">>;
   readonly enrichmentGeneration: number;
   // null preserves an explicitly cleared plan across probes and enrichment.
   readonly usageAuthLabel: string | null | undefined;
@@ -103,6 +104,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const initialSnapshot = yield* input.initialSnapshot(initialSettings);
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
     snapshot: initialSnapshot,
+    enrichedCatalog: {},
     enrichmentGeneration: 0,
     usageAuthLabel: undefined,
     checked: false,
@@ -145,7 +147,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
       }
-      return [merged, { ...state, snapshot: merged }] as const;
+      const enrichedCatalog = {
+        ...state.enrichedCatalog,
+        ...(!Equal.equals(merged.models, state.snapshot.models) ? { models: merged.models } : {}),
+        ...(!Equal.equals(merged.skills, state.snapshot.skills) ? { skills: merged.skills } : {}),
+        ...(!Equal.equals(merged.slashCommands, state.snapshot.slashCommands)
+          ? { slashCommands: merged.slashCommands }
+          : {}),
+      };
+      return [merged, { ...state, snapshot: merged, enrichedCatalog }] as const;
     });
     if (snapshotToPublish === null) {
       return;
@@ -159,15 +169,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     generation: number,
     options?: { readonly forceRestart?: boolean; readonly bypassCooldown?: boolean },
   ) {
-    if (!input.enrichSnapshot || !snapshot.enabled) {
-      return;
-    }
     if (options?.forceRestart === true) {
       const previousFiber = yield* Ref.getAndSet(enrichmentFiberRef, null);
       if (previousFiber !== null && previousFiber.pollUnsafe() === undefined) {
         yield* Fiber.interrupt(previousFiber).pipe(Effect.ignore);
       }
+      yield* Ref.set(lastSuccessfulEnrichmentAtRef, null);
     } else if (yield* hasRunningEnrichment()) {
+      return;
+    }
+    if (!input.enrichSnapshot || !snapshot.enabled) {
       return;
     }
     const lastSuccessfulAt = yield* Ref.get(lastSuccessfulEnrichmentAtRef);
@@ -261,6 +272,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         return snapshot;
       }
     }
+    const enrichedAt = yield* Ref.get(lastSuccessfulEnrichmentAtRef);
+    const retainCatalog =
+      !settingsChanged &&
+      (enrichmentRunning ||
+        (enrichedAt !== null &&
+          (yield* Clock.currentTimeMillis) - enrichedAt <
+            Duration.toMillis(SNAPSHOT_ENRICHMENT_COOLDOWN)));
     const { snapshot: nextSnapshot, generation: nextGeneration } = yield* Ref.modify(
       snapshotStateRef,
       (state) => {
@@ -302,20 +320,42 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                 ...probedSnapshot,
                 auth: { ...probedSnapshot.auth, label: usageAuthLabel ?? undefined },
               };
-        const snapshot = withUsageLimits(
+        const base = withUsageLimits(
           workspaceId && !probedSnapshot.auth.workspaceId
             ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }
             : labeledProbe,
           usageLimits,
         );
+        // A basic probe may only know the built-in catalog. Preserve discovery
+        // results while its replacement is running or deliberately throttled.
+        const enrichedCatalog =
+          retainCatalog &&
+          base.enabled &&
+          base.installed &&
+          !authCleared &&
+          base.version === state.snapshot.version &&
+          !authIdentityChanged(state.snapshot.auth, base.auth)
+            ? state.enrichedCatalog
+            : {};
+        const snapshot = { ...base, ...enrichedCatalog };
         return [
           { snapshot, generation },
-          { snapshot, enrichmentGeneration: generation, usageAuthLabel, checked: true },
+          {
+            snapshot,
+            enrichedCatalog,
+            enrichmentGeneration: generation,
+            usageAuthLabel,
+            checked: true,
+          },
         ] as const;
       },
     );
     const enrichmentMustRestart =
-      settingsChanged || authIdentityChanged(currentSnapshot.auth, nextSnapshot.auth);
+      settingsChanged ||
+      currentSnapshot.enabled !== nextSnapshot.enabled ||
+      currentSnapshot.installed !== nextSnapshot.installed ||
+      currentSnapshot.version !== nextSnapshot.version ||
+      authIdentityChanged(currentSnapshot.auth, nextSnapshot.auth);
     const generation =
       !settingsChanged && enrichmentMustRestart && enrichmentRunning
         ? nextGeneration + 1

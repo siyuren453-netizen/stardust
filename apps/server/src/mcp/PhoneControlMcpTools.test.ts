@@ -5,6 +5,7 @@ import {
   OrchestratorMcpFailure,
   ProviderInstanceId,
   ThreadId,
+  PhoneControlActionPayload,
   type PhoneControlCommandRequest,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -114,21 +115,12 @@ const failureCode = (result: McpSchema.CallToolResult) => {
 const ONE_PIXEL_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
 
-it.effect("registers all 11 phone control tools and exposes them to tool search", () =>
+it.effect("registers a tool for each phone control action and exposes the tools to search", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const expectedNames = [
       "phone_list",
-      "phone_diagnostics",
-      "phone_ui_tree",
-      "phone_tap",
-      "phone_swipe",
-      "phone_type",
-      "phone_keyevent",
-      "phone_open_app",
-      "phone_list_apps",
-      "phone_screenshot",
-      "phone_ios_shortcut",
+      ...PhoneControlActionPayload.members.map((member) => `phone_${member.fields.action.literal}`),
     ];
     expect(server.tools.map(({ tool }) => tool.name).toSorted()).toEqual(expectedNames.toSorted());
 

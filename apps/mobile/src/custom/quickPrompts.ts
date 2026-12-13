@@ -85,7 +85,7 @@ const listeners = new Set<() => void>();
 let cachedPrompts: ReadonlyArray<MobileQuickPrompt> = DEFAULT_MOBILE_QUICK_PROMPTS;
 let storageAdapter: QuickPromptsStorageAdapter | null = null;
 let hydrated = false;
-let hasLocalMutation = false;
+let editBase: readonly MobileQuickPrompt[] | undefined;
 let hydratePromise: Promise<ReadonlyArray<MobileQuickPrompt>> | null = null;
 let sequenceCounter = 0;
 let persistGeneration = 0;
@@ -224,7 +224,7 @@ function pumpPersistQueue(): void {
 
 function persistPrompts(prompts: ReadonlyArray<MobileQuickPrompt>): void {
   persistPendingJobs.push({
-    serialized: JSON.stringify({ version: 1, prompts }),
+    serialized: JSON.stringify({ version: 1, prompts, editBase }),
     adapter: storageAdapter,
     generation: persistGeneration,
   });
@@ -255,7 +255,11 @@ export async function hydrateMobileQuickPrompts(): Promise<ReadonlyArray<MobileQ
       const adapter = storageAdapter ?? (await resolveDefaultFileStorage());
       const raw = adapter ? await adapter.read() : null;
       const parsed = parseQuickPromptsJson(raw);
-      if (parsed !== null && !hasLocalMutation) {
+      if (parsed !== null && !editBase) {
+        const envelope = JSON.parse(raw!) as { editBase?: unknown };
+        if (Array.isArray(envelope.editBase)) {
+          editBase = parseQuickPromptsJson(JSON.stringify(envelope.editBase)) ?? undefined;
+        }
         cachedPrompts = parsed;
         emitChange();
       }
@@ -300,6 +304,13 @@ export function addMobileQuickPrompt(input: {
   const content = input.content.trim();
   if (title.length === 0 || content.length === 0) return null;
   const tag = (input.tag ?? "").trim() || "自定义";
+  if (
+    cachedPrompts.length >= MAX_CUSTOM_PROMPTS ||
+    title.length > 120 ||
+    tag.length > 64 ||
+    content.length > 8_000
+  )
+    return null;
   sequenceCounter += 1;
   const created: MobileQuickPrompt = Object.freeze({
     id: `custom-${Date.now().toString(36)}-${sequenceCounter}`,
@@ -307,8 +318,8 @@ export function addMobileQuickPrompt(input: {
     tag,
     content,
   });
-  hasLocalMutation = true;
-  cachedPrompts = Object.freeze([created, ...cachedPrompts].slice(0, MAX_CUSTOM_PROMPTS));
+  editBase ??= cachedPrompts;
+  cachedPrompts = Object.freeze([created, ...cachedPrompts]);
   persistPrompts(cachedPrompts);
   emitChange();
   return created;
@@ -334,6 +345,9 @@ export function updateMobileQuickPromptInList(
   }
   const existing = prompts[targetIndex]!;
   const tag = input.tag !== undefined ? input.tag.trim() : existing.tag;
+  if (title.length > 120 || tag.length > 64 || content.length > 8_000) {
+    return { prompts, updated: null };
+  }
   const updated: MobileQuickPrompt = Object.freeze(
     existing.builtin === true
       ? { id: existing.id, title, tag, content, builtin: true }
@@ -349,7 +363,7 @@ export function updateMobileQuickPrompt(
 ): MobileQuickPrompt | null {
   const result = updateMobileQuickPromptInList(cachedPrompts, id, input);
   if (result.updated === null) return null;
-  hasLocalMutation = true;
+  editBase ??= cachedPrompts;
   cachedPrompts = result.prompts;
   persistPrompts(cachedPrompts);
   emitChange();
@@ -359,7 +373,7 @@ export function updateMobileQuickPrompt(
 export function removeMobileQuickPrompt(id: string): boolean {
   const next = cachedPrompts.filter((item) => item.id !== id);
   if (next.length === cachedPrompts.length) return false;
-  hasLocalMutation = true;
+  editBase ??= cachedPrompts;
   cachedPrompts = Object.freeze(next);
   persistPrompts(cachedPrompts);
   emitChange();
@@ -367,7 +381,7 @@ export function removeMobileQuickPrompt(id: string): boolean {
 }
 
 export function resetMobileQuickPrompts(): ReadonlyArray<MobileQuickPrompt> {
-  hasLocalMutation = true;
+  editBase ??= cachedPrompts;
   cachedPrompts = DEFAULT_MOBILE_QUICK_PROMPTS;
   persistPrompts(cachedPrompts);
   emitChange();
@@ -375,7 +389,26 @@ export function resetMobileQuickPrompts(): ReadonlyArray<MobileQuickPrompt> {
 }
 
 export function hasLocalMobileQuickPromptsMutation(): boolean {
-  return hasLocalMutation;
+  return editBase !== undefined;
+}
+
+export function getMobileQuickPromptsEditBase() {
+  return editBase;
+}
+
+export function acknowledgeMobileQuickPrompts(
+  sent: readonly MobileQuickPrompt[],
+  saved: readonly MobileQuickPrompt[],
+): void {
+  if (sent !== cachedPrompts) {
+    // During the request, only edits after this batch are still pending.
+    editBase = sent;
+    persistPrompts(cachedPrompts);
+    return;
+  }
+  editBase = undefined;
+  const before = cachedPrompts;
+  if (applySyncedMobileQuickPrompts(saved) === before) persistPrompts(cachedPrompts);
 }
 
 export function applySyncedMobileQuickPrompts(
@@ -426,7 +459,7 @@ export function __resetQuickPromptsForTests(): void {
   storageAdapter = null;
   cachedPrompts = DEFAULT_MOBILE_QUICK_PROMPTS;
   hydrated = false;
-  hasLocalMutation = false;
+  editBase = undefined;
   hydratePromise = null;
   sequenceCounter = 0;
   listeners.clear();

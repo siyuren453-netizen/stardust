@@ -1,10 +1,10 @@
 # 第三方许可 · Third-party licenses
 
-[来源与署名 / Attribution](NOTICE.md) · [已配置的源码和资源许可 / Configured source and asset notices](third-party-licenses/source-notices.json)
+[来源与署名 / Attribution](NOTICE.md) · [源码和资源许可配置 / Source and asset notice configuration](third-party-licenses.config.json)
 
-本目录保留 SPDX 许可模板，以及从本仓库配置离线生成的源码和资源许可文本。各安装包的完整依赖许可清单由对应版本构建流程生成，包含构建实际解析的依赖和模块。
+源码和资源的声明来源见上述配置，许可文本可按下方命令离线生成。各安装包的完整依赖许可清单由对应版本构建流程生成，包含构建实际解析的依赖和模块。
 
-This repository preserves the SPDX templates and offline notices generated from its configuration for copied source and assets. Each distribution generates its full dependency-notice manifest using the packages and modules resolved for that build.
+The configuration above lists copied source and assets. Generate their license notices offline with the command below. Each distribution generates its full dependency-notice manifest using the packages and modules resolved for that build.
 
 - 模板 / Templates: `node scripts/sync-third-party-license-notices.ts`
 - Web 和桌面 / Web and desktop: 依赖就绪后 / with dependencies installed, run the web production build defined in [apps/web/vite.config.ts](apps/web/vite.config.ts). The build emits `third-party-licenses.json`.

@@ -910,7 +910,7 @@ it("protects old main conversations and nested children of live provider session
   try {
     const list = await handler(new Request("http://localhost" + SUBAGENT_ARCHIVES_PATH));
     expect(list.status).toBe(200);
-    const payload: SubagentArchivesResponse = await list.json();
+    const payload = (await list.json()) as SubagentArchivesResponse;
     expect(payload.candidates.map(({ name }) => name)).toEqual([orphanId]);
     for (const id of [activeMain, memberId]) {
       const target = NodePath.join(brain, id);

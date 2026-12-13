@@ -46,6 +46,8 @@ class BarkPushPersistenceError extends Schema.TaggedError<BarkPushPersistenceErr
   { cause: Schema.Defect() },
 ) {}
 
+const isBarkPushPersistenceError = Schema.is(BarkPushPersistenceError);
+
 export class BarkPushValidationError extends Schema.TaggedError<BarkPushValidationError>()(
   "BarkPushValidationError",
   {
@@ -640,9 +642,7 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
             : secretStore.remove(BARK_URL_SECRET_NAME),
         ),
         Effect.mapError((cause) =>
-          cause instanceof BarkPushPersistenceError
-            ? cause
-            : new BarkPushPersistenceError({ cause }),
+          isBarkPushPersistenceError(cause) ? cause : new BarkPushPersistenceError({ cause }),
         ),
       );
       currentConfig = nextConfig;

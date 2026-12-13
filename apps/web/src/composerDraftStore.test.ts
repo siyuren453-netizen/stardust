@@ -3153,7 +3153,18 @@ describe("composerDraftStore large media offload and quota degradation", () => {
       expect(shutdownEvent.defaultPrevented).toBe(false);
 
       vi.resetModules();
+      vi.stubGlobal("indexedDB", undefined);
       const reloaded = await import("./composerDraftStore");
+      await Promise.resolve();
+      reloaded.useComposerDraftStore.getState().setPrompt(threadRef, "Edit while offline");
+      const offlineEvent = new Event("t3:prepare-shutdown", { cancelable: true });
+      targetWindow.dispatchEvent(offlineEvent);
+      expect(offlineEvent.defaultPrevented).toBe(true);
+      expect(limitedStorage.getItem(firstLoad.COMPOSER_DRAFT_STORAGE_KEY)).toContain(
+        "attachment:big-shot-1",
+      );
+      vi.stubGlobal("indexedDB", factory);
+      reloaded.retryComposerDraftPersistence();
       await vi.waitFor(() => {
         const draft = reloaded.useComposerDraftStore.getState().getComposerDraft(threadRef);
         expect(draft?.persistedAttachments).toHaveLength(1);

@@ -117,7 +117,7 @@ export function HomePhoneLocalQuickBar(props: {
           (startChat ?? props.onOpenSetup)();
         }}
         onLongPress={props.onOpenSetup}
-        className="min-h-[46px] justify-center gap-1 rounded-[12px] px-2.5 py-1.5 active:opacity-70"
+        className="min-h-[56px] justify-center gap-1 rounded-[16px] px-2 py-2 active:opacity-70"
         style={props.chipStyle}
       >
         <View className="flex-row items-center gap-1.5">
@@ -133,13 +133,13 @@ export function HomePhoneLocalQuickBar(props: {
           />
           <AppText
             numberOfLines={1}
-            className="min-w-0 shrink text-[13px] font-t3-semibold text-foreground"
+            className="min-w-0 shrink text-sm font-t3-semibold text-foreground"
           >
             {device}
           </AppText>
         </View>
-        <View className="flex-row items-center gap-1">
-          <AppText numberOfLines={1} className="shrink text-[11px] text-primary-text">
+        <View className="flex-row items-center gap-1 ps-3">
+          <AppText numberOfLines={1} className="shrink text-[12px] leading-4 text-primary-text">
             {action}
           </AppText>
           <SymbolView name="chevron.right" size={8} tintColorClassName="accent-primary" />

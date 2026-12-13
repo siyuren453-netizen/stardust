@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
@@ -231,13 +232,13 @@ export class AntigravityCliUsageError extends Schema.TaggedError<AntigravityCliU
 }
 
 export const runAntigravityCliUsage = Effect.fn("AntigravityUsageProbe.runCliUsage")(
-  function* (input: {
+  function* <E>(input: {
     readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly resolveSpawn: Effect.Effect<
       { readonly command: string; readonly env: NodeJS.ProcessEnv },
-      unknown
+      E
     >;
-  }): Effect.fn.Return<AntigravityCliUsageResult, AntigravityCliUsageError> {
+  }): Effect.fn.Return<AntigravityCliUsageResult, AntigravityCliUsageError, Scope.Scope> {
     const { command, env } = yield* input.resolveSpawn.pipe(
       Effect.mapError(
         (cause) =>
@@ -369,7 +370,7 @@ export function readWindowsCliCredential(
 // from the item ACL and raising a password modal. macOS uses the CLI's own `usage --json` instead.
 const readCliKeyringSecret = (platform: NodeJS.Platform, architecture: NodeJS.Architecture) =>
   platform === "darwin"
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : Effect.tryPromise({
         try: async () => {
           const secret =

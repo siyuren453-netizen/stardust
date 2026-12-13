@@ -151,6 +151,31 @@ describe("HookInboxStore", () => {
     ),
   );
 
+  it.effect("resumes after a full window of busy hooks without overtaking their heads", () =>
+    withInbox(
+      Effect.gen(function* () {
+        for (let i = 0; i < 20; i++) {
+          yield* HookInboxStore.hold(yield* hook(`busy-${i}`, { hookKey: `stuck-${i}` }), BASE_URL);
+        }
+        yield* HookInboxStore.hold(yield* hook("ready"), BASE_URL);
+        yield* HookInboxStore.hold(yield* hook("tail", { hookKey: "stuck-0" }), BASE_URL);
+        const now = yield* Clock.currentTimeMillis;
+        const busy = deliverer(() => "busy");
+        expect(yield* HookInboxStore.deliverDue(busy.send)).toBe(now);
+        expect(busy.sent).toHaveLength(20);
+        // A new alarm can run in a new store instance.
+        yield* HookInboxStore.migrate;
+        const ready = deliverer(() => "delivered");
+        expect(yield* HookInboxStore.deliverDue(ready.send)).toBe(now);
+        expect(ready.sent.map((entry) => entry.hook.id)).toEqual(["ready"]);
+        expect(yield* HookInboxStore.deliverDue(busy.send)).toBe(now + 30_000);
+        expect(yield* HookInboxStore.deliverDue(ready.send)).toBe(now);
+        expect(yield* HookInboxStore.deliverDue(ready.send)).toBeNull();
+        expect(ready.sent.at(-1)?.hook.id).toBe("tail");
+      }),
+    ),
+  );
+
   it.effect("drops a held request it cannot read instead of stalling on it", () =>
     withInbox(
       Effect.gen(function* () {

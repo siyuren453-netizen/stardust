@@ -315,7 +315,11 @@ export async function hydratePersistedLocalAttachments(
     }
   }
   if (uniqueIds.size === 0) return;
-  await Promise.all([...uniqueIds].map((id) => ensureLocalAttachmentLoaded(id)));
+  const pending = uniqueIds.values();
+  const load = async () => {
+    for (const id of pending) await ensureLocalAttachmentLoaded(id);
+  };
+  await Promise.all(Array.from({ length: Math.min(4, uniqueIds.size) }, load));
 }
 
 export function deleteLocalAttachment(attachmentId: string): void {

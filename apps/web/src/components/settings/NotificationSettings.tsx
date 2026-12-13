@@ -114,9 +114,6 @@ export function NotificationSettings() {
                   );
                   return;
                 }
-                if (!isElectron && webPush.supportState === "supported") {
-                  void subscribeWebPush({ requestPermission: false, silent: true });
-                }
               }
               updateSettings({ notificationMode: value });
             }}

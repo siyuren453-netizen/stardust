@@ -25,6 +25,7 @@ import {
   type RuntimeRequestId,
   type ThreadId,
   type CustomApiProtocol,
+  type TurnTokenUsage,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -47,6 +48,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import {
+  CustomApiClientError,
   isCustomApiClientError,
   resolveEffectiveCustomApiBaseUrl,
   streamCustomApiChat,
@@ -252,6 +254,8 @@ export interface CustomApiAdapterV2Options {
   readonly environment?: NodeJS.ProcessEnv | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly dnsLookup?: CustomApiDnsLookup | undefined;
+  /** A host may impose a smaller cap, never a larger one. */
+  readonly maxToolRounds?: number;
 }
 
 interface PendingApprovalEntry {
@@ -415,6 +419,39 @@ function mapClientErrorToFailure(
     class: "provider_error",
     message: cause instanceof Error ? cause.message : "Custom API request failed.",
   });
+}
+
+function totalTurnUsage(rounds: ReadonlyArray<CustomApiChatResult["usage"]>): TurnTokenUsage {
+  const sum = (key: "inputTokens" | "outputTokens" | "cachedInputTokens" | "reasoningTokens") => {
+    let total: number | undefined;
+    for (const round of rounds) {
+      const count = round?.[key];
+      if (count !== undefined) total = (total ?? 0) + count;
+    }
+    return total;
+  };
+  const inputTokens = sum("inputTokens");
+  const outputTokens = sum("outputTokens");
+  const common = {
+    usageScope: "main_agent" as const,
+    hasSubagents: false,
+    cachedInputTokens: sum("cachedInputTokens"),
+    reasoningTokens: sum("reasoningTokens"),
+  };
+  if (
+    inputTokens !== undefined &&
+    outputTokens !== undefined &&
+    rounds.every((r) => r?.inputTokens !== undefined && r.outputTokens !== undefined)
+  ) {
+    return { ...common, usageStatus: "complete", inputTokens, outputTokens };
+  }
+  return {
+    ...common,
+    usageStatus:
+      inputTokens === undefined && outputTokens === undefined ? "unavailable" : "partial",
+    inputTokens,
+    outputTokens,
+  };
 }
 
 function buildTokenUsage(
@@ -707,6 +744,11 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
       let nextItemOrdinal = 1;
       let lastUsage: CustomApiChatResult["usage"] | undefined;
       let reportedModel: string | undefined;
+      const roundUsage: Array<CustomApiChatResult["usage"]> = [];
+      const tokenStats = (at: DateTime.Utc) => ({
+        ...(lastUsage ? { tokenUsage: buildTokenUsage(lastUsage, at) } : {}),
+        turnTokenUsage: totalTurnUsage(roundUsage),
+      });
 
       const mcpSession = yield* mcpSessions.read(threadId);
       const discoveredMcpTools = yield* Effect.promise(() =>
@@ -777,7 +819,7 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
           ...providerTurnBase,
           status: "interrupted",
           completedAt: ts,
-          ...(lastUsage ? { tokenUsage: buildTokenUsage(lastUsage, ts) } : {}),
+          ...tokenStats(ts),
           ...(reportedModel ? { model: reportedModel } : {}),
         };
         yield* emit({
@@ -834,7 +876,7 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
           ...providerTurnBase,
           status: "failed",
           completedAt: ts,
-          ...(lastUsage ? { tokenUsage: buildTokenUsage(lastUsage, ts) } : {}),
+          ...tokenStats(ts),
           ...(reportedModel ? { model: reportedModel } : {}),
         };
         yield* emit({
@@ -1270,13 +1312,19 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
         return { ok: true as const, result: res };
       });
 
-      for (let round = 1; round <= MAX_TOOL_ROUNDS; round++) {
+      const maxRounds = Math.max(
+        1,
+        Math.min(MAX_TOOL_ROUNDS, Math.trunc(options.maxToolRounds ?? MAX_TOOL_ROUNDS)),
+      );
+      let finished = false;
+      for (let round = 1; round <= maxRounds; round++) {
         if (activeTurn.interrupted || activeTurn.abortController.signal.aborted) {
           yield* settleInterrupted();
           return;
         }
 
         const roundOutcome = yield* runOneModelRound(round);
+        roundUsage.push(roundOutcome.ok ? roundOutcome.result.usage : undefined);
         if (!roundOutcome.ok) {
           if (activeTurn.interrupted || activeTurn.abortController.signal.aborted) {
             yield* settleInterrupted();
@@ -1291,6 +1339,7 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
         if (result.model) reportedModel = result.model;
 
         if (result.toolCalls.length === 0) {
+          finished = true;
           if (result.text.length > 0) {
             threadState.history.push({
               role: "assistant",
@@ -1638,12 +1687,24 @@ export const makeCustomApiAdapterV2 = Effect.fn("CustomApiAdapterV2.make")(funct
         return;
       }
 
+      if (!finished) {
+        // Keep every completed tool result in history; retrying the turn could
+        // replay a side effect. Only a response without tool calls is final.
+        yield* settleFailed(
+          new CustomApiClientError({
+            code: "tool_round_limit",
+            message: `已达到 ${maxRounds} 轮工具调用上限，已保留执行结果，但尚未生成最终答复。`,
+            retryable: false,
+          }),
+        );
+        return;
+      }
       const completedAt = yield* DateTime.now;
       const finalTurn: OrchestrationV2ProviderTurn = {
         ...providerTurnBase,
         status: "completed",
         completedAt,
-        ...(lastUsage ? { tokenUsage: buildTokenUsage(lastUsage, completedAt) } : {}),
+        ...tokenStats(completedAt),
         ...(reportedModel ? { model: reportedModel } : {}),
       };
       yield* emit({

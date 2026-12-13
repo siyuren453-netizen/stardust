@@ -90,6 +90,7 @@ class RuntimeError extends Schema.TaggedError<RuntimeError>()("BotGroupRuntimeEr
     "request_closed",
   ]),
 }) {}
+const isRuntimeError = Schema.is(RuntimeError);
 const failure = (code: RuntimeError["code"]) => new RuntimeError({ code });
 const approvalDeadline = Effect.timeoutOrElse({
   duration: "15 minutes",
@@ -351,7 +352,7 @@ export const driverLayer = Layer.effect(
                   .pipe(Effect.ignore),
         );
       },
-      Effect.mapError((cause) => (cause instanceof RuntimeError ? cause : failure("unavailable"))),
+      Effect.mapError((cause) => (isRuntimeError(cause) ? cause : failure("unavailable"))),
     );
     return GroupTurnDriver.of({ localId, deliver });
   }),

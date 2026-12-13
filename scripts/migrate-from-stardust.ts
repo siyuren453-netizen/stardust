@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off -- SQLite's read-only probe checks the native server ownership lock.
+import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
@@ -20,15 +21,50 @@ import {
   runTool,
 } from "./lib/glimmer-release-common.ts";
 
+const database = "statev2.sqlite";
+const sidecars = [database + "-wal", database + "-shm", database + "-journal"];
 const files = [
-  "statev2.sqlite",
-  "statev2.sqlite-wal",
+  database,
   "settings.json",
   "client-settings.json",
   "desktop-settings.json",
   "keybindings.json",
   "keybindings-migrations",
 ];
+
+// Never open the original DB: even a read-only SQLite connection can create a SHM file.
+// Only open a private copy, and checkpoint its WAL into a standalone database before install.
+const stageDatabase = (file: string, staged: string) =>
+  Effect.try({
+    try: () => {
+      const fingerprint = (name: string) => {
+        const stat = NodeFS.lstatSync(name, { bigint: true, throwIfNoEntry: false });
+        if (!stat) return null;
+        if (!stat.isFile()) throw new Error("non-file database component");
+        return [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+      };
+      const main = fingerprint(file);
+      const wal = fingerprint(file + "-wal");
+      if (!main || fingerprint(file + "-journal")) throw new Error("incomplete transaction");
+      NodeFS.copyFileSync(file, staged, NodeFS.constants.COPYFILE_EXCL);
+      if (wal) NodeFS.copyFileSync(file + "-wal", staged + "-wal", NodeFS.constants.COPYFILE_EXCL);
+      if (
+        main !== fingerprint(file) ||
+        wal !== fingerprint(file + "-wal") ||
+        fingerprint(file + "-journal") ||
+        NodeFS.statSync(staged).size === 0
+      )
+        throw new Error("database changed during copy");
+      using db = new NodeSqlite.DatabaseSync(staged);
+      const row = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+      if (row?.busy !== 0 || db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok")
+        throw new Error("integrity check failed");
+    },
+    catch: () =>
+      new GlimmerScriptError({
+        message: "数据库快照校验失败，未覆盖目标。请退出原版并检查数据库。",
+      }),
+  });
 
 const canonicalPath = Effect.fn("Glimmer.migrate.canonicalPath")(function* (input: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -159,32 +195,24 @@ const cli = Command.make("migrate-from-stardust", {
       if (apps.glimmer || (yield* runningServer(target)))
         return yield* new GlimmerScriptError({ message: "目标微光仍在运行，请完全退出后再迁移。" });
       if (apps.original || (yield* runningServer(source))) {
-        if (!options.force)
-          return yield* new GlimmerScriptError({
-            message: "原版星尘仍在运行，请完全退出后再迁移。",
-          });
-        yield* Console.warn("原版仍在运行，强制复制可能得到不完整的数据库快照。");
+        return yield* new GlimmerScriptError({
+          message: "原版星尘仍在运行，请完全退出后再迁移。不能强制热复制数据库。",
+        });
       }
 
       const sourceEntries = yield* fs.readDirectoryEntries(source);
-      const targetEntries = yield* fs.readDirectoryEntries(target).pipe(
-        Effect.catchTags({
-          PlatformError: (error) =>
-            error.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.fail(error),
-        }),
-      );
       const directories = [
         "themes",
         ...(options.includeSecrets ? ["secrets"] : []),
         ...(options.includeAttachments ? ["attachments"] : []),
       ];
-      const hasDatabase = sourceEntries.some(
-        ({ name, type }) => name === "statev2.sqlite" && type === "File",
-      );
+      if (
+        sourceEntries.some(({ name }) => name === database + "-wal") &&
+        !sourceEntries.some(({ name, type }) => name === database && type === "File")
+      )
+        return yield* new GlimmerScriptError({ message: "源数据库缺失，不能单独迁移 WAL。" });
       const selected = sourceEntries.filter(({ name, type }) =>
-        files.includes(name)
-          ? type === "File" && (name !== "statev2.sqlite-wal" || hasDatabase)
-          : directories.includes(name) && type === "Directory",
+        files.includes(name) ? type === "File" : directories.includes(name) && type === "Directory",
       );
       if (selected.length === 0)
         return yield* new GlimmerScriptError({ message: `源目录没有可迁移的数据：${source}` });
@@ -192,19 +220,15 @@ const cli = Command.make("migrate-from-stardust", {
         if (type === "Directory") yield* assertPlainTree(path.join(source, name));
       }
       const copiedNames = new Set(selected.map(({ name }) => name));
-      const staleWal = copiedNames.has("statev2.sqlite")
-        ? [
-            "statev2.sqlite-shm",
-            ...(copiedNames.has("statev2.sqlite-wal") ? [] : ["statev2.sqlite-wal"]),
-          ]
-        : [];
-      const changed = targetEntries.filter(
-        ({ name }) => copiedNames.has(name) || staleWal.includes(name),
-      );
+      const staleWal = copiedNames.has(database) ? sidecars : [];
       yield* Console.log(`从 ${source} 迁移到 ${target}：${[...copiedNames].join("、")}。`);
       if (options.dryRun) return;
 
       yield* fs.makeDirectory(target, { recursive: true });
+      const lock = path.join(target, ".migrate-lock");
+      yield* Effect.acquireRelease(fs.writeFileString(lock, "", { flag: "wx" }), () =>
+        fs.remove(lock).pipe(Effect.ignore),
+      );
       const backupParent = path.join(path.dirname(target), "backups");
       yield* fs.makeDirectory(backupParent, { recursive: true, mode: 0o700 });
       if ((yield* fs.lstat(backupParent)).type !== "Directory")
@@ -215,11 +239,25 @@ const cli = Command.make("migrate-from-stardust", {
       yield* fs.chmod(backup, 0o700);
       yield* Console.log(`原目标备份目录：${backup}`);
       const staging = yield* fs.makeTempDirectoryScoped({ directory: target, prefix: ".migrate-" });
-      for (const { name } of selected)
-        yield* fs.copy(path.join(source, name), path.join(staging, name));
-      if (yield* runningServer(target)) {
-        return yield* new GlimmerScriptError({ message: "迁移期间目标微光已启动，已取消写入。" });
+      for (const { name } of selected) {
+        const from = path.join(source, name);
+        const to = path.join(staging, name);
+        if (name === database) yield* stageDatabase(from, to);
+        else yield* fs.copy(from, to);
       }
+      const active = yield* runningApps;
+      if (
+        active.original ||
+        active.glimmer ||
+        (yield* runningServer(target)) ||
+        (yield* runningServer(source))
+      ) {
+        return yield* new GlimmerScriptError({ message: "迁移期间应用已启动，已取消写入。" });
+      }
+      const targetEntries = yield* fs.readDirectoryEntries(target);
+      const changed = targetEntries.filter(
+        ({ name }) => copiedNames.has(name) || staleWal.includes(name),
+      );
       yield* Effect.gen(function* () {
         const saved: string[] = [];
         const installed: string[] = [];

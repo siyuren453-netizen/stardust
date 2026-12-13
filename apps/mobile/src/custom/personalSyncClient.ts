@@ -27,6 +27,8 @@ import { useSyncExternalStore } from "react";
 import { buildCustomApiUrl, fetchCustomApi, type CustomServerConnection } from "./customHttp";
 import {
   applySyncedMobileQuickPrompts,
+  acknowledgeMobileQuickPrompts,
+  getMobileQuickPromptsEditBase,
   getMobileQuickPromptsSnapshot,
   hasLocalMobileQuickPromptsMutation,
   hydrateMobileQuickPrompts,
@@ -566,48 +568,66 @@ function toPersonalSyncQuickPrompts(
   }));
 }
 
-export async function pushMobileQuickPromptsToServer(input: {
+interface PromptSyncInput {
   readonly connection: CustomServerConnection | null | undefined;
   readonly prompts?: ReadonlyArray<MobileQuickPrompt> | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly signal?: AbortSignal | undefined;
-}): Promise<PersonalSyncFetchResult> {
-  const prompts = input.prompts ?? getMobileQuickPromptsSnapshot();
-  return pushMobilePersonalSync({
-    connection: input.connection,
-    patch: { quickPrompts: toPersonalSyncQuickPrompts(prompts) },
-    fetchImpl: input.fetchImpl,
-    signal: input.signal,
-  });
 }
 
-export async function syncMobileQuickPromptsWithServer(input: {
-  readonly connection: CustomServerConnection | null | undefined;
-  readonly fetchImpl?: typeof fetch | undefined;
-  readonly signal?: AbortSignal | undefined;
-}): Promise<{ readonly ok: boolean; readonly prompts: ReadonlyArray<MobileQuickPrompt> }> {
-  await hydrateMobileQuickPrompts();
-  const fetched = await fetchMobilePersonalSync({
-    connection: input.connection,
-    fetchImpl: input.fetchImpl,
-    signal: input.signal,
-  });
-  if (!fetched.ok) {
-    return { ok: false, prompts: getMobileQuickPromptsSnapshot() };
-  }
-  if (fetched.data.quickPrompts !== undefined) {
-    const applied = applySyncedMobileQuickPrompts(fetched.data.quickPrompts);
-    return { ok: true, prompts: applied };
-  }
-  if (hasLocalMobileQuickPromptsMutation() && !input.signal?.aborted) {
-    await pushMobileQuickPromptsToServer({
-      connection: input.connection,
-      prompts: getMobileQuickPromptsSnapshot(),
-      fetchImpl: input.fetchImpl,
-      signal: input.signal,
-    });
-  }
-  return { ok: true, prompts: getMobileQuickPromptsSnapshot() };
+let promptSyncTail = Promise.resolve();
+
+function synchronizeMobilePrompts(input: PromptSyncInput): Promise<PersonalSyncFetchResult> {
+  const run = async (): Promise<PersonalSyncFetchResult> => {
+    await hydrateMobileQuickPrompts();
+    const fetched = await fetchMobilePersonalSync(input);
+    if (!fetched.ok || input.signal?.aborted) return fetched;
+    const remote = fetched.data;
+    const base = getMobileQuickPromptsEditBase();
+    if (base === undefined) {
+      if (remote.quickPrompts) applySyncedMobileQuickPrompts(remote.quickPrompts);
+      return fetched;
+    }
+    const current = getMobileQuickPromptsSnapshot();
+    const local = toPersonalSyncQuickPrompts(current);
+    const patch =
+      remote.quickPrompts === undefined
+        ? { quickPrompts: local }
+        : rebasePersonalSyncPatch(
+            { ...remote, quickPrompts: toPersonalSyncQuickPrompts(base) },
+            { quickPrompts: local },
+            remote,
+          );
+    const saved = await pushMobilePersonalSync({ ...input, patch, base: remote });
+    if (saved.ok && saved.data.quickPrompts) {
+      acknowledgeMobileQuickPrompts(current, saved.data.quickPrompts);
+    }
+    return saved;
+  };
+  // All callers consume the current snapshot when they reach the front, not
+  // an older array captured by the sheet before an earlier PUT was rebased.
+  const result = promptSyncTail.then(run).catch((error: unknown) => ({
+    ok: false as const,
+    error: error instanceof Error ? error.message : "保存个人同步配置失败",
+  }));
+  promptSyncTail = result.then(() => undefined);
+  return result;
+}
+
+export function pushMobileQuickPromptsToServer(
+  input: PromptSyncInput,
+): Promise<PersonalSyncFetchResult> {
+  return synchronizeMobilePrompts(input);
+}
+
+export async function syncMobileQuickPromptsWithServer(
+  input: PromptSyncInput,
+): Promise<{ readonly ok: boolean; readonly prompts: ReadonlyArray<MobileQuickPrompt> }> {
+  const result = await synchronizeMobilePrompts(input);
+  return {
+    ok: result.ok && !hasLocalMobileQuickPromptsMutation(),
+    prompts: getMobileQuickPromptsSnapshot(),
+  };
 }
 
 export async function pushMobileThoughtTranslatorToServer(input: {

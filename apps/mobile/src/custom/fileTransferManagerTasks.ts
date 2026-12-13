@@ -5,8 +5,46 @@ import type { MobileFileTransferProgress } from "./fileTransfer";
 import type {
   ActiveFileTransferTask,
   FileTransferDirection,
+  FileTransferLifecycleSnapshot,
+  FileTransferManagerSnapshot,
   FileTransferScope,
 } from "./fileTransferManager";
+
+export function deriveLifecycleSnapshot(
+  snapshot: FileTransferManagerSnapshot,
+): FileTransferLifecycleSnapshot {
+  const active = snapshot.activeTask;
+  return Object.freeze({
+    busy: active !== null,
+    activeTaskId: active?.id ?? null,
+    activeEnvironmentId: active?.environmentId ?? null,
+    activeHostKey: active?.hostKey ?? null,
+    activeDirection: active?.direction ?? null,
+    activeScope: active?.scope ?? null,
+    activeItemId: active?.itemId ?? null,
+    activeHostPath: active?.hostPath ?? null,
+    lastNotice: snapshot.lastNotice,
+    failedTransfers: snapshot.failedTransfers,
+  });
+}
+
+export function isSameLifecycleSnapshot(
+  left: FileTransferLifecycleSnapshot,
+  right: FileTransferLifecycleSnapshot,
+): boolean {
+  return (
+    left.busy === right.busy &&
+    left.activeTaskId === right.activeTaskId &&
+    left.activeEnvironmentId === right.activeEnvironmentId &&
+    left.activeHostKey === right.activeHostKey &&
+    left.activeDirection === right.activeDirection &&
+    left.activeScope === right.activeScope &&
+    left.activeItemId === right.activeItemId &&
+    left.activeHostPath === right.activeHostPath &&
+    left.lastNotice === right.lastNotice &&
+    left.failedTransfers === right.failedTransfers
+  );
+}
 
 export function computeProgressMetrics(
   progress: MobileFileTransferProgress,

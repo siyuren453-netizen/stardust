@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { fetchLatestRelease } from "./releases";
+import { createReleaseLoader, fetchLatestRelease, RELEASES_URL, type Release } from "./releases";
+import { GITHUB_REPOSITORY_URL, MARKETING_REPOSITORY } from "./site";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -8,6 +9,54 @@ afterEach(() => {
 
 describe("fetchLatestRelease", () => {
   const release = { tag_name: "v2", assets: [], html_url: "/v2", published_at: "2026-01-01" };
+
+  it("uses the branded site repository for the API, cache and fallback", async () => {
+    const getItem = vi.fn(() => null);
+    vi.stubGlobal("sessionStorage", { getItem, setItem: vi.fn() });
+    const fetch = vi.fn(async () => Response.json(release));
+    vi.stubGlobal("fetch", fetch);
+    await fetchLatestRelease();
+    expect(fetch).toHaveBeenCalledWith(
+      `https://api.github.com/repos/${MARKETING_REPOSITORY}/releases/latest`,
+    );
+    expect(getItem).toHaveBeenCalledWith(`${MARKETING_REPOSITORY}-stable-release`);
+    expect(RELEASES_URL).toBe(`${GITHUB_REPOSITORY_URL}/releases`);
+  });
+
+  it("coalesces in-flight requests per channel and clears them even after rejection", async () => {
+    vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: vi.fn() });
+    const fetch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(Response.json(release));
+    vi.stubGlobal("fetch", fetch);
+    const first = fetchLatestRelease();
+    expect(fetchLatestRelease("stable")).toBe(first);
+    await expect(first).rejects.toThrow("offline");
+    await expect(fetchLatestRelease()).resolves.toEqual(release);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores stale success and failure after stable → nightly → stable", async () => {
+    const first = Promise.withResolvers<Release>();
+    const second = Promise.withResolvers<Release>();
+    const load = createReleaseLoader(
+      vi
+        .fn()
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+        .mockResolvedValueOnce(release)
+        .mockRejectedValueOnce(new Error("latest failed")),
+    );
+    const before = load("stable");
+    const nightly = load("nightly");
+    await expect(load("stable")).resolves.toEqual(release);
+    second.resolve({ ...release, tag_name: "v1-nightly.9" });
+    first.reject(new Error("stale failure"));
+    await expect(before).resolves.toBeUndefined();
+    await expect(nightly).resolves.toBeUndefined();
+    await expect(load("stable")).rejects.toThrow("latest failed");
+  });
 
   it("uses a fresh release until its cache expires", async () => {
     let cached = "";

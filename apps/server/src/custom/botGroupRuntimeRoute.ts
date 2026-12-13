@@ -13,6 +13,8 @@ const errors = {
   room_missing: [409, "群聊尚未同步，请刷新后重试。"],
   busy: [409, "群聊正在运行。"],
   unavailable: [422, "没有可发言的成员。"],
+  approval_timeout: [408, "成员等待审批超时，本次发言已结束。"],
+  remote_attachments: [422, "远程成员暂时无法接收附件，请改用文字提问。"],
   request_closed: [409, "这条提问已经处理。"],
   storage: [500, "群聊未能保存。"],
   invalid_request: [400, "群聊请求格式有误。"],

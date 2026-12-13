@@ -34,12 +34,14 @@ export function CompactBrandTitle(
     >
       <Text
         allowFontScaling={props.allowFontScaling}
+        numberOfLines={1}
+        adjustsFontSizeToFit
         maxFontSizeMultiplier={BRAND_MAX_FONT_SCALE}
         className="font-t3-bold text-foreground"
         style={{
-          fontSize: 18.5 * scale,
-          lineHeight: Math.round(23 * scale),
-          letterSpacing: 0.4 * scale,
+          fontSize: (props.fit ? 25 : 18.5) * scale,
+          lineHeight: Math.round((props.fit ? 31 : 23) * scale),
+          letterSpacing: (props.fit ? -0.45 : 0.4) * scale,
           includeFontPadding: false,
         }}
       >

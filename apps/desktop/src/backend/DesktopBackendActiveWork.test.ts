@@ -1,5 +1,7 @@
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -7,11 +9,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { expect } from "vite-plus/test";
 
+import { hasActiveWork } from "../updates/stardustUpdate.ts";
 import * as ActiveWork from "./DesktopBackendActiveWork.ts";
 import * as Pool from "./DesktopBackendPool.ts";
 import * as Auth from "./DesktopLocalEnvironmentAuth.ts";
 
-it.effect("counts live runs and background work on each authenticated ready backend", () =>
+const probe = (stall?: "shell" | "builds" | "both") =>
   Effect.gen(function* () {
     const requests: string[] = [];
     const createBackend = (id: Pool.BackendInstanceId, port: number, ready: boolean) =>
@@ -53,8 +56,10 @@ it.effect("counts live runs and background work on each authenticated ready back
               }),
               Layer.succeed(
                 HttpClient.HttpClient,
-                HttpClient.make((request) =>
-                  Effect.sync(() => {
+                HttpClient.make((request) => {
+                  const endpoint = request.url.endsWith("/shell") ? "shell" : "builds";
+                  if (stall === "both" || stall === endpoint) return Effect.never;
+                  return Effect.sync(() => {
                     const url = new URL(request.url);
                     requests.push(`${url.port} ${request.headers.authorization}`);
                     const result = url.pathname.endsWith("/shell")
@@ -108,8 +113,8 @@ it.effect("counts live runs and background work on each authenticated ready back
                           ],
                         };
                     return HttpClientResponse.fromWeb(request, Response.json(result));
-                  }),
-                ),
+                  });
+                }),
               ),
             ),
           ),
@@ -117,6 +122,12 @@ it.effect("counts live runs and background work on each authenticated ready back
       ),
     );
 
+    return { requests, report };
+  });
+
+it.effect("counts live runs and background work on each authenticated ready backend", () =>
+  Effect.gen(function* () {
+    const { requests, report } = yield* probe();
     expect(requests.sort()).toEqual([
       `4101 Bearer ${Pool.PRIMARY_INSTANCE_ID}`,
       `4101 Bearer ${Pool.PRIMARY_INSTANCE_ID}`,
@@ -129,4 +140,18 @@ it.effect("counts live runs and background work on each authenticated ready back
       activeBuildLabels: ["Build 4101", "Build 4102"],
     });
   }),
+);
+
+it.effect.each(["shell", "builds", "both"] as const)(
+  "pauses installation and preserves confirmed counts when %s times out",
+  (stalled) =>
+    Effect.gen(function* () {
+      const pending = yield* Effect.forkChild(probe(stalled));
+      yield* TestClock.adjust("3 seconds");
+      const { report } = yield* Fiber.join(pending);
+      expect(report.activeTaskCount).toBe(stalled === "builds" ? 10 : 0);
+      expect(report.activeBuildCount).toBe(stalled === "shell" ? 2 : 0);
+      expect(report.probeIncomplete).toBe(true);
+      expect(hasActiveWork(report)).toBe(true);
+    }),
 );

@@ -758,6 +758,22 @@ describe("Session Data HTTP routes", () => {
             yield* Effect.promise(async () => {
               const { handler, dispose } = harness.startHandler();
               try {
+                await createFileWithMtime(
+                  NodePath.join(
+                    harness.fixture.config.attachmentsDir,
+                    "thread-idle-explicit-11111111-2222-4333-8444-555555555555.png",
+                  ),
+                  "data",
+                  now,
+                );
+                await createFileWithMtime(
+                  NodePath.join(
+                    harness.fixture.config.attachmentsDir,
+                    "pending-11111111-2222-4333-8444-555555555556.png",
+                  ),
+                  "pending",
+                  now,
+                );
                 const overviewRequest = () =>
                   handler(new Request(`http://127.0.0.1:3773${SESSION_DATA_OVERVIEW_PATH}`));
                 const [overviewRes, concurrentOverview] = await Promise.all([
@@ -807,6 +823,12 @@ describe("Session Data HTTP routes", () => {
                 expect(byId.get("thread-butler")?.protectedAssistant).toBe(true);
                 expect(byId.get("thread-assistant")?.protectedAssistant).toBe(true);
                 expect(byId.get("thread-idle-explicit")?.projectName).toBe("主项目");
+                expect(byId.get("thread-idle-explicit")).toMatchObject({ attachmentBytes: 4 });
+                expect(
+                  overview.buckets.find((bucket) => bucket.id === "attachments"),
+                ).toMatchObject({
+                  totalBytes: 11,
+                });
                 expect(byId.get("thread-idle-explicit")?.messageCount).toBe(1);
 
                 const transferBucket = overview.buckets.find((b) => b.id === "file-transfer");

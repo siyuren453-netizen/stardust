@@ -498,3 +498,17 @@ describe("third-party license generation", () => {
     });
   });
 });
+
+it.each(["NOTICE.md", "THIRD_PARTY_LICENSES.md"])(
+  "%s links only to existing local notices and configuration",
+  async (document) => {
+    const markdown = await NodeFSP.readFile(NodePath.join(REPOSITORY_ROOT, document), "utf8");
+    const links = [...markdown.matchAll(/\]\(([^)#?]+)(?:[?#][^)]*)?\)/g)]
+      .map(([, href]) => href!)
+      .filter((href) => !/^[a-z]+:/i.test(href));
+    expect(links).toContain("third-party-licenses.config.json");
+    for (const href of links) {
+      await NodeFSP.access(NodePath.resolve(REPOSITORY_ROOT, decodeURIComponent(href)));
+    }
+  },
+);

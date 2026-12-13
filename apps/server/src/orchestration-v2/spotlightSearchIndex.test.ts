@@ -9,6 +9,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { spotlightChangesSql } from "../persistence/Migrations/126_SpotlightChanges.ts";
 import { SpotlightIndex } from "./spotlightSearchIndex.ts";
 function fixture() {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "spotlight-test-")),
@@ -66,6 +67,72 @@ function fixture() {
     },
   };
 }
+it("isolates source files and redacts webhook tokens before storing text and terms", () => {
+  using f = fixture();
+  expect(SpotlightSearch.spotlightCacheName(f.file)).not.toBe(
+    SpotlightSearch.spotlightCacheName(f.file + ".dev"),
+  );
+  f.thread("t", "Webhook https://example.invalid/api/hooks/id/fakeTitleToken");
+  f.message("t", "Readable https://example.invalid/api/hooks/id/fakeMessageToken");
+  expect(JSON.stringify(f.index.search("Readable"))).not.toMatch(/fakeTitleToken|fakeMessageToken/);
+  expect(f.index.search("fakeMessageToken")).toEqual([]);
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(NodePath.dirname(f.file), "index.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    const row = db.prepare("SELECT text,terms FROM documents").get();
+    expect(row?.text).toContain("[withheld]");
+    expect(JSON.stringify(row)).not.toMatch(/fakemessagetoken/i);
+  } finally {
+    db.close();
+  }
+});
+
+it("upgrades existing messages, catches same-time edits and ignores unrelated writes", () => {
+  using f = fixture();
+  f.thread("t", "已有会话");
+  f.message("t", "历史正文");
+  for (const sql of spotlightChangesSql) f.db.exec(sql);
+  f.message("t", "另一个版本");
+  expect(f.index.search("历史正文")[0]?.threadId).toBe("t");
+  const head = () => f.db.prepare("SELECT max(revision) AS rev FROM spotlight_changes").get()?.rev;
+  const before = head();
+  f.db.exec("UPDATE projection_projects SET title='其他修改'");
+  expect(head()).toBe(before);
+  expect(f.index.search("历史正文")[0]?.threadId).toBe("t");
+  f.db.exec(
+    "UPDATE orchestration_v2_projection_messages SET search_text='替换正文' WHERE message_id='m1'",
+  );
+  expect(f.index.search("替换正文")[0]?.threadId).toBe("t");
+  expect(f.index.search("历史正文")).toEqual([]);
+  f.db.exec("DELETE FROM orchestration_v2_projection_messages WHERE message_id='m1'");
+  expect(f.index.search("替换正文")).toEqual([]);
+});
+
+it("tracks searchable payload edits and visibility changes without logging timestamp updates", () => {
+  using f = fixture();
+  for (const sql of spotlightChangesSql) f.db.exec(sql);
+  f.thread("t", "会话");
+  f.message("t", "原始正文");
+  const update = (set: string) =>
+    f.db.exec(`UPDATE orchestration_v2_projection_messages SET ${set} WHERE message_id='m1'`);
+  const count = () => f.db.prepare("SELECT count(*) AS n FROM spotlight_changes").get()?.n;
+  update("search_text=NULL");
+  expect(f.index.search("原始正文")).toHaveLength(1);
+  const before = count();
+  update("updated_at='2026-11-01', payload_json=json_set(payload_json,'$.updatedAt','2026-11-01')");
+  expect(count()).toBe(before);
+  update("payload_json=json_set(payload_json,'$.text','替换内容')");
+  expect(f.index.search("替换内容")).toHaveLength(1);
+  expect(f.index.search("原始正文")).toEqual([]);
+  update("streaming=1");
+  expect(f.index.search("替换内容")).toEqual([]);
+  update("streaming=0, role='assistant'");
+  expect(f.index.search("替换内容")[0]?.source).toBe("assistant");
+  update("role='system'");
+  expect(f.index.search("替换内容")).toEqual([]);
+});
+
 it("finds two-character Chinese, punctuation, pinyin and initials", () => {
   using f = fixture();
   f.thread("t", "审阅《喊妈》新版剧本");

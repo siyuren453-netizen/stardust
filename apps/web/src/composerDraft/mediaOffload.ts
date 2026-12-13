@@ -136,7 +136,9 @@ function mergeComposerDraftStates(
 }
 
 export function createComposerDraftStorageController() {
-  const baseStorage = typeof localStorage !== "undefined" ? localStorage : createMemoryStorage();
+  const memoryStorage = createMemoryStorage();
+  // Accessing the global property can itself throw in private/restricted frames.
+  const baseStorage = () => (typeof localStorage === "undefined" ? memoryStorage : localStorage);
   const mediaStore = createComposerDraftMediaStore();
   // Maps mediaKey -> exact dataUrl currently durable in IndexedDB so localStorage only stores refs.
   const offloadedMediaDataUrls = new Map<string, string>();
@@ -329,7 +331,7 @@ export function createComposerDraftStorageController() {
   };
 
   const readStoredComposerDraftState = (): PersistedComposerDraftStoreState | null => {
-    const text = baseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+    const text = baseStorage().getItem(COMPOSER_DRAFT_STORAGE_KEY);
     if (typeof text !== "string") return null;
     if (text === lastWrite?.text) return lastWrite.merged;
     try {
@@ -376,22 +378,52 @@ export function createComposerDraftStorageController() {
   const debouncedStorage = createComposerDraftPersistence<StorageValue<ComposerPersistState>>({
     storage: () => ({
       getItem: (name) => {
-        const value = baseStorage.getItem(name);
+        const value = baseStorage().getItem(name);
         return typeof value === "string" ? value : null;
       },
       setItem: (name, text) => {
-        baseStorage.setItem(name, text);
+        baseStorage().setItem(name, text);
         if (pendingWrite?.text === text) {
           lastWrite = pendingWrite;
           pruneRemovedOffloadedMedia(pendingWrite.merged);
         }
       },
       removeItem: (name) => {
-        baseStorage.removeItem(name);
+        baseStorage().removeItem(name);
         loadedState = null;
         lastWrite = null;
       },
     }),
+    canMergeRecovered: (raw, value) => {
+      const decoded = decodePersistedComposerDraftStoreStorage(raw);
+      if (
+        Option.isNone(decoded) ||
+        decoded.value.version !== COMPOSER_DRAFT_STORAGE_VERSION ||
+        !("capturedState" in value.state) ||
+        !loadedState
+      )
+        return false;
+      const local = partializeComposerDraftStoreState(value.state.capturedState);
+      const stored = decoded.value.state;
+      for (const field of [
+        "draftsByThreadKey",
+        "draftThreadsByThreadKey",
+        "logicalProjectDraftThreadKeyByLogicalProjectKey",
+      ] as const) {
+        if (Object.keys(local[field]).some((key) => Object.hasOwn(stored[field] ?? {}, key))) {
+          return false;
+        }
+      }
+      return true;
+    },
+    serializeRecovery: (value) =>
+      JSON.stringify({
+        version: value.version,
+        state:
+          "capturedState" in value.state
+            ? partializeComposerDraftStoreState(value.state.capturedState)
+            : value.state,
+      }),
     serialize: (value) => serializeWithMode(value, false),
     serializeFallback: (value) => serializeWithMode(value, true),
     debounceMs: COMPOSER_PERSIST_DEBOUNCE_MS,
@@ -424,7 +456,7 @@ export function createComposerDraftStorageController() {
       return [];
     }
     try {
-      const raw = baseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+      const raw = baseStorage().getItem(COMPOSER_DRAFT_STORAGE_KEY);
       if (typeof raw !== "string") {
         return [];
       }
@@ -459,7 +491,9 @@ export function createComposerDraftStorageController() {
       }
       const imageIdSet = new Set(current.images.map((image) => image.id));
       const persistedAttachments = current.persistedAttachments.filter(
-        (attachment) => imageIdSet.has(attachment.id) && persistedIdSet.has(attachment.id),
+        (attachment) =>
+          (attachment.dataUrl.length === 0 && Boolean(attachment.mediaRef)) ||
+          (imageIdSet.has(attachment.id) && persistedIdSet.has(attachment.id)),
       );
       const nonPersistedImageIds: string[] = [];
       for (const image of current.images) {
@@ -507,9 +541,18 @@ export function createComposerDraftStorageController() {
         }
       }
     }
-    if (keysToFetch.size === 0) return;
+    if (keysToFetch.size === 0) {
+      debouncedStorage.setMediaUnavailable(false);
+      return;
+    }
 
-    const resolved = await mediaStore.getMany([...keysToFetch]);
+    const resolved = await mediaStore
+      .getMany([...keysToFetch])
+      .catch(() => new Map<string, string>());
+    // A read failure, partial transaction or missing key is not a deletion.
+    // Restore available media while retaining unresolved refs for export/retry.
+    debouncedStorage.setMediaUnavailable(resolved.size !== keysToFetch.size);
+    if (resolved.size === 0) return;
     for (const [key, dataUrl] of resolved) {
       offloadedMediaDataUrls.set(key, dataUrl);
     }
@@ -528,9 +571,11 @@ export function createComposerDraftStorageController() {
             typeof attachment.mediaRef === "string" &&
             attachment.mediaRef.length > 0
           ) {
-            draftChanged = true;
             const dataUrl = resolved.get(attachment.mediaRef);
-            if (dataUrl) {
+            if (!dataUrl) {
+              nextPersistedAttachments.push(attachment);
+            } else {
+              draftChanged = true;
               const restored: PersistedComposerImageAttachment = {
                 id: attachment.id,
                 name: attachment.name,
@@ -553,18 +598,18 @@ export function createComposerDraftStorageController() {
         const nextAnnotations = draft.previewAnnotations.map((annotation) => {
           let nextScreenshot = annotation.screenshot;
           const topKey = nextScreenshot ? parseMediaRefDataUrl(nextScreenshot.dataUrl) : null;
-          if (topKey && nextScreenshot) {
+          if (topKey && nextScreenshot && resolved.has(topKey)) {
             annotationsChanged = true;
-            nextScreenshot = { ...nextScreenshot, dataUrl: resolved.get(topKey) ?? "" };
+            nextScreenshot = { ...nextScreenshot, dataUrl: resolved.get(topKey)! };
           }
           let pinsChanged = false;
           const nextPins = annotation.pins?.map((pin) => {
             const pinKey = pin.screenshot ? parseMediaRefDataUrl(pin.screenshot.dataUrl) : null;
-            if (!pinKey || !pin.screenshot) return pin;
+            if (!pinKey || !pin.screenshot || !resolved.has(pinKey)) return pin;
             pinsChanged = true;
             return {
               ...pin,
-              screenshot: { ...pin.screenshot, dataUrl: resolved.get(pinKey) ?? "" },
+              screenshot: { ...pin.screenshot, dataUrl: resolved.get(pinKey)! },
             };
           });
           if (nextScreenshot !== annotation.screenshot || pinsChanged) {

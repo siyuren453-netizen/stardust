@@ -63,13 +63,17 @@ const STARDUST_UPDATE_ERROR_MESSAGES: Readonly<Record<StardustUpdateErrorCode, s
 };
 
 export interface ActiveWorkSummary {
+  /** At least one ready backend could not confirm that work is idle. */
+  readonly probeIncomplete?: boolean;
   readonly activeTaskCount: number;
   readonly activeBuildCount: number;
   readonly activeBuildLabels?: ReadonlyArray<string>;
 }
 
 export function hasActiveWork(summary: ActiveWorkSummary): boolean {
-  return summary.activeTaskCount > 0 || summary.activeBuildCount > 0;
+  return (
+    summary.probeIncomplete === true || summary.activeTaskCount > 0 || summary.activeBuildCount > 0
+  );
 }
 
 export function formatActiveWorkWarning(summary: ActiveWorkSummary): string {
@@ -79,6 +83,12 @@ export function formatActiveWorkWarning(summary: ActiveWorkSummary): string {
     .map((label) => label.trim())
     .filter((label) => label.length > 0)
     .slice(0, 3);
+  if (!tasks && !builds && summary.probeIncomplete)
+    return m(
+      msg(
+        "Restart paused. Couldn’t verify whether tasks or builds are still running. Try again or force restart to install the update.",
+      ),
+    );
   if (!tasks && !builds) return m(STARDUST_UPDATE_ERROR_MESSAGES["active-work"]);
   const taskCount = m(msg("{count, plural, one {# active task} other {# active tasks}}"), {
     count: String(tasks),

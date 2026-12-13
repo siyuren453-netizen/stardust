@@ -2,6 +2,8 @@ import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thre
 import { CheckpointRef, CheckpointScopeId, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { getCachedReviewParsedDiff } from "./reviewState";
+
 import {
   applyReviewDiffMetadata,
   buildReviewParsedDiff,
@@ -11,6 +13,19 @@ import {
   type ReviewRenderableFile,
   type ReviewSectionItem,
 } from "./reviewModel";
+
+it("does not reuse parsed review data across trailing whitespace changes", () => {
+  const parse = (diff: string) =>
+    getCachedReviewParsedDiff({
+      threadKey: "thread",
+      sectionId: "section",
+      locale: "en",
+      diff,
+    });
+  const first = parse("+value");
+  expect(parse("+value")).toBe(first);
+  expect(parse("+value ")).not.toBe(first);
+});
 
 function makeSection(id: string): ReviewSectionItem {
   return {

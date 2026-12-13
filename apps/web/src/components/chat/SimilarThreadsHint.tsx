@@ -50,7 +50,12 @@ export function SimilarThreadsHint({
   );
   const search = useThreadSearch(
     environments
-      .filter((env) => env.connection.phase === "connected")
+      .filter(
+        (env) =>
+          env.connection.phase === "connected" &&
+          env.environmentId === current.environmentId &&
+          env.environmentId === project.environmentId,
+      )
       .map((env) => env.environmentId),
     !dismissed && query === similarThreadQuery(prompt) ? query : "",
     { spotlight: true },
@@ -58,7 +63,12 @@ export function SimilarThreadsHint({
   const matches =
     search.failed || search.query !== query || !query || dismissed
       ? []
-      : rankSimilarThreads(threads, search.matches, current, project);
+      : rankSimilarThreads(
+          threads.filter((thread) => thread.environmentId === current.environmentId),
+          search.matches,
+          current,
+          project,
+        );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape while the non-modal hint is visible without taking focus from the composer
   useEffect(() => {
     if (!matches.length) return;

@@ -877,9 +877,9 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
     }),
   );
 
-  it.effect("reuses a recent legacy catalog after the managed server idles out", () =>
+  it.effect("does not reuse idle legacy authentication on refresh", () =>
     Effect.gen(function* () {
-      runtimeMock.state.inventory = {
+      const inventory = {
         providerList: {
           connected: ["openai"],
           all: [
@@ -894,6 +894,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         agents: [],
         skills: [],
       };
+      runtimeMock.state.inventory = inventory;
       const settings = makeOpenCodeSettings();
       const owner = yield* OpenCodeServerOwner.make({
         binaryPath: settings.binaryPath,
@@ -908,18 +909,16 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
 
       const initial = yield* check;
       NodeAssert.equal(initial.status, "ready");
-      for (let refresh = 0; refresh < 3; refresh++) {
-        yield* TestClock.adjust("10 minutes");
-        const current = yield* check;
-        NodeAssert.equal(current.status, "ready");
-        NodeAssert.deepEqual(current.models, initial.models);
-      }
-      NodeAssert.equal(runtimeMock.state.startCalls, 1);
-      NodeAssert.equal(runtimeMock.state.closeCalls, 1);
-
-      yield* TestClock.adjust("30 minutes");
-      NodeAssert.equal((yield* check).status, "ready");
+      yield* TestClock.adjust("10 minutes");
+      runtimeMock.state.inventory = {
+        ...inventory,
+        providerList: { ...inventory.providerList, connected: [] },
+      };
+      const current = yield* check;
+      NodeAssert.equal(current.status, "warning");
+      NodeAssert.equal(current.auth.status, "unknown");
       NodeAssert.equal(runtimeMock.state.startCalls, 2);
+      NodeAssert.equal(runtimeMock.state.closeCalls, 1);
     }),
   );
 

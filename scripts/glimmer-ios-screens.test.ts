@@ -493,12 +493,11 @@ describe("glimmer-ios-screens", () => {
     expectBothLocalesMatch("Open sidebar drawer", DRAWER_UI_LABELS.drawerButton);
     expectBothLocalesMatch("Show sidebar", DRAWER_UI_LABELS.drawerButton);
     expectBothLocalesMatch("More", DRAWER_UI_LABELS.moreToggle);
-    expectBothLocalesMatch("Overview", DRAWER_UI_LABELS.primary.overview);
-    expect(
-      DRAWER_UI_LABELS.primary.overview.test(
-        (zhValuesFor("Overview, {count} waiting for approval")[0] ?? "").replace("{count}", "1"),
-      ),
-    ).toBe(true);
+    expectBothLocalesMatch("Threads", DRAWER_UI_LABELS.primary.threads);
+    expectBothLocalesMatch(
+      "Threads, {count} waiting for approval",
+      DRAWER_UI_LABELS.primary.threads,
+    );
     expectBothLocalesMatch("Assistants", DRAWER_UI_LABELS.primary.assistants);
     expectBothLocalesMatch("Group chat", DRAWER_UI_LABELS.more.discussionRoom);
     expectBothLocalesMatch("Usage", DRAWER_UI_LABELS.more.usage);

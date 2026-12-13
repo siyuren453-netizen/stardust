@@ -379,23 +379,29 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const vapidLock = yield* Semaphore.make(1);
   const subscriptionLock = yield* Semaphore.make(1);
+  const parseVapid = (value: string) =>
+    Effect.try({
+      try: () => decodeVapid(value),
+      catch: (cause) => new WebPushPersistenceError({ cause }),
+    });
   const readVapid = secretStore.get(VAPID_SECRET_NAME).pipe(
     Effect.flatMap(
       Option.match({
         onNone: () => Effect.succeed(null),
-        onSome: (bytes) => Effect.try(() => decodeVapid(Buffer.from(bytes).toString("utf8"))),
+        onSome: (bytes) => parseVapid(Buffer.from(bytes).toString("utf8")),
       }),
     ),
   );
   const createVapid = (keyPair: VapidKeyPair) =>
     secretStore.create(VAPID_SECRET_NAME, encodeVapid(keyPair)).pipe(
       Effect.as(keyPair),
-      Effect.catch((cause) =>
-        ServerSecretStore.isSecretAlreadyExistsError(cause)
-          ? readVapid.pipe(
-              Effect.flatMap((winner) => (winner ? Effect.succeed(winner) : Effect.fail(cause))),
-            )
-          : Effect.fail(cause),
+      Effect.catchIf(ServerSecretStore.isSecretAlreadyExistsError, (cause) =>
+        readVapid.pipe(
+          Effect.filterOrFail(
+            (winner): winner is VapidKeyPair => winner !== null,
+            () => cause,
+          ),
+        ),
       ),
     );
   const legacyVapid = yield* Effect.tryPromise({
@@ -415,13 +421,16 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
       const existing = yield* readVapid;
       const legacyKeyPair = existing
         ? null
-        : yield* Effect.try(() => decodeVapid(legacyVapid)).pipe(
+        : yield* parseVapid(legacyVapid).pipe(
             Effect.catch(() =>
               Effect.logWarning("Invalid legacy Web Push key pair.").pipe(Effect.as(null)),
             ),
           );
       const keyPair = legacyKeyPair ? yield* createVapid(legacyKeyPair) : existing;
-      yield* Effect.tryPromise(() => NodeFSP.rm(vapidPath, { force: true }));
+      yield* Effect.tryPromise({
+        try: () => NodeFSP.rm(vapidPath, { force: true }),
+        catch: (cause) => new WebPushPersistenceError({ cause }),
+      });
       return keyPair;
     }).pipe(
       Effect.mapError((cause) => new WebPushPersistenceError({ cause })),

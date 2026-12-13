@@ -18,11 +18,7 @@ import {
   runTool,
 } from "./lib/glimmer-release-common.ts";
 
-const versionCodeFor = (version: string) => {
-  const [major, minor, patch] = version.split(".").map(Number) as [number, number, number];
-  const shiftedMinor = major > 2 || (major === 2 && minor >= 5) ? minor + 1 : minor;
-  return major * 10_000 + shiftedMinor * 100 + patch;
-};
+import { computeAndroidVersionCode } from "../.github/scripts/extract-glimmer-release-notes.mjs";
 
 const stripJarSigning = `
 import re, shutil, sys, zipfile
@@ -60,8 +56,9 @@ const cli = Command.make("build-android-custom", {
       const windows = platform === "win32";
       const hostEnv = yield* HostProcess.Environment;
       const version = yield* glimmerVersion(options.version.trim().replace(/^v/u, ""));
-      const versionCode = options.versionCode || versionCodeFor(version);
+      const versionCode = options.versionCode || computeAndroidVersionCode(version);
       if (
+        versionCode === null ||
         !Number.isInteger(versionCode) ||
         versionCode < 1 ||
         versionCode > 2_100_000_000 ||
@@ -192,11 +189,19 @@ const cli = Command.make("build-android-custom", {
             const metadata = stdout.match(
               /^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'/mu,
             );
-            return metadata?.[1] === options.packageId &&
+            const abis = stdout
+              .match(/^native-code:\s*(.+)$/mu)?.[1]
+              ?.replaceAll("'", "")
+              .trim()
+              .split(/\s+/u)
+              .toSorted();
+            return abis?.join(",") ===
+              env.ORG_GRADLE_PROJECT_reactNativeArchitectures.split(",").toSorted().join(",") &&
+              metadata?.[1] === options.packageId &&
               metadata[2] === String(versionCode) &&
               metadata[3] === version
               ? Effect.void
-              : new GlimmerScriptError({ message: "APK 的包名或版本与请求不符。" });
+              : new GlimmerScriptError({ message: "APK 的包名、架构或版本与请求不符。" });
           }),
         );
 
@@ -262,7 +267,7 @@ const cli = Command.make("build-android-custom", {
         );
         const { stdout: verified } = yield* runTool(
           tool("apksigner"),
-          ["verify", "--verbose", signed],
+          ["verify", "--verbose", "--print-certs", signed],
           { env },
         );
         if (
@@ -271,6 +276,12 @@ const cli = Command.make("build-android-custom", {
           )
         )
           return yield* new GlimmerScriptError({ message: "APK 的 v2/v3 签名校验未通过。" });
+        const expectedCert = hostEnv.GLIMMER_ANDROID_CERT_SHA256?.replaceAll(":", "").toLowerCase();
+        const actualCert = /^Signer #1 certificate SHA-256 digest: ([a-f0-9]{64})$/imu
+          .exec(verified)?.[1]
+          ?.toLowerCase();
+        if (expectedCert && actualCert !== expectedCert)
+          return yield* new GlimmerScriptError({ message: "APK 签名证书指纹与配置不符。" });
         yield* checkApk(signed);
         yield* fs.rename(signed, output);
         yield* Console.log(`Android 安装包已生成：${output}`);

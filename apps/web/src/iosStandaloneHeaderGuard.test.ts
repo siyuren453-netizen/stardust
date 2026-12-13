@@ -66,6 +66,29 @@ describe("iOS standalone PWA header & asset cache guards", () => {
     expect(swJs).not.toContain("/api/");
   });
 
+  it("only enables renotify for a nonempty push tag", () => {
+    const swJs = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "public/sw.js"), "utf8");
+    const shown: NotificationOptions[] = [];
+    const listeners = new Map<string, (event: unknown) => void>();
+    const worker = {
+      registration: {
+        showNotification: (_: string, options: NotificationOptions) => shown.push(options),
+      },
+      addEventListener(type: string, callback: (event: unknown) => void) {
+        listeners.set(type, callback);
+      },
+    };
+    const evaluate = new Function("self", swJs) as (self: typeof worker) => void;
+    evaluate(worker);
+    for (const tag of [undefined, "  ", "  task  "]) {
+      listeners.get("push")!({ data: { json: () => ({ tag }) }, waitUntil: () => {} });
+    }
+    expect(shown).toHaveLength(3);
+    expect(shown[0]).not.toHaveProperty("renotify");
+    expect(shown[1]).not.toHaveProperty("renotify");
+    expect(shown[2]).toMatchObject({ tag: "task", renotify: true });
+  });
+
   it("matches 8-16 char hashed assets including ttf/bcmap, wraps cache writes in waitUntil, and throttles single-flight cache pruning", async () => {
     const swJs = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "public/sw.js"), "utf8");
     const listeners = new Map<string, (event: unknown) => void>();

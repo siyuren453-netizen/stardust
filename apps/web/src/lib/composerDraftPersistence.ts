@@ -159,23 +159,26 @@ function createGetMany(
           completed = true;
           maybeFinish();
         };
-        tx.onerror = finish;
-        tx.onabort = finish;
+        const fail = () => {
+          values.clear();
+          finish();
+        };
+        tx.onerror = fail;
+        tx.onabort = fail;
         for (const key of uniqueKeys) {
           const req = store.get(key);
           req.onsuccess = () => {
+            if (settled) return;
             if (typeof req.result === "string" && req.result.length > 0) {
               values.set(key, req.result);
             }
             remaining -= 1;
             maybeFinish();
           };
-          req.onerror = () => {
-            remaining -= 1;
-            maybeFinish();
-          };
+          req.onerror = fail;
         }
       } catch {
+        values.clear();
         finish();
       }
     });
@@ -188,12 +191,16 @@ export function createComposerDraftPersistence<T>(options: {
   serialize: (value: T) => string;
   /** Compact serializer used on quota errors to keep text drafts durable without inline media. */
   serializeFallback?: (value: T) => string | null;
+  serializeRecovery?: (value: T) => string;
+  canMergeRecovered?: (raw: string, pending: T) => boolean;
   debounceMs?: number;
 }) {
   let status: DraftPersistenceStatus = "saved";
   let pending: { name: string; value: T } | undefined;
   let unreadable: string | undefined;
-  let readBlocked = false;
+  let readBlocked: string | undefined;
+  let recovered: string | undefined;
+  let mediaUnavailable = false;
   const listeners = new Set<() => void>();
   const update = (next: DraftPersistenceStatus) => {
     if (next === status) return;
@@ -201,7 +208,7 @@ export function createComposerDraftPersistence<T>(options: {
     for (const listener of listeners) listener();
   };
   const write = () => {
-    if (!pending || unreadable !== undefined || readBlocked) return;
+    if (!pending || unreadable !== undefined || readBlocked !== undefined) return;
     try {
       const storage = options.storage();
       const serialized = options.serialize(pending.value);
@@ -229,34 +236,35 @@ export function createComposerDraftPersistence<T>(options: {
     debouncer.reset();
     write();
   };
-  return {
-    getItem: (name: string) => {
-      let raw: string | null = null;
-      try {
-        raw = options.storage().getItem(name);
-        if (typeof raw !== "string") return null;
-        const parsed: unknown = JSON.parse(raw);
-        if (
-          typeof parsed !== "object" ||
-          parsed === null ||
-          !("state" in parsed) ||
-          typeof parsed.state !== "object" ||
-          parsed.state === null
-        ) {
-          throw new Error("Invalid draft envelope");
-        }
-        return raw;
-      } catch {
-        if (typeof raw === "string") {
-          unreadable = raw;
-          update("corrupt");
-          return null;
-        }
-        readBlocked = true;
-        update("unavailable");
+  const getItem = (name: string) => {
+    let raw: string | null = null;
+    try {
+      raw = options.storage().getItem(name);
+      if (typeof raw !== "string") return null;
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        typeof parsed !== "object" ||
+        parsed === null ||
+        !("state" in parsed) ||
+        typeof parsed.state !== "object" ||
+        parsed.state === null
+      ) {
+        throw new Error("Invalid draft envelope");
+      }
+      return raw;
+    } catch {
+      if (typeof raw === "string") {
+        unreadable = raw;
+        update("corrupt");
         return null;
       }
-    },
+      readBlocked = name;
+      update("unavailable");
+      return null;
+    }
+  };
+  return {
+    getItem,
     setItem: (name: string, value: T) => {
       pending = { name, value };
       if (status === "saved") update("pending");
@@ -265,7 +273,7 @@ export function createComposerDraftPersistence<T>(options: {
     removeItem: (name: string) => {
       debouncer.cancel();
       debouncer.reset();
-      if (unreadable !== undefined || readBlocked) return;
+      if (unreadable !== undefined || readBlocked !== undefined) return;
       try {
         options.storage().removeItem(name);
         pending = undefined;
@@ -275,8 +283,33 @@ export function createComposerDraftPersistence<T>(options: {
       }
     },
     flush,
-    retry: flush,
-    getStatus: () => status,
+    // A failed initial read is not an empty store. Validate it again before
+    // permitting writes, and never overwrite a same-key edit made while offline.
+    retry: (): boolean => {
+      const blockedName = readBlocked;
+      if (blockedName !== undefined) {
+        readBlocked = undefined;
+        const raw = getItem(blockedName);
+        if (readBlocked !== undefined || unreadable !== undefined) return false;
+        if (raw !== null && pending && !options.canMergeRecovered?.(raw, pending.value)) {
+          readBlocked = blockedName;
+          recovered = raw;
+          update("unavailable");
+          return false;
+        }
+        recovered = undefined;
+        if (!pending) update("saved");
+      }
+      flush();
+      return blockedName !== undefined && status === "saved";
+    },
+    setMediaUnavailable: (value: boolean) => {
+      if (mediaUnavailable === value) return;
+      mediaUnavailable = value;
+      for (const listener of listeners) listener();
+    },
+    getStatus: (): DraftPersistenceStatus =>
+      mediaUnavailable && status !== "corrupt" ? "unavailable" : status,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -284,8 +317,10 @@ export function createComposerDraftPersistence<T>(options: {
       };
     },
     recovery: () => ({
-      savedRecord: unreadable ?? null,
-      pendingRecord: pending ? options.serialize(pending.value) : null,
+      savedRecord: unreadable ?? recovered ?? null,
+      pendingRecord: pending
+        ? (options.serializeRecovery ?? options.serialize)(pending.value)
+        : null,
     }),
   };
 }

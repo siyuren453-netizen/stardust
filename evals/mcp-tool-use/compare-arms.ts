@@ -9,6 +9,7 @@ import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
 
 import * as Schema from "effect/Schema";
+import { regradeResult } from "./regrade-result.ts";
 
 import {
   gradeSample,
@@ -95,7 +96,7 @@ const graded = positionals.flatMap((file) =>
         pastedText(testCase),
         worldFilePaths(testCase),
       );
-      return { ...row, pass: checks.every((check) => check.pass) };
+      return { ...row, pass: regradeResult(checks, row.stopReason).pass };
     }),
 );
 // A row whose case is not in --cases cannot be regraded, so it stays out of every number.

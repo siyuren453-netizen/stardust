@@ -18,7 +18,7 @@ export function normalizeVersion(raw) {
 
 export function computeAndroidVersionCode(rawVersion) {
   const normalized = normalizeVersion(rawVersion);
-  const match = normalized.match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/);
+  const match = normalized.match(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
   if (!match) return null;
   const major = Number.parseInt(match[1], 10);
   const minor = Number.parseInt(match[2], 10);
@@ -32,8 +32,10 @@ export function computeAndroidVersionCode(rawVersion) {
   }
   // v2.4.100+ occupied 20500..20599, so v2.5.0+ shifts minor by +1 (2.5.0 -> 20600, 2.5.1 -> 20601).
   const shiftedMinor = major > 2 || (major === 2 && minor >= 5) ? minor + 1 : minor;
+  // Reject spills into the next version rather than publishing two builds with the same code.
+  if (shiftedMinor > 99 || patch > (major === 2 && minor === 4 ? 199 : 99)) return null;
   const code = major * 10_000 + shiftedMinor * 100 + patch;
-  return Number.isSafeInteger(code) && code > 0 ? code : null;
+  return Number.isSafeInteger(code) && code > 0 && code <= 2_100_000_000 ? code : null;
 }
 
 export function parseChangelogSections(markdown) {
@@ -189,9 +191,11 @@ if (isMain) {
   if (args.printAndroidVersionCode) {
     const targetVersion = args.version || parseChangelogSections(markdown)[0]?.version || "";
     const versionCode = computeAndroidVersionCode(targetVersion);
-    if (versionCode !== null) {
-      process.stdout.write(String(versionCode));
+    if (versionCode === null) {
+      console.error("Invalid or ambiguous Android version: " + targetVersion);
+      process.exit(1);
     }
+    process.stdout.write(String(versionCode));
     process.exit(0);
   }
 

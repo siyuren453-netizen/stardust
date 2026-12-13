@@ -163,12 +163,9 @@ self.addEventListener("push", (event) => {
     body,
     icon: "/icon-192x192.png",
     badge: "/icon-192x192.png",
-    renotify: true,
+    ...(tag ? { tag, renotify: true } : {}),
     data: { url },
   };
-  if (tag !== undefined) {
-    options.tag = tag;
-  }
 
   event.waitUntil(self.registration.showNotification(title, options));
 });

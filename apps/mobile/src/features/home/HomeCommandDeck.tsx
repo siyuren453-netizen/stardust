@@ -22,8 +22,8 @@ export function HomeCommandDeck(props: HomeCommandDeckProps) {
 
   return (
     <View
-      className="mx-4 mt-1.5 overflow-hidden rounded-[20px] border-border bg-card"
-      style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: line }}
+      className="mx-4 mt-3 overflow-hidden rounded-[24px] border-border bg-card"
+      style={{ borderWidth: StyleSheet.hairlineWidth, ...(line ? { borderColor: line } : {}) }}
     >
       <HomeGlimmerStatusBar
         {...props.devices}

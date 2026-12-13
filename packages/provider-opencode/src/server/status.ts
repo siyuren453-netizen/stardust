@@ -1134,9 +1134,9 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
           ...(environment !== undefined ? { environment } : {}),
         })
         .pipe(Effect.flatMap(loadInventory), Effect.scoped)
-    : cachedInventory === undefined
-      ? serverOwner.withServer(loadInventory)
-      : Effect.succeed(cachedInventory);
+    : // A status check is an explicit probe; an idle catalog cannot attest
+      // that an upstream provider is still signed in.
+      serverOwner.withServer(loadInventory);
   const inventoryExit = yield* Effect.exit(
     inventoryEffect.pipe(
       Effect.mapError(
@@ -1158,8 +1158,13 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
       version,
       cause: inventoryExit.cause,
     });
+    const cachedModels =
+      cachedInventory && version === probed.version
+        ? openCodeProviderModels(openCodeSettings, cachedInventory)
+        : undefined;
     return {
       ...fallback(Cause.squash(inventoryExit.cause), version, "inventory"),
+      ...(cachedModels ? { models: cachedModels } : {}),
       ...installedVersion,
     };
   }
@@ -1171,8 +1176,10 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   const skills = openCodeSkillsToServerProviderSkills(inventoryExit.value.skills);
   const connectedCount = inventoryExit.value.providerList.connected.length;
   const catalogReady = connectedCount > 0 && catalogModels !== undefined;
-  if (!isExternalServer && cachedInventory === undefined && catalogReady) {
-    yield* serverOwner.rememberInventory({ cwd, version, inventory: inventoryExit.value });
+  if (!isExternalServer) {
+    yield* serverOwner.rememberInventory(
+      catalogReady ? { cwd, version, inventory: inventoryExit.value } : undefined,
+    );
   }
   if (connectedCount > 0 && catalogModels === undefined) {
     yield* logDiscoveryFailure({ phase: "inventory", isExternalServer, version });

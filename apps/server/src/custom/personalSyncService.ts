@@ -354,13 +354,15 @@ export function validatePersonalSyncPatch(
   const decoded = Option.getOrNull(decodePatch(input));
   if (!decoded) return { ok: false, message: "个人同步参数格式无效或超出范围。" };
   const { quickPrompts, assistantReadWatermarks, ...rest } = decoded;
+  const prompts = sanitizeStoredQuickPrompts(quickPrompts);
+  if (prompts?.length !== quickPrompts?.length) {
+    return { ok: false, message: "快捷提示词 ID 重复或格式无效。" };
+  }
   return {
     ok: true,
     patch: {
       ...rest,
-      ...(quickPrompts === undefined
-        ? {}
-        : { quickPrompts: sanitizeStoredQuickPrompts(quickPrompts) }),
+      ...(prompts === undefined ? {} : { quickPrompts: prompts }),
       ...(assistantReadWatermarks === undefined
         ? {}
         : {
@@ -561,8 +563,13 @@ export const makePersonalSyncServiceForDir = Effect.fn("PersonalSyncService.make
     return yield* mutationLock.withPermits(1)(
       Effect.gen(function* () {
         if (
-          patch.expectedVersion !== undefined &&
-          patch.expectedVersion !== currentRecord.version
+          (patch.expectedVersion !== undefined &&
+            patch.expectedVersion !== currentRecord.version) ||
+          // Legacy clients may bootstrap or repeat a write, never replace newer edits blindly.
+          (patch.expectedVersion === undefined &&
+            patch.quickPrompts !== undefined &&
+            currentRecord.quickPrompts !== undefined &&
+            !quickPromptsEqual(currentRecord.quickPrompts, patch.quickPrompts))
         ) {
           return yield* new PersonalSyncVersionConflict({
             snapshot: toPublicState(currentRecord, cachedApiKey.length > 0),

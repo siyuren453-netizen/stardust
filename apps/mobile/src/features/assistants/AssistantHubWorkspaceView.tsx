@@ -717,6 +717,17 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       {Platform.OS === "ios" ? (
         <WorkspacePageBar
           title={gt("Assistants")}
+          iosTitleContent={
+            <AppText
+              numberOfLines={1}
+              accessibilityRole="header"
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={1.4}
+              className="text-[25px] leading-[31px] font-t3-bold tracking-[-0.45px] text-foreground"
+            >
+              {gt("Assistants")}
+            </AppText>
+          }
           onBack={props.onBack}
           actions={[
             { icon: "magnifyingglass", accessibilityLabel: gt("Search"), onPress: toggleSearch },
@@ -772,7 +783,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 </AppText>
               ) : null}
               {showMachineLabels ? (
-                <View className="pb-1 pt-1">
+                <View className="pb-1 pt-2">
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}

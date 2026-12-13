@@ -108,8 +108,34 @@ vi.mock("../components/ui/SegmentedControl", () => ({
     </nav>
   ),
 }));
-vi.mock("../features/layout/workspace/WorkspacePageBar", () => ({
-  WorkspacePageBar: () => <header>守卫</header>,
+vi.mock("../components/ui/AppBar", () => ({
+  AppBar: ({ iosTitleContent }: { iosTitleContent: ReactNode }) => (
+    <header>{iosTitleContent}</header>
+  ),
+}));
+vi.mock("../components/ui/Menu", () => ({
+  Menu: ({
+    actions,
+    onPressAction,
+    children,
+  }: {
+    actions: { id: string; title: string; attributes?: { disabled?: boolean } }[];
+    onPressAction: (e: { nativeEvent: { event: string } }) => void;
+    children: ReactNode;
+  }) => (
+    <div>
+      {children}
+      {actions.map((a) => (
+        <button
+          key={a.id}
+          disabled={a.attributes?.disabled}
+          onClick={() => onPressAction({ nativeEvent: { event: a.id } })}
+        >
+          {a.title}
+        </button>
+      ))}
+    </div>
+  ),
 }));
 vi.mock("../features/layout/workspace/WorkspaceTabsContext", () => ({
   useWorkspaceTabs: () => ({ bottomClearance: 98 }),
@@ -190,6 +216,12 @@ it.each(["tab", "foreground"])(
       await render(true);
       const list = el.querySelector("main");
       expect(list?.textContent).toContain("67%");
+      expect(el.textContent).not.toContain("sample");
+      await act(async () =>
+        Array.from(el.querySelectorAll("button"))
+          .find((b) => b.textContent?.startsWith("Codex"))
+          ?.click(),
+      );
       await act(async () =>
         Array.from(el.querySelectorAll("button"))
           .find((b) => b.textContent?.startsWith("sample"))
@@ -263,7 +295,7 @@ it("does not fetch the entire overview again on quick switches or postpone the n
   }
 });
 
-it("shows only the selected provider's first three real accounts, with aligned windows and expandable details", async () => {
+it("shows all providers and both quota windows together, then expands accounts without switching providers", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
@@ -317,10 +349,13 @@ it("shows only the selected provider's first three real accounts, with aligned w
   });
   try {
     await act(async () => root.render(<AiGuardTool />));
-    expect(button("Codex")?.getAttribute("aria-pressed")).toBe("true");
-    expect(button("Codex")?.textContent).toContain("5 / 7 可用");
+    expect(el.textContent).toContain("剩余 / 总额度");
+    expect(el.textContent).not.toMatch(/可用|fixture-|我的备注/);
+    expect(button("Codex")?.getAttribute("aria-expanded")).toBe("false");
+    expect(button("Codex")?.textContent).toMatch(/7 个账号.*5 小时70%.*最早.*重置.*7 天64%/);
     expect(button("Claude")?.textContent).toContain("待刷新");
-    expect(button("Devin")?.textContent).toContain("1 / 1 可用");
+    expect(button("Devin")?.textContent).toMatch(/5 小时未提供.*7 天64%/);
+    await tap("Codex");
     expect(el.textContent).toContain("fixture-0@example.org");
     expect(el.textContent).toContain("我的备注");
     expect(el.textContent).not.toMatch(
@@ -338,9 +373,12 @@ it("shows only the selected provider's first three real accounts, with aligned w
     expect(el.textContent).not.toContain("fixture-6@example.org");
     await tap("Claude");
     expect(el.textContent).toContain("claude-fixture@example.org");
-    expect(el.textContent).not.toMatch(/写作|我的备注|保存登录信息/);
+    expect(el.textContent).toContain("我的备注");
+    expect(button("Codex")?.getAttribute("aria-expanded")).toBe("true");
     await tap("Devin");
-    expect(button("devin-fixture")?.textContent).toContain("5 小时–7 天64%");
+    expect(button("devin-fixture")?.textContent).toMatch(/5 小时未提供.*7 天64%/);
+    await tap("Codex");
+    expect(el.textContent).not.toContain("我的备注");
     await tap("Codex");
     expect(el.textContent).not.toContain("fixture-6@example.org");
     expect(probe.call).toHaveBeenCalledTimes(1);
@@ -356,7 +394,7 @@ it("shows only the selected provider's first three real accounts, with aligned w
     vi.unstubAllGlobals();
   }
 });
-it("expires the selected and folded quotas and provider count together without a network refresh", async () => {
+it("invalidates a provider total as soon as any folded window resets without a network refresh", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-01-01T00:00:05Z"));
@@ -379,18 +417,21 @@ it("expires the selected and folded quotas and provider count together without a
   });
   try {
     await act(async () => root.render(<AiGuardTool />));
-    expect(el.textContent).toContain("4 / 4 可用");
-    expect(el.textContent?.match(/67%/g)).toHaveLength(3);
+    const provider = () =>
+      Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.startsWith("Devin"));
+    expect(provider()?.textContent).toContain("67%");
+    await act(async () => provider()?.click());
+    expect(el.textContent?.match(/67%/g)).toHaveLength(4);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
-    expect(el.textContent).not.toContain("4 / 4 可用");
+    expect(provider()?.textContent).toContain("待刷新");
     expect(el.textContent?.match(/67%/g)).toHaveLength(2);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     expect(el.textContent).not.toContain("67%");
-    expect(el.querySelector("[aria-pressed=true]")?.textContent).toContain("待刷新");
+    expect(provider()?.textContent).toContain("待刷新");
     expect(probe.call).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
@@ -420,12 +461,13 @@ it("does not show full quota for stale, unread or reset windows", async () => {
   });
   try {
     await act(async () => root.render(<AiGuardTool />));
+    const provider = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.startsWith("Codex"),
+    );
+    expect(provider?.textContent).not.toMatch(/67%|100%|88%|NaN%/);
+    expect(provider?.textContent?.match(/待刷新/g)).toHaveLength(2);
+    await act(async () => provider?.click());
     expect(el.textContent).toContain("67%");
-    expect(
-      Array.from(el.querySelectorAll("button[aria-expanded]"), (b) => b.textContent)
-        .join("")
-        .match(/待刷新/g),
-    ).toHaveLength(3);
     expect(el.textContent).not.toMatch(/100%|88%|NaN%/);
   } finally {
     await act(async () => root.unmount());
@@ -473,6 +515,11 @@ it("uses the overview scroll insets once and renders native account groups witho
     expect(el.textContent).toContain("67%");
     expect(el.textContent).not.toContain("出口重复");
     expect(el.textContent).not.toContain("隔离浏览器");
+    await act(async () =>
+      Array.from(el.querySelectorAll("button"))
+        .find((b) => b.textContent?.startsWith("Codex"))
+        ?.click(),
+    );
     await act(async () => {
       Array.from(el.querySelectorAll("button"))
         .find((b) => b.textContent?.startsWith("codex"))
@@ -590,6 +637,130 @@ it("only reads a requested login field on tap and discards a late response after
     await click("账号");
     await act(async () => pending.resolve({ ok: true, json: async () => ({ value: "late" }) }));
     expect(probe.copy).toHaveBeenCalledTimes(3);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("weights Codex plans without omitting exhausted accounts, and never presents partial data as a total", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const data = await status(33).json();
+  probe.call.mockReset().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      ...data,
+      accounts: [
+        {
+          ...data.accounts[0],
+          id: "a",
+          plan: "ChatGPT Plus Subscription",
+          five: { used: 0 },
+          week: undefined,
+        },
+        {
+          ...data.accounts[0],
+          id: "b",
+          plan: "ChatGPT Pro 100 Subscription",
+          five: { used: 100 },
+          week: { used: 0 },
+        },
+        {
+          ...data.accounts[0],
+          id: "c",
+          plan: "Plus",
+          until: "2020-01-01T00:00:00Z",
+          five: { used: 0 },
+          week: { used: 0 },
+        },
+        { ...data.accounts[0], id: "d", provider: "claude", week: { used: 100 } },
+      ],
+    }),
+  });
+  try {
+    await act(async () => root.render(<WorkspaceExtraTab tab="aiGuard" />));
+    const find = (name: string) =>
+      Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.startsWith(name));
+    expect(find("Codex")?.textContent).toMatch(/5 小时17%.*7 天数据不全/);
+    expect(find("Claude")?.textContent).toMatch(/5 小时未提供.*7 天0%/);
+    expect(el.textContent).not.toContain("可用");
+    expect(probe.call).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens live guards from the summary, keeps real slots and logs, and never fabricates blocked counts", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const data = await status(33).json();
+  const tap = (label: string) =>
+    act(async () => {
+      const target = Array.from(el.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes(label),
+      );
+      expect(target).toBeDefined();
+      target?.click();
+    });
+  probe.call
+    .mockReset()
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ...data,
+        guards: [
+          {
+            id: "claude1",
+            name: "Claude 1",
+            online: true,
+            blocked: 2,
+            slots: [{ id: 1, ready: true, node: "work", ip: "192.0.2.1" }],
+          },
+          {
+            id: "codex",
+            name: "Codex",
+            online: true,
+            blocked: null,
+            slots: [{ id: 2, ready: false, standby: true, node: "spare" }],
+          },
+        ],
+      }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => [
+        { at: "2026-01-01T01:02:03Z", slot: 1, ms: 142, result: "success", target: "fixture.test" },
+      ],
+    })
+    .mockResolvedValue({ ok: true, json: async () => [] });
+  try {
+    await act(async () => root.render(<WorkspaceExtraTab tab="aiGuard" />));
+    expect(el.querySelector("header")?.textContent).toContain("Mac Mini");
+    await tap("2 个守卫在线");
+    expect(el.textContent).toContain("运行正常");
+    expect(el.textContent).toContain("已阻断 2");
+    expect(el.textContent).toContain("142 ms");
+    expect(el.textContent).not.toContain("192.0.2.1");
+    await tap("work");
+    expect(el.textContent).toContain("192.0.2.1");
+    await tap("Codex");
+    expect(el.textContent).toContain("spare");
+    expect(el.textContent).toContain("备用");
+    expect(el.textContent).not.toMatch(/已阻断 0|142 ms|192\.0\.2\.1/);
+    await tap("事件");
+    expect(JSON.parse(probe.call.mock.calls.at(-1)?.[0].body)).toEqual({
+      id: "codex",
+      action: "logs",
+      channel: "events",
+    });
+    await tap("账号");
+    expect(el.textContent).toContain("67%");
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();

@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -11,10 +12,7 @@ import { makeProjectionSql } from "./projection/ProjectionSql.ts";
 import { makeProjectionRecords } from "./projection/ProjectionRecords.ts";
 import { makeProjectionTimeline } from "./projection/ProjectionTimeline.ts";
 import { makeProjectionAttachments } from "./projection/ProjectionAttachments.ts";
-import {
-  ProjectionStoreV2,
-  type ProjectionStoreV2Shape,
-} from "./projection/ProjectionStoreTypes.ts";
+import type { ProjectionStoreV2Shape } from "./projection/ProjectionStoreTypes.ts";
 
 export {
   ProjectionStoreApplyEventError,
@@ -48,7 +46,6 @@ export {
   type OlderSettledThreadsQuery,
   type OlderSettledThreadsListing,
   type ProjectionStoreV2Shape,
-  ProjectionStoreV2,
   type ProviderBatchProjection,
   ProviderBatchProjectionState,
   writeThreadTouches,
@@ -63,6 +60,10 @@ export {
 } from "./projection/ProjectionPayloads.ts";
 export { forkInheritedRunOrdinals } from "./projection/ProjectionVisibility.ts";
 export { threadShellFromProjection } from "./projection/ProjectionShell.ts";
+
+export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, ProjectionStoreV2Shape>()(
+  "t3/orchestration-v2/ProjectionStore/ProjectionStoreV2",
+) {}
 
 export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> = Layer.effect(
   ProjectionStoreV2,

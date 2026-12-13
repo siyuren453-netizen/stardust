@@ -1,4 +1,5 @@
 {
+  "94a14aeb5fc77a0f": "Protección de IA",
   "4bcfa3b976a421cf": "Chat lateral",
   "23be753133ae6950": "Hilo",
   "0001ae5846061bb6": "Hilo en {machine}",
@@ -8778,7 +8779,6 @@
   "8f43a21871389594": "Uso: coste",
   "f6ad6f17453f7434": "Usage: Cleanup",
   "18f76b5ef95b84ff": "Uso: tokens",
-  "fef5235b125d7515": "Uso: límites",
   "23048409b4d68d25": "Uso: periodo: últimas 24 h",
   "3d020305e2e56076": "Uso: periodo: 7 días",
   "1a2dc81e3dc40be8": "Uso: periodo: 30 días",

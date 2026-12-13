@@ -1,5 +1,5 @@
 name: Build signed Glimmer Android APK
-run-name: Glimmer Android ${{ inputs.app_version || github.ref_name }}
+run-name: Glimmer Android ${{ inputs.production && 'release' || 'test' }} ${{ inputs.app_version || github.ref_name }}
 
 on:
   push:
@@ -7,6 +7,10 @@ on:
       - "android-apk-*"
   workflow_dispatch:
     inputs:
+      production:
+        description: Build a verified release artifact (fixed product and architecture)
+        type: boolean
+        default: false
       package_id:
         description: Android package name (applicationId)
         required: false
@@ -36,6 +40,7 @@ jobs:
     timeout-minutes: 60
     env:
       APP_VARIANT: production
+      GLIMMER_PRODUCTION: ${{ inputs.production && 'true' || 'false' }}
       T3CODE_ANDROID_CUSTOM_PACKAGE_ID: ${{ inputs.package_id || 'com.siyu.glimmer' }}
       EXPO_NO_GIT_STATUS: "1"
       NODE_OPTIONS: --max-old-space-size=4096
@@ -79,6 +84,10 @@ jobs:
               missing_secrets+=("$secret_name")
             fi
           done
+          if [[ "$GLIMMER_PRODUCTION" == true ]] && (( secret_count != 4 )); then
+            echo "::error::Production APK requires the complete repository signing key."
+            exit 1
+          fi
           if (( secret_count == 0 )); then
             echo "No repository Android signing secrets configured; will generate an ephemeral certificate."
             exit 0
@@ -102,8 +111,8 @@ jobs:
           ' "$verify_ks"
           sign_key_alias="$(printf '%s' "$GLIMMER_ANDROID_KEY_ALIAS" | tr -d '\r\n')"
           export SIGN_KEYSTORE_PASSWORD="$(printf '%s' "$GLIMMER_ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')"
-          keytool_out="$(keytool -list -v -keystore "$verify_ks" -alias "$sign_key_alias" -storepass:env SIGN_KEYSTORE_PASSWORD)"
-          printf '%s\n' "$keytool_out" | grep -E '^(Alias name|Entry type|Owner|Valid from|.*SHA256:)' || true
+          expected_cert="$(keytool -exportcert -keystore "$verify_ks" -alias "$sign_key_alias" -storepass:env SIGN_KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)"
+          echo "GLIMMER_ANDROID_CERT_SHA256=$expected_cert" >> "$GITHUB_ENV"
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
@@ -119,6 +128,10 @@ jobs:
           set -euo pipefail
           if [[ ! "$T3CODE_ANDROID_CUSTOM_PACKAGE_ID" =~ ^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$ ]]; then
             echo "::error::Invalid Android package_id '$T3CODE_ANDROID_CUSTOM_PACKAGE_ID'. Use a reverse-DNS Java package name such as com.siyu.glimmer."
+            exit 1
+          fi
+          if [[ "$GLIMMER_PRODUCTION" == true && ( "$T3CODE_ANDROID_CUSTOM_PACKAGE_ID" != com.siyu.glimmer || "$REQUESTED_ABI" != arm64-v8a ) ]]; then
+            echo "::error::Production requires com.siyu.glimmer and arm64-v8a."
             exit 1
           fi
           case "$REQUESTED_ABI" in
@@ -138,10 +151,7 @@ jobs:
           else
             resolved_mobile_version=$(node -p 'require("./stardust.version.json").version')
           fi
-          resolved_version_code="$(node .github/scripts/extract-glimmer-release-notes.mjs --version "$resolved_mobile_version" --print-android-version-code || true)"
-          if [[ -z "$resolved_version_code" ]]; then
-            resolved_version_code=$((20600 + GITHUB_RUN_NUMBER))
-          fi
+          resolved_version_code="$(node .github/scripts/extract-glimmer-release-notes.mjs --version "$resolved_mobile_version" --print-android-version-code)"
           {
             echo "SELECTED_ABI=$REQUESTED_ABI"
             echo "ANDROID_ABIS=$android_abis"
@@ -408,6 +418,10 @@ jobs:
             echo "::error::Incomplete Android signing secrets. Missing: ${missing_secrets[*]}"
             exit 1
           else
+            if [[ "$GLIMMER_PRODUCTION" == true ]]; then
+              echo "::error::Refusing ephemeral signing for production."
+              exit 1
+            fi
             signing_mode="ephemeral"
             ephemeral_pass="$(openssl rand -hex 24)"
             echo "::add-mask::$ephemeral_pass"
@@ -444,7 +458,7 @@ jobs:
             exit 1
           fi
 
-          if ! unzip -Z1 "$output_apk" | grep -qx 'assets/index.android.bundle'; then
+          if ! unzip -Z1 "$output_apk" | grep -x 'assets/index.android.bundle' >/dev/null; then
             echo "::error::Signed APK does not contain assets/index.android.bundle"
             exit 1
           fi
@@ -470,21 +484,18 @@ jobs:
           app_version_resolved="${T3CODE_MOBILE_VERSION:-default}"
           app_version_code_resolved="${T3CODE_ANDROID_VERSION_CODE:-1}"
           app_label="微光"
-          if [[ -x "$aapt2_bin" ]]; then
+          if [[ ! -x "$aapt2_bin" ]]; then
+            echo "::error::Missing aapt2; cannot verify APK identity."
+            exit 1
+          else
             badging="$("$aapt2_bin" dump badging "$output_apk")"
             actual_pkg="$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
             parsed_ver="$(printf '%s\n' "$badging" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
             parsed_code="$(printf '%s\n' "$badging" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)"
             parsed_label="$(printf '%s\n' "$badging" | sed -n "s/^application-label:'\([^']*\)'.*/\1/p" | head -n 1)"
-            if [[ -n "$actual_pkg" && "$actual_pkg" != "$T3CODE_ANDROID_CUSTOM_PACKAGE_ID" ]]; then
-              echo "::error::APK package name mismatch: found '$actual_pkg', expected '$T3CODE_ANDROID_CUSTOM_PACKAGE_ID'"
+            if [[ "$actual_pkg" != "$T3CODE_ANDROID_CUSTOM_PACKAGE_ID" || "$parsed_ver" != "$T3CODE_MOBILE_VERSION" || "$parsed_code" != "$T3CODE_ANDROID_VERSION_CODE" ]]; then
+              echo "::error::APK package or version does not match the requested build."
               exit 1
-            fi
-            if [[ -n "$parsed_ver" ]]; then
-              app_version_resolved="$parsed_ver"
-            fi
-            if [[ -n "$parsed_code" ]]; then
-              app_version_code_resolved="$parsed_code"
             fi
             if [[ -n "$parsed_label" ]]; then
               app_label="$parsed_label"
@@ -496,6 +507,12 @@ jobs:
           versioned_apk_name="Glimmer-Android-v${app_version_resolved}.apk"
           versioned_apk_path="$GITHUB_WORKSPACE/${versioned_apk_name}"
           cp -f "$output_apk" "$versioned_apk_path"
+          if [[ "$GLIMMER_PRODUCTION" == true ]]; then
+            test -n "$GLIMMER_ANDROID_CERT_SHA256"
+            node "$GITHUB_WORKSPACE/.github/scripts/glimmer-mobile-artifact.mjs" create android \
+              "$versioned_apk_path" "$parsed_ver" "$GITHUB_SHA" "$actual_pkg" "$actual_abis" "$signing_mode" "$cert_sha256"
+            echo "RELEASE_MANIFEST_PATH=${versioned_apk_path}.json" >> "$GITHUB_ENV"
+          fi
 
           if [[ "$signing_mode" == "repository-secret" ]]; then
             signing_note="使用仓库固定正式密钥完成 v1/v2/v3 签名，下载即可直接安装或无缝覆盖升级旧版本。"
@@ -521,7 +538,9 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Glimmer-Android-apk
-          path: ${{ env.RELEASE_ASSET_PATH }}
+          name: Glimmer-Android-apk${{ inputs.production && '-release' || '' }}
+          path: |
+            ${{ env.RELEASE_ASSET_PATH }}
+            ${{ env.RELEASE_MANIFEST_PATH }}
           if-no-files-found: error
           retention-days: 14

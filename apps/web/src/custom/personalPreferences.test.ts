@@ -367,6 +367,7 @@ describe("personalPreferences", () => {
     expect(requests[1]?.method).toBe("PUT");
     expect(requests[1]?.url).toBe("/api/custom/personal-sync");
     expect(requests[1]?.body).toEqual({
+      expectedVersion: 4,
       quickPrompts: [
         added,
         { id: "synced-1", title: "云端提示词", tag: "同步", content: "来自服务端的提示词" },
@@ -380,6 +381,42 @@ describe("personalPreferences", () => {
     expect(await preferences.syncPersonalPreferencesFromServer({ fetchImpl: failingFetch })).toBe(
       false,
     );
+  });
+
+  it("keeps unsent prompts across reload and rebases after a version conflict", async () => {
+    const local = preferences.addQuickPrompt({ title: "Local", content: "mine" })!;
+    preferences = await reloadPreferences();
+    const remote = { id: "remote", tag: "", title: "Other device", content: "theirs" };
+    const latest = { ...remote, content: "edited" };
+    const base = {
+      ok: true,
+      version: 2,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      assistantReadWatermarks: {},
+      quickPrompts: [remote],
+    };
+    const requests: unknown[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
+      if (init?.method === "GET") return Response.json(base);
+      const patch = JSON.parse(String(init?.body));
+      requests.push(patch);
+      if (requests.length === 1)
+        return Response.json(
+          {
+            errorCode: "version_conflict",
+            snapshot: { ...base, version: 3, quickPrompts: [latest] },
+          },
+          { status: 409 },
+        );
+      return Response.json({ ...base, version: 4, quickPrompts: patch.quickPrompts });
+    });
+    expect(await preferences.syncPersonalPreferencesFromServer({ fetchImpl })).toBe(true);
+    expect(requests).toEqual([
+      { expectedVersion: 2, quickPrompts: [local, remote] },
+      { expectedVersion: 3, quickPrompts: [local, latest] },
+    ]);
+    preferences = await reloadPreferences();
+    expect(preferences.getPersonalPreferencesSnapshot().quickPrompts).toEqual([local, latest]);
   });
 
   it("seeds server when remote quickPrompts is absent and local quickPrompts was customized", async () => {

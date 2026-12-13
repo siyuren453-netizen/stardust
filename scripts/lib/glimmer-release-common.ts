@@ -158,6 +158,9 @@ export function shouldMarkLatest(
   hash: string,
   latest: string,
 ) {
+  // A mobile-only rerun on another machine has no local Windows receipt.
+  // Preserve an already-latest tag, but never use this exception to promote it.
+  if (!hash && latest === `v${version}`) return true;
   return (
     uploadedAsset(windowsAsset, glimmerAssetNames(version).win, hash) &&
     (!/^v\d+\.\d+\.\d+$/u.test(latest) || compareVersions(latest.slice(1), version) <= 0)
@@ -172,6 +175,7 @@ export const runTool = Effect.fn("Glimmer.runTool")(function* (
     readonly env?: NodeJS.ProcessEnv;
     readonly stream?: boolean;
     readonly allowFailure?: boolean;
+    readonly rawStdout?: boolean;
   } = {},
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -212,8 +216,29 @@ export const runTool = Effect.fn("Glimmer.runTool")(function* (
     return yield* new GlimmerScriptError({
       message: `${tool} 执行失败（退出码 ${code}）。${stderr.trim()}`,
     });
-  return { code, stdout: stdout.trim(), stderr: stderr.trim() };
+  return { code, stdout: options.rawStdout ? stdout : stdout.trim(), stderr: stderr.trim() };
 }, Effect.scoped);
+
+export const releaseDirtyFiles = Effect.fn("Glimmer.releaseDirtyFiles")(function* (
+  root: string,
+  allowed: ReadonlyArray<string>,
+) {
+  const { stdout } = yield* runTool(
+    "git",
+    ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    {
+      cwd: root,
+      rawStdout: true,
+    },
+  );
+  const dirty = stdout.split("\0").filter(Boolean);
+  if (dirty.some((line) => !/^[ MA][ MA] /u.test(line) || !allowed.includes(line.slice(3)))) {
+    return yield* new GlimmerScriptError({
+      message: "工作区还有其他改动，请先保存到独立提交，再发版。",
+    });
+  }
+  return dirty;
+});
 
 export const mobileBuildProgress = Effect.fn("Glimmer.mobileBuildProgress")(function* (
   root: string,

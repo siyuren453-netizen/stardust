@@ -42,7 +42,7 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
   const allOffline = context.connectedComputerEnvironments.length === 0;
   const scrollable =
     context.computerEnvironments.length + Number(props.onOpenPhoneLocalControl !== undefined) > 3;
-  const cellStyle = scrollable ? { width: 120 } : { flex: 1, minWidth: 0 };
+  const cellStyle = scrollable ? { width: 136 } : { flex: 1, minWidth: 0 };
   const runningByEnvironment = new Map<EnvironmentId, number>();
   for (const thread of props.runningThreads) {
     runningByEnvironment.set(
@@ -100,7 +100,7 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
                 props.onEnvironmentChange(selected ? null : environmentId);
               }
             }}
-            className={`min-h-[46px] justify-center gap-1 rounded-[12px] px-2.5 py-1.5 active:opacity-70 ${selected ? "bg-primary/10" : ""}`}
+            className={`min-h-[56px] justify-center gap-1 rounded-[16px] px-2 py-2 active:opacity-70 ${selected ? "bg-primary/10" : ""}`}
             style={cellStyle}
           >
             <View className="flex-row items-center gap-1.5">
@@ -115,12 +115,12 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
               )}
               <AppText
                 numberOfLines={1}
-                className="min-w-0 shrink text-[13px] font-t3-semibold text-foreground"
+                className={`min-w-0 shrink text-sm font-t3-semibold ${selected ? "text-primary-text" : "text-foreground"}`}
               >
                 {title}
               </AppText>
             </View>
-            <AppText numberOfLines={1} className="text-[11px] text-foreground-muted">
+            <AppText numberOfLines={1} className="ps-3 text-[12px] leading-4 text-foreground-muted">
               {subtitle}
             </AppText>
           </Pressable>
@@ -143,12 +143,12 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
       nestedScrollEnabled
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
-      className="bg-subtle"
-      contentContainerClassName="gap-1 px-1.5 py-1.5"
+      className="m-2 overflow-hidden rounded-[17px] bg-subtle"
+      contentContainerClassName="gap-1"
     >
       {chips}
     </ScrollView>
   ) : (
-    <View className="flex-row gap-1 bg-subtle px-1.5 py-1.5">{chips}</View>
+    <View className="m-2 flex-row gap-1 rounded-[17px] bg-subtle">{chips}</View>
   );
 }

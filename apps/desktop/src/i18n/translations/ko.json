@@ -80,6 +80,7 @@
   "2604ed5b7fdaed88": "실행 중인 작업 {count}개",
   "8d8d5354bfc7ab77": "진행 중인 빌드 {count}개",
   "b032cda80bcaab0c": "{tasks} 및 {builds}",
+  "35b792d00f38f403": "다시 시작을 일시 중지했습니다. 실행 중인 작업이나 빌드가 있는지 확인할 수 없습니다. 다시 시도하거나 강제로 다시 시작하여 업데이트를 설치하세요.",
   "dd78421515d73153": "재시작을 일시 중지했습니다. {work}가 완료될 때까지 기다리거나 강제 재시작하여 업데이트를 설치하세요.",
   "20cfff31fde2568f": "The latest release has no verifiable Windows x64 build.",
   "c4e44d55cb5592bd": "The latest release has no verifiable Mac Intel build.",

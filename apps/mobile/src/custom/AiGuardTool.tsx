@@ -4,6 +4,7 @@ import {
   accountDetails,
   accountTitle,
   guardText,
+  guardSummary,
   guardWarmModel,
   createGuardView,
   formDescription,
@@ -46,7 +47,8 @@ import { GuardQuotaOverview } from "./GuardQuotaOverview";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { ToolHost } from "../features/layout/workspace/ToolHost";
-import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar";
+import { AppBar } from "../components/ui/AppBar";
+import { Menu } from "../components/ui/Menu";
 import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsContext";
 import { usePreparedConnection } from "../state/session";
 import { resolveMobileCustomApiConnection } from "./customApiClient";
@@ -60,11 +62,9 @@ function Card({ children }: { children: ReactNode }) {
   return (
     <View
       style={{
-        ...t.cardShadow,
-        backgroundColor: t.surfaceCard,
-        borderColor: t.hairline,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderRadius: 18,
+        backgroundColor: t.surfaceCardSolid,
+        borderRadius: 22,
+        borderCurve: "continuous",
         paddingHorizontal: 16,
       }}
     >
@@ -182,79 +182,189 @@ function Guards({ c, state, data }: Controls) {
     state.selected === "codex"
       ? (["connections", "blocked", "events"] as const)
       : (["connections", "blocked", "checks", "incidents"] as const);
+  const healthy = data.guards.length > 0 && guardSummary(data).ok;
+  const online = data.guards.filter((guard) => guard.online).length;
+  const subtitle = [
+    data.gateway ? text("Gateway online") : text("Gateway offline"),
+    online === 1 ? text("1 guard online") : text("{count} guards online", { count: online }),
+  ].join(" · ");
+  const heading = { color: t.t1, fontSize: 19, fontWeight: "700" } as const;
+  const divider = { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.hairlineStrong };
   return (
     <>
-      <SegmentedControl
-        size="compact"
-        options={data.guards.map((x) => ({ value: x.id, label: x.name }))}
-        selected={state.selected}
-        onSelect={(id) => c.guard(id)}
-      />
-      <View style={space}>
-        <Text style={{ color: t.t2 }}>
-          {data.gateway ? text("Gateway online") : text("Gateway offline")} ·{" "}
-          {g?.online ? text("Blocked {count}", { count: g.blocked ?? 0 }) : text("Guard offline")}
+      <Card>
+        <View style={{ ...row, minHeight: 73, gap: 12 }}>
+          <SymbolView
+            name={healthy ? "checkmark.shield" : "exclamationmark.shield"}
+            size={32}
+            tintColor={healthy ? t.ok : t.warn}
+          />
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text accessibilityRole="header" style={heading}>
+              {healthy ? text("Running normally") : text("Needs attention")}
+            </Text>
+            <Text style={{ color: t.t2, fontSize: 14 }}>{subtitle}</Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={text("Refresh")}
+            disabled={state.busy}
+            style={({ pressed }) => ({
+              minHeight: 44,
+              minWidth: 44,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed || state.busy ? 0.5 : 1,
+            })}
+            onPress={() => void c.refresh()}
+          >
+            <SymbolView name="arrow.clockwise" tintColor={t.accentText} size={21} />
+          </Pressable>
+        </View>
+        <View style={{ ...space, ...divider, minHeight: 48 }}>
+          {data.guards.length ? (
+            <Menu
+              actions={data.guards.map(({ id, name }) => ({
+                id,
+                title: name,
+                state: id === state.selected ? "on" : "off",
+              }))}
+              onPressAction={({ nativeEvent }) => {
+                const selected = data.guards.find((x) => x.id === nativeEvent.event);
+                if (selected && selected.id !== state.selected) c.guard(selected.id);
+              }}
+            >
+              <Pressable
+                style={{ ...row, minHeight: 44 }}
+                accessibilityRole="button"
+                accessibilityLabel={g?.name ?? text("Guard")}
+              >
+                {g ? (
+                  <ProviderIcon provider={g.id === "codex" ? "codex" : "claudeAgent"} size={23} />
+                ) : null}
+                <Text style={{ fontSize: 16, fontWeight: "600", color: t.t1 }}>
+                  {g?.name ?? text("Guard")}
+                </Text>
+                <SymbolView name="chevron.down" size={11} tintColorClassName="accent-icon-muted" />
+              </Pressable>
+            </Menu>
+          ) : (
+            <Text style={{ color: t.t2 }}>{text("No guards")}</Text>
+          )}
+          <Text style={{ fontSize: 14, color: t.t2, flexShrink: 1, textAlign: "right" }}>
+            {!g?.online
+              ? text("Guard offline")
+              : g.blocked == null
+                ? text("Blocked count unknown")
+                : text("Blocked {count}", { count: g.blocked })}
+          </Text>
+        </View>
+      </Card>
+      <View style={{ ...space, paddingHorizontal: 3 }}>
+        <Text accessibilityRole="header" style={heading}>
+          {text("Slot status")}
         </Text>
-        <Link label={text("Refresh checks")} disabled={state.busy} onPress={c.probe} />
+        {g ? <Link label={text("Refresh checks")} disabled={state.busy} onPress={c.probe} /> : null}
       </View>
       <Card>
-        {g?.slots.map((s) => (
-          <View
-            key={s.id}
-            style={{
-              borderBottomWidth: StyleSheet.hairlineWidth,
-              borderColor: t.hairline,
-              paddingVertical: 12,
-            }}
-          >
-            <Pressable style={space} onPress={() => c.expand(String(s.id))}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={{ fontWeight: "500" }}>
-                  {s.id}　{s.ip || text("Not verified")}　{s.country}
-                </Text>
-                <Text numberOfLines={1} style={{ color: t.t3, fontSize: 12 }}>
-                  {s.node}
-                </Text>
+        {g?.slots.length ? (
+          g.slots.map((s, index) => {
+            const open = state.expanded === String(s.id);
+            const statusColor = s.standby ? t.t3 : s.ready ? t.ok : t.bad;
+            return (
+              <View key={s.id} style={index ? divider : undefined}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: open }}
+                  style={{ ...row, gap: 12, minHeight: 54 }}
+                  onPress={() => c.expand(String(s.id))}
+                >
+                  <View
+                    style={{
+                      minWidth: 30,
+                      minHeight: 30,
+                      borderRadius: 9,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: s.standby ? t.surfaceSubtle : t.accentSoft,
+                    }}
+                  >
+                    <Text
+                      className="tabular-nums"
+                      style={{
+                        color: s.standby ? t.t2 : t.accentText,
+                        fontSize: 14,
+                        fontWeight: "600",
+                      }}
+                    >
+                      {String(s.id).padStart(2, "0")}
+                    </Text>
+                  </View>
+                  <Text
+                    numberOfLines={1}
+                    ellipsizeMode="middle"
+                    style={{ flex: 1, color: t.t1, fontSize: 16 }}
+                  >
+                    {s.node || text("Slot {id}", { id: s.id })}
+                  </Text>
+                  <View
+                    style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: statusColor }}
+                  />
+                  <Text style={{ color: statusColor, fontSize: 14 }}>{guardSlotLabel(s)}</Text>
+                  <SymbolView
+                    name={open ? "chevron.down" : "chevron.right"}
+                    size={12}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                </Pressable>
+                {open ? (
+                  <>
+                    <DetailRows
+                      rows={[
+                        [
+                          text("Current exit"),
+                          [s.ip || text("Not verified"), s.country].filter(Boolean).join(" · "),
+                        ],
+                        ...slotDetails(s),
+                      ]}
+                    />
+                    <View style={{ ...space, flexWrap: "wrap", rowGap: 0 }}>
+                      <Link
+                        label={text("Isolated browser")}
+                        disabled={!s.ready || state.busy}
+                        onPress={() => c.browser(s)}
+                      />
+                      <Link
+                        label={text("Use this exit")}
+                        disabled={!s.ip}
+                        onPress={() => c.form({ kind: "adopt", slot: s })}
+                      />
+                      <Link
+                        label={text("Edit policy")}
+                        onPress={() => c.form({ kind: "edit", slot: s })}
+                      />
+                    </View>
+                  </>
+                ) : null}
               </View>
-              <Text
-                style={{
-                  color: s.standby ? t.t3 : s.ready ? t.ok : t.bad,
-                  fontSize: 13,
-                }}
-              >
-                {guardSlotLabel(s)}
-              </Text>
-              <SymbolView
-                name={state.expanded === String(s.id) ? "chevron.up" : "chevron.down"}
-                size={12}
-                tintColorClassName="accent-icon-muted"
-              />
-            </Pressable>
-            {state.expanded === String(s.id) ? (
-              <>
-                <DetailRows rows={slotDetails(s)} />
-                <View style={space}>
-                  <Link
-                    label={text("Isolated browser")}
-                    disabled={!s.ready || state.busy}
-                    onPress={() => c.browser(s)}
-                  />
-                  <Link
-                    label={text("Use this exit")}
-                    disabled={!s.ip}
-                    onPress={() => c.form({ kind: "adopt", slot: s })}
-                  />
-                  <Link
-                    label={text("Edit policy")}
-                    onPress={() => c.form({ kind: "edit", slot: s })}
-                  />
-                </View>
-              </>
-            ) : null}
-          </View>
-        ))}
+            );
+          })
+        ) : (
+          <Text style={{ color: t.t2, paddingVertical: 16 }}>{text("No slots")}</Text>
+        )}
       </Card>
-      <Text className="font-t3-semibold text-base">{text("Live logs")}</Text>
+      <View style={{ ...space, paddingHorizontal: 3, paddingTop: 6 }}>
+        <Text accessibilityRole="header" style={heading}>
+          {text("Live logs")}
+        </Text>
+        {state.logsUpdatedAt ? (
+          <Text style={{ fontSize: 12.5, color: t.t2 }}>
+            {text("Updated {time}", {
+              time: new Date(state.logsUpdatedAt).toTimeString().slice(0, 5),
+            })}
+          </Text>
+        ) : null}
+      </View>
       <SegmentedControl
         size="compact"
         options={channels.map((k) => ({ value: k, label: guardLogKinds[k] }))}
@@ -263,22 +373,53 @@ function Guards({ c, state, data }: Controls) {
       />
       <Card>
         {state.logs.length ? (
-          state.logs.map((l) => (
-            <View
-              key={[l.at, l.slot, l.target, l.result, l.ms, l.reason].join(":")}
-              style={{
-                paddingVertical: 10,
-                borderBottomColor: t.hairline,
-                borderBottomWidth: StyleSheet.hairlineWidth,
-              }}
-            >
-              <Text>{[l.target, l.result, l.reason].filter(Boolean).join(" · ")}</Text>
-              <Text style={{ color: t.t3, fontSize: 12 }}>
-                {guardDate(l.at)} · {text("Slot {id}", { id: l.slot ?? state.selected.slice(-1) })}{" "}
-                {l.ms != null ? l.ms + " ms" : ""}
-              </Text>
-            </View>
-          ))
+          state.logs.map((l, index) => {
+            const stamp = new Date(l.at);
+            const slot = l.slot ?? (state.selected === "codex" ? null : state.selected.slice(-1));
+            const ok = /^(ok|connected|success|allowed|成功|连接成功|正常)$/iu.test(l.result);
+            const id = JSON.stringify([l.at, l.slot, l.target, l.result, l.ms, l.reason, index]);
+            const open = state.expanded === id;
+            return (
+              <Pressable
+                key={id}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: open }}
+                style={index ? divider : undefined}
+                onPress={() => c.expand(id)}
+              >
+                <View style={{ ...row, minHeight: 44 }}>
+                  <Text className="tabular-nums" style={{ color: t.t2, fontSize: 13 }}>
+                    {Number.isFinite(stamp.getTime()) ? stamp.toTimeString().slice(0, 8) : "–"}
+                  </Text>
+                  {slot != null ? (
+                    <Text style={{ color: t.t1, fontSize: 14 }}>
+                      {text("Slot {id}", { id: slot })}
+                    </Text>
+                  ) : null}
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      flex: 1,
+                      fontSize: 14,
+                      color: ok ? t.ok : state.channel === "blocked" ? t.bad : t.t1,
+                    }}
+                  >
+                    {l.result || l.reason || l.target || "–"}
+                  </Text>
+                  {l.ms != null ? (
+                    <Text className="tabular-nums" style={{ color: t.t2, fontSize: 13 }}>
+                      {l.ms} ms
+                    </Text>
+                  ) : null}
+                </View>
+                {open ? (
+                  <Text selectable style={{ paddingBottom: 12, fontSize: 13, color: t.t2 }}>
+                    {[guardDate(l.at), l.target, l.result, l.reason].filter(Boolean).join(" · ")}
+                  </Text>
+                ) : null}
+              </Pressable>
+            );
+          })
         ) : (
           <Text className="py-4 text-foreground-muted">{text("No records")}</Text>
         )}
@@ -585,34 +726,87 @@ function GuardSheet({ form, c, state, data }: { form: GuardForm } & Controls) {
 }
 export function AiGuardTool() {
   const text = guardText(useLocale());
+  const t = useGlimmerDepthTokens();
+  const title = text("Guard");
   return (
-    <ToolHost title={text("Guard")}>
-      {(host) => (
-        <>
-          <WorkspacePageBar
-            title={text("Guard")}
-            subtitle={host.label}
-            menus={
-              host.environments.length > 1
-                ? [
-                    {
-                      title: host.label,
-                      icon: "desktopcomputer",
-                      items: host.environments.map((h) => ({
-                        id: h.environmentId,
-                        title: h.label,
-                        disabled: !h.connected,
-                        selected: h.environmentId === host.environmentId,
-                        onPress: () => host.select(h.environmentId),
-                      })),
-                    },
-                  ]
-                : []
-            }
-          />
-          <GuardClient key={host.environmentId} environmentId={host.environmentId} />
-        </>
-      )}
+    <ToolHost title={title}>
+      {(host) => {
+        const canSelect = host.environments.length > 1;
+        const badge = (
+          <View
+            style={{
+              ...row,
+              gap: 6,
+              paddingHorizontal: 12,
+              minHeight: 37,
+              borderRadius: 20,
+              backgroundColor: t.surfaceCardSolid,
+            }}
+          >
+            <SymbolView name="laptopcomputer" size={17} tintColor={t.t1} />
+            <Text
+              style={{ color: t.t1, fontSize: 13.5, fontWeight: "500", flexShrink: 1 }}
+              numberOfLines={1}
+            >
+              {host.label}
+            </Text>
+            {canSelect ? <SymbolView name="chevron.down" size={10} tintColor={t.t1} /> : null}
+          </View>
+        );
+        const header = (
+          <View style={space}>
+            <Text
+              accessibilityRole="header"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={{
+                color: t.t1,
+                fontSize: 32,
+                fontWeight: "700",
+                flexShrink: 1,
+                letterSpacing: -0.5,
+              }}
+            >
+              {title}
+            </Text>
+            <View style={{ maxWidth: "59%" }}>
+              {canSelect ? (
+                <Menu
+                  actions={host.environments.map((h) => ({
+                    id: h.environmentId,
+                    title: h.label,
+                    attributes: { disabled: !h.connected },
+                    state: h.environmentId === host.environmentId ? "on" : "off",
+                  }))}
+                  onPressAction={({ nativeEvent }) => {
+                    const choice = host.environments.find(
+                      (h) => h.environmentId === nativeEvent.event,
+                    );
+                    if (choice?.connected) host.select(choice.environmentId);
+                  }}
+                >
+                  <Pressable accessibilityRole="button" accessibilityLabel={host.label} hitSlop={4}>
+                    {badge}
+                  </Pressable>
+                </Menu>
+              ) : (
+                badge
+              )}
+            </View>
+          </View>
+        );
+        return (
+          <>
+            <AppBar
+              title={title}
+              titleContent={header}
+              iosTitleContent={header}
+              optionsVersion={host.environments.map((h) => [h.environmentId, h.label, h.connected])}
+            />
+            <GuardClient key={host.environmentId} environmentId={host.environmentId} />
+          </>
+        );
+      }}
     </ToolHost>
   );
 }
@@ -667,7 +861,7 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerStyle={{
-          paddingHorizontal: 16,
+          paddingHorizontal: 17,
           paddingTop: 4,
           paddingBottom: Math.max(bottom + 22, insets.bottom + 32),
           gap: 12,
@@ -700,6 +894,7 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
           state.tab === "accounts" ? (
             <GuardQuotaOverview
               data={props.data}
+              updatedAt={state.updatedAt}
               expanded={state.expanded}
               onExpand={c.expand}
               onGuards={() => c.tab("guards")}

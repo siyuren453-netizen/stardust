@@ -52,7 +52,9 @@ if (-not (Test-GlimmerLatest $Windows '2.7.9' $Hash 'v2.7.8')) {
 if (-not (Test-GlimmerLatest $Windows '2.7.9' $Hash 'v2.7.9')) {
     throw '只补传手机包时，已带核对过的 Windows 包的本版发布应保持最新。'
 }
-if ((Test-GlimmerLatest $null '2.7.9' $Hash) -or
+if (-not (Test-GlimmerLatest $Windows '2.7.9' '' 'v2.7.9')) { throw '移动端补发不应降级已有最新版本。' }
+if ((Test-GlimmerLatest $Windows '2.7.9' '' 'v2.7.8') -or
+    (Test-GlimmerLatest $null '2.7.9' $Hash) -or
     (Test-GlimmerLatest $null '2.7.9' '') -or
     (Test-GlimmerLatest $Windows '2.7.9' ('B' * 64)) -or
     (Test-GlimmerLatest $Windows '2.7.9' $Hash 'v2.7.10')) {

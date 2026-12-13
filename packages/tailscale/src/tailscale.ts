@@ -682,20 +682,16 @@ const isFunnelEnabledForPort = (
 ): boolean => {
   const entries = Object.entries(config?.AllowFunnel ?? {}).flatMap(([hostPort, enabled]) => {
     const parsed = parseServeHostPort(hostPort);
-    return parsed !== undefined && parsed.port === servePort
+    return hostPort.includes(":") && parsed !== undefined && parsed.port === servePort
       ? [{ host: parsed.host, enabled }]
       : [];
   });
-  if (entries.length === 0) return false;
-  if (entries.some((entry) => entry.host === "*" && entry.enabled)) return true;
-  if (magicDnsName !== null) {
-    const expectedHost = normalizeHostname(magicDnsName);
-    const matchingHost = entries.filter((entry) => entry.host === expectedHost);
-    if (matchingHost.length > 0) {
-      return matchingHost.some((entry) => entry.enabled);
-    }
-  }
-  return entries.some((entry) => entry.enabled);
+  // An unrelated host sharing the port is not consent to expose this one.
+  if (!magicDnsName) return false;
+  const host = normalizeHostname(magicDnsName);
+  if (!host || host === "*") return false;
+  const matching = entries.filter((entry) => entry.host === host || entry.host === "*");
+  return matching.length > 0 && matching.every((entry) => entry.enabled);
 };
 
 const proxyMatchesHttpTarget = (

@@ -1052,7 +1052,9 @@ export const make = Effect.gen(function* () {
       electronUpdater.checkActiveWork ?? Option.getOrUndefined(activeWorkService)?.probe;
     const updaterSummary: ActiveWorkSummary = probeWork
       ? yield* probeWork.pipe(
-          Effect.catchCause(() => Effect.succeed({ activeTaskCount: 0, activeBuildCount: 0 })),
+          Effect.catchCause(() =>
+            Effect.succeed({ activeTaskCount: 0, activeBuildCount: 0, probeIncomplete: true }),
+          ),
         )
       : { activeTaskCount: 0, activeBuildCount: 0 };
     const localBuilds = Option.isNone(activeWorkService)
@@ -1070,6 +1072,7 @@ export const make = Effect.gen(function* () {
         ? getDesktopActiveTaskCount()
         : 0;
     return {
+      ...(updaterSummary.probeIncomplete ? { probeIncomplete: true } : {}),
       activeTaskCount: Math.max(updaterSummary.activeTaskCount, rendererCount),
       activeBuildCount: Math.max(updaterSummary.activeBuildCount, localBuilds.activeBuildCount),
       ...(labels.length > 0 ? { activeBuildLabels: labels } : {}),

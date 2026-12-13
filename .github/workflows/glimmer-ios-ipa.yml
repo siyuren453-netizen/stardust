@@ -1,5 +1,5 @@
 name: Build unsigned Glimmer iOS IPA
-run-name: Glimmer iOS ${{ inputs.app_version || github.ref_name }}
+run-name: Glimmer iOS ${{ inputs.production && 'release' || 'test' }} ${{ inputs.app_version || github.ref_name }}
 
 on:
   push:
@@ -7,6 +7,10 @@ on:
       - "ios-ipa-*"
   workflow_dispatch:
     inputs:
+      production:
+        description: Build a verified release artifact (fixed product and architecture)
+        type: boolean
+        default: false
       bundle_id:
         description: iOS bundle identifier
         required: true
@@ -36,6 +40,7 @@ jobs:
     timeout-minutes: 90
     env:
       APP_VARIANT: production
+      GLIMMER_PRODUCTION: ${{ inputs.production && 'true' || 'false' }}
       T3CODE_IOS_PERSONAL_TEAM: "1"
       T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: ${{ inputs.bundle_id || 'com.siyu.glimmer' }}
       EXPO_NO_GIT_STATUS: "1"
@@ -75,6 +80,10 @@ jobs:
             resolved_version="${APP_VERSION#v}"
           else
             resolved_version=$(node -p 'require("./stardust.version.json").version')
+          fi
+          if [[ ! "$resolved_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ( "$GLIMMER_PRODUCTION" == true && "$T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID" != com.siyu.glimmer ) ]]; then
+            echo "::error::Invalid iOS version or production bundle identifier."
+            exit 1
           fi
           {
             echo "T3CODE_MOBILE_VERSION=$resolved_version"
@@ -270,6 +279,15 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/.build/Payload"
           cp -R "$app" "$GITHUB_WORKSPACE/.build/Payload/"
           (cd "$GITHUB_WORKSPACE/.build" && /usr/bin/zip -qry "$versioned_ipa_path" Payload)
+          if [[ "$GLIMMER_PRODUCTION" == true ]]; then
+            actual_bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+            actual_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
+            actual_arch="$(lipo -archs "$app_bin")"
+            test "$actual_version" = "$RESOLVED_APP_VERSION"
+            node "$GITHUB_WORKSPACE/.github/scripts/glimmer-mobile-artifact.mjs" create ios \
+              "$versioned_ipa_path" "$actual_version" "$GITHUB_SHA" "$actual_bundle" "$actual_arch" unsigned-sideload
+            echo "RELEASE_MANIFEST_PATH=${versioned_ipa_path}.json" >> "$GITHUB_ENV"
+          fi
           {
             echo "RELEASE_ASSET_PATH=${versioned_ipa_path}"
           } >> "$GITHUB_ENV"
@@ -283,7 +301,9 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Glimmer-iOS-unsigned
-          path: ${{ env.RELEASE_ASSET_PATH }}
+          name: Glimmer-iOS-unsigned${{ inputs.production && '-release' || '' }}
+          path: |
+            ${{ env.RELEASE_ASSET_PATH }}
+            ${{ env.RELEASE_MANIFEST_PATH }}
           if-no-files-found: error
           retention-days: 14

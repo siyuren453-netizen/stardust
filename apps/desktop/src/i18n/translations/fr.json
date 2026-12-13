@@ -80,6 +80,7 @@
   "2604ed5b7fdaed88": "{count, plural, one {# tâche active} other {# tâches actives}}",
   "8d8d5354bfc7ab77": "{count, plural, one {# compilation en cours} other {# compilations en cours}}",
   "b032cda80bcaab0c": "{tasks} et {builds}",
+  "35b792d00f38f403": "Redémarrage suspendu. Impossible de vérifier si des tâches ou des compilations sont en cours. Réessayez ou forcez le redémarrage pour installer la mise à jour.",
   "dd78421515d73153": "Redémarrage suspendu. Encore en cours : {work}. Attendez la fin du travail ou forcez le redémarrage pour installer la mise à jour.",
   "20cfff31fde2568f": "The latest release has no verifiable Windows x64 build.",
   "c4e44d55cb5592bd": "The latest release has no verifiable Mac Intel build.",

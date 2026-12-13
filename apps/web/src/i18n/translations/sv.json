@@ -1,4 +1,5 @@
 {
+  "94a14aeb5fc77a0f": "AI-vakt",
   "4bcfa3b976a421cf": "Sidochatt",
   "23be753133ae6950": "Tråd",
   "0001ae5846061bb6": "Tråd på {machine}",
@@ -8786,7 +8787,6 @@
   "8f43a21871389594": "Användning: kostnad",
   "f6ad6f17453f7434": "Usage: Cleanup",
   "18f76b5ef95b84ff": "Användning: token",
-  "fef5235b125d7515": "Användning: gränser",
   "23048409b4d68d25": "Användning: period: senaste 24 h",
   "3d020305e2e56076": "Användning: period: 7 dagar",
   "1a2dc81e3dc40be8": "Användning: period: 30 dagar",

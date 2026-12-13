@@ -32,6 +32,18 @@ describe("createThreadResumeCacheEvictor", () => {
     assert.deepEqual(evictor.inactiveKeys(), ["t1", "t3"]);
   });
 
+  it("releases an expired owner without dropping its replacement", () => {
+    const evictor = createThreadResumeCacheEvictor();
+    const first = {};
+    const second = {};
+    evictor.markInactive("key", () => {}, first);
+    evictor.markInactive("key", () => {}, second);
+    evictor.forget("key", first);
+    assert.deepEqual(evictor.inactiveKeys(), ["key"]);
+    evictor.forget("key", second);
+    assert.deepEqual(evictor.inactiveKeys(), []);
+  });
+
   it("evicts immediately when maxInactive is 0 and ignores forgotten keys", () => {
     const evicted: string[] = [];
     const evictor = createThreadResumeCacheEvictor(0);

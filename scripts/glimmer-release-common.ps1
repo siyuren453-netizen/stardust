@@ -71,6 +71,7 @@ function Test-GlimmerUploadedAsset {
 
 function Test-GlimmerLatest {
     param($WindowsAsset, [string]$Version, [string]$WindowsHash, [string]$CurrentLatestTag)
+    if (-not $WindowsHash -and $CurrentLatestTag -ceq "v$Version") { return $true }
     if (-not (Test-GlimmerUploadedAsset $WindowsAsset (Get-GlimmerAssetNames $Version).win $WindowsHash)) {
         return $false
     }

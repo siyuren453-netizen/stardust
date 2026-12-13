@@ -185,14 +185,15 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
   readonly thread: EnvironmentThreadShell;
   readonly project: EnvironmentProject | null;
   readonly status: ThreadListV2Status;
+  readonly roomy?: boolean;
   readonly slim?: boolean;
   readonly selected: boolean;
   readonly appearance: MobileThemeAppearance;
 }) {
   const isDark = props.appearance === "dark";
   const slim = props.slim === true;
-  const size = slim ? 28 : 34;
-  const borderRadius = slim ? 9 : 11;
+  const size = slim ? 28 : props.roomy ? 40 : 34;
+  const borderRadius = slim ? 9 : props.roomy ? 13 : 11;
   const isWorking = props.status === "working";
   const assistantProfile = props.thread.assistantProfile;
   const isAssistantConversation = props.thread.assistantConversationOf !== undefined;
@@ -245,7 +246,7 @@ const ThreadRowAvatar = memo(function ThreadRowAvatar(props: {
           environmentId={props.thread.environmentId}
           faviconPath={props.project.faviconPath}
           projectIcon={props.project.projectIcon}
-          size={slim ? 15 : 19}
+          size={slim ? 15 : props.roomy ? 24 : 19}
           projectTitle={props.project.title}
           workspaceRoot={props.project.workspaceRoot}
         />
@@ -1711,9 +1712,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     .filter((part): part is string => Boolean(part))
     .join(" · ");
 
+  const roomy = !sidebarPane && props.groupPosition !== undefined;
   const cardContent = (
     <View className="flex-row items-center gap-3">
       <ThreadRowAvatar
+        roomy={roomy}
         thread={thread}
         project={props.project}
         status={status}
@@ -1724,7 +1727,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         <View className="flex-row items-center gap-2">
           <Text
             className={cn(
-              "flex-1 text-[15px] leading-[21px] font-t3-semibold",
+              "flex-1 font-t3-semibold",
+              roomy ? "text-base leading-[22px]" : "text-[15px] leading-[21px]",
               selected
                 ? selectedThreadRowColors.foregroundClassName
                 : rowAppearance.foregroundClassName,
@@ -1883,7 +1887,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <View className="min-w-0 flex-1">
             <Text
               className={cn(
-                "text-xs",
+                roomy ? "text-sm" : "text-xs",
                 selected
                   ? selectedThreadRowColors.mutedForegroundClassName
                   : rowAppearance.mutedForegroundClassName,
@@ -2023,13 +2027,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           cardContent
         ) : (
           <View>
-            <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{cardContent}</View>
+            <View className={roomy ? "px-4 py-4" : THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>
+              {cardContent}
+            </View>
             {(THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false) ||
             props.groupPosition === "first" ||
             props.groupPosition === "middle" ? (
               <View
                 style={{
-                  marginLeft: 56,
+                  marginLeft: roomy ? 68 : 56,
                   height: 0.5,
                   backgroundColor:
                     themeAppearance === "dark"

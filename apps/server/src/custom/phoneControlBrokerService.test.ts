@@ -245,6 +245,24 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(brokerTestLayer)),
 );
 
+it.effect("discards expired work when a paused device resumes consumption", () =>
+  Effect.gen(function* () {
+    const broker = yield* PhoneControlBroker.PhoneControlBrokerService;
+    const connection = yield* broker.connectDevice(androidDevice);
+    const expired = yield* broker
+      .invoke({ payload: { action: "diagnostics" }, timeoutMs: 100 })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(Duration.millis(101));
+    expect((yield* Effect.flip(Fiber.join(expired)))._tag).toBe("PhoneControlTimeoutError");
+    const fresh = yield* broker
+      .invoke({ payload: { action: "diagnostics" }, taskId: "fresh" })
+      .pipe(Effect.forkChild);
+    const events = yield* connection.stream.pipe(Stream.take(1), Stream.runCollect);
+    expect(Array.from(events)).toMatchObject([{ type: "command", request: { taskId: "fresh" } }]);
+    yield* Fiber.interrupt(fresh);
+  }).pipe(Effect.scoped, Effect.provide(brokerTestLayer)),
+);
+
 it.effect("emits cancel event on timeout and caller interruption and cleans up pending state", () =>
   Effect.gen(function* () {
     const broker = yield* PhoneControlBroker.PhoneControlBrokerService;

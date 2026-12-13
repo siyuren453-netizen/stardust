@@ -23,6 +23,23 @@ it("normalizes unique prompts under the server limit and keeps public translator
     hasApiKey: true,
   });
 });
+it("refuses a combined list over the limit rather than silently deleting additions", () => {
+  const base = parsePersonalSyncPayload({ ok: true, version: 1, quickPrompts: [] })!;
+  const quickPrompts = Array.from({ length: PERSONAL_SYNC_MAX_QUICK_PROMPTS }, (_, i) =>
+    prompt(String(i)),
+  );
+  expect(() =>
+    rebasePersonalSyncPatch(
+      base,
+      { quickPrompts },
+      {
+        ...base,
+        version: 2,
+        quickPrompts: [prompt("remote")],
+      },
+    ),
+  ).toThrow(RangeError);
+});
 it("rebases independent additions, edits, deletions and read cursors on a conflict", () => {
   const base = parsePersonalSyncPayload({
     ok: true,

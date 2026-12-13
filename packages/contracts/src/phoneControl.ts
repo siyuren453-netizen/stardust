@@ -246,6 +246,8 @@ export const PhoneControlCommandRequest = Schema.Struct({
   requestId: TrimmedNonEmptyString,
   deviceId: TrimmedNonEmptyString,
   payload: PhoneControlActionPayload,
+  // Absolute deadline so transport/approval delays cannot restart the time budget.
+  deadlineAtMs: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
   timeoutMs: Schema.optional(
     Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(120_000)),
   ),

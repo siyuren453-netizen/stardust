@@ -214,6 +214,7 @@ export async function* scanBucket(
   cutoff: number,
   protection: FileProtection,
   layout: Awaited<ReturnType<typeof bucketRoots>>,
+  summary?: { incomplete: boolean; attachmentBytesBySegment: Map<string, number> },
 ) {
   let remaining = MAX_NODES;
   const atomic = id.startsWith("antigravity-") || id === "codex-cache";
@@ -230,7 +231,10 @@ export async function* scanBucket(
     if (!rootStat?.isDirectory()) continue;
     const isCodexAccount =
       id === "codex-cache" && samePath(NodePath.dirname(root), layout.codexAccounts);
-    const rootEntries = await NodeFSP.readdir(root, { withFileTypes: true }).catch(() => []);
+    const rootEntries = await NodeFSP.readdir(root, { withFileTypes: true }).catch(() => {
+      if (summary) summary.incomplete = true;
+      return [];
+    });
     const filteredRoot = rootEntries.filter(
       (entry) => !isCodexAccount || codexAccountLeftover(entry.name) !== null,
     );
@@ -244,10 +248,12 @@ export async function* scanBucket(
             ? filteredRoot
             : await NodeFSP.readdir(currentDir, { withFileTypes: true }).catch(() => null);
         if (entries === null) {
+          if (summary) summary.incomplete = true;
           yield { path: currentDir, files: [], directories: [], bytes: 0, eligible: false };
           continue;
         }
         const batch = entries.slice(0, Math.max(0, remaining));
+        if (summary && batch.length < entries.length) summary.incomplete = true;
         remaining -= batch.length;
         const inspected = await mapConcurrent(batch, 24, async (entry) => {
           const item = NodePath.join(currentDir, entry.name);
@@ -274,6 +280,13 @@ export async function* scanBucket(
         for (const row of inspected) {
           if (row.kind === "dir") dirs.push(row.path);
           else if (row.kind === "file") {
+            if (id === "attachments" && currentDir === root && summary) {
+              const segment = attachmentSegment(NodePath.basename(row.path));
+              if (segment) {
+                const totals = summary.attachmentBytesBySegment;
+                totals.set(segment, (totals.get(segment) ?? 0) + row.stat.size);
+              }
+            }
             yield {
               path: row.path,
               files: [{ path: row.path, stat: row.stat }],
@@ -286,11 +299,15 @@ export async function* scanBucket(
           }
         }
       }
+      if (summary && dirs.length > 0) summary.incomplete = true;
       continue;
     }
 
     for (const rootEntry of filteredRoot) {
-      if (remaining <= 0) return;
+      if (remaining <= 0) {
+        if (summary) summary.incomplete = true;
+        return;
+      }
       const target = NodePath.join(root, rootEntry.name);
       const files: Candidate["files"][number][] = [];
       const directories: string[] = [];
@@ -386,10 +403,20 @@ export async function* scanBucket(
         return true;
       };
 
-      if (!(await handleTopLevel())) return;
+      if (!(await handleTopLevel())) {
+        if (summary) summary.incomplete = true;
+        return;
+      }
       yield { path: target, files, directories, bytes, eligible } satisfies Candidate;
     }
   }
+}
+
+function attachmentSegment(name: string) {
+  const segment = parseThreadSegmentFromAttachmentId(
+    name.replace(/(?:\.[^.]+)?\.txt$|\.[^.]+$/i, ""),
+  );
+  return segment === "pending" ? undefined : segment;
 }
 
 export async function measureAttachmentBytesBySegment(attachmentsDir: string) {
@@ -399,10 +426,8 @@ export async function measureAttachmentBytesBySegment(attachmentsDir: string) {
   const entries = await NodeFSP.readdir(attachmentsDir, { withFileTypes: true }).catch(() => []);
   const measured = await mapConcurrent(entries, 24, async (entry) => {
     if (!entry.isFile() || entry.isSymbolicLink()) return null;
-    const segment = parseThreadSegmentFromAttachmentId(
-      entry.name.replace(/(?:\.[^.]+)?\.txt$|\.[^.]+$/i, ""),
-    );
-    if (!segment || segment === "pending") return null;
+    const segment = attachmentSegment(entry.name);
+    if (!segment) return null;
     const st = await checkedFileStat(NodePath.join(attachmentsDir, entry.name), dirStat.dev);
     return st ? { segment, size: st.size } : null;
   });

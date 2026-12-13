@@ -11,6 +11,8 @@ import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 import { deleteLocalAttachments } from "./phoneLocalAttachments";
+import { parseAttachmentsJson, parseSegmentsJson, safeJsonParse } from "./phoneLocalDbDecoders";
+import type { QueuedLocalDispatch } from "./phoneLocalProjection";
 
 const DATABASE_NAME = "glimmer-phone-local.db";
 const SECURE_STORE_KEY_PREFIX = "glimmer.phone-local.provider.";
@@ -170,15 +172,6 @@ function providerApiKeyStorageKey(id: string): string {
   return `${SECURE_STORE_KEY_PREFIX}${sanitizeProviderKeySegment(id)}.apiKey`;
 }
 
-function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
-  if (!raw) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 function normalizeModelList(models: ReadonlyArray<string>): ReadonlyArray<string> {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -197,6 +190,7 @@ const memoryProviders = new Map<string, LocalProviderRecord>();
 const memoryThreads = new Map<string, LocalThreadRecord>();
 const memoryMessages = new Map<string, LocalMessageRecord[]>();
 const memoryApiKeys = new Map<string, string>();
+const memoryQueues = new Map<string, readonly QueuedLocalDispatch[]>();
 
 let dbPromise: Promise<SQLiteDatabase | null> | null = null;
 let databaseOverrideForTests: SQLiteDatabase | null = null;
@@ -269,6 +263,19 @@ async function openDatabase(): Promise<SQLiteDatabase | null> {
         );
         CREATE INDEX IF NOT EXISTS local_messages_thread_seq
           ON local_messages (thread_id, sequence ASC);
+        CREATE TABLE IF NOT EXISTS local_queued_dispatches (
+          thread_id TEXT NOT NULL REFERENCES local_threads(id) ON DELETE CASCADE,
+          message_id TEXT NOT NULL,
+          position INTEGER NOT NULL,
+          dispatch_json TEXT NOT NULL,
+          PRIMARY KEY (thread_id, message_id)
+        );
+        CREATE TRIGGER IF NOT EXISTS consume_local_dispatch
+          AFTER INSERT ON local_messages WHEN NEW.role = 'user'
+          BEGIN
+            DELETE FROM local_queued_dispatches
+              WHERE thread_id = NEW.thread_id AND message_id = NEW.id;
+          END;
       `);
       for (const migration of [
         "ALTER TABLE local_providers ADD COLUMN api_key_origin TEXT;",
@@ -660,60 +667,57 @@ export async function saveLocalThread(thread: LocalThreadRecord): Promise<void> 
   }
 }
 
-function parseAttachmentsJson(raw: string | null | undefined): ReadonlyArray<ChatAttachment> {
-  const parsed = safeJsonParse<unknown>(raw, []);
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter(
-    (entry): entry is ChatAttachment =>
-      entry !== null &&
-      typeof entry === "object" &&
-      typeof (entry as { readonly id?: unknown }).id === "string" &&
-      typeof (entry as { readonly type?: unknown }).type === "string",
-  );
-}
-
-function parseSegmentsJson(
-  raw: string | null | undefined,
-): ReadonlyArray<LocalAssistantRoundSegment> | undefined {
-  if (!raw) return undefined;
-  const parsed = safeJsonParse<unknown>(raw, null);
-  if (!Array.isArray(parsed) || parsed.length === 0) return undefined;
-  const normalized: LocalAssistantRoundSegment[] = [];
-  for (const item of parsed) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const candidate = item as Record<string, unknown>;
-    const toolCalls = Array.isArray(candidate.toolCalls)
-      ? (candidate.toolCalls as ReadonlyArray<LocalToolCallRecord>)
-      : [];
-    const phase =
-      candidate.phase === "commentary" ||
-      candidate.phase === "partial_answer" ||
-      candidate.phase === "final_answer"
-        ? candidate.phase
-        : undefined;
-    const status =
-      candidate.status === "completed" ||
-      candidate.status === "failed" ||
-      candidate.status === "interrupted"
-        ? candidate.status
-        : undefined;
-    normalized.push({
-      ...(typeof candidate.messageId === "string" && candidate.messageId.length > 0
-        ? { messageId: candidate.messageId }
-        : {}),
-      reasoning: typeof candidate.reasoning === "string" ? candidate.reasoning : "",
-      text: typeof candidate.text === "string" ? candidate.text : "",
-      toolCalls,
-      ...(phase ? { phase } : {}),
-      ...(status ? { status } : {}),
-      ...(typeof candidate.createdAt === "string" ? { createdAt: candidate.createdAt } : {}),
-    });
+// Keep acknowledged messages durable until their actual user-message insert commits.
+// The SQLite trigger consumes that entry in the very same transaction.
+export async function saveLocalDispatchQueue(
+  threadId: string,
+  queue: readonly QueuedLocalDispatch[],
+): Promise<void> {
+  const db = await openDatabase();
+  if (db) {
+    const replace = async (tx: SQLiteDatabase) => {
+      await tx.runAsync("DELETE FROM local_queued_dispatches WHERE thread_id = ?", threadId);
+      for (const [index, entry] of queue.entries()) {
+        await tx.runAsync(
+          `INSERT INTO local_queued_dispatches (thread_id,message_id,position,dispatch_json)
+           SELECT ?,?,?,? WHERE NOT EXISTS (
+             SELECT 1 FROM local_messages WHERE thread_id = ? AND id = ?
+           )`,
+          threadId,
+          entry.messageId,
+          index,
+          JSON.stringify(entry),
+          threadId,
+          entry.messageId,
+        );
+      }
+    };
+    if (typeof db.withExclusiveTransactionAsync === "function") {
+      await db.withExclusiveTransactionAsync(replace);
+    } else {
+      await db.withTransactionAsync(() => replace(db));
+    }
+  } else if (typeof navigator !== "undefined" && navigator.product === "ReactNative") {
+    throw new Error("Phone local queue storage unavailable");
   }
-  return normalized.length > 0 ? normalized : undefined;
+  memoryQueues.set(threadId, [...queue]);
 }
 
-export async function deleteLocalThread(threadId: string): Promise<void> {
-  const attachmentIds = new Set<string>();
+export async function readLocalDispatchQueue(threadId: string): Promise<QueuedLocalDispatch[]> {
+  const db = await openDatabase();
+  if (!db) return [...(memoryQueues.get(threadId) ?? [])];
+  const rows = await db.getAllAsync<{ dispatch_json: string }>(
+    "SELECT dispatch_json FROM local_queued_dispatches WHERE thread_id = ? ORDER BY position",
+    threadId,
+  );
+  return rows.map((row) => JSON.parse(row.dispatch_json) as QueuedLocalDispatch);
+}
+
+export async function deleteLocalThread(
+  threadId: string,
+  additionalIds?: Iterable<string>,
+): Promise<void> {
+  const attachmentIds = new Set<string>(additionalIds);
   for (const msg of memoryMessages.get(threadId) ?? []) {
     for (const att of msg.attachments ?? []) {
       if (att.id) attachmentIds.add(att.id);
@@ -736,16 +740,40 @@ export async function deleteLocalThread(threadId: string): Promise<void> {
         // Ignore if database does not yet have attachments_json or query fails.
       }
     }
-    if (typeof db.withTransactionAsync === "function") {
-      await db.withTransactionAsync(async () => {
-        await db.runAsync("DELETE FROM local_messages WHERE thread_id = ?", threadId);
-        await db.runAsync("DELETE FROM local_threads WHERE id = ?", threadId);
-      });
+    if (attachmentIds.size > 0) {
+      // Cold threads are intentionally not present in memory. If this query
+      // fails, keep their files rather than guessing they are unreferenced.
+      try {
+        const rows = await db.getAllAsync<{ attachments_json: string }>(
+          `SELECT attachments_json FROM local_messages
+           WHERE thread_id <> ? AND attachments_json <> '[]'
+           UNION ALL SELECT json_extract(dispatch_json, '$.attachments') AS attachments_json
+           FROM local_queued_dispatches WHERE thread_id <> ?`,
+          threadId,
+          threadId,
+        );
+        for (const row of rows) {
+          for (const att of parseAttachmentsJson(row.attachments_json))
+            attachmentIds.delete(att.id);
+        }
+      } catch {
+        attachmentIds.clear();
+      }
+    }
+    const remove = async (tx: SQLiteDatabase) => {
+      // Exclusive transactions may use a separate connection with foreign_keys off.
+      await tx.runAsync("DELETE FROM local_queued_dispatches WHERE thread_id = ?", threadId);
+      await tx.runAsync("DELETE FROM local_messages WHERE thread_id = ?", threadId);
+      await tx.runAsync("DELETE FROM local_threads WHERE id = ?", threadId);
+    };
+    if (typeof db.withExclusiveTransactionAsync === "function") {
+      await db.withExclusiveTransactionAsync(remove);
+    } else if (typeof db.withTransactionAsync === "function") {
+      await db.withTransactionAsync(() => remove(db));
     } else {
       await db.execAsync("BEGIN IMMEDIATE;");
       try {
-        await db.runAsync("DELETE FROM local_messages WHERE thread_id = ?", threadId);
-        await db.runAsync("DELETE FROM local_threads WHERE id = ?", threadId);
+        await remove(db);
         await db.execAsync("COMMIT;");
       } catch (error) {
         try {
@@ -757,8 +785,17 @@ export async function deleteLocalThread(threadId: string): Promise<void> {
       }
     }
   }
+  if (!db && typeof navigator !== "undefined" && navigator.product === "ReactNative") {
+    throw new Error("Phone local storage unavailable");
+  }
   memoryThreads.delete(threadId);
   memoryMessages.delete(threadId);
+  memoryQueues.delete(threadId);
+  for (const otherQueue of memoryQueues.values()) {
+    for (const dispatch of otherQueue) {
+      for (const att of dispatch.attachments) attachmentIds.delete(att.id);
+    }
+  }
   if (attachmentIds.size > 0) {
     for (const otherMessages of memoryMessages.values()) {
       for (const msg of otherMessages) {
@@ -771,6 +808,46 @@ export async function deleteLocalThread(threadId: string): Promise<void> {
       deleteLocalAttachments(attachmentIds);
     }
   }
+}
+
+/** Read at most two small preview records per thread, without tools or attachment bodies. */
+export async function listLocalMessagePreviews(): Promise<Map<string, LocalMessageRecord[]>> {
+  const result = new Map<string, LocalMessageRecord[]>();
+  const db = await openDatabase();
+  if (!db) {
+    for (const [id, items] of memoryMessages) {
+      const last = items.findLast((item) => item.role !== "system");
+      const user = items.findLast((item) => item.role === "user");
+      result.set(id, [...(user && user !== last ? [user] : []), ...(last ? [last] : [])]);
+    }
+    return result;
+  }
+  const rows = await db.getAllAsync<
+    Pick<MessageRow, "id" | "thread_id" | "role" | "text" | "created_at" | "sequence">
+  >(
+    `SELECT m.id, m.thread_id, m.role, substr(m.text,1,512) AS text, m.created_at, m.sequence
+       FROM local_threads t JOIN local_messages m ON m.id IN (
+         (SELECT id FROM local_messages WHERE thread_id=t.id AND role IN ('user','assistant')
+          ORDER BY sequence DESC LIMIT 1),
+         (SELECT id FROM local_messages WHERE thread_id=t.id AND role='user'
+          ORDER BY sequence DESC LIMIT 1)
+       ) ORDER BY m.thread_id, m.sequence`,
+  );
+  for (const row of rows) {
+    const entries = result.get(row.thread_id) ?? [];
+    entries.push({
+      id: row.id,
+      threadId: row.thread_id,
+      role: row.role === "user" ? "user" : "assistant",
+      text: row.text,
+      reasoning: "",
+      toolCalls: [],
+      createdAt: row.created_at,
+      sequence: row.sequence,
+    });
+    result.set(row.thread_id, entries);
+  }
+  return result;
 }
 
 export async function listLocalMessages(
@@ -831,6 +908,13 @@ export async function saveLocalMessage(message: LocalMessageRecord): Promise<voi
   }
   list.sort((left, right) => left.sequence - right.sequence);
   memoryMessages.set(normalizedMessage.threadId, list);
+  const pending = memoryQueues.get(message.threadId);
+  if (pending && message.role === "user") {
+    memoryQueues.set(
+      message.threadId,
+      pending.filter((item) => item.messageId !== message.id),
+    );
+  }
 
   const db = await openDatabase();
   if (db) {
@@ -873,6 +957,7 @@ export function __resetPhoneLocalDbForTests(): void {
   memoryProviders.clear();
   memoryThreads.clear();
   memoryMessages.clear();
+  memoryQueues.clear();
   memoryApiKeys.clear();
   emitProvidersChanged([]);
 }

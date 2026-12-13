@@ -19,6 +19,7 @@ import { deriveTitleFromPrompt, utcToIso, type ThreadRuntimeState } from "./phon
 import { MAX_AGENT_TOOL_ROUNDS, runPhoneLocalAgentTurn } from "./phoneLocalProviderClient";
 import {
   emitThreadEvent,
+  emitLocalQueueSnapshot,
   emitThreadShellUpdated,
   isLiveThreadState,
   nextId,
@@ -152,7 +153,8 @@ export function interruptActiveLocalRun(
   return true;
 }
 
-function drainNextQueuedDispatch(state: ThreadRuntimeState): void {
+export function drainNextQueuedDispatch(state: ThreadRuntimeState): void {
+  if (state.deleting || state.queueHeld || state.queueWriting) return;
   if (!isLiveThreadState(state.thread.id, state)) return;
   if (state.thread.archivedAt !== null) return;
   if (state.userStopped) return;
@@ -160,6 +162,7 @@ function drainNextQueuedDispatch(state: ThreadRuntimeState): void {
   const next = state.queuedDispatches.shift();
   if (!next) return;
   startLocalAgentRun(state, next);
+  emitLocalQueueSnapshot(state);
 }
 
 export function startLocalAgentRun(

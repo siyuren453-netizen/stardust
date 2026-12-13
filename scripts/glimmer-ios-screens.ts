@@ -2315,7 +2315,7 @@ export function seedGlimmerShowcaseExtras(input: {
   }
 }
 
-export type DrawerPrimaryTarget = "overview" | "assistants";
+export type DrawerPrimaryTarget = "threads" | "assistants";
 export type DrawerMoreTarget =
   | "discussionRoom"
   | "usage"
@@ -2330,7 +2330,7 @@ export const DRAWER_UI_LABELS = {
   drawerButton: /^(打开侧栏抽屉|打开侧栏导航|显示侧边栏|Open sidebar drawer|Show sidebar)$/,
   moreToggle: /^(更多|More)$/,
   primary: {
-    overview: /^(总览|Overview)(?:[，,\s].*)?$/,
+    threads: /^(会话|Threads)(?:[，,\s].*)?$/,
     assistants: /^(助手|Assistants)$/,
   } satisfies Record<DrawerPrimaryTarget, RegExp>,
   more: {
@@ -2351,7 +2351,7 @@ export const DRAWER_UI_LABELS = {
 
 export interface GlimmerScreenSpec {
   readonly name: string;
-  /** Launch the app home screen (Overview list). */
+  /** Launch the app home screen (thread list). */
   readonly home?: boolean;
   /** Open a top-level item from the v3 sidebar drawer. */
   readonly drawer?: DrawerPrimaryTarget;
@@ -2750,6 +2750,7 @@ async function main(): Promise<void> {
       failures.length > 0 ? `${failures.join("\n")}\n` : "none\n",
     );
   }
+  if (failures.length > 0) process.exitCode = 1;
   log(failures.length > 0 ? `${failures.length} screens failed` : "all screens captured");
 }
 

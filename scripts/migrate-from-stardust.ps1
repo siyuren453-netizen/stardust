@@ -9,7 +9,7 @@
       2. %USERPROFILE%\.t3\userdata
     也可通过 -SourceDir 手动指定源目录。
     支持 -WhatIf 预览，覆盖目标已有文件前自动备份到 ~/.stardust-custom/backups/migrate-<时间戳>。
-    检测到原版星尘/T3 正在运行时默认直接拒绝退出（非 0），仅在显式传入 -Force 时发出强警告并继续。
+    需要已安装项目依赖的 Node 环境。即使使用兼容参数 -Force 也禁止在应用运行时复制。
     无论是否传入 -Force，严禁将 -TargetDir 指向或重叠到原版目录（~/.t3、~/.t3/userdata、$env:T3CODE_HOME）或源目录。
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
@@ -200,27 +200,6 @@ function Get-RunningOriginalAppDescriptions {
     return @($findings)
 }
 
-function Format-ByteSize {
-    param([long]$Bytes)
-    if ($Bytes -ge 1GB) { return "{0:N2} GB" -f ($Bytes / 1GB) }
-    if ($Bytes -ge 1MB) { return "{0:N2} MB" -f ($Bytes / 1MB) }
-    if ($Bytes -ge 1KB) { return "{0:N1} KB" -f ($Bytes / 1KB) }
-    return "$Bytes B"
-}
-
-function Get-DirectoryStats {
-    param([Parameter(Mandatory = $true)][string]$DirPath)
-    $files = @(Get-ChildItem -LiteralPath $DirPath -Recurse -File -Force -ErrorAction SilentlyContinue)
-    $totalBytes = [long]0
-    foreach ($file in $files) {
-        $totalBytes += $file.Length
-    }
-    return [pscustomobject]@{
-        FileCount  = $files.Count
-        TotalBytes = $totalBytes
-    }
-}
-
 # 0. 先解析并校验目标目录（在触碰源目录与检测进程前，无条件拦截危险目标）
 if ([string]::IsNullOrWhiteSpace($TargetDir)) {
     $customHome = if ($env:STARDUST_CUSTOM_HOME) { $env:STARDUST_CUSTOM_HOME } else { Join-Path $HOME ".stardust-custom" }
@@ -265,7 +244,7 @@ if (-not (Test-Path -LiteralPath $SourceDir -PathType Container)) {
 $ResolvedSource = Resolve-FullPath -InputPath $SourceDir
 Assert-SafeTargetDir -CandidateTarget $ResolvedTarget -ResolvedSourceDir $ResolvedSource
 
-# 2. 检查运行状态（目标运行一律拒绝；原版运行默认拒绝，仅显式 -Force 强警告放行）
+# 2. 检查运行状态（原版与目标任一运行时均拒绝）
 $TargetPid = Get-RunningServerPid -DataDir $ResolvedTarget
 if ($null -ne $TargetPid) {
     throw "目标目录对应的「微光」后端仍在运行（PID $TargetPid），请先关闭微光后再执行迁移。"
@@ -285,177 +264,22 @@ if ($RunningCustomDesktop.Count -gt 0) {
 $RunningOriginal = @(Get-RunningOriginalAppDescriptions -ResolvedSourceDir $ResolvedSource)
 if ($RunningOriginal.Count -gt 0) {
     $detail = $RunningOriginal -join "；"
-    if (-not $Force) {
-        throw "安全拒绝：检测到原版星尘/T3 正在运行（$detail）。运行中复制 SQLite 可能导致目标库损坏或快照不一致。请先完全退出原版星尘/T3 后重试；如明确知晓风险并执意热复制，请显式传入 -Force。"
-    }
-    Write-Warning "【高风险 -Force 强警告】检测到原版星尘/T3 正在运行（$detail）。本次只读复制不会改动原版目录，但热复制 SQLite 可能导致目标库事务不完整，迁移后请确认微光启动正常。"
+    throw "原版星尘/T3 正在运行（$detail）。请完全退出后再迁移。"
 }
 
-# 3. 整理待复制清单（跳过运行态锁、实例标识与 statev2.sqlite-shm，避免索引错配与冲突）
-$FileItems = @(
-    "statev2.sqlite",
-    "statev2.sqlite-wal",
-    "settings.json",
-    "client-settings.json",
-    "desktop-settings.json",
-    "keybindings.json",
-    "keybindings-migrations"
+# Share staging, SQLite validation, backup and rollback with the cross-platform entry point.
+# One approval covers the whole snapshot, never an individual database or sidecar.
+$MigrationArgs = @(
+    (Join-Path $PSScriptRoot "migrate-from-stardust.ts"),
+    "--source-dir", $ResolvedSource,
+    "--target-dir", $ResolvedTarget
 )
-$DirItems = @("themes")
-if ($IncludeSecrets) {
-    $DirItems += "secrets"
-}
-if ($IncludeAttachments) {
-    $DirItems += "attachments"
-}
-
-$PlannedCopies = New-Object System.Collections.Generic.List[object]
-$MissingItems = New-Object System.Collections.Generic.List[string]
-
-foreach ($name in $FileItems) {
-    $srcPath = Join-Path $ResolvedSource $name
-    $dstPath = Join-Path $ResolvedTarget $name
-    if (Test-Path -LiteralPath $srcPath -PathType Leaf) {
-        $info = Get-Item -LiteralPath $srcPath -Force
-        $PlannedCopies.Add([pscustomobject]@{
-            Name         = $name
-            Kind         = "File"
-            SourcePath   = $srcPath
-            TargetPath   = $dstPath
-            TargetExists = (Test-Path -LiteralPath $dstPath)
-            Summary      = (Format-ByteSize -Bytes $info.Length)
-        })
-    } else {
-        $MissingItems.Add($name)
-    }
-}
-
-foreach ($name in $DirItems) {
-    $srcPath = Join-Path $ResolvedSource $name
-    $dstPath = Join-Path $ResolvedTarget $name
-    if (Test-Path -LiteralPath $srcPath -PathType Container) {
-        $stats = Get-DirectoryStats -DirPath $srcPath
-        $PlannedCopies.Add([pscustomobject]@{
-            Name         = $name
-            Kind         = "Directory"
-            SourcePath   = $srcPath
-            TargetPath   = $dstPath
-            TargetExists = (Test-Path -LiteralPath $dstPath)
-            Summary      = "$($stats.FileCount) 个文件，$(Format-ByteSize -Bytes $stats.TotalBytes)"
-        })
-    } else {
-        $MissingItems.Add("$name/")
-    }
-}
-
-if ($PlannedCopies.Count -eq 0) {
-    throw "源目录中未找到任何可迁移的数据文件（$ResolvedSource）。"
-}
-
-# 不复制 statev2.sqlite-shm（SQLite 启动时会自动重建）；
-# 若迁移了 statev2.sqlite，需清理目标残留的旧 -shm，并在源目录无 -wal 时清理目标旧 -wal（清理前先备份）。
-$StaleTargetWalFiles = New-Object System.Collections.Generic.List[string]
-$HasSourceDb = Test-Path -LiteralPath (Join-Path $ResolvedSource "statev2.sqlite") -PathType Leaf
-if ($HasSourceDb) {
-    $dstShm = Join-Path $ResolvedTarget "statev2.sqlite-shm"
-    if (Test-Path -LiteralPath $dstShm -PathType Leaf) {
-        $StaleTargetWalFiles.Add("statev2.sqlite-shm")
-    }
-    $srcWal = Join-Path $ResolvedSource "statev2.sqlite-wal"
-    $dstWal = Join-Path $ResolvedTarget "statev2.sqlite-wal"
-    if ((-not (Test-Path -LiteralPath $srcWal -PathType Leaf)) -and (Test-Path -LiteralPath $dstWal -PathType Leaf)) {
-        $StaleTargetWalFiles.Add("statev2.sqlite-wal")
-    }
-}
-
-$Timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
-$BackupParent = Join-Path (Split-Path -Path $ResolvedTarget -Parent) "backups"
-$BackupDir = Join-Path $BackupParent "migrate-$Timestamp"
-$script:BackupCreated = $false
-$script:BackedUpCount = 0
-
-function Backup-TargetItemIfPresent {
-    param(
-        [Parameter(Mandatory = $true)][string]$RelativeName,
-        [Parameter(Mandatory = $true)][string]$ExistingPath
-    )
-    if (-not (Test-Path -LiteralPath $ExistingPath)) {
-        return
-    }
-    $backupDest = Join-Path $BackupDir $RelativeName
-    if ($PSCmdlet.ShouldProcess($ExistingPath, "覆盖前备份到 $backupDest")) {
-        if (-not $script:BackupCreated) {
-            New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
-            $script:BackupCreated = $true
-        }
-        $backupDestParent = Split-Path -Path $backupDest -Parent
-        if (-not (Test-Path -LiteralPath $backupDestParent)) {
-            New-Item -ItemType Directory -Path $backupDestParent -Force | Out-Null
-        }
-        Copy-Item -LiteralPath $ExistingPath -Destination $backupDest -Recurse -Force
-        $script:BackedUpCount += 1
-    }
-}
-
-Write-Host "[微光] 数据安全迁移（源目录严格只读）" -ForegroundColor Cyan
-Write-Host "  源目录（只读）：$ResolvedSource"
-Write-Host "  目标目录：      $ResolvedTarget"
+if ($IncludeSecrets) { $MigrationArgs += "--include-secrets" }
+if ($IncludeAttachments) { $MigrationArgs += "--include-attachments" }
 if ($WhatIfPreference) {
-    Write-Host "  当前模式：      预览模式（-WhatIf），不会写入任何文件" -ForegroundColor Yellow
+    $MigrationArgs += "--dry-run"
+} elseif (-not $PSCmdlet.ShouldProcess($ResolvedTarget, "备份原目标后，整体迁移 $ResolvedSource 中的数据和配置")) {
+    return
 }
-Write-Host ""
-Write-Host "计划迁移项（共 $($PlannedCopies.Count) 项，已跳过 statev2.sqlite-shm）："
-foreach ($item in $PlannedCopies) {
-    $conflictTag = if ($item.TargetExists) { " [目标已存在，将先备份再覆盖]" } else { " [新建]" }
-    $typeTag = if ($item.Kind -eq "Directory") { "目录" } else { "文件" }
-    Write-Host "  - [$typeTag] $($item.Name) ($($item.Summary))$conflictTag"
-}
-if ($StaleTargetWalFiles.Count -gt 0) {
-    Write-Host "  - [清理] 备份并移除目标旧 WAL/SHM：$($StaleTargetWalFiles -join ', ')"
-}
-if ($MissingItems.Count -gt 0) {
-    Write-Host "源目录不存在而跳过的可选项：$($MissingItems -join ', ')" -ForegroundColor DarkGray
-}
-Write-Host ""
-
-# 4. 执行迁移（WhatIf 下 ShouldProcess 返回 $false，不做任何写入）
-if (-not (Test-Path -LiteralPath $ResolvedTarget -PathType Container)) {
-    if ($PSCmdlet.ShouldProcess($ResolvedTarget, "创建目标目录")) {
-        New-Item -ItemType Directory -Path $ResolvedTarget -Force | Out-Null
-    }
-}
-
-foreach ($walName in $StaleTargetWalFiles) {
-    $dstWal = Join-Path $ResolvedTarget $walName
-    Backup-TargetItemIfPresent -RelativeName $walName -ExistingPath $dstWal
-    if ($PSCmdlet.ShouldProcess($dstWal, "移除目标旧 WAL/SHM 文件以匹配源快照")) {
-        Remove-Item -LiteralPath $dstWal -Force
-    }
-}
-
-$CopiedCount = 0
-foreach ($item in $PlannedCopies) {
-    if ($item.TargetExists) {
-        Backup-TargetItemIfPresent -RelativeName $item.Name -ExistingPath $item.TargetPath
-    }
-    if ($PSCmdlet.ShouldProcess($item.TargetPath, "只读复制自 $($item.SourcePath)")) {
-        if ($item.Kind -eq "Directory") {
-            if (Test-Path -LiteralPath $item.TargetPath) {
-                Remove-Item -LiteralPath $item.TargetPath -Recurse -Force
-            }
-            Copy-Item -LiteralPath $item.SourcePath -Destination $item.TargetPath -Recurse -Force
-        } else {
-            Copy-Item -LiteralPath $item.SourcePath -Destination $item.TargetPath -Force
-        }
-        $CopiedCount += 1
-    }
-}
-
-if ($WhatIfPreference) {
-    Write-Host "[微光] 预览结束，未做任何改动。去掉 -WhatIf 即可执行实际复制。" -ForegroundColor Yellow
-} else {
-    Write-Host "[微光] 迁移完成：已复制 $CopiedCount 项到 $ResolvedTarget（原版目录未做任何改动）。" -ForegroundColor Green
-    if ($script:BackupCreated) {
-        Write-Host "  覆盖前已自动备份 $($script:BackedUpCount) 项到：$BackupDir" -ForegroundColor Green
-    }
-}
+& node @MigrationArgs
+if ($LASTEXITCODE -ne 0) { throw "迁移失败，请检查以上错误及备份目录。" }
