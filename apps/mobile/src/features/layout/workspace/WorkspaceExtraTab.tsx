@@ -17,9 +17,9 @@ export function WorkspaceExtraTab(props: { tab: SinglePageWorkspaceTab }) {
       {props.tab === "assistants" ? (
         <AssistantHubWorkspaceView mode="workspace" />
       ) : props.tab === "aiGuard" ? (
-        active ? (
+        <Activity mode={active ? "visible" : "hidden"}>
           <AiGuardTool />
-        ) : null
+        </Activity>
       ) : props.tab === "fileTransfer" ? (
         <Activity mode={active ? "visible" : "hidden"}>
           <FileTransferTool />

@@ -1,3 +1,5 @@
+// @effect-diagnostics globalTimers:off globalDate:off -- This React store runs outside Effect. Local display times and polling follow the screen lifecycle.
+
 export type GuardId = "claude1" | "claude2" | "codex";
 export type GuardTab = "accounts" | "guards" | "warm" | "codes";
 export const guardTabs = [
@@ -421,6 +423,7 @@ export type GuardRequest = (
   body: GuardPayload,
   signal: AbortSignal,
 ) => Promise<unknown>;
+const statusIntervalSeconds = 30;
 export function createGuardView(request: GuardRequest) {
   let state: GuardView = {
     data: null,
@@ -441,6 +444,7 @@ export function createGuardView(request: GuardRequest) {
   }
   let controller = new AbortController();
   let generation = 0;
+  let lastStatusAt: number | null = null;
   let toast: ReturnType<typeof setTimeout> | undefined;
   const say = (message: string) => {
     clearTimeout(toast);
@@ -450,9 +454,13 @@ export function createGuardView(request: GuardRequest) {
   const fail = (e: unknown) => patch({ error: e instanceof Error ? e.message : "请检查电脑连接" });
   async function refresh() {
     const id = ++generation;
+    lastStatusAt = null;
     try {
       const data = (await request("status", {}, controller.signal)) as GuardOverview;
-      if (id === generation && !controller.signal.aborted) patch({ data, error: "" });
+      if (id === generation && !controller.signal.aborted) {
+        lastStatusAt = Date.now();
+        patch({ data, error: "" });
+      }
     } catch (e) {
       if (id === generation && !controller.signal.aborted) fail(e);
     }
@@ -517,12 +525,25 @@ export function createGuardView(request: GuardRequest) {
     },
     start() {
       controller = new AbortController();
-      void refresh();
+      const elapsed = lastStatusAt === null ? null : Math.floor((Date.now() - lastStatusAt) / 1000);
       let ticks = 0;
+      if (
+        elapsed === null ||
+        elapsed < 0 ||
+        elapsed >= statusIntervalSeconds ||
+        state.error ||
+        state.data?.busy
+      ) {
+        void refresh();
+      } else {
+        ticks = elapsed;
+        if (state.tab === "accounts" || state.tab === "codes") void codes();
+      }
+      if (state.tab === "guards") void logs();
       const timer = setInterval(() => {
         ticks++;
         if (state.busy || state.form) return;
-        if (ticks % 30 === 0) void refresh();
+        if (ticks % statusIntervalSeconds === 0) void refresh();
         else if (state.tab === "accounts" || state.tab === "codes") void codes();
         if (ticks % 5 === 0 && state.tab === "guards") void logs();
       }, 1000);
@@ -531,6 +552,19 @@ export function createGuardView(request: GuardRequest) {
         clearInterval(timer);
         clearTimeout(toast);
         generation++;
+        if (state.busy) lastStatusAt = null;
+        // Retained mobile tabs keep the list and its layout, never a reusable code or pending form.
+        const { data } = state;
+        if (data?.codes.length || state.form || state.busy || state.message) {
+          patch({
+            data: data?.codes.length
+              ? { ...data, codes: data.codes.map((entry) => ({ ...entry, code: "", left: 0 })) }
+              : data,
+            busy: false,
+            form: null,
+            message: "",
+          });
+        }
       };
     },
     say,

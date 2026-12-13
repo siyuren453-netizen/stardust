@@ -44,6 +44,7 @@ import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { RefreshControl } from "../components/ui/RefreshControl";
+import { useDeadlinePassed } from "../lib/clock";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { ToolHost } from "../features/layout/workspace/ToolHost";
@@ -119,6 +120,7 @@ function DetailRows({ rows }: { rows: string[][] }) {
 }
 function Code({ entry, c }: { entry: GuardCode; c: GuardController }) {
   const t = useGlimmerDepthTokens();
+  if (!entry.code) return <View style={{ minHeight: 38 }} />;
   return (
     <Pressable
       accessibilityRole="button"
@@ -140,28 +142,41 @@ function Code({ entry, c }: { entry: GuardCode; c: GuardController }) {
   );
 }
 function Meter({ title, value }: { title: string; value: GuardWindow }) {
-  const t = useGlimmerDepthTokens(),
-    left = guardRemaining(value);
+  const t = useGlimmerDepthTokens();
+  const resetAt = value.resetsAt ? Date.parse(value.resetsAt) : null;
+  const passed = useDeadlinePassed(resetAt);
+  const pending =
+    value.stale ||
+    !Number.isFinite(value.used) ||
+    passed ||
+    (resetAt !== null && !Number.isFinite(resetAt));
+  const left = pending ? null : guardRemaining(value);
   return (
     <View style={{ flex: 1, gap: 7 }}>
       <View style={space}>
         <Text style={{ color: t.t2, fontSize: 12 }}>{title}</Text>
         <Text
           className="tabular-nums"
-          style={{ fontSize: 13, fontWeight: "500", color: left <= 10 ? t.bad : t.t1 }}
+          style={{
+            fontSize: 13,
+            fontWeight: "500",
+            color: left === null ? t.t3 : left <= 10 ? t.bad : t.t1,
+          }}
         >
-          {left}%
+          {left === null ? "待刷新" : `${left}%`}
         </Text>
       </View>
       <View style={{ height: 5, borderRadius: 4, backgroundColor: t.trackBg }}>
-        <View
-          style={{
-            height: 5,
-            width: `${left}%`,
-            borderRadius: 4,
-            backgroundColor: left <= 10 ? t.bad : t.quotaFill,
-          }}
-        />
+        {left !== null ? (
+          <View
+            style={{
+              height: 5,
+              width: `${left}%`,
+              borderRadius: 4,
+              backgroundColor: left <= 10 ? t.bad : t.quotaFill,
+            }}
+          />
+        ) : null}
       </View>
     </View>
   );
@@ -616,7 +631,6 @@ function GuardSheet({ form, c, state, data }: { form: GuardForm } & Controls) {
   );
 }
 export function AiGuardTool() {
-  const active = useTabScreenActive();
   return (
     <ToolHost title="守卫">
       {(host) => (
@@ -642,15 +656,14 @@ export function AiGuardTool() {
                 : []
             }
           />
-          {active ? (
-            <GuardClient key={host.environmentId} environmentId={host.environmentId} />
-          ) : null}
+          <GuardClient key={host.environmentId} environmentId={host.environmentId} />
         </>
       )}
     </ToolHost>
   );
 }
 function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
+  const active = useTabScreenActive();
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
   const c = useMemo(
     () =>
@@ -680,8 +693,8 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
     [prepared],
   );
   const state = useSyncExternalStore(c.subscribe, c.snapshot);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Dispose requests and timers on tab exit or host change.
-  useEffect(() => c.start(), [c]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pause requests and timers without losing the current computer's account list.
+  useEffect(() => (active ? c.start() : undefined), [active, c]);
   const t = useGlimmerDepthTokens(),
     insets = useSafeAreaInsets(),
     bottom = useWorkspaceTabs()?.bottomClearance ?? 0;
@@ -737,7 +750,35 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
             <Codes {...props} />
           )
         ) : !state.error ? (
-          <Text className="text-foreground-muted py-4">正在读取账号…</Text>
+          <View
+            accessibilityRole="progressbar"
+            accessibilityLabel="加载守卫账号"
+            style={{ gap: 16, paddingTop: 12 }}
+          >
+            <View style={{ height: 12, width: 102, borderRadius: 6, backgroundColor: t.trackBg }} />
+            <Card>
+              {[0, 1, 2].map((id) => (
+                <View key={id} style={{ gap: 14, paddingVertical: 18 }}>
+                  <View
+                    style={{
+                      width: "55%",
+                      height: 14,
+                      borderRadius: 7,
+                      backgroundColor: t.trackBg,
+                    }}
+                  />
+                  <View style={{ ...row, gap: 20 }}>
+                    <View
+                      style={{ flex: 1, height: 5, borderRadius: 4, backgroundColor: t.trackBg }}
+                    />
+                    <View
+                      style={{ flex: 1, height: 5, borderRadius: 4, backgroundColor: t.trackBg }}
+                    />
+                  </View>
+                </View>
+              ))}
+            </Card>
+          </View>
         ) : null}
       </ScreenScrollView>
       {props && state.form ? <GuardSheet form={state.form} {...props} /> : null}
