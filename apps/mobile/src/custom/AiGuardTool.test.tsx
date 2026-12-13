@@ -11,6 +11,7 @@ const probe = vi.hoisted(() => ({
   copy: vi.fn(),
   connection: { id: "mac" },
 }));
+vi.mock("gt-react-native", () => ({ useLocale: () => "zh-CN" }));
 vi.mock("../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
 vi.mock("../features/transfer/FileTransferRouteScreen", () => ({ FileTransferTool: () => null }));
 vi.mock("../features/metrics/SystemMetricsRouteScreen", () => ({ SystemMetricsTool: () => null }));

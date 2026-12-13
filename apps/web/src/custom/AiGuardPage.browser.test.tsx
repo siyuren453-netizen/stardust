@@ -1,6 +1,7 @@
 import { it, expect, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";
+import { testUiLocale } from "../../test/uiLocale";
 import { render } from "../../test/render";
 import { AiGuardPage } from "./AiGuardPage";
 
@@ -68,6 +69,7 @@ vi.mock("./customHttpClient", () => ({
   },
 }));
 it("renders a native overview with real provider marks, expandable actions and no iframe", async () => {
+  using _locale = testUiLocale("zh-CN");
   fixture.saved = false;
   fixture.save.mockReset();
   await page.viewport(1120, 812);

@@ -1,5 +1,5 @@
-/* oxlint-disable t3code/no-hardcoded-ui-han, t3code/no-untranslated-copy -- Local guard labels match the paired iOS controls. */
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useLocale } from "gt-react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   ChevronDownIcon,
   RefreshCwIcon,
@@ -12,6 +12,8 @@ import { EnvironmentId } from "@t3tools/contracts";
 import {
   accountDetails,
   accountTitle,
+  guardText,
+  guardWarmModel,
   createGuardView,
   formDescription,
   guardFormTitle,
@@ -96,14 +98,15 @@ function Provider({ id }: { id: GuardAccount["provider"] }) {
   );
 }
 function Meter({ w, label }: { w?: GuardWindow | undefined; label: string }) {
+  const text = guardText(useLocale());
   const passed = useDeadlinePassed(w?.resetsAt ? Date.parse(w.resetsAt) : null);
   if (!w) return <span className="text-xs text-muted-foreground">–</span>;
   const n = guardRemaining(w, passed);
   return (
-    <div className="min-w-0" aria-label={n === null ? "待刷新" : guardDate(w.resetsAt)}>
+    <div className="min-w-0" aria-label={n === null ? text("Refresh due") : guardDate(w.resetsAt)}>
       <div className={line + " mb-1.5 text-xs"}>
         <span className="text-muted-foreground">{label}</span>
-        <span className="tabular-nums">{n === null ? "待刷新" : `${n}%`}</span>
+        <span className="tabular-nums">{n === null ? text("Refresh due") : `${n}%`}</span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-muted">
         {n !== null ? (
@@ -144,6 +147,7 @@ function LoginActions({
   );
 }
 function Accounts({ c, data, state }: Controls) {
+  const text = guardText(useLocale());
   const summary = guardSummary(data);
   return (
     <div className="flex flex-col gap-5">
@@ -156,7 +160,7 @@ function Accounts({ c, data, state }: Controls) {
           )}
           {summary.text}
         </Button>
-        <span className="text-xs text-muted-foreground">剩余额度</span>
+        <span className="text-xs text-muted-foreground">{text("Remaining quota")}</span>
       </div>
       {guardGroups.map((id) => {
         const accounts = data.accounts.filter((a) => a.provider === id);
@@ -176,7 +180,7 @@ function Accounts({ c, data, state }: Controls) {
                   disabled={state.busy || data.busy}
                   onClick={() => c.warm("all")}
                 >
-                  {data.busy ? "预热中…" : "全部预热"}
+                  {data.busy ? text("Warming up…") : text("Warm up all")}
                 </Button>
               ) : null}
             </div>
@@ -202,7 +206,9 @@ function Accounts({ c, data, state }: Controls) {
                             {[
                               a.plan,
                               a.slot?.country?.split(" · ")[0],
-                              a.tickets != null ? a.tickets + " 张重置券" : null,
+                              a.tickets != null
+                                ? text("{count} reset tickets", { count: a.tickets })
+                                : null,
                             ]
                               .filter(Boolean)
                               .join(" · ")}
@@ -211,13 +217,13 @@ function Accounts({ c, data, state }: Controls) {
                             ) : null}
                           </div>
                         </div>
-                        <Meter label="5 小时" w={a.five} />
-                        <Meter label="7 天" w={a.week} />
+                        <Meter label={text("5 hours")} w={a.five} />
+                        <Meter label={text("7 days")} w={a.week} />
                       </button>
                       <Button
                         variant="ghost-muted"
                         size="icon-xs"
-                        aria-label={open ? "收起详情" : "展开详情"}
+                        aria-label={open ? text("Collapse details") : text("Expand details")}
                         aria-expanded={open}
                         onClick={() => c.expand(a.id)}
                       >
@@ -234,7 +240,7 @@ function Accounts({ c, data, state }: Controls) {
                             size="sm"
                             onClick={() => c.form({ kind: "note", account: a })}
                           >
-                            编辑备注
+                            {text("Edit note")}
                           </Button>
                           {entry ? (
                             <Button
@@ -242,7 +248,7 @@ function Accounts({ c, data, state }: Controls) {
                               size="sm"
                               onClick={() => void c.editLogin(entry)}
                             >
-                              编辑登录信息
+                              {text("Edit login")}
                             </Button>
                           ) : (
                             <Button
@@ -250,7 +256,7 @@ function Accounts({ c, data, state }: Controls) {
                               size="sm"
                               onClick={() => c.form({ kind: "saveLogin", account: a })}
                             >
-                              保存登录信息
+                              {text("Save login")}
                             </Button>
                           )}
                           {a.slot ? (
@@ -262,7 +268,7 @@ function Accounts({ c, data, state }: Controls) {
                                 if (a.slot) c.browser(a.slot);
                               }}
                             >
-                              隔离浏览器
+                              {text("Isolated browser")}
                               <ArrowUpRightIcon />
                             </Button>
                           ) : null}
@@ -272,7 +278,7 @@ function Accounts({ c, data, state }: Controls) {
                               disabled={!warmAvailable(a) || state.busy}
                               onClick={() => c.warm("one", a.id)}
                             >
-                              预热
+                              {text("Warm up")}
                             </Button>
                           ) : null}
                         </div>
@@ -285,11 +291,14 @@ function Accounts({ c, data, state }: Controls) {
           </section>
         );
       })}
-      {!data.accounts.length ? <p className="text-muted-foreground">暂无账号</p> : null}
+      {!data.accounts.length ? (
+        <p className="text-muted-foreground">{text("No accounts")}</p>
+      ) : null}
     </div>
   );
 }
 function Guards({ c, data, state }: Controls) {
+  const text = guardText(useLocale());
   const g = data.guards.find((x) => x.id === state.selected);
   const channels =
     state.selected === "codex"
@@ -311,12 +320,13 @@ function Guards({ c, data, state }: Controls) {
           ))}
         </div>
         <Button size="sm" variant="outline" disabled={state.busy} onClick={c.probe}>
-          刷新探测
+          {text("Refresh checks")}
         </Button>
       </div>
       <div className="space-y-2">
         <div className="text-xs text-muted-foreground">
-          网关{data.gateway ? "在线" : "离线"} · {g?.online ? "已阻断 " + g.blocked : "守卫离线"}
+          {data.gateway ? text("Gateway online") : text("Gateway offline")} ·{" "}
+          {g?.online ? text("Blocked {count}", { count: g.blocked ?? 0 }) : text("Guard offline")}
         </div>
         <Card>
           {g?.slots.map((s) => (
@@ -326,9 +336,9 @@ function Guards({ c, data, state }: Controls) {
                 className={line + " w-full cursor-pointer p-4 text-sm hover:bg-muted/40"}
                 onClick={() => c.expand(String(s.id))}
               >
-                <span className="shrink-0">槽位 {s.id}</span>
+                <span className="shrink-0">{text("Slot {id}", { id: s.id })}</span>
                 <span className="min-w-0 flex-1 truncate text-left">
-                  {s.ip || "未核验"} · {s.country} · {s.node}
+                  {s.ip || text("Not verified")} · {s.country} · {s.node}
                 </span>
                 <span className="shrink-0 text-xs">{guardSlotLabel(s)}</span>
                 <ChevronDownIcon className="size-4" />
@@ -343,7 +353,7 @@ function Guards({ c, data, state }: Controls) {
                       disabled={!s.ready || state.busy}
                       onClick={() => c.browser(s)}
                     >
-                      隔离浏览器
+                      {text("Isolated browser")}
                     </Button>
                     <Button
                       variant="outline"
@@ -351,14 +361,14 @@ function Guards({ c, data, state }: Controls) {
                       disabled={!s.ip}
                       onClick={() => c.form({ kind: "adopt", slot: s })}
                     >
-                      采纳出口
+                      {text("Use this exit")}
                     </Button>
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => c.form({ kind: "edit", slot: s })}
                     >
-                      编辑策略
+                      {text("Edit policy")}
                     </Button>
                   </div>
                 </div>
@@ -369,7 +379,7 @@ function Guards({ c, data, state }: Controls) {
       </div>
       <div className="space-y-3">
         <div className={line}>
-          <h2 className={title}>实时日志</h2>
+          <h2 className={title}>{text("Live logs")}</h2>
           <div className="flex gap-1">
             {channels.map((k) => (
               <Button
@@ -391,7 +401,8 @@ function Guards({ c, data, state }: Controls) {
                 className={line + " px-4 py-2 text-xs"}
               >
                 <span className="text-muted-foreground">
-                  {guardDate(l.at)} · 槽位 {l.slot ?? state.selected.slice(-1)}
+                  {guardDate(l.at)} ·{" "}
+                  {text("Slot {id}", { id: l.slot ?? state.selected.slice(-1) })}
                 </span>
                 <span className="flex-1 wrap-anywhere">
                   {l.target} {l.result} {l.reason}
@@ -400,7 +411,7 @@ function Guards({ c, data, state }: Controls) {
               </div>
             ))
           ) : (
-            <p className="p-4 text-sm text-muted-foreground">暂无记录</p>
+            <p className="p-4 text-sm text-muted-foreground">{text("No records")}</p>
           )}
         </Card>
       </div>
@@ -408,18 +419,19 @@ function Guards({ c, data, state }: Controls) {
   );
 }
 function Warm({ c, state, data }: Controls) {
+  const text = guardText(useLocale());
   const busy = state.busy || data.busy;
   return (
     <>
       <div className={line + " flex-wrap"}>
-        <h2 className={title}>GPT-6.3 Astra</h2>
+        <h2 className={title}>{guardWarmModel}</h2>
         <div className="flex flex-wrap gap-2">
           <Button
             variant="ghost-muted"
             size="sm"
             onClick={() => c.form({ kind: "config", settings: data.config })}
           >
-            定时与提醒
+            {text("Schedule and reminders")}
           </Button>
           <Button
             size="sm"
@@ -427,13 +439,13 @@ function Warm({ c, state, data }: Controls) {
             disabled={busy}
             onClick={() => c.warm("all", undefined, true)}
           >
-            演练
+            {text("Dry run")}
           </Button>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => c.warm("cold")}>
-            仅预热冷号
+            {text("Warm up cold accounts only")}
           </Button>
           <Button size="sm" disabled={busy} onClick={() => c.warm("all")}>
-            全部预热
+            {text("Warm up all")}
           </Button>
         </div>
       </div>
@@ -450,12 +462,12 @@ function Warm({ c, state, data }: Controls) {
                 disabled={busy || !warmAvailable(a)}
                 onClick={() => c.warm("one", a.id)}
               >
-                预热
+                {text("Warm up")}
               </Button>
             </div>
           ))}
       </Card>
-      <h2 className={title}>预热记录</h2>
+      <h2 className={title}>{text("Warm-up history")}</h2>
       {data.error ? <p className="text-destructive">{data.error}</p> : null}
       <Card>
         {data.history.length ? (
@@ -474,25 +486,26 @@ function Warm({ c, state, data }: Controls) {
             </div>
           ))
         ) : (
-          <p className="p-4 text-muted-foreground">暂无记录</p>
+          <p className="p-4 text-muted-foreground">{text("No records")}</p>
         )}
       </Card>
     </>
   );
 }
 function LoginVault({ c, data, state }: Controls) {
+  const text = guardText(useLocale());
   const { saved, available } = guardLogins(data);
   return (
     <>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => c.form({ kind: "saveLogin" })}>
-          添加登录信息
+          {text("Add login")}
         </Button>
         <Button size="sm" variant="outline" onClick={() => c.form({ kind: "export" })}>
-          加密备份
+          {text("Encrypted backup")}
         </Button>
         <Button size="sm" variant="outline" onClick={() => c.form({ kind: "import" })}>
-          还原备份
+          {text("Restore backup")}
         </Button>
       </div>
       {saved.length ? (
@@ -508,14 +521,14 @@ function LoginVault({ c, data, state }: Controls) {
               </div>
               <LoginActions entry={entry} c={c} copied={state.copied} />
               <Button variant="outline" size="sm" onClick={() => void c.editLogin(entry)}>
-                编辑
+                {text("Edit")}
               </Button>
               <Button
                 variant="ghost-destructive"
                 size="sm"
                 onClick={() => c.form({ kind: "remove", entry })}
               >
-                删除
+                {text("Delete")}
               </Button>
             </div>
           ))}
@@ -523,7 +536,7 @@ function LoginVault({ c, data, state }: Controls) {
       ) : null}
       {available.length ? (
         <section className="space-y-2">
-          <h2 className={title}>未保存登录信息</h2>
+          <h2 className={title}>{text("Accounts without saved logins")}</h2>
           <Card>
             {available.map(({ account, title }) => (
               <div className={line + " px-4 py-3"} key={account.id}>
@@ -534,7 +547,7 @@ function LoginVault({ c, data, state }: Controls) {
                   size="sm"
                   onClick={() => c.form({ kind: "saveLogin", account })}
                 >
-                  添加
+                  {text("Add")}
                 </Button>
               </div>
             ))}
@@ -542,17 +555,20 @@ function LoginVault({ c, data, state }: Controls) {
         </section>
       ) : null}
       {!saved.length && !available.length ? (
-        <p className="text-sm text-muted-foreground">可在这里保存登录账号、密码和两步验证密钥。</p>
+        <p className="text-sm text-muted-foreground">
+          {text("Save your username, password and two-step verification key here.")}
+        </p>
       ) : null}
     </>
   );
 }
 function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
+  const text = guardText(useLocale());
   const [fields, set] = useState(() => guardDefaults(form, data.notes));
   const [backup, saveBackup] = useState<unknown>();
   const update = (key: string, value: string) => set((prev) => ({ ...prev, [key]: value }));
   async function read(file?: File) {
-    if (!file || file.size > 2000000) throw Error("请检查备份文件");
+    if (!file || file.size > 2000000) throw Error(text("Check the backup file."));
     saveBackup(JSON.parse(await file.text()));
   }
   return (
@@ -585,7 +601,9 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
                   accept=".json"
                   onChange={(e) => {
                     saveBackup(undefined);
-                    void read(e.target.files?.[0]).catch(() => c.fail(Error("无法读取备份")));
+                    void read(e.target.files?.[0]).catch(() =>
+                      c.fail(Error(text("Could not read the backup."))),
+                    );
                   }}
                 />
               ) : f.type === "toggle" ? (
@@ -628,10 +646,14 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
               disabled={state.busy}
               onClick={() => c.form(null)}
             >
-              取消
+              {text("Cancel")}
             </Button>
             <Button type="submit" disabled={state.busy}>
-              {form.kind === "remove" ? "确认删除" : form.kind === "saveLogin" ? "保存" : "确认"}
+              {form.kind === "remove"
+                ? text("Confirm deletion")
+                : form.kind === "saveLogin"
+                  ? text("Save")
+                  : text("Confirm")}
             </Button>
           </DialogFooter>
         </form>
@@ -640,6 +662,7 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
   );
 }
 function GuardContent({ id }: { id: EnvironmentId | null }) {
+  const text = guardText(useLocale());
   const [c] = useState(() =>
     createGuardView(async (op, body, signal) => {
       const response = await fetchWebCustomApi("/api/custom/ai-guard/" + op, {
@@ -654,19 +677,17 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
       if (!response.ok)
         throw Error(
           response.status === 403
-            ? "当前连接没有管理权限"
+            ? text("This connection does not have administrator access.")
             : response.status === 400
               ? op === "saveLogin"
-                ? "请检查登录信息、两步验证密钥和周期"
-                : "请检查输入、出口状态或备份口令"
-              : "请检查所选电脑上的微光和守卫服务",
+                ? text("Check the login, two-step verification key and interval.")
+                : text("Check the input, exit status or backup passphrase.")
+              : text("Check Glimmer and the guard service on the selected computer."),
         );
       return response.json();
     }),
   );
   const state = useSyncExternalStore(c.subscribe, c.snapshot);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Stop polling and cancel requests when the page or selected computer changes.
-  useEffect(() => c.start(), [c]);
   const { data } = state;
   const props = data ? { data, state, c } : null;
   return (
@@ -674,7 +695,7 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
       <WorkspacePageContainer width="wide" className="@container/guard gap-4">
         <div className={line}>
           <ToggleGroup
-            aria-label="守卫功能"
+            aria-label={text("Guard tools")}
             variant="segmented"
             value={[state.tab]}
             onValueChange={(v) => {
@@ -689,7 +710,7 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
             ))}
           </ToggleGroup>
           <Button
-            aria-label="刷新"
+            aria-label={text("Refresh")}
             size="icon-sm"
             variant="ghost-muted"
             onClick={() => void c.refresh()}
@@ -718,7 +739,7 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
             <LoginVault {...props} />
           )
         ) : !state.error ? (
-          <p className="text-sm text-muted-foreground">正在读取账号…</p>
+          <p className="text-sm text-muted-foreground">{text("Loading accounts…")}</p>
         ) : null}
         {props && state.form ? <Form form={state.form} {...props} /> : null}
       </WorkspacePageContainer>
@@ -726,6 +747,7 @@ function GuardContent({ id }: { id: EnvironmentId | null }) {
   );
 }
 export function AiGuardPage() {
+  const text = guardText(useLocale());
   const t = useCustomText();
   const { allTargets, primaryEnvironmentId } = useMultiHostEnvironments();
   const [selection, select] = useState<EnvironmentId | null>(null);
@@ -737,7 +759,7 @@ export function AiGuardPage() {
         {allTargets.length > 1 ? (
           <select
             className="max-w-48 rounded-md bg-transparent text-xs text-muted-foreground [-webkit-app-region:no-drag]"
-            aria-label="电脑"
+            aria-label={text("Computer")}
             value={id ?? ""}
             onChange={(e) => select(EnvironmentId.make(e.target.value))}
           >
@@ -752,7 +774,9 @@ export function AiGuardPage() {
       {isGuardHost() ? (
         <GuardContent key={id} id={id} />
       ) : (
-        <p className="m-auto text-sm text-muted-foreground">请在微光桌面端或手机端打开守卫。</p>
+        <p className="m-auto text-sm text-muted-foreground">
+          {text("Open Guard in the Glimmer desktop or mobile app.")}
+        </p>
       )}
     </SidebarInset>
   );

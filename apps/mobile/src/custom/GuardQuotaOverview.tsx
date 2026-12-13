@@ -1,7 +1,8 @@
-/* oxlint-disable t3code/no-untranslated-copy -- The local guard tools share the Mac guard's Chinese terms. */
+import { useLocale } from "gt-react-native";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import {
   accountTitle,
+  guardText,
   guardBrands,
   guardGroups,
   guardIssue,
@@ -68,7 +69,7 @@ function quota(w: GuardWindow | undefined, now: number) {
   const left = guardRemaining(w, at <= now);
   return { left, reset: left !== null && at > now ? countdown(at - now) : "" };
 }
-function describeAccount(a: GuardAccount, now: number) {
+function describeAccount(a: GuardAccount, now: number, text: ReturnType<typeof guardText>) {
   const five = quota(a.five, now),
     week = quota(a.week, now);
   const expired = time(a.until) <= now;
@@ -81,12 +82,14 @@ function describeAccount(a: GuardAccount, now: number) {
     (a.provider === "devin" || a.ready) &&
     ["运行中", "刚点火", "冷号"].includes(a.state);
   let issue = guardIssue(a);
-  if (expired) issue = "已到期";
-  else if (issue === "5h 限流") issue = five?.left === null ? "待刷新" : "5 小时已用完";
-  else if (issue === "周额度用完" && week?.left === null) issue = "待刷新";
+  if (expired) issue = text("Expired");
+  else if (issue === "5h 限流")
+    issue = five?.left === null ? text("Refresh due") : text("5-hour quota exhausted");
+  else if (issue === "周额度用完" && week?.left === null) issue = text("Refresh due");
   return { a, five, week, issue, available, pending: pending && !expired && a.state !== "已到期" };
 }
 function Meter({ title, value }: { title: string; value: ReturnType<typeof quota> }) {
+  const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
   const left = value?.left;
   const fill =
@@ -114,7 +117,7 @@ function Meter({ title, value }: { title: string; value: ReturnType<typeof quota
             color: left == null ? t.t3 : left <= 10 ? t.bad : t.t1,
           }}
         >
-          {left === undefined ? "–" : left === null ? "待刷新" : `${left}%`}
+          {left === undefined ? "–" : left === null ? text("Refresh due") : `${left}%`}
         </Text>
       </View>
       {left != null ? (
@@ -139,6 +142,7 @@ type Props = {
   renderDetails: (account: GuardAccount) => ReactNode;
 };
 export function GuardQuotaOverview({ data, expanded, onExpand, onGuards, renderDetails }: Props) {
+  const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
   const [provider, setProvider] = useState<GuardAccount["provider"]>("codex");
   const [showAll, setShowAll] = useState(false);
@@ -148,7 +152,7 @@ export function GuardQuotaOverview({ data, expanded, onExpand, onGuards, renderD
     .map((id) => {
       const accounts = data.accounts
         .filter((a) => a.provider === id)
-        .map((a) => describeAccount(a, now));
+        .map((a) => describeAccount(a, now, text));
       return {
         id,
         accounts,
@@ -169,7 +173,9 @@ export function GuardQuotaOverview({ data, expanded, onExpand, onGuards, renderD
   return (
     <>
       <View style={{ ...row, justifyContent: "space-between", paddingHorizontal: 2 }}>
-        <Text style={{ color: t.t1, fontSize: 17, fontWeight: "600" }}>剩余额度</Text>
+        <Text style={{ color: t.t1, fontSize: 17, fontWeight: "600" }}>
+          {text("Remaining quota")}
+        </Text>
         <Pressable
           accessibilityRole="button"
           onPress={onGuards}
@@ -240,7 +246,7 @@ export function GuardQuotaOverview({ data, expanded, onExpand, onGuards, renderD
                     style={{ fontSize: 12, color: t.t2, lineHeight: 21 }}
                   >
                     {pending ? (
-                      "待刷新"
+                      text("Refresh due")
                     ) : (
                       <>
                         <Text
@@ -249,7 +255,7 @@ export function GuardQuotaOverview({ data, expanded, onExpand, onGuards, renderD
                         >
                           {available}
                         </Text>
-                        {` / ${all.length} 可用`}
+                        {text(" / {count} available", { count: all.length })}
                       </>
                     )}
                   </Text>
@@ -301,7 +307,7 @@ export function GuardQuotaOverview({ data, expanded, onExpand, onGuards, renderD
                             style={{
                               maxWidth: "45%",
                               color:
-                                issue && issue !== "冷号" && issue !== "待刷新"
+                                issue && issue !== "冷号" && issue !== text("Refresh due")
                                   ? t.paceOverText
                                   : t.t2,
                               fontSize: 12,
@@ -319,8 +325,8 @@ export function GuardQuotaOverview({ data, expanded, onExpand, onGuards, renderD
                         </View>
                       </View>
                       <View style={{ ...row, gap: 20, alignItems: "flex-start" }}>
-                        <Meter title="5 小时" value={five} />
-                        <Meter title="7 天" value={week} />
+                        <Meter title={text("5 hours")} value={five} />
+                        <Meter title={text("7 days")} value={week} />
                       </View>
                     </Pressable>
                     {open ? renderDetails(a) : null}
@@ -346,14 +352,16 @@ export function GuardQuotaOverview({ data, expanded, onExpand, onGuards, renderD
                 }}
               >
                 <Text style={{ fontSize: 14, fontWeight: "500", color: t.accentText }}>
-                  {showAll ? "收起" : `展开其余 ${extra} 个账号`}
+                  {showAll
+                    ? text("Collapse")
+                    : text("Show {count} more accounts", { count: extra })}
                 </Text>
               </Pressable>
             ) : null}
           </View>
         </>
       ) : (
-        <Text style={{ color: t.t2 }}>暂无账号</Text>
+        <Text style={{ color: t.t2 }}>{text("No accounts")}</Text>
       )}
     </>
   );

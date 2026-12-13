@@ -95,6 +95,7 @@ import {
 } from "../threads/use-composer-command-menu";
 import { prepareAssistantMessage } from "./assistant-message";
 import {
+  compactAssistantTurn,
   resolveAssistantTurnAttempt,
   sameAssistantDraftContent,
   type AssistantTurnAttempt,
@@ -423,22 +424,12 @@ export function useAssistantConversation(
     if (!canCompact || !projection || sendingRef.current) return null;
     sendingRef.current = true;
     setSending(true);
-    try {
-      const attempt = await resolveAssistantTurnAttempt(null, {
-        threadId,
-        draft: { text: "/compact", attachments: [] },
-        settings: projection.thread,
-        dispatchMode: undefined,
-        prepareMessage: async () => ({ text: "/compact", attachments: [] }),
-      });
-      if (!attempt) return null;
-      const result = await startTurn({ environmentId, input: attempt.input });
-      if (result._tag === "Failure") return null;
-      return attempt.input.message.messageId;
-    } finally {
+    return compactAssistantTurn(threadId, projection.thread, (input) =>
+      startTurn({ environmentId, input }),
+    ).finally(() => {
       sendingRef.current = false;
       setSending(false);
-    }
+    });
   };
   const handleSend = async (overrideMode?: AssistantFollowUpMode) => {
     if (sendingRef.current || operateDenied) return;

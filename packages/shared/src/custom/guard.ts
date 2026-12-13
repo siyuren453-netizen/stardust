@@ -1,5 +1,89 @@
 // @effect-diagnostics globalTimers:off globalDate:off -- This React store runs outside Effect. Local display times and polling follow the screen lifecycle.
 
+const guardChinese = {
+  "Refresh due": "待刷新",
+  "Remaining quota": "剩余额度",
+  "Warming up…": "预热中…",
+  "Warm up all": "全部预热",
+  "5 hours": "5 小时",
+  "7 days": "7 天",
+  "Collapse details": "收起详情",
+  "Expand details": "展开详情",
+  "Edit note": "编辑备注",
+  Note: "备注",
+  "Edit login": "编辑登录信息",
+  "Save login": "保存登录信息",
+  "Isolated browser": "隔离浏览器",
+  "Warm up": "预热",
+  "No accounts": "暂无账号",
+  "Refresh checks": "刷新探测",
+  "Gateway online": "网关在线",
+  "Gateway offline": "网关离线",
+  "Guard offline": "守卫离线",
+  "Not verified": "未核验",
+  "Use this exit": "采纳出口",
+  "Edit policy": "编辑策略",
+  "Live logs": "实时日志",
+  "No records": "暂无记录",
+  "Schedule and reminders": "定时与提醒",
+  "Dry run": "演练",
+  "Warm up cold accounts only": "仅预热冷号",
+  "Warm-up history": "预热记录",
+  "Add login": "添加登录信息",
+  "Encrypted backup": "加密备份",
+  "Restore backup": "还原备份",
+  Restore: "还原",
+  Edit: "编辑",
+  Delete: "删除",
+  "Accounts without saved logins": "未保存登录信息",
+  Add: "添加",
+  "Save your username, password and two-step verification key here.":
+    "可在这里保存登录账号、密码和两步验证密钥。",
+  "Check the backup file.": "请检查备份文件",
+  "Could not read the backup.": "无法读取备份",
+  Cancel: "取消",
+  "Confirm deletion": "确认删除",
+  Save: "保存",
+  Confirm: "确认",
+  "This connection does not have administrator access.": "当前连接没有管理权限",
+  "Check the login, two-step verification key and interval.": "请检查登录信息、两步验证密钥和周期",
+  "Check the input, exit status or backup passphrase.": "请检查输入、出口状态或备份口令",
+  "Check Glimmer and the guard service on the selected computer.":
+    "请检查所选电脑上的微光和守卫服务",
+  "Guard tools": "守卫功能",
+  Refresh: "刷新",
+  "Loading accounts…": "正在加载守卫…",
+  Computer: "电脑",
+  "Open Guard in the Glimmer desktop or mobile app.": "请在微光桌面端或手机端打开守卫。",
+  Guard: "守卫",
+  "Warm-up schedule and reminders": "定时预热与提醒",
+  "After reset": "重置后",
+  Reminders: "提醒",
+  Off: "未开启",
+  "File too large": "文件过大",
+  "Computer disconnected": "电脑未连接",
+  "Check the Glimmer version and guard status on the selected computer.":
+    "请检查所选电脑上的微光版本和守卫状态",
+  Retry: "重试",
+  "Loading guard accounts": "加载守卫账号",
+  Collapse: "收起",
+  "{count} reset tickets": "{count} 张重置券",
+  "Blocked {count}": "已阻断 {count}",
+  "Slot {id}": "槽位 {id}",
+  "Show {count} more accounts": "展开其余 {count} 个账号",
+  "5-hour quota exhausted": "5 小时已用完",
+  Expired: "已到期",
+  " / {count} available": " / {count} 可用",
+} as const;
+export function guardText(locale: string | null | undefined) {
+  const chinese = locale?.toLowerCase().startsWith("zh");
+  return (key: keyof typeof guardChinese, values?: Record<string, string | number>) => {
+    const text = chinese ? guardChinese[key] : key;
+    if (!values) return text;
+    return text.replace(/\{(\w+)\}/g, (match, name: string) => String(values[name] ?? match));
+  };
+}
+export const guardWarmModel = "GPT-6.3 Astra";
 export type GuardId = "claude1" | "claude2" | "codex";
 export type GuardTab = "accounts" | "guards" | "warm" | "codes";
 export const guardTabs = [
@@ -647,45 +731,51 @@ export function createGuardView(request: GuardRequest) {
       if (!signal.aborted) patch({ busy: false });
     }
   }
+  function start() {
+    controller = new AbortController();
+    const elapsed = lastStatusAt === null ? null : Math.floor((Date.now() - lastStatusAt) / 1000);
+    let ticks = 0;
+    if (
+      elapsed === null ||
+      elapsed < 0 ||
+      elapsed >= statusIntervalSeconds ||
+      state.error ||
+      state.data?.busy
+    ) {
+      void refresh();
+    } else {
+      ticks = elapsed;
+    }
+    if (state.tab === "guards") void logs();
+    const timer = setInterval(() => {
+      ticks++;
+      if (state.busy || state.form) return;
+      if (ticks % statusIntervalSeconds === 0) void refresh();
+      if (ticks % 5 === 0 && state.tab === "guards") void logs();
+    }, 1000);
+    return () => {
+      controller.abort();
+      loginRead?.abort();
+      clearInterval(timer);
+      clearTimeout(toast);
+      generation++;
+      if (state.busy) lastStatusAt = null;
+      if (state.form || state.busy || state.message || state.copied)
+        patch({ busy: false, form: null, message: "", copied: null });
+    };
+  }
+  let stop: (() => void) | undefined;
   return {
     snapshot: () => state,
-    subscribe: (fn: () => void) => {
+    subscribe(fn: () => void) {
       listeners.add(fn);
+      if (listeners.size === 1) stop = start();
       return () => {
         listeners.delete(fn);
-      };
-    },
-    start() {
-      controller = new AbortController();
-      const elapsed = lastStatusAt === null ? null : Math.floor((Date.now() - lastStatusAt) / 1000);
-      let ticks = 0;
-      if (
-        elapsed === null ||
-        elapsed < 0 ||
-        elapsed >= statusIntervalSeconds ||
-        state.error ||
-        state.data?.busy
-      ) {
-        void refresh();
-      } else {
-        ticks = elapsed;
-      }
-      if (state.tab === "guards") void logs();
-      const timer = setInterval(() => {
-        ticks++;
-        if (state.busy || state.form) return;
-        if (ticks % statusIntervalSeconds === 0) void refresh();
-        if (ticks % 5 === 0 && state.tab === "guards") void logs();
-      }, 1000);
-      return () => {
-        controller.abort();
-        loginRead?.abort();
-        clearInterval(timer);
-        clearTimeout(toast);
-        generation++;
-        if (state.busy) lastStatusAt = null;
-        if (state.form || state.busy || state.message || state.copied)
-          patch({ busy: false, form: null, message: "", copied: null });
+        if (!listeners.size) {
+          stop?.();
+          stop = undefined;
+        }
       };
     },
     say,

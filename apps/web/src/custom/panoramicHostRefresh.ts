@@ -1,5 +1,11 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
+export function isDocumentVisible(): boolean {
+  return (
+    typeof document === "undefined" || (!document.hidden && document.visibilityState !== "hidden")
+  );
+}
+
 export interface PanoramicHostError {
   readonly ok: false;
   readonly error: string;

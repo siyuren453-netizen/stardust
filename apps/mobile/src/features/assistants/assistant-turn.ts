@@ -60,3 +60,21 @@ export async function resolveAssistantTurnAttempt(
     },
   };
 }
+
+export async function compactAssistantTurn(
+  threadId: StartThreadTurnInput["threadId"],
+  settings: AssistantTurnSettings,
+  send: (input: StartThreadTurnInput) => Promise<{ readonly _tag: "Success" | "Failure" }>,
+) {
+  const draft = { text: "/compact", attachments: [] };
+  const attempt = await resolveAssistantTurnAttempt(null, {
+    threadId,
+    draft,
+    settings,
+    dispatchMode: undefined,
+    prepareMessage: async () => draft,
+  });
+  if (!attempt) return null;
+  const result = await send(attempt.input);
+  return result._tag === "Failure" ? null : attempt.input.message.messageId;
+}

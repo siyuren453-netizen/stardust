@@ -62,6 +62,7 @@ import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { useGroupChatRoomsState } from "./orchestratorRooms";
 import {
   createPanoramicHostRefresh,
+  isDocumentVisible,
   updatePanoramicHostResults,
   type PanoramicHostSnapshot,
   type PanoramicHostError,
@@ -82,12 +83,6 @@ import {
 const ALL_AGENTS_VALUE = "__all__";
 const ALL_HOSTS_VALUE = "__all__";
 const SWARM_POLL_INTERVAL_MS = 8_000;
-
-function isDocumentVisible(): boolean {
-  return (
-    typeof document === "undefined" || (!document.hidden && document.visibilityState !== "hidden")
-  );
-}
 
 const TIME_RANGE_ITEMS: readonly {
   readonly id: PanoramicTimeRange;

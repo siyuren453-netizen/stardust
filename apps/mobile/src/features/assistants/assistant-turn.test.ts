@@ -2,7 +2,7 @@ import * as NodeCrypto from "node:crypto";
 import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-import { resolveAssistantTurnAttempt } from "./assistant-turn";
+import { compactAssistantTurn, resolveAssistantTurnAttempt } from "./assistant-turn";
 
 vi.mock("../../lib/uuid", () => ({ uuidv4: NodeCrypto.randomUUID }));
 
@@ -41,4 +41,24 @@ it("reuses the original turn after a lost response and sends edited text as a ne
   expect(next?.input.message.text).toBe("Edited");
   expect(next?.input.message.messageId).not.toBe(first?.input.message.messageId);
   expect(next?.input.commandId).not.toBe(first?.input.commandId);
+});
+
+it("sends a separate compact command and returns a message only when accepted", async () => {
+  const thread = ThreadId.make("assistant");
+  const settings = {
+    modelSelection: { instanceId: ProviderInstanceId.make("provider"), model: "model" },
+    runtimeMode: "approval-required",
+    interactionMode: "plan",
+  } as const;
+  for (const outcome of ["Success", "Failure"] as const) {
+    const send = vi.fn<Parameters<typeof compactAssistantTurn>[2]>(async () => ({ _tag: outcome }));
+    const messageId = await compactAssistantTurn(thread, settings, send);
+    const input = send.mock.calls[0]?.[0];
+    expect(input).toMatchObject({
+      ...settings,
+      threadId: thread,
+      message: { text: "/compact", attachments: [] },
+    });
+    expect(messageId).toBe(outcome === "Success" ? input?.message.messageId : null);
+  }
 });

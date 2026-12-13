@@ -1,8 +1,10 @@
-/* oxlint-disable t3code/no-untranslated-copy -- The local guard tools use the same Chinese terms as the Mac guard. */
+import { useLocale } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   accountDetails,
   accountTitle,
+  guardText,
+  guardWarmModel,
   createGuardView,
   formDescription,
   guardFormTitle,
@@ -29,7 +31,7 @@ import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
-import { useEffect, useState, useSyncExternalStore, useMemo, type ReactNode } from "react";
+import { useState, useSyncExternalStore, useMemo, type ReactNode } from "react";
 import { Pressable, View, ScrollView, Switch, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProviderIcon } from "../components/ProviderIcon";
@@ -136,21 +138,25 @@ function LoginActions({
   );
 }
 function AccountDetails({ a, c, state, data }: { a: GuardAccount } & Controls) {
+  const text = guardText(useLocale());
   const entry = data.codes.find((e) => e.account === a.ref);
   return (
     <>
       {entry ? <LoginActions entry={entry} c={c} copied={state.copied} /> : null}
       <DetailRows rows={accountDetails(a)} />
       <View style={{ ...row, flexWrap: "wrap", columnGap: 20, rowGap: 0 }}>
-        <Link label="备注" onPress={() => c.form({ kind: "note", account: a })} />
+        <Link label={text("Note")} onPress={() => c.form({ kind: "note", account: a })} />
         {entry ? (
-          <Link label="编辑登录信息" onPress={() => void c.editLogin(entry)} />
+          <Link label={text("Edit login")} onPress={() => void c.editLogin(entry)} />
         ) : (
-          <Link label="保存登录信息" onPress={() => c.form({ kind: "saveLogin", account: a })} />
+          <Link
+            label={text("Save login")}
+            onPress={() => c.form({ kind: "saveLogin", account: a })}
+          />
         )}
         {a.slot ? (
           <Link
-            label="隔离浏览器"
+            label={text("Isolated browser")}
             disabled={state.busy || !a.ready}
             onPress={() => {
               if (a.slot) c.browser(a.slot);
@@ -159,7 +165,7 @@ function AccountDetails({ a, c, state, data }: { a: GuardAccount } & Controls) {
         ) : null}
         {a.provider === "codex" ? (
           <Link
-            label="预热"
+            label={text("Warm up")}
             disabled={state.busy || !warmAvailable(a)}
             onPress={() => c.warm("one", a.id)}
           />
@@ -169,6 +175,7 @@ function AccountDetails({ a, c, state, data }: { a: GuardAccount } & Controls) {
   );
 }
 function Guards({ c, state, data }: Controls) {
+  const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
   const g = data.guards.find((x) => x.id === state.selected);
   const channels =
@@ -185,9 +192,10 @@ function Guards({ c, state, data }: Controls) {
       />
       <View style={space}>
         <Text style={{ color: t.t2 }}>
-          网关{data.gateway ? "在线" : "离线"} · {g?.online ? "已阻断 " + g.blocked : "守卫离线"}
+          {data.gateway ? text("Gateway online") : text("Gateway offline")} ·{" "}
+          {g?.online ? text("Blocked {count}", { count: g.blocked ?? 0 }) : text("Guard offline")}
         </Text>
-        <Link label="刷新探测" disabled={state.busy} onPress={c.probe} />
+        <Link label={text("Refresh checks")} disabled={state.busy} onPress={c.probe} />
       </View>
       <Card>
         {g?.slots.map((s) => (
@@ -202,7 +210,7 @@ function Guards({ c, state, data }: Controls) {
             <Pressable style={space} onPress={() => c.expand(String(s.id))}>
               <View style={{ flex: 1, gap: 4 }}>
                 <Text style={{ fontWeight: "500" }}>
-                  {s.id}　{s.ip || "未核验"}　{s.country}
+                  {s.id}　{s.ip || text("Not verified")}　{s.country}
                 </Text>
                 <Text numberOfLines={1} style={{ color: t.t3, fontSize: 12 }}>
                   {s.node}
@@ -227,23 +235,26 @@ function Guards({ c, state, data }: Controls) {
                 <DetailRows rows={slotDetails(s)} />
                 <View style={space}>
                   <Link
-                    label="隔离浏览器"
+                    label={text("Isolated browser")}
                     disabled={!s.ready || state.busy}
                     onPress={() => c.browser(s)}
                   />
                   <Link
-                    label="采纳出口"
+                    label={text("Use this exit")}
                     disabled={!s.ip}
                     onPress={() => c.form({ kind: "adopt", slot: s })}
                   />
-                  <Link label="编辑策略" onPress={() => c.form({ kind: "edit", slot: s })} />
+                  <Link
+                    label={text("Edit policy")}
+                    onPress={() => c.form({ kind: "edit", slot: s })}
+                  />
                 </View>
               </>
             ) : null}
           </View>
         ))}
       </Card>
-      <Text className="font-t3-semibold text-base">实时日志</Text>
+      <Text className="font-t3-semibold text-base">{text("Live logs")}</Text>
       <SegmentedControl
         size="compact"
         options={channels.map((k) => ({ value: k, label: guardLogKinds[k] }))}
@@ -263,31 +274,47 @@ function Guards({ c, state, data }: Controls) {
             >
               <Text>{[l.target, l.result, l.reason].filter(Boolean).join(" · ")}</Text>
               <Text style={{ color: t.t3, fontSize: 12 }}>
-                {guardDate(l.at)} · 槽位 {l.slot ?? state.selected.slice(-1)}{" "}
+                {guardDate(l.at)} · {text("Slot {id}", { id: l.slot ?? state.selected.slice(-1) })}{" "}
                 {l.ms != null ? l.ms + " ms" : ""}
               </Text>
             </View>
           ))
         ) : (
-          <Text className="py-4 text-foreground-muted">暂无记录</Text>
+          <Text className="py-4 text-foreground-muted">{text("No records")}</Text>
         )}
       </Card>
     </>
   );
 }
 function Warm({ c, state, data }: Controls) {
+  const text = guardText(useLocale());
+  const schedule = [
+    data.config.daily ? data.config.time : null,
+    data.config.reset ? text("After reset") : null,
+    data.config.notify ? text("Reminders") : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const t = useGlimmerDepthTokens(),
     busy = state.busy || data.busy;
   return (
     <>
       <Card>
         <View style={space}>
-          <Text className="text-base font-t3-semibold">GPT-6.3 Astra</Text>
-          <Link label="演练" disabled={busy} onPress={() => c.warm("all", undefined, true)} />
+          <Text className="text-base font-t3-semibold">{guardWarmModel}</Text>
+          <Link
+            label={text("Dry run")}
+            disabled={busy}
+            onPress={() => c.warm("all", undefined, true)}
+          />
         </View>
         <View style={row}>
-          <Link label="全部预热" disabled={busy} onPress={() => c.warm("all")} />
-          <Link label="仅预热冷号" disabled={busy} onPress={() => c.warm("cold")} />
+          <Link label={text("Warm up all")} disabled={busy} onPress={() => c.warm("all")} />
+          <Link
+            label={text("Warm up cold accounts only")}
+            disabled={busy}
+            onPress={() => c.warm("cold")}
+          />
         </View>
         {data.accounts
           .filter((x) => x.provider === "codex")
@@ -305,7 +332,7 @@ function Warm({ c, state, data }: Controls) {
               </Text>
               <Text style={{ fontSize: 12, color: t.t2 }}>{a.state}</Text>
               <Link
-                label="预热"
+                label={text("Warm up")}
                 disabled={!warmAvailable(a) || busy}
                 onPress={() => c.warm("one", a.id)}
               />
@@ -317,21 +344,12 @@ function Warm({ c, state, data }: Controls) {
           style={{ ...space, minHeight: 52 }}
           onPress={() => c.form({ kind: "config", settings: data.config })}
         >
-          <Text>定时预热与提醒</Text>
-          <Text style={{ color: t.t3 }}>
-            {[
-              data.config.daily ? data.config.time : null,
-              data.config.reset ? "重置后" : null,
-              data.config.notify ? "提醒" : null,
-            ]
-              .filter(Boolean)
-              .join(" · ") || "未开启"}
-            　›
-          </Text>
+          <Text>{text("Warm-up schedule and reminders")}</Text>
+          <Text style={{ color: t.t3 }}>{schedule || text("Off")}　›</Text>
         </Pressable>
       </Card>
       {data.error ? <Text style={{ color: t.bad }}>{data.error}</Text> : null}
-      <Text className="font-t3-semibold text-base">预热记录</Text>
+      <Text className="font-t3-semibold text-base">{text("Warm-up history")}</Text>
       <Card>
         {data.history.length ? (
           data.history.map((x) => (
@@ -358,22 +376,23 @@ function Warm({ c, state, data }: Controls) {
             </View>
           ))
         ) : (
-          <Text className="py-4">暂无记录</Text>
+          <Text className="py-4">{text("No records")}</Text>
         )}
       </Card>
     </>
   );
 }
 function LoginVault({ c, data, state }: Controls) {
+  const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
   const { saved, available } = guardLogins(data);
   return (
     <>
       <View style={space}>
-        <Link label="添加登录信息" onPress={() => c.form({ kind: "saveLogin" })} />
+        <Link label={text("Add login")} onPress={() => c.form({ kind: "saveLogin" })} />
         <View style={{ ...row, gap: 16 }}>
-          <Link label="加密备份" onPress={() => c.form({ kind: "export" })} />
-          <Link label="还原" onPress={() => c.form({ kind: "import" })} />
+          <Link label={text("Encrypted backup")} onPress={() => c.form({ kind: "export" })} />
+          <Link label={text("Restore")} onPress={() => c.form({ kind: "import" })} />
         </View>
       </View>
       {saved.length ? (
@@ -426,10 +445,10 @@ function LoginVault({ c, data, state }: Controls) {
                 <LoginActions entry={entry} c={c} copied={state.copied} />
                 {open ? (
                   <View style={space}>
-                    <Link label="编辑登录信息" onPress={() => void c.editLogin(entry)} />
+                    <Link label={text("Edit login")} onPress={() => void c.editLogin(entry)} />
                     <Link
                       destructive
-                      label="删除"
+                      label={text("Delete")}
                       onPress={() => c.form({ kind: "remove", entry })}
                     />
                   </View>
@@ -441,7 +460,7 @@ function LoginVault({ c, data, state }: Controls) {
       ) : null}
       {available.length ? (
         <>
-          <Text style={{ color: t.t2, fontSize: 13 }}>未保存登录信息</Text>
+          <Text style={{ color: t.t2, fontSize: 13 }}>{text("Accounts without saved logins")}</Text>
           <Card>
             {available.map(({ account, title }, index) => (
               <Pressable
@@ -463,7 +482,7 @@ function LoginVault({ c, data, state }: Controls) {
                 >
                   {title}
                 </Text>
-                <Text style={{ color: t.accentText, fontSize: 14 }}>添加</Text>
+                <Text style={{ color: t.accentText, fontSize: 14 }}>{text("Add")}</Text>
               </Pressable>
             ))}
           </Card>
@@ -471,13 +490,14 @@ function LoginVault({ c, data, state }: Controls) {
       ) : null}
       {!saved.length && !available.length ? (
         <Text className="text-foreground-muted py-5">
-          可在这里保存登录账号、密码和两步验证密钥。
+          {text("Save your username, password and two-step verification key here.")}
         </Text>
       ) : null}
     </>
   );
 }
 function GuardSheet({ form, c, state, data }: { form: GuardForm } & Controls) {
+  const text = guardText(useLocale());
   const [fields, set] = useState(() => guardDefaults(form, data.notes));
   const [backup, saveBackup] = useState<unknown>();
   const update = (key: string, value: string) => set((prev) => ({ ...prev, [key]: value }));
@@ -491,7 +511,7 @@ function GuardSheet({ form, c, state, data }: { form: GuardForm } & Controls) {
     if (!asset) return;
     saveBackup(undefined);
     const file = new File(asset.uri);
-    if (file.size > 2000000) throw Error("文件过大");
+    if (file.size > 2000000) throw Error(text("File too large"));
     saveBackup(JSON.parse(await file.text()));
     update("file", asset.name);
   }
@@ -516,7 +536,9 @@ function GuardSheet({ form, c, state, data }: { form: GuardForm } & Controls) {
             ) : f.type === "file" ? (
               <Link
                 label={fields.file || f.label}
-                onPress={() => void pick().catch(() => c.fail(Error("请检查备份文件")))}
+                onPress={() =>
+                  void pick().catch(() => c.fail(Error(text("Check the backup file."))))
+                }
               />
             ) : (
               <>
@@ -546,7 +568,13 @@ function GuardSheet({ form, c, state, data }: { form: GuardForm } & Controls) {
         {state.error ? <Text className="text-danger">{state.error}</Text> : null}
         <Button
           fullWidth
-          label={form.kind === "remove" ? "确认删除" : form.kind === "saveLogin" ? "保存" : "确认"}
+          label={
+            form.kind === "remove"
+              ? text("Confirm deletion")
+              : form.kind === "saveLogin"
+                ? text("Save")
+                : text("Confirm")
+          }
           loading={state.busy}
           tone={form.kind === "remove" ? "danger" : "primary"}
           onPress={() => c.submit(fields, backup)}
@@ -556,12 +584,13 @@ function GuardSheet({ form, c, state, data }: { form: GuardForm } & Controls) {
   );
 }
 export function AiGuardTool() {
+  const text = guardText(useLocale());
   return (
-    <ToolHost title="守卫">
+    <ToolHost title={text("Guard")}>
       {(host) => (
         <>
           <WorkspacePageBar
-            title="守卫"
+            title={text("Guard")}
             subtitle={host.label}
             menus={
               host.environments.length > 1
@@ -587,15 +616,18 @@ export function AiGuardTool() {
     </ToolHost>
   );
 }
+const pauseGuard = () => () => {};
 function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
+  const locale = useLocale();
+  const text = useMemo(() => guardText(locale), [locale]);
   const active = useTabScreenActive();
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
   const c = useMemo(
     () =>
       createGuardView(async (op, body, signal) => {
-        if (!prepared) throw Error("电脑未连接");
+        if (!prepared) throw Error(text("Computer disconnected"));
         const connection = resolveMobileCustomApiConnection(prepared);
-        if (!connection) throw Error("电脑未连接");
+        if (!connection) throw Error(text("Computer disconnected"));
         const response = await fetchCustomApi({
           connection,
           pathname: "/api/custom/ai-guard/" + op,
@@ -608,20 +640,18 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
         if (!response.ok)
           throw Error(
             response.status === 403
-              ? "当前连接没有管理权限"
+              ? text("This connection does not have administrator access.")
               : response.status === 400
                 ? op === "saveLogin"
-                  ? "请检查登录信息、两步验证密钥和周期"
-                  : "请检查输入、出口状态或备份口令"
-                : "请检查所选电脑上的微光版本和守卫状态",
+                  ? text("Check the login, two-step verification key and interval.")
+                  : text("Check the input, exit status or backup passphrase.")
+                : text("Check the Glimmer version and guard status on the selected computer."),
           );
         return response.json();
       }),
-    [prepared],
+    [prepared, text],
   );
-  const state = useSyncExternalStore(c.subscribe, c.snapshot);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pause requests and timers without losing the current computer's account list.
-  useEffect(() => (active ? c.start() : undefined), [active, c]);
+  const state = useSyncExternalStore(active ? c.subscribe : pauseGuard, c.snapshot);
   const t = useGlimmerDepthTokens(),
     insets = useSafeAreaInsets(),
     bottom = useWorkspaceTabs()?.bottomClearance ?? 0;
@@ -658,7 +688,7 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
             <Text className="flex-1" style={{ color: t.bad }}>
               {state.error}
             </Text>
-            <Link label="重试" onPress={() => void c.refresh()} />
+            <Link label={text("Retry")} onPress={() => void c.refresh()} />
           </View>
         ) : null}
         {state.message ? (
@@ -685,7 +715,7 @@ function GuardClient({ environmentId }: { environmentId: EnvironmentId }) {
         ) : !state.error ? (
           <View
             accessibilityRole="progressbar"
-            accessibilityLabel="加载守卫账号"
+            accessibilityLabel={text("Loading guard accounts")}
             style={{ gap: 16, paddingTop: 12 }}
           >
             <View style={{ height: 12, width: 102, borderRadius: 6, backgroundColor: t.trackBg }} />
