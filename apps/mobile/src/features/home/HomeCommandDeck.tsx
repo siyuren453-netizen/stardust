@@ -30,17 +30,17 @@ export function HomeCommandDeck(props: HomeCommandDeckProps) {
         appearance={props.appearance}
         selectedEnvironmentId={props.selectedEnvironmentId}
       />
-      <HomeGlimmerHeroSection
-        {...props.activity}
-        appearance={props.appearance}
-        visible={props.visible}
-      />
       <HomeCommandDeckQuota
         visible={props.visible}
         appearance={props.appearance}
         isRainyWindow={props.isRainyWindow}
         selectedEnvironmentId={props.selectedEnvironmentId}
         onOpenUsage={props.onOpenUsage}
+      />
+      <HomeGlimmerHeroSection
+        {...props.activity}
+        appearance={props.appearance}
+        visible={props.visible}
       />
     </View>
   );

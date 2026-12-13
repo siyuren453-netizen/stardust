@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, PHONE_LOCAL_ENV_ID } from "@t3tools/contracts";
 import { makeMagpieQuotaFixture } from "../../test-fixtures";
 import { HomeCommandDeck } from "./HomeCommandDeck";
 
 const harness = vi.hoisted(() => ({
   press: undefined as (() => void) | undefined,
   presentations: new Map(),
+  refresh: vi.fn(),
 }));
 
 vi.mock("react-native", () => ({
@@ -48,7 +49,11 @@ vi.mock("../../state/use-composer-drafts", () => ({
   useStickyComposerModelSelection: () => null,
   setStickyComposerModelSelection: vi.fn(),
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => harness.presentations }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: () => harness.presentations,
+  useAtomMount: vi.fn(),
+}));
+vi.mock("../usage/usageLimitsRefresh", () => ({ limitsAutoRefreshSetAtom: harness.refresh }));
 vi.mock("../../state/presentation", () => ({ environmentPresentations: {} }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeId: "t3-code" }),
@@ -61,15 +66,15 @@ vi.mock("../../custom/customApiBalanceStore", () => ({
   useMobileCustomApiBalances: () => ({ summary: { sites: [] } }),
 }));
 describe("HomeCommandDeck quota", () => {
-  it("opens Usage from the shared three-column bar and hides it when quota is unavailable", () => {
+  it("keeps the guard reachable without readings and only refreshes the selected online computer", () => {
     const onOpenUsage = vi.fn();
-    const render = () =>
+    const render = (selected: EnvironmentId | null = null, visible = true) =>
       renderToStaticMarkup(
         <HomeCommandDeck
           appearance="dark"
           isRainyWindow={false}
-          visible
-          selectedEnvironmentId={null}
+          visible={visible}
+          selectedEnvironmentId={selected}
           devices={{
             environments: [],
             runningThreads: [],
@@ -87,9 +92,10 @@ describe("HomeCommandDeck quota", () => {
       );
 
     const { providers, usageLimitSources } = makeMagpieQuotaFixture();
+    const first = EnvironmentId.make("mac-mini");
     harness.presentations = new Map([
       [
-        EnvironmentId.make("mac-mini"),
+        first,
         {
           connection: { phase: "connected" },
           serverConfig: { providers, usageLimitSources },
@@ -99,8 +105,41 @@ describe("HomeCommandDeck quota", () => {
     const html = render();
     expect(html.match(/<button /g)).toHaveLength(1);
     expect(html).toContain('aria-label="Remaining quota, Codex 70%, Gemini 96%"');
+    expect(html).toContain(">Remaining quota<");
+    expect(harness.refresh).toHaveBeenLastCalledWith("mac-mini");
     harness.press?.();
     expect(onOpenUsage).toHaveBeenCalledOnce();
+
+    render(first, false);
+    expect(harness.refresh).toHaveBeenLastCalledWith("");
+    expect(render(EnvironmentId.make(PHONE_LOCAL_ENV_ID))).not.toContain("<button");
+    expect(harness.refresh).toHaveBeenLastCalledWith("");
+
+    const second = EnvironmentId.make("second");
+    expect(render(second)).not.toContain("<button");
+    expect(harness.refresh).toHaveBeenLastCalledWith("");
+    harness.presentations.set(second, {
+      connection: { phase: "connected" },
+      serverConfig: { providers: [] },
+    });
+    const empty = render(second);
+    expect(empty).toContain("No limits available");
+    expect(empty).not.toContain("70%");
+    expect(harness.refresh).toHaveBeenLastCalledWith("second");
+    harness.press?.();
+    expect(onOpenUsage).toHaveBeenCalledTimes(2);
+
+    harness.presentations.set(first, {
+      connection: { phase: "offline" },
+      serverConfig: { providers, usageLimitSources },
+    });
+    const offline = render(first);
+    expect(offline).toContain('aria-label="Remaining quota, Offline, Codex 70%, Gemini 96%"');
+    expect(offline).toContain(">Offline</span>");
+    expect(harness.refresh).toHaveBeenLastCalledWith("");
+    harness.press?.();
+    expect(onOpenUsage).toHaveBeenCalledTimes(3);
+
     harness.presentations = new Map();
     expect(render()).not.toContain("<button");
   });
