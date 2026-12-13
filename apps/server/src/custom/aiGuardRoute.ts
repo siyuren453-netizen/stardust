@@ -5,7 +5,7 @@ import * as Schedule from "effect/Schedule";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { authenticateRawRouteWithScope } from "../http.ts";
 import * as ServerConfig from "../config.ts";
-import { createGuard, installed } from "./aiGuard/service.mjs";
+import { createGuard, InputError, installed } from "./aiGuard/service.mjs";
 
 const operations = new Set([
   "status",
@@ -58,11 +58,14 @@ export const layer = HttpRouter.add(
     const body = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
     if (!body || typeof body !== "object" || Array.isArray(body)) return json(400, {});
     return yield* Effect.tryPromise({
-      try: async () => {
-        const value = await guard().run(operation, body);
-        return json(value && typeof value === "object" && "error" in value ? 400 : 200, value);
-      },
-      catch: () => "guard-unavailable" as const,
-    }).pipe(Effect.orElseSucceed(() => json(503, { error: "这台电脑的守卫暂时不可用" })));
+      try: async () => json(200, await guard().run(operation, body)),
+      catch: (cause) => (cause instanceof InputError ? cause : null),
+    }).pipe(
+      Effect.orElseSucceed((error) =>
+        error
+          ? json(400, { error: error.message })
+          : json(503, { error: "这台电脑的守卫暂时不可用" }),
+      ),
+    );
   }),
 );

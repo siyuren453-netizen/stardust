@@ -1,17 +1,24 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthEnvironmentMaintainScope,
   AuthProvidersManageScope,
   AuthSessionId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import { HttpRouter } from "effect/http";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { layer } from "./aiGuardRoute.ts";
 
 const stub = vi.hoisted(() => vi.fn());
-vi.mock("./aiGuard/service.mjs", () => ({
+vi.mock("./aiGuard/accounts.mjs", () => ({
+  overview: async () => ({ accounts: [{ id: "codex/fixture" }], guards: [], gateway: true }),
+}));
+vi.mock("./aiGuard/service.mjs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./aiGuard/service.mjs")>()),
   createGuard: () => ({ run: stub }),
   installed: () => false,
 }));
@@ -64,4 +71,37 @@ describe("AI guard on a paired device", () => {
     expect(res.status).toBe(503);
     expect(await res.text()).not.toContain("private");
   });
+  it.each([undefined, "", "自动任务未完成"])(
+    "keeps status and history readable when the warm-up warning is %j",
+    async (error) => {
+      const { createGuard } =
+        await vi.importActual<typeof import("./aiGuard/service.mjs")>("./aiGuard/service.mjs");
+      await Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const store = path.join(dir, "magpie-ai-guard");
+        yield* fs.makeDirectory(store);
+        yield* fs.writeFileString(
+          path.join(store, "history.json"),
+          JSON.stringify({ history: [], alerts: {}, error }),
+        );
+        const service = createGuard(dir);
+        for (const operation of ["status", "history"]) {
+          stub.mockImplementationOnce(service.run);
+          const response = yield* Effect.promise(() => post(operation));
+          expect(response.status).toBe(200);
+          const data = yield* Effect.promise(() => response.json());
+          expect(data).toMatchObject({ history: [] });
+          if (error === undefined) expect(data).not.toHaveProperty("error");
+          else expect(data).toHaveProperty("error", error);
+          if (operation === "status")
+            expect(data).toHaveProperty("accounts", [{ id: "codex/fixture" }]);
+        }
+        stub.mockImplementationOnce(service.run);
+        const invalid = yield* Effect.promise(() => post("warm", "paired", { mode: "invalid" }));
+        expect(invalid.status).toBe(400);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), Effect.runPromise);
+    },
+  );
 });
