@@ -6,6 +6,7 @@ import { WorkspaceExtraTab } from "../features/layout/workspace/WorkspaceExtraTa
 import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-context";
 import * as Option from "effect/Option";
 const probe = vi.hoisted(() => ({
+  listen: vi.fn(),
   scroll: vi.fn(),
   call: vi.fn(),
   copy: vi.fn(),
@@ -23,6 +24,13 @@ vi.mock("../features/assistants/AssistantHubWorkspaceView", () => ({
 }));
 vi.mock("../features/usage/UsageRouteScreen", () => ({ UsageRouteScreen: () => null }));
 vi.mock("../features/workflows/WorkflowsScreen", () => ({ WorkflowsScreen: () => null }));
+vi.mock("expo-network", () => ({
+  getNetworkStateAsync: async () => ({ isConnected: true, type: "WIFI" }),
+  addNetworkStateListener: (fn: unknown) => {
+    probe.listen(fn);
+    return { remove: vi.fn() };
+  },
+}));
 vi.mock("expo-clipboard", () => ({ setStringAsync: probe.copy }));
 vi.mock("../lib/contextChipIcons.generated", () => ({
   PROVIDER_CHIP_ICONS: { antigravity: { source: "antigravity" } },
@@ -899,7 +907,9 @@ it("opens live guards from the summary, keeps real slots and logs, and never fab
     expect(el.querySelector("header")?.textContent).toContain("Mac Mini");
     await tap("2 个守卫在线");
     expect(el.textContent).toContain("运行正常");
-    expect(el.textContent).toContain("已阻断 2");
+    expect(el.textContent).toContain("累计阻断2");
+    expect(el.textContent).toContain("fixture.test");
+    expect(el.textContent).toContain("已连接");
     expect(el.textContent).toContain("142 ms");
     expect(el.textContent).not.toContain("192.0.2.1");
     await tap("work");
@@ -916,6 +926,17 @@ it("opens live guards from the summary, keeps real slots and logs, and never fab
     });
     await tap("账号");
     expect(el.textContent).toContain("67%");
+    const network = probe.listen.mock.calls.at(-1)?.[0];
+    const before = probe.call.mock.calls.length;
+    await act(async () => network({ isConnected: true, type: "WIFI" }));
+    expect(probe.call).toHaveBeenCalledTimes(before);
+    probe.call.mockResolvedValue({ ok: true, json: async () => data });
+    await act(async () => network({ isConnected: true, type: "CELLULAR" }));
+    expect(probe.call).toHaveBeenCalledTimes(before + 1);
+    await act(async () => network({ isConnected: false }));
+    expect(el.textContent).toContain("状态待核验");
+    await act(async () => network({ isConnected: true, type: "WIFI" }));
+    expect(probe.call).toHaveBeenCalledTimes(before + 2);
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();

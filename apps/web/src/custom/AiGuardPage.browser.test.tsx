@@ -24,6 +24,21 @@ vi.mock("./customHttpClient", () => ({
   fetchWebCustomApi: async (path: string, options: { body: string }) => {
     fixture.requests(path);
     const body = JSON.parse(options.body);
+    if (path.endsWith("/guard")) {
+      if (body.action !== "logs") return Response.json({});
+      const blocked = body.channel === "blocked";
+      return Response.json([
+        {
+          at: Date.now(),
+          target: "api.example.org:443",
+          slot: 1,
+          result: blocked ? "block" : "tunnel",
+          reason: blocked ? "目标不可用" : "",
+          ms: 1300,
+          connectMs: 82,
+        },
+      ]);
+    }
     if (path.endsWith("/importLogins")) {
       fixture.importLogins(body);
       fixture.saved = true;
@@ -48,7 +63,19 @@ vi.mock("./customHttpClient", () => ({
         id: ["claude1", "claude2", "codex"][i],
         name,
         online: true,
-        slots: [],
+        blocked: 113,
+        slots: Array.from({ length: i === 2 ? 7 : 1 }, (_, slot) => ({
+          guard: ["claude1", "claude2", "codex"][i],
+          id: i === 1 ? 2 : slot + 1,
+          ip: "203.0.113.24",
+          country: "KR",
+          node: "韩国 · 家宽 03",
+          active: 8,
+          total: 2684,
+          blocked: 113,
+          ready: true,
+          browserGrants: i === 1 ? ["geolocation"] : [],
+        })),
       })),
       accounts: ["claude", "codex", "devin"].map((provider, i) => ({
         provider,
@@ -219,4 +246,36 @@ it("renders a native overview with real provider marks, expandable actions and n
   expect(edited.id).toBe("saved");
   expect(edited).not.toHaveProperty("secret");
   expect(edited).not.toHaveProperty("password");
+});
+
+it("keeps network status separate from browser permissions and labels each log result", async () => {
+  using _locale = testUiLocale("zh-CN");
+  await page.viewport(390, 820);
+  await using screen = await render(<AiGuardPage />);
+  await page.getByText("守卫", { exact: true }).click();
+  await expect.element(page.getByText("出口已核验")).toBeVisible();
+  await expect.element(page.getByText("api.example.org")).toBeVisible();
+  await expect.element(page.getByText("82 ms")).toBeVisible();
+  window.dispatchEvent(new Event("offline"));
+  await expect.element(page.getByText("状态待核验")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("出口已核验");
+  window.dispatchEvent(new Event("online"));
+  await expect.element(page.getByText("出口已核验")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("tunnel");
+  expect(screen.container.textContent).not.toContain("槽位 1");
+  await page.getByRole("button", { name: "阻断", exact: true }).click();
+  await expect.element(page.getByText("已阻断", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Claude 2", exact: true }).click();
+  await page.getByText("请检查浏览器权限").click();
+  await expect.element(page.getByText("有允许记录：位置")).toBeVisible();
+  await expect.element(page.getByText("电脑守卫无法核验")).toBeVisible();
+  await page.getByRole("button", { name: "Codex", exact: true }).click();
+  await expect.element(page.getByText("槽位 7", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("已阻断 113")).toBeVisible();
+  const table = screen.container.querySelector("table")!;
+  expect(table.scrollWidth).toBeLessThanOrEqual(table.clientWidth + 1);
+  await page.getByText("预热", { exact: true }).first().click();
+  await expect.element(page.getByText("预热记录")).toBeVisible();
+  await page.getByText("定时与提醒").click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
 });

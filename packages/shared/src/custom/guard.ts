@@ -57,7 +57,35 @@ const guardChinese = {
   "Isolated browser": "隔离浏览器",
   "Warm up": "预热",
   "No accounts": "暂无账号",
-  "Refresh checks": "刷新探测",
+  "Refresh checks": "重新核验",
+  "Exit verified": "出口已核验",
+  "Check pending": "待核验",
+  "Restart Claude": "请重开 Claude",
+  "Check app path": "请检查应用路径",
+  "Checking again": "正在复测",
+  "Active connections": "活跃连接",
+  "Total connections": "累计连接",
+  "Total blocked": "累计阻断",
+  "Saved logins": "已保存的登录信息",
+  "Ready to warm up": "可预热",
+  "Checking status…": "正在核验…",
+  "Status unavailable": "状态待核验",
+  "No saved logins": "暂无登录信息",
+  "Connecting time": "建连耗时",
+  "Connection duration": "连接时长",
+  "Log update failed": "未能更新日志",
+  "Loading logs…": "正在读取日志…",
+  Slot: "槽位",
+  Time: "时间",
+  Destination: "目标",
+  Result: "结果",
+  Duration: "耗时",
+  Account: "账号",
+  Mode: "方式",
+  Event: "事件",
+  Details: "详情",
+  "Browser permissions": "浏览器权限",
+  "Check permissions": "请检查浏览器权限",
   "Gateway online": "网关在线",
   "Gateway offline": "网关离线",
   "Guard offline": "守卫离线",
@@ -165,6 +193,10 @@ export interface GuardSlot {
   allowed?: string;
   ready: boolean;
   standby?: boolean;
+  browserGrants?: string[] | null;
+  rechecking?: boolean;
+  restartRequired?: boolean;
+  pathMismatch?: boolean;
   verified?: number;
   active: number;
   blocked: number;
@@ -236,6 +268,7 @@ export interface GuardLog {
   reason: string;
   slot?: number;
   ms?: number;
+  connectMs?: number;
 }
 export interface GuardHistory {
   at: number;
@@ -377,18 +410,91 @@ export function guardDate(value?: string | number) {
       })
     : "–";
 }
-export function guardSummary(data: GuardOverview) {
+export function guardLogResult(result: string) {
+  switch (result) {
+    case "tunnel":
+    case "connected":
+    case "success":
+      return "已连接";
+    case "direct":
+      return "直连";
+    case "allow":
+      return "已放行";
+    case "block":
+    case "blocked":
+      return "已阻断";
+    case "started":
+      return "发生故障";
+    case "gateway_started":
+      return "网关已启动";
+    case "slot_adopted":
+      return "已采纳出口";
+    case "slot_degraded":
+      return "槽位异常";
+    case "slot_recovered":
+    case "recovered":
+      return "已恢复";
+    default:
+      return result || "–";
+  }
+}
+
+export function guardLogTime(value: string | number) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "–";
+  return date.toDateString() === new Date().toDateString()
+    ? date.toTimeString().slice(0, 8)
+    : guardDate(value);
+}
+
+export function guardSummary(data: GuardOverview, stale = false) {
+  if (stale) return { ok: false, text: "状态待核验" };
+  if (!data.guards.length) return { ok: false, text: "暂无守卫" };
   const down = data.guards
-    .filter((g) => !g.online || g.slots.some((s) => !s.ready && !s.standby))
+    .filter(
+      (g) =>
+        !g.online ||
+        !g.slots.length ||
+        g.slots.some(
+          (s) => !s.standby && (!s.ready || s.rechecking || s.pathMismatch || s.restartRequired),
+        ),
+    )
     .map((g) => g.name);
   if (!data.gateway) down.unshift("网关");
   return down.length
     ? { ok: false, text: down.join("、") + " 待检查" }
     : { ok: true, text: data.guards.length + " 个守卫在线" };
 }
-export function guardSlotLabel(s: Pick<GuardSlot, "standby" | "ready">) {
-  return s.standby ? "备用" : s.ready ? "正常" : "阻断";
+export function guardSlotLabel(s: GuardSlot, stale = false, text = guardText("zh")) {
+  if (stale) return text("Check pending");
+  if (s.standby) return "备用";
+  if (!s.ready) return "已阻断";
+  if (s.restartRequired) return text("Restart Claude");
+  if (s.pathMismatch) return text("Check app path");
+  if (s.rechecking) return text("Checking again");
+  return text("Exit verified");
 }
+
+export function guardMetrics(s: GuardSlot, text = guardText("zh")) {
+  const count = (n: number) => (Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString() : "–");
+  return [
+    [text("Active connections"), count(s.active)],
+    [text("Total connections"), count(s.total)],
+    [text("Total blocked"), count(s.blocked)],
+  ] as const;
+}
+
+function permissionSummary(s: GuardSlot) {
+  const permissions = s.browserGrants;
+  if (!Array.isArray(permissions)) return "未核验";
+  const names = [
+    permissions.includes("geolocation") && "位置",
+    permissions.includes("media_stream_camera") && "相机",
+    permissions.includes("media_stream_mic") && "麦克风",
+  ].filter(Boolean);
+  return names.length ? "有允许记录：" + names.join("、") : "未发现位置、相机或麦克风的允许记录";
+}
+
 export function guardIssue(a: GuardAccount) {
   if (!["运行中", "刚点火"].includes(a.state)) return a.state;
   const s = a.stats;
@@ -450,14 +556,15 @@ export function accountDetails(
     );
   return rows;
 }
-export function slotDetails(s: GuardSlot) {
+export function slotDetails(s: GuardSlot, stale = false) {
   const p = s.policy;
   const rows = [
     ["节点", s.node],
     ["允许出口", s.allowed || "–"],
     ["类型", s.mode === "dynamic_residential" ? "动态家宽" : "固定出口"],
     ["核验时间", guardDate(s.verified)],
-    ["连接", "活跃 " + s.active + " · 累计 " + s.total + " · 阻断 " + s.blocked],
+    ["专用浏览器权限", stale ? "未核验" : permissionSummary(s)],
+    ["手机硬件访问", "电脑守卫无法核验"],
   ];
   if (p)
     rows.push(
@@ -473,7 +580,7 @@ export function slotDetails(s: GuardSlot) {
           .join("、") || "–",
       ],
     );
-  if (s.reason) rows.push(["说明", s.reason]);
+  if (!stale && s.reason) rows.push(["说明", s.reason]);
   return rows;
 }
 export function warmAvailable(a: GuardAccount) {
@@ -703,6 +810,8 @@ export function formDescription(f: GuardForm, text = guardText("zh")) {
   return "";
 }
 export interface GuardView {
+  statusStale: boolean;
+  logError: boolean;
   refreshingQuotas: boolean;
   updatedAt?: number;
   logsUpdatedAt?: number | undefined;
@@ -725,8 +834,14 @@ export type GuardRequest = (
   signal: AbortSignal,
 ) => Promise<unknown>;
 const statusIntervalSeconds = 30;
-export function createGuardView(request: GuardRequest, text: ReturnType<typeof guardText>) {
+export function createGuardView(
+  request: GuardRequest,
+  text: ReturnType<typeof guardText>,
+  subscribeNetwork?: (notify: (online: boolean, changed?: boolean) => void) => () => void,
+) {
   let state: GuardView = {
+    statusStale: true,
+    logError: false,
     refreshingQuotas: false,
     data: null,
     tab: "accounts",
@@ -748,6 +863,9 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
   }
   let controller = new AbortController();
   let generation = 0;
+  let logGeneration = 0;
+  let pendingLog: number | null = null;
+  let disconnected = false;
   let lastStatusAt: number | null = null;
   let toast: ReturnType<typeof setTimeout> | undefined;
   const say = (message: string) => {
@@ -757,7 +875,7 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
   };
   const fail = (e: unknown) => patch({ error: e instanceof Error ? e.message : "请检查电脑连接" });
   async function refresh(quotas = false) {
-    if (quotas && (state.refreshingQuotas || state.busy)) return;
+    if (disconnected || (quotas && (state.refreshingQuotas || state.busy))) return;
     const id = ++generation;
     const { signal } = controller;
     lastStatusAt = null;
@@ -770,7 +888,12 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
       )) as GuardOverview;
       if (id === generation && !signal.aborted) {
         lastStatusAt = Date.now();
-        patch({ data, updatedAt: lastStatusAt, error: state.form ? state.error : "" });
+        patch({
+          data,
+          statusStale: false,
+          updatedAt: lastStatusAt,
+          error: state.form ? state.error : "",
+        });
         if (quotas && state.tab === "accounts" && !state.form) {
           const missing = guardGroups.filter((p) => data.quotaFailures?.includes(p));
           say(
@@ -783,6 +906,7 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
         }
       }
     } catch (e) {
+      if (id === generation && !signal.aborted && !quotas) patch({ statusStale: true });
       if (
         id === generation &&
         !signal.aborted &&
@@ -795,6 +919,9 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
     }
   }
   async function logs() {
+    if (disconnected) return;
+    const id = ++logGeneration;
+    pendingLog = id;
     const { selected, channel } = state;
     const signal = controller.signal;
     try {
@@ -803,11 +930,37 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
         { id: selected, action: "logs", channel },
         signal,
       )) as GuardLog[];
-      if (!signal.aborted && state.selected === selected && state.channel === channel)
-        patch({ logs: rows, logsUpdatedAt: Date.now() });
-    } catch (e) {
-      if (!signal.aborted) fail(e);
+      if (!Array.isArray(rows)) throw Error();
+      if (!signal.aborted && id === logGeneration)
+        patch({ logs: rows, logError: false, logsUpdatedAt: Date.now() });
+    } catch {
+      if (!signal.aborted && id === logGeneration) patch({ logError: true });
+    } finally {
+      if (pendingLog === id) pendingLog = null;
     }
+  }
+  function recheck() {
+    if (controller.signal.aborted || !listeners.size || disconnected) return;
+    patch({ statusStale: true });
+    void refresh();
+    if (state.tab === "guards") void logs();
+  }
+  function networkChanged(online: boolean, changed = false) {
+    if (online) {
+      const wasOffline = disconnected;
+      disconnected = false;
+      if (wasOffline || changed) recheck();
+      return;
+    }
+    disconnected = true;
+    generation++;
+    logGeneration++;
+    lastStatusAt = null;
+    patch({
+      statusStale: true,
+      logError: true,
+      error: !state.data ? text("Computer disconnected") : state.error,
+    });
   }
   let loginRead: AbortController | undefined;
   let importItems: GuardLoginImport[] = [];
@@ -940,8 +1093,10 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
   }
   function start() {
     controller = new AbortController();
+    disconnected = false;
     const elapsed = lastStatusAt === null ? null : Math.floor((Date.now() - lastStatusAt) / 1000);
     let ticks = 0;
+    let lastTick = Date.now();
     if (
       elapsed === null ||
       elapsed < 0 ||
@@ -949,18 +1104,36 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
       state.error ||
       state.data?.busy
     ) {
+      if (state.data) patch({ statusStale: true });
       void refresh();
     } else {
       ticks = elapsed;
     }
     if (state.tab === "guards") void logs();
     const timer = setInterval(() => {
+      const now = Date.now();
+      const elapsedMs = now - lastTick;
+      lastTick = now;
+      if (elapsedMs >= statusIntervalSeconds * 1000 || elapsedMs < 0) {
+        ticks = 0;
+        recheck();
+        return;
+      }
       ticks++;
+      if (
+        state.updatedAt &&
+        now - state.updatedAt >= statusIntervalSeconds * 1000 &&
+        !state.statusStale
+      )
+        patch({ statusStale: true });
       if (state.busy || state.form) return;
       if (ticks % statusIntervalSeconds === 0 && !state.refreshingQuotas) void refresh();
-      if (ticks % 5 === 0 && state.tab === "guards") void logs();
+      if (ticks % 5 === 0 && state.tab === "guards" && pendingLog !== logGeneration) void logs();
     }, 1000);
+    const unsubscribe = subscribeNetwork?.(networkChanged);
     return () => {
+      unsubscribe?.();
+      pendingLog = null;
       controller.abort();
       loginRead?.abort();
       importItems = [];
@@ -989,7 +1162,10 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
     say,
     fail,
     refresh,
-    manualRefresh: () => refresh(state.tab === "accounts" && !!state.data),
+    manualRefresh() {
+      if (state.tab === "guards") void logs();
+      return refresh(state.tab === "accounts" && !!state.data);
+    },
     run,
     pickLogins,
     copyLogin(entry: GuardLogin, field: LoginField, write: (value: string) => Promise<unknown>) {
@@ -1007,6 +1183,7 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
       patch({ collapsedAccounts });
     },
     tab(tab: GuardTab) {
+      logGeneration++;
       loginRead?.abort();
       importItems = [];
       patch({
@@ -1021,7 +1198,14 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
       if (tab === "guards") void logs();
     },
     guard(selected: GuardId, channel: GuardView["channel"] = "connections") {
-      patch({ selected, channel, logs: [], logsUpdatedAt: undefined, expanded: "" });
+      patch({
+        selected,
+        channel,
+        logError: false,
+        logs: [],
+        logsUpdatedAt: undefined,
+        expanded: state.selected === selected ? state.expanded : "",
+      });
       void logs();
     },
     form(form: GuardForm | null) {
@@ -1053,7 +1237,12 @@ export function createGuardView(request: GuardRequest, text: ReturnType<typeof g
       void run("guard", { action: "browser", id: s.guard, slot: s.id });
     },
     probe() {
-      void run("guard", { action: "refresh", id: state.selected });
+      if (state.busy || disconnected) return;
+      generation++;
+      patch({ statusStale: true });
+      void run("guard", { action: "refresh", id: state.selected }).then(() => {
+        if (!controller.signal.aborted && state.tab === "guards") void logs();
+      });
     },
   };
 }

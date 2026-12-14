@@ -76,9 +76,18 @@ export function GuardSheet({
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 20, gap: 16 }}
+        contentContainerStyle={{
+          paddingHorizontal: 18,
+          paddingTop: 12,
+          paddingBottom: 28,
+          gap: 14,
+        }}
       >
-        {formDescription(form, text) ? <Text selectable>{formDescription(form, text)}</Text> : null}
+        {formDescription(form, text) ? (
+          <Text className="text-sm leading-5 text-foreground-muted" selectable>
+            {formDescription(form, text)}
+          </Text>
+        ) : null}
         {form.kind === "importLogins" ? (
           <>
             <Button
@@ -102,8 +111,8 @@ export function GuardSheet({
         {guardFields(form, fields).map((f) => (
           <View key={f.key} style={{ gap: 7 }}>
             {f.type === "toggle" ? (
-              <View style={space}>
-                <Text>{f.label}</Text>
+              <View style={{ ...space, minHeight: 44 }}>
+                <Text className="flex-1">{f.label}</Text>
                 <Switch
                   value={fields[f.key] === "true"}
                   onValueChange={(v) => update(f.key, String(v))}
@@ -119,7 +128,7 @@ export function GuardSheet({
               />
             ) : (
               <>
-                <Text className="text-sm text-foreground-muted">{f.label}</Text>
+                <Text className="text-[13px] font-t3-medium text-foreground-muted">{f.label}</Text>
                 {f.options ? (
                   <SegmentedControl
                     options={f.options.map((value) => ({ label: value, value }))}
@@ -128,7 +137,7 @@ export function GuardSheet({
                   />
                 ) : (
                   <AppTextInput
-                    className="rounded-xl bg-subtle px-3 py-3 text-base"
+                    className="min-h-11 rounded-lg bg-subtle px-3 py-2.5 text-base"
                     secureTextEntry={f.type === "secret"}
                     autoCorrect={false}
                     autoCapitalize="none"

@@ -1,5 +1,5 @@
 import { useLocale } from "gt-react";
-import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import {
   ChevronDownIcon,
   RefreshCwIcon,
@@ -7,6 +7,11 @@ import {
   ShieldAlertIcon,
   CopyIcon,
   ArrowUpRightIcon,
+  PlusIcon,
+  CalendarClockIcon,
+  DownloadIcon,
+  UploadIcon,
+  KeyRoundIcon,
 } from "lucide-react";
 import { EnvironmentId } from "@t3tools/contracts";
 import {
@@ -27,25 +32,18 @@ import {
   guardFields,
   guardGroups,
   guardIssue,
-  guardLogKinds,
   guardRemaining,
-  guardSlotLabel,
   guardSummary,
   guardTabs,
-  slotDetails,
   warmAvailable,
   warmLabel,
   warmResult,
-  type GuardBrand,
   type GuardLogin,
   type GuardController,
   type GuardForm,
-  type GuardOverview,
   type GuardView,
   type GuardWindow,
 } from "@t3tools/shared/custom/guard";
-import antigravityLogo from "../../../mobile/assets/antigravity.png";
-import { ClaudeAI, OpenAI } from "../components/Icons";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { Button } from "../components/ui/button";
@@ -66,58 +64,53 @@ import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useCustomText } from "./i18n/customText";
 import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { fetchWebCustomApi, resolveWebCustomApiTarget } from "./customHttpClient";
+import { type Controls, line, title, Card, Pairs, Provider } from "./GuardLayout";
+import { GuardStatus } from "./GuardStatus";
+
+function subscribeGuardNetwork(networkChanged: (online: boolean, changed?: boolean) => void) {
+  const connection = (navigator as Navigator & { connection?: EventTarget & { type?: string } })
+    .connection;
+  let previous = connection?.type;
+  const online = () => networkChanged(true);
+  const offline = () => networkChanged(false);
+  const changed = () => {
+    const type = connection?.type;
+    if (type === undefined || previous === type) return;
+    if (previous !== undefined) networkChanged(navigator.onLine, true);
+    previous = type;
+  };
+  if (!navigator.onLine) offline();
+  window.addEventListener("online", online);
+  window.addEventListener("offline", offline);
+  connection?.addEventListener("change", changed);
+  return () => {
+    window.removeEventListener("online", online);
+    window.removeEventListener("offline", offline);
+    connection?.removeEventListener("change", changed);
+  };
+}
 
 export function isGuardHost() {
   return isElectron;
 }
-type Controls = { c: GuardController; state: GuardView; data: GuardOverview };
-const line = "flex items-center justify-between gap-3";
-const title = "text-sm font-medium";
-const fieldClass = "h-8 min-w-0 rounded-lg border bg-background px-2 text-sm";
-function Card({ children }: { children: ReactNode }) {
-  return (
-    <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card text-card-foreground">
-      {children}
-    </div>
-  );
-}
-function Pairs({ rows }: { rows: string[][] }) {
-  return (
-    <dl className="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
-      {rows.map(([key, value]) => (
-        <div key={key} className={line}>
-          <dt className="shrink-0 text-muted-foreground">{key}</dt>
-          <dd className="text-right wrap-anywhere select-text">{value || "–"}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-function Provider({ id }: { id: GuardBrand }) {
-  if (id === "codex") return <OpenAI className="size-5 shrink-0" />;
-  if (id === "claude") return <ClaudeAI className="size-5 shrink-0" />;
-  if (id === "antigravity") return <img src={antigravityLogo} alt="" className="size-5 shrink-0" />;
-  return (
-    <svg viewBox="0 0 263 300" fill="currentColor" className="size-5 shrink-0" aria-hidden>
-      <path d="M1.84577e-10 100.797V38.6224C1.88813e-05 35.8899 1.45777 33.365 3.82414 31.9988L57.6539 0.920185C60.0203 -0.446051 62.9358 -0.446051 65.3022 0.920185L119.132 31.9988C121.498 33.3651 122.956 35.8899 122.956 38.6224V70.375C123.192 80.9262 128.769 91.103 138.577 96.7655C148.384 102.428 159.986 102.169 169.242 97.0979L196.74 81.2217C199.107 79.8554 202.022 79.8554 204.388 81.2217L258.218 112.3C260.585 113.667 262.042 116.191 262.042 118.924V181.081C262.042 183.814 260.585 186.339 258.218 187.705L204.388 218.783C202.022 220.15 199.107 220.15 196.74 218.783L169.464 203.036C160.173 197.847 148.465 197.536 138.579 203.244C128.772 208.906 123.195 219.083 122.959 229.634V261.378C122.959 264.111 121.501 266.635 119.135 268.002L65.3048 299.08C62.9384 300.447 60.0229 300.447 57.6566 299.08L3.82673 268.002C1.46036 266.635 0.00260562 264.111 0.00260562 261.378V199.221C0.0026245 196.488 1.46038 193.963 3.82675 192.597L57.6565 161.519C60.0229 160.152 62.9384 160.152 65.3048 161.519L92.8656 177.431C102.11 182.467 113.679 182.711 123.463 177.062C133.349 171.355 138.934 161.06 139.086 150.419C138.85 139.868 133.274 128.601 123.466 122.938C113.658 117.276 102.056 117.534 92.8007 122.606L65.1758 138.645C62.7991 140.025 59.8649 140.024 57.4894 138.642L3.80216 107.407C1.44816 106.038 -1.88809e-05 103.52 1.84577e-10 100.797Z" />
-    </svg>
-  );
-}
+const fieldClass =
+  "h-10 w-full min-w-0 rounded-lg border bg-background px-3 text-sm font-normal text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-inset focus:ring-ring/20";
 function Meter({ w, label }: { w?: GuardWindow | undefined; label: string }) {
   const text = guardText(useLocale());
   const passed = useDeadlinePassed(w?.resetsAt ? Date.parse(w.resetsAt) : null);
-  if (!w) return <span className="text-xs text-muted-foreground">–</span>;
-  const n = guardRemaining(w, passed);
+  const n = w ? guardRemaining(w, passed) : null;
   return (
-    <div className="min-w-0" aria-label={n === null ? text("Refresh due") : guardDate(w.resetsAt)}>
+    <div className="min-w-0" aria-label={w ? guardDate(w.resetsAt) : text("No quota information")}>
       <div className={line + " mb-1.5 text-xs"}>
         <span className="text-muted-foreground">{label}</span>
-        <span className="tabular-nums">{n === null ? text("Refresh due") : `${n}%`}</span>
+        <span className="font-semibold tabular-nums">
+          {!w ? "–" : n === null ? text("Refresh due") : `${n}%`}
+        </span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+      <div className="h-1.5 overflow-hidden rounded-full bg-foreground/8">
         {n !== null ? (
           <div
-            className={"h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-foreground/60")}
+            className={"h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-(--glimmer-ok)")}
             style={{ width: n + "%" }}
           />
         ) : null}
@@ -160,25 +153,34 @@ function LoginActions({
 }
 function Accounts({ c, data, state }: Controls) {
   const text = guardText(useLocale());
-  const summary = guardSummary(data);
+  const summary = guardSummary(data, state.statusStale);
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       <div className={line}>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="text-lg font-semibold tracking-tight">{text("Remaining quota")}</h2>
+          {state.updatedAt ? (
+            <span className="text-xs text-muted-foreground">
+              {text("Synced {time}", {
+                time: new Date(state.updatedAt).toTimeString().slice(0, 5),
+              })}
+            </span>
+          ) : null}
+        </div>
         <Button variant="ghost-muted" size="sm" onClick={() => c.tab("guards")}>
           {summary.ok ? (
-            <ShieldCheckIcon className="text-(--glimmer-ok)" />
+            <ShieldCheckIcon className="text-(--glimmer-ok-text)" />
           ) : (
             <ShieldAlertIcon className="text-destructive" />
           )}
           {summary.text}
         </Button>
-        <span className="text-xs text-muted-foreground">{text("Remaining quota")}</span>
       </div>
       {guardGroups.map((id) => {
         const accounts = data.accounts.filter((a) => a.provider === id);
         if (!accounts.length) return null;
         return (
-          <section key={id} className="space-y-2">
+          <section key={id} className="space-y-2.5">
             <div className={line + " min-h-8"}>
               <h2 className="flex items-center gap-2 text-sm font-semibold">
                 <Provider id={id} />
@@ -189,7 +191,7 @@ function Accounts({ c, data, state }: Controls) {
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={state.busy || data.busy}
+                  disabled={state.busy || data.busy || state.statusStale}
                   onClick={() => c.warm("all")}
                 >
                   {data.busy ? text("Warming up…") : text("Warm up all")}
@@ -204,17 +206,17 @@ function Accounts({ c, data, state }: Controls) {
                   name = data.notes[a.id]?.trim() || accountTitle(a);
                 return (
                   <div key={a.id}>
-                    <div className="flex items-center gap-3 px-4 py-3 hover:bg-muted/40">
+                    <div className="flex items-center gap-2 px-4 py-4 hover:bg-muted/30">
                       <button
                         type="button"
-                        className="grid min-w-0 flex-1 cursor-pointer items-center gap-x-5 gap-y-2 text-left @xl/guard:grid-cols-[minmax(0,2fr)_1fr_1fr]"
+                        className="grid min-w-0 flex-1 cursor-pointer items-center grid-cols-2 gap-x-6 gap-y-3 text-left @xl/guard:grid-cols-[minmax(0,2fr)_1fr_1fr]"
                         aria-expanded={open}
                         onClick={() => c.toggleAccount(a.id)}
                       >
-                        <div className="min-w-0">
+                        <div className="col-span-2 min-w-0 @xl/guard:col-span-1">
                           <div className="flex items-center gap-2 text-sm font-medium">
                             <Provider id={a.provider} />
-                            <span className="min-w-0 truncate">{name}</span>
+                            <span className="min-w-0 wrap-anywhere">{name}</span>
                           </div>
                           <div className="mt-1 truncate text-xs text-muted-foreground">
                             {[
@@ -245,8 +247,7 @@ function Accounts({ c, data, state }: Controls) {
                       </Button>
                     </div>
                     {open ? (
-                      <div className="space-y-3 border-t bg-muted/30 p-4">
-                        {entry ? <LoginActions entry={entry} c={c} copied={state.copied} /> : null}
+                      <div className="space-y-4 px-4 pb-4">
                         <Pairs
                           rows={accountDetails(a, {
                             title: name,
@@ -255,7 +256,10 @@ function Accounts({ c, data, state }: Controls) {
                             status: issue,
                           })}
                         />
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
+                          {entry ? (
+                            <LoginActions entry={entry} c={c} copied={state.copied} />
+                          ) : null}
                           <Button
                             variant="outline"
                             size="sm"
@@ -284,7 +288,7 @@ function Accounts({ c, data, state }: Controls) {
                             <Button
                               variant="outline"
                               size="sm"
-                              disabled={!a.ready || state.busy}
+                              disabled={!a.ready || state.busy || state.statusStale}
                               onClick={() => {
                                 if (a.slot) c.browser(a.slot);
                               }}
@@ -296,7 +300,9 @@ function Accounts({ c, data, state }: Controls) {
                           {id === "codex" ? (
                             <Button
                               size="sm"
-                              disabled={!warmAvailable(a) || state.busy}
+                              disabled={
+                                !warmAvailable(a) || state.busy || data.busy || state.statusStale
+                              }
                               onClick={() => c.warm("one", a.id)}
                             >
                               {text("Warm up")}
@@ -318,191 +324,126 @@ function Accounts({ c, data, state }: Controls) {
     </div>
   );
 }
-function Guards({ c, data, state }: Controls) {
-  const text = guardText(useLocale());
-  const g = data.guards.find((x) => x.id === state.selected);
-  const channels =
-    state.selected === "codex"
-      ? (["connections", "blocked", "events"] as const)
-      : (["connections", "blocked", "checks", "incidents"] as const);
-  return (
-    <>
-      <div className={line + " flex-wrap"}>
-        <div className="flex gap-1">
-          {data.guards.map((x) => (
-            <Button
-              key={x.id}
-              size="sm"
-              variant={x.id === state.selected ? "secondary" : "ghost-muted"}
-              onClick={() => c.guard(x.id)}
-            >
-              {x.name}
-            </Button>
-          ))}
-        </div>
-        <Button size="sm" variant="outline" disabled={state.busy} onClick={c.probe}>
-          {text("Refresh checks")}
-        </Button>
-      </div>
-      <div className="space-y-2">
-        <div className="text-xs text-muted-foreground">
-          {data.gateway ? text("Gateway online") : text("Gateway offline")} ·{" "}
-          {g?.online ? text("Blocked {count}", { count: g.blocked ?? 0 }) : text("Guard offline")}
-        </div>
-        <Card>
-          {g?.slots.map((s) => (
-            <div key={s.id}>
-              <button
-                type="button"
-                className={line + " w-full cursor-pointer p-4 text-sm hover:bg-muted/40"}
-                onClick={() => c.expand(String(s.id))}
-              >
-                <span className="shrink-0">{text("Slot {id}", { id: s.id })}</span>
-                <span className="min-w-0 flex-1 truncate text-left">
-                  {s.ip || text("Not verified")} · {s.country} · {s.node}
-                </span>
-                <span className="shrink-0 text-xs">{guardSlotLabel(s)}</span>
-                <ChevronDownIcon className="size-4" />
-              </button>
-              {state.expanded === String(s.id) ? (
-                <div className="space-y-4 bg-muted/30 p-4">
-                  <Pairs rows={slotDetails(s)} />
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!s.ready || state.busy}
-                      onClick={() => c.browser(s)}
-                    >
-                      {text("Isolated browser")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!s.ip}
-                      onClick={() => c.form({ kind: "adopt", slot: s })}
-                    >
-                      {text("Use this exit")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => c.form({ kind: "edit", slot: s })}
-                    >
-                      {text("Edit policy")}
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ))}
-        </Card>
-      </div>
-      <div className="space-y-3">
-        <div className={line}>
-          <h2 className={title}>{text("Live logs")}</h2>
-          <div className="flex gap-1">
-            {channels.map((k) => (
-              <Button
-                key={k}
-                size="xs"
-                variant={state.channel === k ? "secondary" : "ghost-muted"}
-                onClick={() => c.guard(state.selected, k)}
-              >
-                {guardLogKinds[k]}
-              </Button>
-            ))}
-          </div>
-        </div>
-        <Card>
-          {state.logs.length ? (
-            state.logs.map((l) => (
-              <div
-                key={[l.at, l.slot, l.target, l.result, l.ms, l.reason].join(":")}
-                className={line + " px-4 py-2 text-xs"}
-              >
-                <span className="text-muted-foreground">
-                  {guardDate(l.at)} ·{" "}
-                  {text("Slot {id}", { id: l.slot ?? state.selected.slice(-1) })}
-                </span>
-                <span className="flex-1 wrap-anywhere">
-                  {l.target} {l.result} {l.reason}
-                </span>
-                <span>{l.ms != null ? l.ms + " ms" : ""}</span>
-              </div>
-            ))
-          ) : (
-            <p className="p-4 text-sm text-muted-foreground">{text("No records")}</p>
-          )}
-        </Card>
-      </div>
-    </>
-  );
-}
 function Warm({ c, state, data }: Controls) {
   const text = guardText(useLocale());
-  const busy = state.busy || data.busy;
+  const busy = state.busy || data.busy || state.statusStale;
+  const accounts = data.accounts.filter((a) => a.provider === "codex");
+  const schedule = [
+    data.config.daily && data.config.time,
+    data.config.reset && text("After reset"),
+    data.config.notify && text("Reminders"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <>
-      <div className={line + " flex-wrap"}>
-        <h2 className={title}>{guardWarmModel}</h2>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="ghost-muted"
-            size="sm"
-            onClick={() => c.form({ kind: "config", settings: data.config })}
-          >
-            {text("Schedule and reminders")}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => c.warm("all", undefined, true)}
-          >
-            {text("Dry run")}
-          </Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => c.warm("cold")}>
-            {text("Warm up cold accounts only")}
-          </Button>
-          <Button size="sm" disabled={busy} onClick={() => c.warm("all")}>
-            {text("Warm up all")}
-          </Button>
-        </div>
-      </div>
       <Card>
-        {data.accounts
-          .filter((a) => a.provider === "codex")
-          .map((a) => (
-            <div key={a.id} className={line + " px-4 py-3 text-sm"}>
-              <Provider id={a.provider} />
-              <span className="min-w-0 flex-1 truncate">{accountTitle(a)}</span>
-              <span className="text-xs text-muted-foreground">{a.state}</span>
-              <Button
-                variant="outline"
-                size="xs"
-                disabled={busy || !warmAvailable(a)}
-                onClick={() => c.warm("one", a.id)}
-              >
-                {text("Warm up")}
-              </Button>
+        <div className="space-y-4 p-4 @lg/guard:p-5">
+          <div className={line + " flex-wrap"}>
+            <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+              <Provider id="codex" />
+              {guardWarmModel}
+            </h2>
+            <span className="text-xs text-muted-foreground">
+              {text("Ready to warm up")}{" "}
+              <strong className="ml-1 text-sm text-foreground tabular-nums">
+                {state.statusStale ? "–" : accounts.filter(warmAvailable).length} /{" "}
+                {accounts.length}
+              </strong>
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => c.warm("all", undefined, true)}
+            >
+              {text("Dry run")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || !accounts.length}
+              onClick={() => c.warm("cold")}
+            >
+              {text("Warm up cold accounts only")}
+            </Button>
+            <Button size="sm" disabled={busy || !accounts.length} onClick={() => c.warm("all")}>
+              {text("Warm up all")}
+            </Button>
+          </div>
+        </div>
+        <button
+          type="button"
+          className={
+            line +
+            " w-full cursor-pointer flex-wrap bg-muted/20 px-4 py-3 text-left text-sm hover:bg-muted/40 @lg/guard:px-5"
+          }
+          onClick={() => c.form({ kind: "config", settings: data.config })}
+        >
+          <span className="flex items-center gap-2">
+            <CalendarClockIcon className="size-4 text-muted-foreground" />
+            {text("Schedule and reminders")}
+          </span>
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            {schedule || text("Off")}
+            <ChevronDownIcon className="size-3.5 -rotate-90" />
+          </span>
+        </button>
+      </Card>
+      <Card>
+        {!accounts.length && (
+          <p className="p-4 text-sm text-muted-foreground">{text("No accounts")}</p>
+        )}
+        {accounts.map((a) => (
+          <div key={a.id} className={line + " px-4 py-3 text-sm"}>
+            <Provider id={a.provider} />
+            <div className="min-w-0 flex-1">
+              <p className="wrap-anywhere font-medium">
+                {data.notes[a.id]?.trim() || accountTitle(a)}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {[a.plan, a.state].filter(Boolean).join(" · ")}
+              </p>
             </div>
-          ))}
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={busy || !warmAvailable(a)}
+              onClick={() => c.warm("one", a.id)}
+            >
+              {text("Warm up")}
+            </Button>
+          </div>
+        ))}
       </Card>
       <h2 className={title}>{text("Warm-up history")}</h2>
       {data.error ? <p className="text-destructive">{data.error}</p> : null}
       <Card>
         {data.history.length ? (
-          data.history.map((x) => (
+          data.history.map((x, index) => (
             <div
-              key={[x.at, x.account, x.mode, x.status].join(":")}
-              className={line + " px-4 py-2 text-xs"}
+              key={[x.at, x.account, x.mode, x.status, index].join(":")}
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-xs @xl/guard:grid-cols-[7rem_minmax(0,1fr)_8rem_auto]"
             >
-              <span className="shrink-0 text-muted-foreground">
-                {guardDate(x.at)} · {warmLabel(x)}
+              <span className="text-muted-foreground tabular-nums">{guardDate(x.at)}</span>
+              <span className="col-start-1 row-start-1 wrap-anywhere text-sm @xl/guard:col-start-auto @xl/guard:row-start-auto">
+                {x.account}
               </span>
-              <span className="flex-1 truncate">{x.account}</span>
-              <span>
+              <span className="text-right text-muted-foreground @xl/guard:text-left">
+                {warmLabel(x)}
+              </span>
+              <span
+                className={
+                  "col-start-2 row-start-1 text-right @xl/guard:col-start-auto @xl/guard:row-start-auto " +
+                  (x.skip || x.dry
+                    ? "text-muted-foreground"
+                    : x.ok
+                      ? "text-(--glimmer-ok-text)"
+                      : "text-destructive")
+                }
+              >
                 {warmResult(x)} {x.status || ""}
               </span>
             </div>
@@ -519,55 +460,67 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
   const { saved, available } = guardLogins(data);
   return (
     <>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => c.form({ kind: "saveLogin" })}>
-          {text("Add login")}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => c.form({ kind: "importLogins", computer })}
-        >
-          {text("Import passwords")}
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => c.form({ kind: "export" })}>
-          {text("Encrypted backup")}
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => c.form({ kind: "import" })}>
-          {text("Restore backup")}
-        </Button>
+      <div className={line + " flex-wrap"}>
+        <h2 className="flex items-baseline gap-2 text-lg font-semibold tracking-tight">
+          {text("Saved logins")}
+          <span className="text-sm font-normal text-muted-foreground tabular-nums">
+            {saved.length}
+          </span>
+        </h2>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => c.form({ kind: "saveLogin" })}>
+            <PlusIcon />
+            {text("Add login")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => c.form({ kind: "importLogins", computer })}
+          >
+            <UploadIcon />
+            {text("Import passwords")}
+          </Button>
+        </div>
       </div>
       {saved.length ? (
         <Card>
           {saved.map(({ entry, provider, title, hint }) => (
             <div key={entry.id} className={line + " flex-wrap px-4 py-3"}>
-              {provider ? <Provider id={provider} /> : null}
-              <div className="min-w-32 flex-1">
-                <div className="truncate text-sm font-medium">{title}</div>
-                {hint ? (
-                  <div className="mt-1 truncate text-xs text-muted-foreground">{hint}</div>
+              <div className="flex min-w-0 basis-full items-center gap-3 @3xl/guard:flex-1">
+                {provider ? (
+                  <Provider id={provider} />
+                ) : (
+                  <KeyRoundIcon className="size-5 text-muted-foreground" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{title}</div>
+                  {hint ? (
+                    <div className="mt-1 truncate text-xs text-muted-foreground">{hint}</div>
+                  ) : null}
+                </div>
+                {!entry.hasPassword ? (
+                  <span className="text-xs text-(--glimmer-warn)">{text("No password saved")}</span>
                 ) : null}
               </div>
-              {!entry.hasPassword ? (
-                <span className="text-xs text-(--glimmer-warn)">{text("No password saved")}</span>
-              ) : null}
               <LoginActions entry={entry} c={c} copied={state.copied} />
-              <Button variant="outline" size="sm" onClick={() => void c.editLogin(entry)}>
-                {text("Edit")}
-              </Button>
-              <Button
-                variant="ghost-destructive"
-                size="sm"
-                onClick={() => c.form({ kind: "remove", entry })}
-              >
-                {text("Delete")}
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button variant="ghost-muted" size="sm" onClick={() => void c.editLogin(entry)}>
+                  {text("Edit")}
+                </Button>
+                <Button
+                  variant="ghost-destructive"
+                  size="sm"
+                  onClick={() => c.form({ kind: "remove", entry })}
+                >
+                  {text("Delete")}
+                </Button>
+              </div>
             </div>
           ))}
         </Card>
       ) : null}
       {available.length ? (
-        <section className="space-y-2">
+        <section className="space-y-2.5">
           <h2 className={title}>{text("Accounts without saved logins")}</h2>
           <Card>
             {available.map(({ account, title }) => (
@@ -591,6 +544,18 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
           {text("Save your username, password and two-step verification key here.")}
         </p>
       ) : null}
+      <div className={line + " mt-2 flex-wrap border-t pt-4"}>
+        <h2 className={title}>{text("Backup and restore")}</h2>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={() => c.form({ kind: "export" })}>
+            <DownloadIcon />
+            {text("Encrypted backup")}
+          </Button>
+          <Button size="sm" variant="ghost-muted" onClick={() => c.form({ kind: "import" })}>
+            {text("Restore backup")}
+          </Button>
+        </div>
+      </div>
     </>
   );
 }
@@ -612,7 +577,7 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
         if (!open && !state.busy) c.form(null);
       }}
     >
-      <DialogPopup {...(passwordOnly ? { initialFocus: passwordRef } : {})}>
+      <DialogPopup className="max-w-md" {...(passwordOnly ? { initialFocus: passwordRef } : {})}>
         <form
           className="flex min-h-0 flex-col"
           autoComplete={form.kind === "saveLogin" ? "on" : "off"}
@@ -630,11 +595,11 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
           <DialogPanel scrollFade={false}>
             {form.kind === "importLogins" ? (
               <>
-                <label className={line + " text-sm"}>
+                <label className="grid gap-2 rounded-lg border border-dashed bg-muted/20 p-4 text-sm">
                   {text("Choose CSV file")}
                   <input
                     type="file"
-                    className="max-w-56"
+                    className="w-full min-w-0 text-xs file:mr-3 file:cursor-pointer file:rounded-md file:bg-muted file:px-3 file:py-2"
                     accept=".csv,text/csv"
                     disabled={state.busy || form.reading}
                     onChange={(e) => {
@@ -664,13 +629,17 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
             {guardFields(form, fields).map((f) => (
               <label
                 key={f.key}
-                className={form.kind === "saveLogin" ? "grid gap-1.5 text-sm" : line + " text-sm"}
+                className={
+                  f.type === "toggle"
+                    ? line + " min-h-10 border-b text-sm"
+                    : "grid min-w-0 gap-1.5 text-stardust-body font-medium"
+                }
               >
                 {f.label}
                 {f.type === "file" ? (
                   <input
                     type="file"
-                    className="max-w-56"
+                    className="w-full min-w-0 text-xs file:mr-3 file:cursor-pointer file:rounded-md file:bg-muted file:px-3 file:py-2"
                     accept=".json"
                     onChange={(e) => {
                       saveBackup(undefined);
@@ -745,53 +714,59 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
 function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: string }) {
   const text = guardText(useLocale());
   const [c] = useState(() =>
-    createGuardView(async (op, body, signal) => {
-      const target = op === "importLogins" ? resolveWebCustomApiTarget(id) : undefined;
-      if (
-        target &&
-        !(target.isPrimaryTarget && !target.httpBaseUrl) &&
-        !guardImportConnectionAllowed(target.httpBaseUrl ?? "")
-      )
-        throw Error(text("Import on the host computer or use an encrypted connection."));
-      const response = await fetchWebCustomApi("/api/custom/ai-guard/" + op, {
-        environmentId: id,
-        target,
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal,
-        timeoutMs:
-          op === "warm" ? 300000 : op === "guard" || op === "refreshQuotas" ? 95000 : 18000,
-        throwOnHttpError: false,
-      });
-      if (op === "importLogins" && response.status === 404)
-        throw Error(text("Update and restart Glimmer on this computer to import passwords."));
-      if (op === "importLogins" && response.status === 400)
-        throw Error(
-          text("Could not import passwords. Check the accounts and select the file again."),
-        );
-      if (op === "refreshQuotas" && response.status === 404)
-        throw Error(text("Update and restart Glimmer on the selected computer to refresh quotas."));
-      if (!response.ok)
-        throw Error(
-          response.status === 403
-            ? text("This connection does not have administrator access.")
-            : response.status === 400
-              ? op === "saveLogin"
-                ? text("Check the login, two-step verification key and interval.")
-                : text("Check the input, exit status or backup passphrase.")
-              : text("Check Glimmer and the guard service on the selected computer."),
-        );
-      return response.json();
-    }, text),
+    createGuardView(
+      async (op, body, signal) => {
+        const target = op === "importLogins" ? resolveWebCustomApiTarget(id) : undefined;
+        if (
+          target &&
+          !(target.isPrimaryTarget && !target.httpBaseUrl) &&
+          !guardImportConnectionAllowed(target.httpBaseUrl ?? "")
+        )
+          throw Error(text("Import on the host computer or use an encrypted connection."));
+        const response = await fetchWebCustomApi("/api/custom/ai-guard/" + op, {
+          environmentId: id,
+          target,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal,
+          timeoutMs:
+            op === "warm" ? 300000 : op === "guard" || op === "refreshQuotas" ? 95000 : 18000,
+          throwOnHttpError: false,
+        });
+        if (op === "importLogins" && response.status === 404)
+          throw Error(text("Update and restart Glimmer on this computer to import passwords."));
+        if (op === "importLogins" && response.status === 400)
+          throw Error(
+            text("Could not import passwords. Check the accounts and select the file again."),
+          );
+        if (op === "refreshQuotas" && response.status === 404)
+          throw Error(
+            text("Update and restart Glimmer on the selected computer to refresh quotas."),
+          );
+        if (!response.ok)
+          throw Error(
+            response.status === 403
+              ? text("This connection does not have administrator access.")
+              : response.status === 400
+                ? op === "saveLogin"
+                  ? text("Check the login, two-step verification key and interval.")
+                  : text("Check the input, exit status or backup passphrase.")
+                : text("Check Glimmer and the guard service on the selected computer."),
+          );
+        return response.json();
+      },
+      text,
+      subscribeGuardNetwork,
+    ),
   );
   const state = useSyncExternalStore(c.subscribe, c.snapshot);
   const { data } = state;
   const props = data ? { data, state, c } : null;
   return (
     <ScrollArea className="min-h-0 flex-1" observeContent>
-      <WorkspacePageContainer width="wide" className="@container/guard gap-4">
-        <div className={line}>
+      <WorkspacePageContainer width="wide" className="@container/guard gap-5 px-4 pt-4 @lg:pt-5">
+        <div className={line + " min-w-0 flex-wrap border-b border-border/70 pb-4"}>
           <ToggleGroup
             aria-label={text("Guard tools")}
             variant="segmented"
@@ -833,7 +808,7 @@ function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: st
           state.tab === "accounts" ? (
             <Accounts {...props} />
           ) : state.tab === "guards" ? (
-            <Guards {...props} />
+            <GuardStatus {...props} />
           ) : state.tab === "warm" ? (
             <Warm {...props} />
           ) : (

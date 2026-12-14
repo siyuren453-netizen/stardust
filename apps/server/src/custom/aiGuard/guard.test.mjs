@@ -517,3 +517,59 @@ test("优先阻止检查后更换的代理槽位", async (t) => {
   const [row] = await runner.warm({ mode: "one", account: "codex/x" });
   NodeAssert.ok("skip" in row && row.skip === "出口变动");
 });
+
+test("offline snapshots and unrecognized permissions cannot report verified status", () => {
+  for (const g of [
+    normalize("claude1", {
+      snapshot: { running: false, ready: true, healthy: true, browser_grants: ["private.example"] },
+    }),
+    normalize("codex", {
+      gateway: { running: false, slots: [{ ready: true, browserGrants: ["private.example"] }] },
+    }),
+  ]) {
+    NodeAssert.equal(g.slots[0].ready, false);
+    NodeAssert.equal(g.slots[0].browserGrants, null);
+    NodeAssert.ok(!JSON.stringify(g).includes("private.example"));
+  }
+});
+
+test("历史日志只给界面传域名、结果和耗时，隐藏旧错误里的身份信息", () => {
+  const row = guardApi.logRecord(
+    {
+      at: "2026-01-01T00:00:00.123456+00:00",
+      slotId: 2,
+      target: "long.service.example:443",
+      reason: "读取失败 /Users/private/device 192.0.2.3",
+      currentIp: "192.0.2.3",
+      sessionId: "private-session",
+      result: "block",
+      connectMs: 0,
+      durationMs: 140,
+    },
+    "blocked",
+  );
+  NodeAssert.equal(row.target, "long.service.example:443");
+  NodeAssert.equal(row.at, 1767225600123);
+  NodeAssert.equal(row.result, "block");
+  NodeAssert.equal(row.connectMs, 0);
+  NodeAssert.equal(row.ms, 140);
+  NodeAssert.doesNotMatch(JSON.stringify(row), /private|192\.0\.2|Users/);
+  for (const bad of [
+    "192.0.2.10:443",
+    "[2001:db8::10]:443",
+    "aa:bb:cc:dd:ee:ff",
+    "/Users/private",
+    "https://private.test/?session=1",
+  ]) {
+    const event = guardApi.logRecord(
+      { host: bad, reason: bad, event: bad, at: bad, slotId: bad, connectMs: bad },
+      "events",
+    );
+    NodeAssert.ok(!JSON.stringify(event).includes(bad));
+  }
+  NodeAssert.equal(guardApi.logRecord({ result: "allow" }, "checks").reason, "发送前核验");
+  NodeAssert.equal(
+    guardApi.logRecord({ result: "block", reason_zh: "目标域名已被策略拦截" }, "blocked").reason,
+    "目标域名已被策略拦截",
+  );
+});

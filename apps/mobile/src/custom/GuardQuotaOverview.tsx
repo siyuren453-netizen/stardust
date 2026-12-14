@@ -172,7 +172,7 @@ function Meter({
           adjustsFontSizeToFit
           style={{
             flexShrink: 1,
-            fontSize: amount === null ? 13 : compact ? 16 : 21,
+            fontSize: amount === null ? 13 : compact ? 16 : 22,
             fontWeight: amount === null ? "500" : "700",
             color,
           }}
@@ -187,7 +187,7 @@ function Meter({
               height: 5,
               width: `${amount}%`,
               borderRadius: 3,
-              backgroundColor: amount <= 10 ? t.bad : t.accent,
+              backgroundColor: amount <= 10 ? t.bad : t.ok,
             }}
           />
         </View>
@@ -218,7 +218,7 @@ function Windows({
     return empty ? <Text style={{ fontSize: 13, color: t.t2 }}>{empty}</Text> : null;
   }
   return (
-    <View style={{ ...row, gap: 20, alignItems: "flex-start" }}>
+    <View style={{ ...row, gap: 16, alignItems: "flex-start" }}>
       {five ? <Meter compact={compact} title={text("5 hours")} value={five} /> : null}
       {week ? <Meter compact={compact} title={text("7 days")} value={week} /> : null}
     </View>
@@ -227,6 +227,7 @@ function Windows({
 
 type Props = {
   data: GuardOverview;
+  stale: boolean;
   refreshing: boolean;
   busy: boolean;
   onRefresh: () => void;
@@ -268,9 +269,9 @@ function ProviderCard({
   return (
     <View
       style={{
-        borderRadius: 22,
+        borderRadius: 16,
         borderCurve: "continuous",
-        paddingHorizontal: 16,
+        paddingHorizontal: 14,
         backgroundColor: t.surfaceCardSolid,
       }}
     >
@@ -280,7 +281,7 @@ function ProviderCard({
         style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
         onPress={() => setShowAccounts((expanded) => !expanded)}
       >
-        <View style={{ ...row, minHeight: 49, gap: 9 }}>
+        <View style={{ ...row, minHeight: 52, gap: 9 }}>
           <View
             style={{
               width: 29,
@@ -332,7 +333,7 @@ function ProviderCard({
                   accessibilityRole="button"
                   accessibilityState={{ expanded: open }}
                   onPress={() => onToggleAccount(a.id)}
-                  style={{ paddingVertical: 12, gap: 9 }}
+                  style={{ paddingVertical: 12, gap: 12 }}
                 >
                   <View style={{ ...row, gap: 9, minHeight: 20 }}>
                     <GuardAccountIcon provider={a.provider} />
@@ -384,6 +385,7 @@ function ProviderCard({
 
 export function GuardQuotaOverview({
   data,
+  stale,
   refreshing,
   busy,
   onRefresh,
@@ -396,13 +398,13 @@ export function GuardQuotaOverview({
   const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
   const now = useQuotaTime(data.accounts);
-  const summary = guardSummary(data);
+  const summary = guardSummary(data, stale);
   return (
     <>
       <View
         style={{ ...row, justifyContent: "space-between", paddingHorizontal: 3, paddingTop: 3 }}
       >
-        <Text accessibilityRole="header" style={{ color: t.t1, fontSize: 20, fontWeight: "700" }}>
+        <Text accessibilityRole="header" style={{ color: t.t1, fontSize: 19, fontWeight: "600" }}>
           {text("Remaining quota")}
         </Text>
         <View style={{ ...row, flexShrink: 1, gap: 12 }}>
@@ -428,6 +430,31 @@ export function GuardQuotaOverview({
           </Pressable>
         </View>
       </View>
+      <View style={{ ...row, justifyContent: "space-between", paddingHorizontal: 3 }}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onGuards}
+          style={{ ...row, flexShrink: 1, minHeight: 34 }}
+        >
+          <View
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 4,
+              backgroundColor: summary.ok && data.guards.length ? t.ok : t.warn,
+            }}
+          />
+          <Text numberOfLines={1} style={{ flexShrink: 1, color: t.t2, fontSize: 13 }}>
+            {stale || data.guards.length ? summary.text : text("No guards")}
+          </Text>
+          <SymbolView name="chevron.right" size={11} tintColor={t.accentText} />
+        </Pressable>
+        {updatedAt ? (
+          <Text style={{ fontSize: 12.5, color: t.t2 }}>
+            {text("Synced {time}", { time: new Date(updatedAt).toTimeString().slice(0, 5) })}
+          </Text>
+        ) : null}
+      </View>
       {guardGroups.map((provider) => {
         const accounts = data.accounts
           .filter((a) => a.provider === provider)
@@ -446,31 +473,6 @@ export function GuardQuotaOverview({
         ) : null;
       })}
       {!data.accounts.length ? <Text style={{ color: t.t2 }}>{text("No accounts")}</Text> : null}
-      <View style={{ ...row, justifyContent: "space-between", paddingHorizontal: 3 }}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={onGuards}
-          style={{ ...row, flexShrink: 1, minHeight: 44 }}
-        >
-          <View
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: 4,
-              backgroundColor: summary.ok && data.guards.length ? t.ok : t.warn,
-            }}
-          />
-          <Text numberOfLines={1} style={{ flexShrink: 1, color: t.accentText, fontSize: 14 }}>
-            {data.guards.length ? summary.text : text("No guards")}
-          </Text>
-          <SymbolView name="chevron.right" size={11} tintColor={t.accentText} />
-        </Pressable>
-        {updatedAt ? (
-          <Text style={{ fontSize: 12.5, color: t.t2 }}>
-            {text("Synced {time}", { time: new Date(updatedAt).toTimeString().slice(0, 5) })}
-          </Text>
-        ) : null}
-      </View>
     </>
   );
 }

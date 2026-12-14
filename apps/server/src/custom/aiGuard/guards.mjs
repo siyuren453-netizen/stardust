@@ -62,6 +62,71 @@ function safe(value) {
         .slice(0, 180)
     : "";
 }
+const logResults = new Set([
+  "tunnel",
+  "connected",
+  "allow",
+  "block",
+  "blocked",
+  "direct",
+  "success",
+  "recovered",
+  "started",
+  "slot_recovered",
+  "slot_degraded",
+  "slot_adopted",
+  "gateway_started",
+]);
+function safeReason(value) {
+  if (typeof value !== "string" || !value || value === "ok") return "";
+  if (value === "local_oauth_callback") return "本机登录回调";
+  // Old records can contain raw exception details. Keep only bounded messages without identifiers.
+  return /^[\u3400-\u9fff，。；：、（） ]{1,96}$/u.test(
+    value.replace(/IP|HTTPS|Surge Verge|443/g, ""),
+  )
+    ? value.slice(0, 120)
+    : "已隐藏详细信息";
+}
+export function logRecord(record, channel) {
+  const raw = record.host || record.target;
+  const target =
+    typeof raw === "string" &&
+    raw.length <= 259 &&
+    /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?::\d{1,5})?$/i.test(raw)
+      ? raw
+      : "";
+  const result = record.result || record.action || record.event || record.type;
+  const time = record.at ?? record.ts;
+  const timestamp =
+    typeof time === "number"
+      ? time
+      : typeof time === "string" && /^\d{4}-\d\d-\d\dT[\d:.+Z-]+$/.test(time)
+        ? Date.parse(time)
+        : NaN;
+  const duration = (ms) => (Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined);
+  return {
+    at: Number.isFinite(timestamp) ? timestamp : "",
+    slot:
+      Number.isInteger(record.slotId) && record.slotId >= 1 && record.slotId <= 7
+        ? record.slotId
+        : undefined,
+    target,
+    result: result === "dynamic_ip_change" ? "出口已变更" : logResults.has(result) ? result : "",
+    reason:
+      channel === "checks"
+        ? "发送前核验"
+        : safeReason(record.reason_zh || record.reason || record.message || record.detail),
+    ms: duration(record.durationMs),
+    connectMs: duration(record.connectMs),
+  };
+}
+function browserGrants(value) {
+  const permissions = ["geolocation", "media_stream_camera", "media_stream_mic"];
+  return Array.isArray(value) && value.every((key) => permissions.includes(key))
+    ? permissions.filter((key) => value.includes(key))
+    : null;
+}
+
 export function normalize(id, r) {
   if (id === "codex") {
     const g = r.gateway;
@@ -80,13 +145,14 @@ export function normalize(id, r) {
         changes: s.dynamicChanges24h,
         allowed: s.allowedIp,
         mode: s.guardMode,
-        ready: !!s.ready,
+        ready: g.running === true && s.ready === true,
+        browserGrants: browserGrants(s.browserGrants),
         verified: s.lastVerifiedAt,
         active: s.activeConnections,
         blocked: s.blockedConnections,
         total: s.totalConnections,
         standby: s.standby,
-        reason: safe(s.reason),
+        reason: safeReason(s.reason),
         risk: s.dynamicIntel?.riskScore,
       })),
     };
@@ -106,12 +172,16 @@ export function normalize(id, r) {
         country: s.country_code || (/韩国|🇰🇷/.test(s.node) ? "KR · 节点标注" : ""),
         allowed: s.allowed_ip,
         mode: s.guard_mode,
-        ready: !!(s.healthy && s.ready),
+        ready: s.running === true && s.healthy === true && s.ready === true,
+        browserGrants: browserGrants(s.browser_grants),
+        rechecking: s.probe_degraded === true,
+        restartRequired: s.claude_restart_required === true,
+        pathMismatch: s.claude_path_mismatch === true,
         verified: s.last_verified_at,
         active: s.connections,
         blocked: s.blocked,
         total: s.total,
-        reason: safe(s.reason),
+        reason: safeReason(s.reason),
       },
     ],
   };
@@ -212,14 +282,6 @@ export async function guardAction(input) {
     }
   }
   const r = await cli(id, args);
-  if (action === "logs")
-    return r.records.map((x) => ({
-      at: x.at ?? x.ts,
-      slot: x.slotId,
-      target: safe(x.host || x.target || x.currentIp),
-      result: safe(x.result || x.action || x.event || x.type),
-      reason: safe(x.reason_zh || x.reason || x.message),
-      ms: x.durationMs,
-    }));
+  if (action === "logs") return r.records.map((record) => logRecord(record, input.channel));
   return { ok: true };
 }

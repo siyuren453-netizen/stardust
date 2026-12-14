@@ -1,35 +1,30 @@
-import { useLocale } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useLocale } from "gt-react-native";
 import {
   accountDetails,
   accountTitle,
   guardText,
-  guardSummary,
   guardWarmModel,
   createGuardView,
   guardImportConnectionAllowed,
   guardLogins,
   loginActions,
   guardDate,
-  guardLogKinds,
-  guardSlotLabel,
   guardTabs,
-  slotDetails,
   warmAvailable,
   warmLabel,
   warmResult,
   type GuardAccount,
   type GuardLogin,
   type GuardController,
-  type GuardOverview,
   type GuardView,
 } from "@t3tools/shared/custom/guard";
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
-import { useState, useSyncExternalStore, useMemo, type ReactNode } from "react";
+import * as Network from "expo-network";
+import { useState, useSyncExternalStore, useMemo } from "react";
 import { Pressable, View, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ProviderIcon } from "../components/ProviderIcon";
 import { AppText as Text } from "../components/ui/AppText";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { SymbolView } from "../components/ui/AppSymbol";
@@ -47,70 +42,34 @@ import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsCont
 import { usePreparedConnection } from "../state/session";
 import { resolveMobileCustomApiConnection } from "./customApiClient";
 import { fetchCustomApi } from "./customHttp";
+import { type Controls, row, space, Card, Link, DetailRows } from "./GuardLayout";
+import { GuardStatus } from "./GuardStatus";
 
-type Controls = { c: GuardController; data: GuardOverview; state: GuardView };
-const row = { flexDirection: "row", alignItems: "center", gap: 10 } as const;
-const space = { ...row, justifyContent: "space-between" } as const;
-function Card({ children }: { children: ReactNode }) {
-  const t = useGlimmerDepthTokens();
-  return (
-    <View
-      style={{
-        backgroundColor: t.surfaceCardSolid,
-        borderRadius: 22,
-        borderCurve: "continuous",
-        paddingHorizontal: 16,
-      }}
-    >
-      {children}
-    </View>
-  );
+function subscribeGuardNetwork(networkChanged: (online: boolean, changed?: boolean) => void) {
+  let received = false;
+  let previous: Network.NetworkStateType | undefined;
+  const update = (current: Network.NetworkState) => {
+    if (current.isConnected === undefined) return;
+    received = true;
+    const type = current.isConnected ? current.type : undefined;
+    networkChanged(
+      current.isConnected,
+      type !== undefined && previous !== undefined && type !== previous,
+    );
+    previous = type;
+  };
+  const listener = Network.addNetworkStateListener(update);
+  void Network.getNetworkStateAsync()
+    .then((initial) => {
+      if (!received) update(initial);
+    })
+    .catch(() => undefined);
+  return () => {
+    received = true;
+    listener.remove();
+  };
 }
-function Link({
-  label,
-  onPress,
-  disabled,
-  destructive,
-}: {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-  destructive?: boolean;
-}) {
-  const t = useGlimmerDepthTokens();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        opacity: disabled ? 0.4 : pressed ? 0.65 : 1,
-        minHeight: 38,
-        justifyContent: "center",
-      })}
-    >
-      <Text style={{ fontSize: 14, fontWeight: "500", color: destructive ? t.bad : t.accentText }}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-function DetailRows({ rows }: { rows: string[][] }) {
-  const t = useGlimmerDepthTokens();
-  if (!rows.length) return null;
-  return (
-    <View style={{ gap: 9, paddingVertical: 10 }}>
-      {rows.map(([name, value]) => (
-        <View key={name} style={space}>
-          <Text style={{ color: t.t2, fontSize: 13 }}>{name}</Text>
-          <Text selectable style={{ flex: 1, textAlign: "right", fontSize: 13, color: t.t1 }}>
-            {value || "–"}
-          </Text>
-        </View>
-      ))}
-    </View>
-  );
-}
+
 function LoginActions({
   entry,
   c,
@@ -191,7 +150,7 @@ function AccountDetails({
         {a.slot ? (
           <Link
             label={text("Isolated browser")}
-            disabled={state.busy || !a.ready}
+            disabled={state.busy || state.statusStale || !a.ready}
             onPress={() => {
               if (a.slot) c.browser(a.slot);
             }}
@@ -200,264 +159,11 @@ function AccountDetails({
         {a.provider === "codex" ? (
           <Link
             label={text("Warm up")}
-            disabled={state.busy || !warmAvailable(a)}
+            disabled={state.busy || state.statusStale || !warmAvailable(a)}
             onPress={() => c.warm("one", a.id)}
           />
         ) : null}
       </View>
-    </>
-  );
-}
-function Guards({ c, state, data }: Controls) {
-  const text = guardText(useLocale());
-  const t = useGlimmerDepthTokens();
-  const g = data.guards.find((x) => x.id === state.selected);
-  const channels =
-    state.selected === "codex"
-      ? (["connections", "blocked", "events"] as const)
-      : (["connections", "blocked", "checks", "incidents"] as const);
-  const healthy = data.guards.length > 0 && guardSummary(data).ok;
-  const online = data.guards.filter((guard) => guard.online).length;
-  const subtitle = [
-    data.gateway ? text("Gateway online") : text("Gateway offline"),
-    online === 1 ? text("1 guard online") : text("{count} guards online", { count: online }),
-  ].join(" · ");
-  const heading = { color: t.t1, fontSize: 19, fontWeight: "700" } as const;
-  const divider = { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.hairlineStrong };
-  return (
-    <>
-      <Card>
-        <View style={{ ...row, minHeight: 73, gap: 12 }}>
-          <SymbolView
-            name={healthy ? "checkmark.shield" : "exclamationmark.shield"}
-            size={32}
-            tintColor={healthy ? t.ok : t.warn}
-          />
-          <View style={{ flex: 1, gap: 3 }}>
-            <Text accessibilityRole="header" style={heading}>
-              {healthy ? text("Running normally") : text("Needs attention")}
-            </Text>
-            <Text style={{ color: t.t2, fontSize: 14 }}>{subtitle}</Text>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={text("Refresh")}
-            disabled={state.busy}
-            style={({ pressed }) => ({
-              minHeight: 44,
-              minWidth: 44,
-              alignItems: "center",
-              justifyContent: "center",
-              opacity: pressed || state.busy ? 0.5 : 1,
-            })}
-            onPress={() => void c.refresh()}
-          >
-            <SymbolView name="arrow.clockwise" tintColor={t.accentText} size={21} />
-          </Pressable>
-        </View>
-        <View style={{ ...space, ...divider, minHeight: 48 }}>
-          {data.guards.length ? (
-            <Menu
-              actions={data.guards.map(({ id, name }) => ({
-                id,
-                title: name,
-                state: id === state.selected ? "on" : "off",
-              }))}
-              onPressAction={({ nativeEvent }) => {
-                const selected = data.guards.find((x) => x.id === nativeEvent.event);
-                if (selected && selected.id !== state.selected) c.guard(selected.id);
-              }}
-            >
-              <Pressable
-                style={{ ...row, minHeight: 44 }}
-                accessibilityRole="button"
-                accessibilityLabel={g?.name ?? text("Guard")}
-              >
-                {g ? (
-                  <ProviderIcon provider={g.id === "codex" ? "codex" : "claudeAgent"} size={23} />
-                ) : null}
-                <Text style={{ fontSize: 16, fontWeight: "600", color: t.t1 }}>
-                  {g?.name ?? text("Guard")}
-                </Text>
-                <SymbolView name="chevron.down" size={11} tintColorClassName="accent-icon-muted" />
-              </Pressable>
-            </Menu>
-          ) : (
-            <Text style={{ color: t.t2 }}>{text("No guards")}</Text>
-          )}
-          <Text style={{ fontSize: 14, color: t.t2, flexShrink: 1, textAlign: "right" }}>
-            {!g?.online
-              ? text("Guard offline")
-              : g.blocked == null
-                ? text("Blocked count unknown")
-                : text("Blocked {count}", { count: g.blocked })}
-          </Text>
-        </View>
-      </Card>
-      <View style={{ ...space, paddingHorizontal: 3 }}>
-        <Text accessibilityRole="header" style={heading}>
-          {text("Slot status")}
-        </Text>
-        {g ? <Link label={text("Refresh checks")} disabled={state.busy} onPress={c.probe} /> : null}
-      </View>
-      <Card>
-        {g?.slots.length ? (
-          g.slots.map((s, index) => {
-            const open = state.expanded === String(s.id);
-            const statusColor = s.standby ? t.t3 : s.ready ? t.ok : t.bad;
-            return (
-              <View key={s.id} style={index ? divider : undefined}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: open }}
-                  style={{ ...row, gap: 12, minHeight: 54 }}
-                  onPress={() => c.expand(String(s.id))}
-                >
-                  <View
-                    style={{
-                      minWidth: 30,
-                      minHeight: 30,
-                      borderRadius: 9,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: s.standby ? t.surfaceSubtle : t.accentSoft,
-                    }}
-                  >
-                    <Text
-                      className="tabular-nums"
-                      style={{
-                        color: s.standby ? t.t2 : t.accentText,
-                        fontSize: 14,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {String(s.id).padStart(2, "0")}
-                    </Text>
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    ellipsizeMode="middle"
-                    style={{ flex: 1, color: t.t1, fontSize: 16 }}
-                  >
-                    {s.node || text("Slot {id}", { id: s.id })}
-                  </Text>
-                  <View
-                    style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: statusColor }}
-                  />
-                  <Text style={{ color: statusColor, fontSize: 14 }}>{guardSlotLabel(s)}</Text>
-                  <SymbolView
-                    name={open ? "chevron.down" : "chevron.right"}
-                    size={12}
-                    tintColorClassName="accent-icon-muted"
-                  />
-                </Pressable>
-                {open ? (
-                  <>
-                    <DetailRows
-                      rows={[
-                        [
-                          text("Current exit"),
-                          [s.ip || text("Not verified"), s.country].filter(Boolean).join(" · "),
-                        ],
-                        ...slotDetails(s),
-                      ]}
-                    />
-                    <View style={{ ...space, flexWrap: "wrap", rowGap: 0 }}>
-                      <Link
-                        label={text("Isolated browser")}
-                        disabled={!s.ready || state.busy}
-                        onPress={() => c.browser(s)}
-                      />
-                      <Link
-                        label={text("Use this exit")}
-                        disabled={!s.ip}
-                        onPress={() => c.form({ kind: "adopt", slot: s })}
-                      />
-                      <Link
-                        label={text("Edit policy")}
-                        onPress={() => c.form({ kind: "edit", slot: s })}
-                      />
-                    </View>
-                  </>
-                ) : null}
-              </View>
-            );
-          })
-        ) : (
-          <Text style={{ color: t.t2, paddingVertical: 16 }}>{text("No slots")}</Text>
-        )}
-      </Card>
-      <View style={{ ...space, paddingHorizontal: 3, paddingTop: 6 }}>
-        <Text accessibilityRole="header" style={heading}>
-          {text("Live logs")}
-        </Text>
-        {state.logsUpdatedAt ? (
-          <Text style={{ fontSize: 12.5, color: t.t2 }}>
-            {text("Updated {time}", {
-              time: new Date(state.logsUpdatedAt).toTimeString().slice(0, 5),
-            })}
-          </Text>
-        ) : null}
-      </View>
-      <SegmentedControl
-        size="compact"
-        options={channels.map((k) => ({ value: k, label: guardLogKinds[k] }))}
-        selected={state.channel}
-        onSelect={(v) => c.guard(state.selected, v)}
-      />
-      <Card>
-        {state.logs.length ? (
-          state.logs.map((l, index) => {
-            const stamp = new Date(l.at);
-            const slot = l.slot ?? (state.selected === "codex" ? null : state.selected.slice(-1));
-            const ok = /^(ok|connected|success|allowed|成功|连接成功|正常)$/iu.test(l.result);
-            const id = JSON.stringify([l.at, l.slot, l.target, l.result, l.ms, l.reason, index]);
-            const open = state.expanded === id;
-            return (
-              <Pressable
-                key={id}
-                accessibilityRole="button"
-                accessibilityState={{ expanded: open }}
-                style={index ? divider : undefined}
-                onPress={() => c.expand(id)}
-              >
-                <View style={{ ...row, minHeight: 44 }}>
-                  <Text className="tabular-nums" style={{ color: t.t2, fontSize: 13 }}>
-                    {Number.isFinite(stamp.getTime()) ? stamp.toTimeString().slice(0, 8) : "–"}
-                  </Text>
-                  {slot != null ? (
-                    <Text style={{ color: t.t1, fontSize: 14 }}>
-                      {text("Slot {id}", { id: slot })}
-                    </Text>
-                  ) : null}
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      flex: 1,
-                      fontSize: 14,
-                      color: ok ? t.ok : state.channel === "blocked" ? t.bad : t.t1,
-                    }}
-                  >
-                    {l.result || l.reason || l.target || "–"}
-                  </Text>
-                  {l.ms != null ? (
-                    <Text className="tabular-nums" style={{ color: t.t2, fontSize: 13 }}>
-                      {l.ms} ms
-                    </Text>
-                  ) : null}
-                </View>
-                {open ? (
-                  <Text selectable style={{ paddingBottom: 12, fontSize: 13, color: t.t2 }}>
-                    {[guardDate(l.at), l.target, l.result, l.reason].filter(Boolean).join(" · ")}
-                  </Text>
-                ) : null}
-              </Pressable>
-            );
-          })
-        ) : (
-          <Text className="py-4 text-foreground-muted">{text("No records")}</Text>
-        )}
-      </Card>
     </>
   );
 }
@@ -471,19 +177,27 @@ function Warm({ c, state, data }: Controls) {
     .filter(Boolean)
     .join(" · ");
   const t = useGlimmerDepthTokens(),
-    busy = state.busy || data.busy;
+    busy = state.busy || data.busy || state.statusStale;
+  const accounts = data.accounts.filter((a) => a.provider === "codex");
   return (
     <>
       <Card>
-        <View style={space}>
-          <Text className="text-base font-t3-semibold">{guardWarmModel}</Text>
+        <View style={{ ...space, paddingTop: 12 }}>
+          <View style={row}>
+            <GuardAccountIcon provider="codex" />
+            <Text className="text-lg font-t3-semibold">{guardWarmModel}</Text>
+          </View>
           <Link
             label={text("Dry run")}
             disabled={busy}
             onPress={() => c.warm("all", undefined, true)}
           />
         </View>
-        <View style={row}>
+        <Text style={{ color: t.t2, fontSize: 13 }}>
+          {text("Ready to warm up")}　
+          {state.statusStale ? "–" : accounts.filter(warmAvailable).length} / {accounts.length}
+        </Text>
+        <View style={{ ...row, columnGap: 20, paddingVertical: 7, flexWrap: "wrap" }}>
           <Link label={text("Warm up all")} disabled={busy} onPress={() => c.warm("all")} />
           <Link
             label={text("Warm up cold accounts only")}
@@ -491,29 +205,33 @@ function Warm({ c, state, data }: Controls) {
             onPress={() => c.warm("cold")}
           />
         </View>
-        {data.accounts
-          .filter((x) => x.provider === "codex")
-          .map((a) => (
-            <View
-              key={a.id}
-              style={{
-                ...space,
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: t.hairline,
-              }}
-            >
-              <GuardAccountIcon provider={a.provider} />
-              <Text className="min-w-0 flex-1" numberOfLines={1} ellipsizeMode="middle">
-                {accountTitle(a)}
-              </Text>
-              <Text style={{ fontSize: 12, color: t.t2 }}>{a.state}</Text>
-              <Link
-                label={text("Warm up")}
-                disabled={!warmAvailable(a) || busy}
-                onPress={() => c.warm("one", a.id)}
-              />
-            </View>
-          ))}
+      </Card>
+      <Card>
+        {accounts.length === 0 && (
+          <Text style={{ paddingVertical: 16, color: t.t2 }}>{text("No accounts")}</Text>
+        )}
+        {accounts.map((a, index) => (
+          <View
+            key={a.id}
+            style={{
+              ...space,
+              minHeight: 52,
+              borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
+              borderTopColor: t.hairline,
+            }}
+          >
+            <GuardAccountIcon provider={a.provider} />
+            <Text className="min-w-0 flex-1" numberOfLines={1} ellipsizeMode="middle">
+              {accountTitle(a)}
+            </Text>
+            <Text style={{ fontSize: 12, color: t.t2 }}>{a.state}</Text>
+            <Link
+              label={text("Warm up")}
+              disabled={!warmAvailable(a) || busy}
+              onPress={() => c.warm("one", a.id)}
+            />
+          </View>
+        ))}
       </Card>
       <Card>
         <Pressable
@@ -546,7 +264,7 @@ function Warm({ c, state, data }: Controls) {
                   {guardDate(x.at)} · {warmLabel(x)}
                 </Text>
               </View>
-              <Text style={{ fontSize: 12, color: t.t2 }}>
+              <Text style={{ fontSize: 12, color: x.skip || x.dry ? t.t2 : x.ok ? t.ok : t.bad }}>
                 {warmResult(x)} {x.status || ""}
               </Text>
             </View>
@@ -566,9 +284,14 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
   const expanded = !saved.length || showAvailable;
   return (
     <>
-      <View style={{ ...space, flexWrap: "wrap", rowGap: 0, paddingLeft: 3 }}>
+      <View style={{ ...space, flexWrap: "wrap", rowGap: 0 }}>
+        <Text accessibilityRole="header" style={{ color: t.t1, fontSize: 18, fontWeight: "600" }}>
+          {text("Saved logins")}　{saved.length}
+        </Text>
         <Link label={text("Add login")} onPress={() => c.form({ kind: "saveLogin" })} />
-        <View style={{ ...row, gap: 8 }}>
+      </View>
+      <View style={{ ...space, marginTop: -10 }}>
+        <View style={{ ...space, flex: 1 }}>
           <Link
             label={text("Import passwords")}
             onPress={() => c.form({ kind: "importLogins", computer })}
@@ -585,9 +308,11 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={text("Backup and restore")}
-              style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+              style={{ minHeight: 44, alignItems: "center", justifyContent: "center" }}
             >
-              <SymbolView name="ellipsis.circle" size={22} tintColor={t.accentText} />
+              <Text style={{ color: t.accentText, fontSize: 14 }}>
+                {text("Backup and restore")}
+              </Text>
             </Pressable>
           </Menu>
         </View>
@@ -600,7 +325,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
               <View
                 key={entry.id}
                 style={{
-                  paddingVertical: 6,
+                  paddingVertical: 10,
                   borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
                   borderTopColor: t.hairline,
                 }}
@@ -821,44 +546,48 @@ function GuardClient({
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
   const c = useMemo(
     () =>
-      createGuardView(async (op, body, signal) => {
-        if (!prepared) throw Error(text("Computer disconnected"));
-        const connection = resolveMobileCustomApiConnection(prepared);
-        if (!connection) throw Error(text("Computer disconnected"));
-        if (op === "importLogins" && !guardImportConnectionAllowed(connection.httpBaseUrl))
-          throw Error(text("Import on the host computer or use an encrypted connection."));
-        const response = await fetchCustomApi({
-          connection,
-          pathname: "/api/custom/ai-guard/" + op,
-          method: "POST",
-          includeJsonContentType: true,
-          body: JSON.stringify(body),
-          signal,
-          timeoutMs:
-            op === "warm" ? 300000 : op === "guard" || op === "refreshQuotas" ? 95000 : 18000,
-        });
-        if (op === "importLogins" && response.status === 404)
-          throw Error(text("Update and restart Glimmer on this computer to import passwords."));
-        if (op === "importLogins" && response.status === 400)
-          throw Error(
-            text("Could not import passwords. Check the accounts and select the file again."),
-          );
-        if (op === "refreshQuotas" && response.status === 404)
-          throw Error(
-            text("Update and restart Glimmer on the selected computer to refresh quotas."),
-          );
-        if (!response.ok)
-          throw Error(
-            response.status === 403
-              ? text("This connection does not have administrator access.")
-              : response.status === 400
-                ? op === "saveLogin"
-                  ? text("Check the login, two-step verification key and interval.")
-                  : text("Check the input, exit status or backup passphrase.")
-                : text("Check the Glimmer version and guard status on the selected computer."),
-          );
-        return response.json();
-      }, text),
+      createGuardView(
+        async (op, body, signal) => {
+          if (!prepared) throw Error(text("Computer disconnected"));
+          const connection = resolveMobileCustomApiConnection(prepared);
+          if (!connection) throw Error(text("Computer disconnected"));
+          if (op === "importLogins" && !guardImportConnectionAllowed(connection.httpBaseUrl))
+            throw Error(text("Import on the host computer or use an encrypted connection."));
+          const response = await fetchCustomApi({
+            connection,
+            pathname: "/api/custom/ai-guard/" + op,
+            method: "POST",
+            includeJsonContentType: true,
+            body: JSON.stringify(body),
+            signal,
+            timeoutMs:
+              op === "warm" ? 300000 : op === "guard" || op === "refreshQuotas" ? 95000 : 18000,
+          });
+          if (op === "importLogins" && response.status === 404)
+            throw Error(text("Update and restart Glimmer on this computer to import passwords."));
+          if (op === "importLogins" && response.status === 400)
+            throw Error(
+              text("Could not import passwords. Check the accounts and select the file again."),
+            );
+          if (op === "refreshQuotas" && response.status === 404)
+            throw Error(
+              text("Update and restart Glimmer on the selected computer to refresh quotas."),
+            );
+          if (!response.ok)
+            throw Error(
+              response.status === 403
+                ? text("This connection does not have administrator access.")
+                : response.status === 400
+                  ? op === "saveLogin"
+                    ? text("Check the login, two-step verification key and interval.")
+                    : text("Check the input, exit status or backup passphrase.")
+                  : text("Check the Glimmer version and guard status on the selected computer."),
+            );
+          return response.json();
+        },
+        text,
+        subscribeGuardNetwork,
+      ),
     [prepared, text],
   );
   const state = useSyncExternalStore(active ? c.subscribe : pauseGuard, c.snapshot);
@@ -911,6 +640,7 @@ function GuardClient({
           state.tab === "accounts" ? (
             <GuardQuotaOverview
               data={props.data}
+              stale={state.statusStale}
               refreshing={state.refreshingQuotas}
               busy={state.busy}
               onRefresh={c.manualRefresh}
@@ -927,7 +657,7 @@ function GuardClient({
               )}
             />
           ) : state.tab === "guards" ? (
-            <Guards {...props} />
+            <GuardStatus {...props} />
           ) : state.tab === "warm" ? (
             <Warm {...props} />
           ) : (

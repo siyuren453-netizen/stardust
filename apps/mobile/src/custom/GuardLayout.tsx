@@ -1,0 +1,73 @@
+import {
+  type GuardController,
+  type GuardOverview,
+  type GuardView,
+} from "@t3tools/shared/custom/guard";
+import { type ReactNode } from "react";
+import { Pressable, View } from "react-native";
+import { AppText as Text } from "../components/ui/AppText";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
+
+export type Controls = { c: GuardController; data: GuardOverview; state: GuardView };
+export const row = { flexDirection: "row", alignItems: "center", gap: 10 } as const;
+export const space = { ...row, justifyContent: "space-between" } as const;
+export function Card({ children }: { children: ReactNode }) {
+  const t = useGlimmerDepthTokens();
+  return (
+    <View
+      style={{
+        backgroundColor: t.surfaceCardSolid,
+        borderRadius: 16,
+        borderCurve: "continuous",
+        paddingHorizontal: 14,
+      }}
+    >
+      {children}
+    </View>
+  );
+}
+export function Link({
+  label,
+  onPress,
+  disabled,
+  destructive,
+}: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  destructive?: boolean;
+}) {
+  const t = useGlimmerDepthTokens();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        opacity: disabled ? 0.4 : pressed ? 0.65 : 1,
+        minHeight: 38,
+        justifyContent: "center",
+      })}
+    >
+      <Text style={{ fontSize: 14, fontWeight: "500", color: destructive ? t.bad : t.accentText }}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+export function DetailRows({ rows }: { rows: string[][] }) {
+  const t = useGlimmerDepthTokens();
+  if (!rows.length) return null;
+  return (
+    <View style={{ gap: 9, paddingVertical: 10 }}>
+      {rows.map(([name, value]) => (
+        <View key={name} style={space}>
+          <Text style={{ color: t.t2, fontSize: 13 }}>{name}</Text>
+          <Text selectable style={{ flex: 1, textAlign: "right", fontSize: 13, color: t.t1 }}>
+            {value || "–"}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
