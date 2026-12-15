@@ -884,16 +884,12 @@ gradle.projectsEvaluated { g ->
         $ErrorActionPreference = $PrevEap
     }
     if ($VerifyExit -ne 0) { throw "apksigner verify 失败：$VerifyOut" }
-    if ($VerifyOut -notmatch 'Verified using v2 scheme \(APK Signature Scheme v2\): true' -or
-        $VerifyOut -notmatch 'Verified using v3 scheme \(APK Signature Scheme v3\): true') {
-        throw "APK v2/v3 签名校验未通过：$VerifyOut"
+    $ActualCert = $VerifyOut | & node (Join-Path $RepoRoot ".github\scripts\glimmer-android-signature.mjs")
+    if ($LASTEXITCODE -ne 0 -or -not $ActualCert) {
+        throw "无法确认 APK 的 v2、v3 签名和签名证书，请检查签名工具输出。"
     }
-
-    if ($env:GLIMMER_ANDROID_CERT_SHA256) {
-        if ($VerifyOut -notmatch '(?m)^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})\r?$' -or
-            $Matches[1] -ne ($env:GLIMMER_ANDROID_CERT_SHA256 -replace ':','')) {
-            throw "APK 签名证书指纹与配置不符。"
-        }
+    if ($env:GLIMMER_ANDROID_CERT_SHA256 -and $ActualCert -ne ($env:GLIMMER_ANDROID_CERT_SHA256 -replace ':','')) {
+        throw "APK 签名证书指纹与配置不符。"
     }
     $CheckZip = [System.IO.Compression.ZipFile]::OpenRead($ResolvedOutApk)
     try {

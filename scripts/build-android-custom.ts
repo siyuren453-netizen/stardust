@@ -18,6 +18,7 @@ import {
   runTool,
 } from "./lib/glimmer-release-common.ts";
 
+import { verifiedAndroidSignerDigest } from "../.github/scripts/glimmer-android-signature.mjs";
 import { computeAndroidVersionCode } from "../.github/scripts/extract-glimmer-release-notes.mjs";
 
 const stripJarSigning = `
@@ -270,16 +271,12 @@ const cli = Command.make("build-android-custom", {
           ["verify", "--verbose", "--print-certs", signed],
           { env },
         );
-        if (
-          ![2, 3].every((scheme) =>
-            new RegExp(`^Verified using v${scheme} scheme .*: true$`, "mu").test(verified),
-          )
-        )
-          return yield* new GlimmerScriptError({ message: "APK 的 v2/v3 签名校验未通过。" });
+        const actualCert = verifiedAndroidSignerDigest(verified);
+        if (!actualCert)
+          return yield* new GlimmerScriptError({
+            message: "无法确认 APK 的 v2、v3 签名和签名证书，请检查签名工具输出。",
+          });
         const expectedCert = hostEnv.GLIMMER_ANDROID_CERT_SHA256?.replaceAll(":", "").toLowerCase();
-        const actualCert = /^Signer #1 certificate SHA-256 digest: ([a-f0-9]{64})$/imu
-          .exec(verified)?.[1]
-          ?.toLowerCase();
         if (expectedCert && actualCert !== expectedCert)
           return yield* new GlimmerScriptError({ message: "APK 签名证书指纹与配置不符。" });
         yield* checkApk(signed);

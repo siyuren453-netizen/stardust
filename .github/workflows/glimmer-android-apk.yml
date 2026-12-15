@@ -472,14 +472,7 @@ jobs:
           fi
 
           "$apksigner_bin" verify --verbose --print-certs "$output_apk" | tee "$RUNNER_TEMP/apksigner-verify.txt"
-          if ! grep -q 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/apksigner-verify.txt"; then
-            echo "::error::APK Signature Scheme v2 verification failed"
-            exit 1
-          fi
-          if ! grep -q 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/apksigner-verify.txt"; then
-            echo "::error::APK Signature Scheme v3 verification failed"
-            exit 1
-          fi
+          cert_sha256="$(node .github/scripts/glimmer-android-signature.mjs < "$RUNNER_TEMP/apksigner-verify.txt")"
 
           app_version_resolved="${T3CODE_MOBILE_VERSION:-default}"
           app_version_code_resolved="${T3CODE_ANDROID_VERSION_CODE:-1}"
@@ -503,7 +496,6 @@ jobs:
           fi
 
           apk_size_mb="$(awk -v bytes="$(stat -c%s "$output_apk")" 'BEGIN { printf "%.2f MB", bytes / 1048576 }')"
-          cert_sha256="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apksigner-verify.txt" | head -n 1)"
           versioned_apk_name="Glimmer-Android-v${app_version_resolved}.apk"
           versioned_apk_path="$GITHUB_WORKSPACE/${versioned_apk_name}"
           cp -f "$output_apk" "$versioned_apk_path"
@@ -515,9 +507,9 @@ jobs:
           fi
 
           if [[ "$signing_mode" == "repository-secret" ]]; then
-            signing_note="使用仓库固定正式密钥完成 v1/v2/v3 签名，下载即可直接安装或无缝覆盖升级旧版本。"
+            signing_note="已使用固定正式证书签名，可覆盖安装采用同一签名的旧版。"
           else
-            signing_note="本次未配置仓库固定签名密钥，已自动生成临时正式证书完成 v1/v2/v3 签名，下载即可直接安装到安卓手机。后续如希望新版本直接无缝覆盖升级（无需先卸载旧版），建议在仓库 Settings → Secrets and variables → Actions 中配置一次固定密钥：\`GLIMMER_ANDROID_KEYSTORE_BASE64\`、\`GLIMMER_ANDROID_KEYSTORE_PASSWORD\`、\`GLIMMER_ANDROID_KEY_ALIAS\`、\`GLIMMER_ANDROID_KEY_PASSWORD\`。"
+            signing_note="此测试包使用临时签名，无法覆盖安装采用其他签名的版本。"
           fi
 
           {
@@ -531,7 +523,7 @@ jobs:
           - 安卓包名：\`${T3CODE_ANDROID_CUSTOM_PACKAGE_ID}\`
           - 版本号：\`${app_version_resolved}\`（versionCode: \`${app_version_code_resolved}\`）
           - 目标架构：\`${actual_abis}\`（模式：\`${SELECTED_ABI}\`）
-          - 签名状态：已通过 \`apksigner verify\`（v1 / v2 / v3），证书 SHA-256：\`${cert_sha256}\`
+          - 签名状态：已通过 \`apksigner verify\`（v2 / v3），证书 SHA-256：\`${cert_sha256}\`
           - 说明：${signing_note}
           EOF
 

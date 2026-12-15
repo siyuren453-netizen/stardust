@@ -82,3 +82,44 @@ NodeTest.test("only exact production artifacts survive manifest verification", (
     NodeAssert.equal(run("verify").status, 1);
   }
 });
+
+NodeTest.test(
+  "Android builds read both signer formats and require one verified certificate",
+  () => {
+    const hash = "ab".repeat(32);
+    const status = [
+      "Verified using v2 scheme (APK Signature Scheme v2): true",
+      "Verified using v3 scheme (APK Signature Scheme v3): true",
+      "Number of signers: 1",
+    ].join("\r\n");
+    const legacy = "Signer #1 certificate SHA-256 digest: " + hash;
+    const modern = "V3.0 Signer: certificate SHA-256 digest: " + hash.toUpperCase();
+    const publicKey = "V3.0 Signer: public key SHA-256 digest: " + "c".repeat(64);
+    const parse = (report) =>
+      NodeChildProcess.spawnSync(
+        process.execPath,
+        [".github/scripts/glimmer-android-signature.mjs"],
+        {
+          input: report,
+          encoding: "utf8",
+        },
+      );
+    for (const line of [legacy, modern, [legacy, modern].join("\n")]) {
+      const result = parse([status, publicKey, line].join("\r\n"));
+      NodeAssert.equal(result.status, 0, result.stderr);
+      NodeAssert.equal(result.stdout.trim(), hash);
+    }
+    for (const report of [
+      [status, publicKey],
+      [status.replace("signers: 1", "signers: 2"), legacy],
+      [status.replace(": true", ": false"), modern],
+      [status.replace("v3): true", "v3): false"), legacy],
+      [status, modern.slice(0, -1)],
+      [status, legacy, modern.replace(hash.toUpperCase(), "c".repeat(64))],
+    ]) {
+      const result = parse(report.join("\n"));
+      NodeAssert.equal(result.status, 1);
+      NodeAssert.equal(result.stdout, "");
+    }
+  },
+);
