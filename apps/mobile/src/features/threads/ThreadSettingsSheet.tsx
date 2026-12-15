@@ -37,6 +37,7 @@ import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
+  catalogModelFavorites,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
@@ -478,9 +479,23 @@ function ThreadSettingsSessionProvider(
     saveSettings,
     settings,
   ]);
+  const providers = serverConfigForCwd(config, props.cwd)?.providers;
+  const lookupProvider = (id: ProviderInstanceId) => providers?.find((p) => p.instanceId === id);
   const rawFavoriteKeys = new Set(
-    modelFavorites.map((favorite) => modelFavoriteKey(favorite.provider, favorite.model)),
+    catalogModelFavorites(modelFavorites, lookupProvider).map((favorite) =>
+      modelFavoriteKey(favorite.provider, favorite.catalogSlug),
+    ),
   );
+  for (const group of rawProviderGroups) {
+    for (const option of group.models) {
+      if (
+        option.catalogSlug &&
+        rawFavoriteKeys.has(modelFavoriteKey(option.selection.instanceId, option.catalogSlug))
+      ) {
+        rawFavoriteKeys.add(option.key);
+      }
+    }
+  }
   const activeSelection = pendingModel?.selection ?? props.selectedModel;
   const codexPoolSummary = buildCodexQuotaPoolSummary({
     providers: config?.providers ?? [],
@@ -504,7 +519,6 @@ function ThreadSettingsSessionProvider(
         isPooled: false,
         pooledCodexInstanceIds: new Set<ProviderInstanceId>(),
         pooledFavoriteKeys: rawFavoriteKeys,
-        favoriteInstanceIdsBySlug: new Map<string, ReadonlyArray<ProviderInstanceId>>(),
         representativeInstanceId: undefined,
       }
     : collapseCodexProviderGroups({
@@ -531,37 +545,35 @@ function ThreadSettingsSessionProvider(
       collapsedCodex.isPooled &&
       (option.providerKey === CODEX_QUOTA_POOL_GROUP_KEY ||
         collapsedCodex.pooledCodexInstanceIds.has(option.selection.instanceId));
-    const pooledFavoriteInstances = isPooledCodexOption
-      ? (collapsedCodex.favoriteInstanceIdsBySlug.get(option.selection.model) ?? [])
-      : [];
-    const key = isPooledCodexOption
-      ? JSON.stringify([environmentId, CODEX_QUOTA_POOL_GROUP_KEY, option.selection.model])
-      : JSON.stringify([environmentId, option.selection.instanceId, option.selection.model]);
+    const slug = option.catalogSlug ?? option.selection.model;
+    const saved = catalogModelFavorites(favorites, lookupProvider).filter(
+      (fav) =>
+        fav.catalogSlug === slug &&
+        (isPooledCodexOption
+          ? collapsedCodex.pooledCodexInstanceIds.has(fav.provider)
+          : fav.provider === option.selection.instanceId),
+    );
+    const key = JSON.stringify([
+      environmentId,
+      isPooledCodexOption ? CODEX_QUOTA_POOL_GROUP_KEY : option.selection.instanceId,
+      slug,
+    ]);
     const previous = pendingFavorites.current.get(key);
     const previousFavorite =
       previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
         ? previous.favorite
-        : isPooledCodexOption
-          ? pooledFavoriteInstances.length > 0
-          : favorites.some(
-              (favorite) =>
-                favorite.provider === option.selection.instanceId &&
-                favorite.model === option.selection.model,
-            );
+        : saved.length > 0;
     const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };
     pendingFavorites.current.set(key, pending);
     void Haptics.selectionAsync();
-    const targetInstances =
-      !pending.favorite && isPooledCodexOption && pooledFavoriteInstances.length > 0
-        ? pooledFavoriteInstances
-        : [option.selection.instanceId];
+    const targets = saved.length ? saved : [{ provider: option.selection.instanceId, model: slug }];
     const result = await saveSettings({
       environmentId: environmentId,
       input: {
         patch: {
-          setModelFavorites: targetInstances.map((provider) => ({
+          setModelFavorites: targets.map(({ provider, model }) => ({
             provider,
-            model: option.selection.model,
+            model,
             favorite: pending.favorite,
           })),
           ...(currentSettings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
@@ -607,7 +619,7 @@ function ThreadSettingsSessionProvider(
           setModelsHidden: [
             {
               provider: option.selection.instanceId,
-              model: option.selection.model,
+              model: option.catalogSlug ?? option.selection.model,
               hidden: !option.isHidden,
             },
           ],
@@ -795,9 +807,10 @@ function ThreadSettingsSessionProvider(
       (model) => !model.isUnavailable && !model.isHidden,
     );
     const candidates = usableModels.length > 0 ? usableModels : instanceGroup.models;
+    const activeSlug = displayedModel?.catalogSlug ?? activeSelection?.model;
     const targetOption =
-      (activeSelection
-        ? candidates.find((model) => model.selection.model === activeSelection.model)
+      (activeSlug
+        ? candidates.find((model) => (model.catalogSlug ?? model.selection.model) === activeSlug)
         : undefined) ??
       candidates.find((model) => model.isDefault) ??
       candidates[0];
@@ -825,7 +838,8 @@ function ThreadSettingsSessionProvider(
     ? catalogModels.find(
         (option) =>
           option.selection.instanceId === defaultModel.instanceId &&
-          option.selection.model === defaultModel.model,
+          (option.selection.model === defaultModel.model ||
+            option.catalogSlug === defaultModel.model),
       )
     : (catalogModels.find((option) => option.isDefault) ?? catalogModels[0]);
   const environmentId = props.environmentId;
@@ -2361,6 +2375,7 @@ export function ExistingThreadSettingsRouteScreen({
           withStoredThreadModelOptions(
             withRememberedModelOptions(option.selection),
             selectedThread.modelSelection,
+            serverConfig,
           ),
         )
       }

@@ -5,6 +5,7 @@ import {
   applyClaudePromptEffortPrefix,
   buildExplicitProviderOptionSelectionsFromDescriptors,
   buildProviderOptionSelectionsFromDescriptors,
+  catalogModelFavorites,
   createModelCapabilities,
   createModelSelection,
   DEFAULT_VARIANT_CHOICE_ID,
@@ -51,6 +52,22 @@ describe("descriptor helpers", () => {
     expect(findModelForOptions([bare], qualified.slug, "opencode")).toBeUndefined();
     expect(findModelForOptions([bare], "codex-aeon/gpt-6.3-astra", "codex")).toBeUndefined();
     expect(findModelForOptions([bare], "codex/gpt-6.2-astra", "codex")).toBeUndefined();
+  });
+
+  it("keeps the stored id for unpinning and never shares favorites with a different instance", () => {
+    const id = ProviderInstanceId.make("codex");
+    const other = ProviderInstanceId.make("codex-other");
+    const slug = "gpt-6.3-astra";
+    const favorites = [id, other].map((provider) => ({ provider, model: "codex/" + slug }));
+    expect(
+      catalogModelFavorites(favorites, (provider) => ({
+        driver: "codex",
+        models: [{ slug, name: "Astra", isCustom: provider === other, capabilities: null }],
+      })),
+    ).toEqual([
+      { provider: id, model: "codex/" + slug, catalogSlug: slug },
+      { provider: other, model: "codex/" + slug, catalogSlug: "codex/" + slug },
+    ]);
   });
 
   it("builds dispatch options only from explicit selections", () => {

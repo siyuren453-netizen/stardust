@@ -61,8 +61,29 @@ describe("mobile model options", () => {
       ],
     } as unknown as ServerConfig;
     expect(buildModelOptions(config, selection, undefined, null)).toMatchObject([
-      { key: "codex:codex/gpt-6.3-astra", label: "6.3 Astra", selection, capabilities },
+      {
+        key: "codex:codex/gpt-6.3-astra",
+        catalogSlug: "gpt-6.3-astra",
+        label: "6.3 Astra",
+        selection,
+        capabilities,
+      },
     ]);
+    const repick = { instanceId, model: "gpt-6.3-astra" };
+    expect(withStoredThreadModelOptions(repick, selection, config)).toEqual({
+      ...repick,
+      options: selection.options,
+    });
+    const hidden = {
+      ...config,
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerModelPreferences: {
+          [instanceId]: { hiddenModels: [repick.model], modelOrder: [] },
+        },
+      },
+    };
+    expect(buildModelOptions(hidden, selection, undefined, null)).toEqual([]);
     expect(buildModelOptions(config, null, undefined, null)[0]?.selection.model).toBe(
       "gpt-6.3-astra",
     );

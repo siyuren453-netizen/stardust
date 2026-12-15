@@ -42,6 +42,8 @@ function disallowedProviderText(organization: string | undefined, label: string)
       );
 }
 export type ModelOption = {
+  /** The catalog id if an existing conversation still sends a different spelling. */
+  readonly catalogSlug?: string;
   readonly key: string;
   readonly label: string;
   readonly subtitle: string;
@@ -381,14 +383,23 @@ export function resolveNewTaskModelSelection(input: {
 export function withStoredThreadModelOptions(
   selection: ModelSelection,
   stored: ModelSelection,
+  config?: T3ServerConfig | null,
 ): ModelSelection {
   if (
     (selection.options?.length ?? 0) > 0 ||
     !stored.options?.length ||
-    selection.instanceId !== stored.instanceId ||
-    selection.model !== stored.model
+    selection.instanceId !== stored.instanceId
   ) {
     return selection;
+  }
+  if (selection.model !== stored.model) {
+    const provider = config?.providers.find((item) => item.instanceId === selection.instanceId);
+    if (
+      !provider ||
+      findModelForOptions(provider.models, stored.model, provider.driver)?.slug !== selection.model
+    ) {
+      return selection;
+    }
   }
   return { ...selection, options: stored.options };
 }
@@ -456,6 +467,16 @@ export function buildModelOptions(
     };
   };
 
+  const fallbackProvider = config?.providers.find(
+    (p) => p.instanceId === fallbackModelSelection?.instanceId,
+  );
+  const fallbackModel =
+    fallbackProvider &&
+    findModelForOptions(
+      fallbackProvider.models,
+      fallbackModelSelection?.model,
+      fallbackProvider.driver,
+    );
   for (const provider of config?.providers ?? []) {
     if (
       !matchesLockedProvider(provider) ||
@@ -489,12 +510,12 @@ export function buildModelOptions(
       fallbackModelSelection?.instanceId === provider.instanceId
         ? fallbackModelSelection.model
         : undefined;
-    const activeModel = findModelForOptions(provider.models, activeSlug, provider.driver);
     for (const model of models) {
-      const slug = model === activeModel && activeSlug ? activeSlug : model.slug;
+      const slug = model === fallbackModel && activeSlug ? activeSlug : model.slug;
       const key = `${provider.instanceId}:${slug}`;
       options.set(key, {
         key,
+        ...(slug === model.slug ? {} : { catalogSlug: model.slug }),
         label: formatModelChoiceLabel(model.name),
         subtitle: model.subProvider ?? "",
         providerKey: provider.instanceId,
@@ -527,12 +548,10 @@ export function buildModelOptions(
     fallbackModelSelection &&
     (providerInstanceId === undefined ||
       fallbackModelSelection.instanceId === providerInstanceId) &&
-    (!config?.settings?.providerModelPreferences?.[
-      fallbackModelSelection.instanceId
-    ]?.hiddenModels.includes(fallbackModelSelection.model) ||
-      config?.providers
-        .find((provider) => provider.instanceId === fallbackModelSelection.instanceId)
-        ?.models.find((model) => model.slug === fallbackModelSelection.model)?.isCustom)
+    (fallbackModel?.isCustom ||
+      !config?.settings?.providerModelPreferences?.[
+        fallbackModelSelection.instanceId
+      ]?.hiddenModels.includes(fallbackModel?.slug ?? fallbackModelSelection.model))
   ) {
     const key = `${fallbackModelSelection.instanceId}:${fallbackModelSelection.model}`;
     const existing = options.get(key);
@@ -545,13 +564,9 @@ export function buildModelOptions(
             : normalizeSelectionOptions(fallbackModelSelection, existing.capabilities),
       });
     } else {
-      const provider = config?.providers.find(
-        (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
-      );
+      const provider = fallbackProvider;
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
-      const model = provider?.models.find(
-        (candidate) => candidate.slug === fallbackModelSelection.model,
-      );
+      const model = fallbackModel;
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
       const providerLabel = providerDisplayLabel({
@@ -571,7 +586,9 @@ export function buildModelOptions(
         isLegacy: model?.isLegacy === true,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
-        provider?.updateRequiredModels?.some((gated) => gated.slug === fallbackModelSelection.model)
+        provider?.updateRequiredModels?.some(
+          (gated) => gated.slug === (model?.slug ?? fallbackModelSelection.model),
+        )
           ? { isUnavailable: true }
           : {}),
         capabilities: model?.capabilities ?? null,

@@ -428,6 +428,43 @@ describe("pickBestCodexPoolInstance & collapseCodexProviderGroups", () => {
     expect(sticky).toBe(instanceId("codex-2"));
   });
 
+  it("keeps the current account's original model and effort when its catalog drops the prefix", () => {
+    const slug = "gpt-6.3-astra";
+    const providers = ["codex-a", "codex-b"].map((id) => makeCodexProvider({ id }));
+    const groups = providers.map(({ instanceId: id }, index) => {
+      const model = index ? slug : "codex/" + slug;
+      const provider = { providerKey: id, providerLabel: id, providerDriver: "codex" };
+      return {
+        ...provider,
+        models: [
+          {
+            ...provider,
+            key: id + ":" + model,
+            catalogSlug: slug,
+            selection: {
+              instanceId: id,
+              model,
+              options: [{ id: "reasoningEffort", value: index ? "low" : "ultra" }],
+            },
+          },
+        ],
+      };
+    });
+    const selection = groups[0]!.models[0]!.selection;
+    const result = collapseCodexProviderGroups({
+      groups,
+      providers,
+      activeSelection: selection,
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      favoriteKeys: new Set(["codex-b:" + slug]),
+      now: NOW,
+      poolLabel: "Codex",
+    });
+    expect(result.groups[0]?.models).toHaveLength(1);
+    expect(result.groups[0]?.models[0]?.selection).toEqual(selection);
+    expect(result.pooledFavoriteKeys.has("codex-a:codex/" + slug)).toBe(true);
+  });
+
   it("collapses >= 2 Codex provider groups into one unified group while keeping real keys and favorites", () => {
     const codexA = makeCodexProvider({
       id: "codex-a",
@@ -507,9 +544,7 @@ describe("pickBestCodexPoolInstance & collapseCodexProviderGroups", () => {
     expect(unifiedModels[1]?.key).toBe("codex-b:gpt-6.1-terra");
     // Favorite on account A propagates to the unified account B key for the same slug.
     expect(collapsed.pooledFavoriteKeys.has("codex-b:gpt-6.1-terra")).toBe(true);
-    expect(collapsed.favoriteInstanceIdsBySlug.get("gpt-6.1-terra")).toEqual([
-      instanceId("codex-a"),
-    ]);
+    expect(collapsed.pooledFavoriteKeys.has("codex-a:gpt-6.1-terra")).toBe(true);
     expect(collapsed.representativeInstanceId).toBe(instanceId("codex-b"));
 
     // Disabled setting leaves all groups separate.
@@ -644,7 +679,7 @@ describe("pickBestCodexPoolInstance & collapseCodexProviderGroups", () => {
     expect(collapsed.groups[1]?.providerLabel).toBe("ChatGPT - BB");
     expect(collapsed.groups[1]?.models[0]?.key).toBe("codex-bb:gpt-6.2-sol");
     expect(collapsed.pooledCodexInstanceIds.has(instanceId("codex-bb"))).toBe(false);
-    expect(collapsed.favoriteInstanceIdsBySlug.size).toBe(0);
+    expect([...collapsed.pooledFavoriteKeys]).toEqual(["codex-bb:gpt-6.2-sol"]);
 
     // With only 1 official + 1 customEndpoint, neither collapses.
     const unpooledSingleOfficial = collapseCodexProviderGroups({

@@ -438,6 +438,7 @@ export function pickBestCodexPoolInstance(input: {
 }
 
 export interface PooledModelOptionLike {
+  readonly catalogSlug?: string;
   readonly key: string;
   readonly providerKey: string;
   readonly providerLabel: string;
@@ -464,7 +465,6 @@ export interface CollapsedCodexGroupsResult<
   readonly isPooled: boolean;
   readonly pooledCodexInstanceIds: ReadonlySet<ProviderInstanceId>;
   readonly pooledFavoriteKeys: ReadonlySet<string>;
-  readonly favoriteInstanceIdsBySlug: ReadonlyMap<string, ReadonlyArray<ProviderInstanceId>>;
   readonly representativeInstanceId: ProviderInstanceId | undefined;
 }
 
@@ -509,7 +509,6 @@ export function collapseCodexProviderGroups<
       isPooled: false,
       pooledCodexInstanceIds: new Set(),
       pooledFavoriteKeys: input.favoriteKeys,
-      favoriteInstanceIdsBySlug: new Map(),
       representativeInstanceId: codexGroups[0]?.models[0]?.selection.instanceId,
     };
   }
@@ -520,27 +519,13 @@ export function collapseCodexProviderGroups<
   for (const group of codexGroups) {
     for (const model of group.models) {
       pooledCodexInstanceIds.add(model.selection.instanceId);
-      const slug = model.selection.model;
+      const slug = model.catalogSlug ?? model.selection.model;
       const existing = candidatesBySlug.get(slug);
       if (existing) {
         existing.push(model);
       } else {
         slugOrder.push(slug);
         candidatesBySlug.set(slug, [model]);
-      }
-    }
-  }
-
-  const favoriteInstanceIdsBySlug = new Map<string, ProviderInstanceId[]>();
-  for (const group of codexGroups) {
-    for (const model of group.models) {
-      if (!input.favoriteKeys.has(model.key)) continue;
-      const slug = model.selection.model;
-      const list = favoriteInstanceIdsBySlug.get(slug);
-      if (list) {
-        if (!list.includes(model.selection.instanceId)) list.push(model.selection.instanceId);
-      } else {
-        favoriteInstanceIdsBySlug.set(slug, [model.selection.instanceId]);
       }
     }
   }
@@ -565,12 +550,11 @@ export function collapseCodexProviderGroups<
             (candidate) => candidate.selection.instanceId === input.preferredCodexInstanceId,
           )
         : undefined;
-    const exactActive =
-      input.activeSelection && input.activeSelection.model === slug
-        ? candidates.find(
-            (candidate) => candidate.selection.instanceId === input.activeSelection!.instanceId,
-          )
-        : undefined;
+    const exactActive = candidates.find(
+      (candidate) =>
+        candidate.selection.instanceId === input.activeSelection?.instanceId &&
+        candidate.selection.model === input.activeSelection.model,
+    );
 
     let chosen: TModel;
     if (exactPreferred) {
@@ -597,7 +581,7 @@ export function collapseCodexProviderGroups<
       providerLabel: input.poolLabel,
     });
 
-    if (favoriteInstanceIdsBySlug.has(slug)) {
+    if (candidates.some((model) => input.favoriteKeys.has(model.key))) {
       pooledFavoriteKeys.add(chosen.key);
     }
   }
@@ -638,7 +622,6 @@ export function collapseCodexProviderGroups<
     isPooled: true,
     pooledCodexInstanceIds,
     pooledFavoriteKeys,
-    favoriteInstanceIdsBySlug,
     representativeInstanceId,
   };
 }

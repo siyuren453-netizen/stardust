@@ -98,6 +98,58 @@ it("opens on the active agent and supports keyboard navigation and returning", a
   await expect.element(search).not.toBeInTheDocument();
 });
 
+it("keeps a saved Codex favorite on the new catalog row when another model is selected", async () => {
+  const id = ProviderInstanceId.make("codex");
+  const models = ["gpt-6.3-astra", "gpt-6.2-sol"].map((slug) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: null,
+  }));
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId: id,
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Codex",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models,
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    favorites: [{ provider: id, model: "codex/gpt-6.3-astra" }],
+  });
+  using _settings = {
+    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+  };
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      groupCodexAccounts
+      activeInstanceId={id}
+      model="gpt-6.2-sol"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={new Map([[id, models]])}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const row = page.getByRole("option", { name: /6.3 Astra/i });
+  await expect.element(row).toBeVisible();
+  expect(row.element().querySelector("[data-v9-mp-fav-btn]")?.getAttribute("aria-label")).toBe(
+    "Remove from favorites",
+  );
+});
+
 it("groups Codex accounts and keeps shared and account-only models selectable", async () => {
   const [primary, backup] = deriveProviderInstanceEntries(
     ["Primary", "Backup"].map((label) => ({

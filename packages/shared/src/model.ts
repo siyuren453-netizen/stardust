@@ -402,6 +402,23 @@ export function findModelForOptions(
   return models.find((model) => !model.isCustom && model.slug === alternate);
 }
 
+/** Match the visible row but keep the saved id for removing the original favorite. */
+export function catalogModelFavorites(
+  favorites: ReadonlyArray<{ readonly provider: ProviderInstanceId; readonly model: string }>,
+  lookup: (
+    id: ProviderInstanceId,
+  ) => { readonly driver: string; readonly models: ReadonlyArray<ServerProviderModel> } | undefined,
+) {
+  return favorites.map(({ provider, model }) => {
+    const entry = lookup(provider);
+    const catalogSlug =
+      entry?.driver === "codex"
+        ? (findModelForOptions(entry.models, model, entry.driver)?.slug ?? model)
+        : model;
+    return { provider, model, catalogSlug };
+  });
+}
+
 export function formatCodexModelName(name: string): string {
   return name.replace(/^gpt/i, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase());
 }

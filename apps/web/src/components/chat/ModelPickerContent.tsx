@@ -17,7 +17,11 @@ import {
   isReasoningControl,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import { findModelForOptions, resolveSelectableModel } from "@t3tools/shared/model";
+import {
+  catalogModelFavorites,
+  findModelForOptions,
+  resolveSelectableModel,
+} from "@t3tools/shared/model";
 import { makeWindow } from "@t3tools/shared/usageFormat";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -541,7 +545,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const activeAgentId =
     codexTabId && codexEntryIds.has(props.activeInstanceId) ? codexTabId : props.activeInstanceId;
   const [page, setPage] = useState<string | null>(null);
-  const savedFavorites = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
+  const catalogFavorites = catalogModelFavorites(favorites, (id) => {
+    const entry = entryByInstanceId.get(id);
+    return entry && { driver: entry.driverKind, models: entry.models };
+  });
+  const savedFavorites = new Set(
+    catalogFavorites.map((fav) => providerModelKey(fav.provider, fav.catalogSlug)),
+  );
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
       new Set<ProviderInstanceId>(
@@ -718,13 +728,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const isSearching = searchQuery.trim().length > 0;
   const [nowMs] = useState(() => Date.now());
   const codexContextIds = new Set(codexEntriesInContext.map((entry) => entry.instanceId));
-  const favoriteCodexBySlug = new Map<string, ProviderInstanceId[]>();
-  for (const { provider, model } of favorites) {
-    if (!codexContextIds.has(provider)) continue;
-    const saved = favoriteCodexBySlug.get(model);
-    if (saved) saved.push(provider);
-    else favoriteCodexBySlug.set(model, [provider]);
-  }
+  const favoriteCodexSlugs = new Set(
+    catalogFavorites
+      .filter((fav) => codexContextIds.has(fav.provider))
+      .map((fav) => fav.catalogSlug),
+  );
   const { pickerModels, favoritesSet } = (() => {
     if (codexTabEntry === undefined)
       return { pickerModels: flatModels, favoritesSet: savedFavorites };
@@ -747,21 +755,31 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       const current = usable.find((item) => item.instanceId === props.activeInstanceId);
       const item = selected ?? current ?? usable[0] ?? candidates[0]!;
       pickerModels.push({ ...item, instanceDisplayName: "Codex", instanceAccentColor: undefined });
-      if (favoriteCodexBySlug.has(item.slug)) {
+      if (favoriteCodexSlugs.has(item.slug)) {
         favoritesSet.add(providerModelKey(item.instanceId, item.slug));
       }
     }
     return { pickerModels, favoritesSet };
   })();
   const togglePickerFavorite = (instanceId: ProviderInstanceId, slug: string) => {
-    const saved = codexContextIds.has(instanceId) ? favoriteCodexBySlug.get(slug) : undefined;
-    if (saved && saved.length > 1) {
+    const saved = catalogFavorites.filter(
+      (fav) =>
+        fav.catalogSlug === slug &&
+        (codexContextIds.has(instanceId)
+          ? codexContextIds.has(fav.provider)
+          : fav.provider === instanceId),
+    );
+    if (saved.length > 1) {
       void saveModelPreferences({
-        setModelFavorites: saved.map((provider) => ({ provider, model: slug, favorite: false })),
+        setModelFavorites: saved.map(({ provider, model }) => ({
+          provider,
+          model,
+          favorite: false,
+        })),
       });
       return;
     }
-    void toggleFavorite(saved?.[0] ?? instanceId, slug);
+    void toggleFavorite(saved[0]?.provider ?? instanceId, saved[0]?.model ?? slug);
   };
   // Day-stable 30d window shares the default UsagePage cache (60s staleTimeMs) so opening the picker never rescans.
   const [usageWindow] = useState(() => makeWindow(30));
