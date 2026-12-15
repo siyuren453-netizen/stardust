@@ -13,6 +13,7 @@ import {
   createModelSelection,
   normalizeCustomModelSlug,
   normalizeModelSlug,
+  resolveSelectableModel,
 } from "@t3tools/shared/model";
 import type { DeepMutable } from "effect/Types";
 import { draftModelSelectionApplies } from "../lib/chatThreadActions";
@@ -476,7 +477,24 @@ export function deriveEffectiveComposerModelState(input: {
       optionSelections,
       selectedModel,
     });
-  const draftOptions = optionsFrom(draft?.modelSelectionByProvider ?? null);
+  const draftSelections = draft?.modelSelectionByProvider;
+  const draftChangedModel =
+    activeSelection &&
+    !isSameModel(input, activeSelection, {
+      instanceId: activeSelectionInstanceId,
+      model: selectedModel,
+    }) &&
+    resolveSelectableModel(
+      input.selectedProvider,
+      activeSelection.model,
+      input.providers.find((provider) => provider.instanceId === activeSelectionInstanceId)
+        ?.models ?? [],
+    ) !== selectedModel;
+  const draftOptions = optionsFrom(
+    draftChangedModel
+      ? { ...draftSelections, [activeSelectionInstanceId]: undefined }
+      : (draftSelections ?? null),
+  );
   const storedIsShownModel =
     baseSelection != null &&
     isSameModel(input, baseSelection, {

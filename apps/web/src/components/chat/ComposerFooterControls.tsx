@@ -307,7 +307,7 @@ export function ComposerModelPicker({
       if (selection.instanceId !== instanceId) return false;
       const entry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
       const resolvedModel = resolveModelPickerSelectedModel({
-        driverKind: entry?.driverKind,
+        entry,
         model: selection.model,
         options: modelOptionsByInstance?.get(selection.instanceId) ?? [],
       });

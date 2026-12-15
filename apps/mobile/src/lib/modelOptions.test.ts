@@ -28,6 +28,46 @@ import {
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 
 describe("mobile model options", () => {
+  it("keeps one editable Astra row with the original selection when Codex changes the prefix", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const selection = {
+      instanceId,
+      model: "codex/gpt-6.3-astra",
+      options: [{ id: "reasoningEffort", value: "ultra" }],
+    };
+    const capabilities = {
+      optionDescriptors: [
+        {
+          type: "select",
+          id: "reasoningEffort",
+          label: "Reasoning",
+          options: [
+            { id: "low", label: "Low", isDefault: true },
+            { id: "ultra", label: "Ultra" },
+          ],
+        },
+      ],
+    };
+    const config = {
+      providers: [
+        {
+          instanceId,
+          driver: "codex",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [{ slug: "gpt-6.3-astra", name: "GPT-6.3-Astra", isCustom: false, capabilities }],
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(buildModelOptions(config, selection, undefined, null)).toMatchObject([
+      { key: "codex:codex/gpt-6.3-astra", label: "6.3 Astra", selection, capabilities },
+    ]);
+    expect(buildModelOptions(config, null, undefined, null)[0]?.selection.model).toBe(
+      "gpt-6.3-astra",
+    );
+  });
+
   it("uses the same short names for catalog and restored picks while keeping the exact model id", () => {
     const instanceId = ProviderInstanceId.make("codex");
     const selection = { instanceId, model: "codex/gpt-6.3-astra" };

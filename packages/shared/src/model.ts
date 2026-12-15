@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -386,6 +387,19 @@ export function isClaudeUltrathinkPrompt(text: string | null | undefined): boole
 
 export function codexModelFamily(slug: string): string {
   return slug.startsWith("openai.gpt-") ? slug.slice("openai.".length) : slug;
+}
+
+/** Codex lists the same built-in with or without "codex/". Only match its settings, never rewrite the request. */
+export function findModelForOptions(
+  models: ReadonlyArray<ServerProviderModel>,
+  slug: string | null | undefined,
+  driver: string | undefined,
+): ServerProviderModel | undefined {
+  if (!slug) return undefined;
+  const exact = models.find((model) => model.slug === slug);
+  if (exact || driver !== "codex" || !/^(?:codex\/)?gpt-\d[\w.-]*$/u.test(slug)) return exact;
+  const alternate = slug.startsWith("codex/") ? slug.slice("codex/".length) : `codex/${slug}`;
+  return models.find((model) => !model.isCustom && model.slug === alternate);
 }
 
 export function formatCodexModelName(name: string): string {

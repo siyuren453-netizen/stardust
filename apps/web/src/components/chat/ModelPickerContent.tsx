@@ -17,7 +17,7 @@ import {
   isReasoningControl,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import { resolveSelectableModel } from "@t3tools/shared/model";
+import { findModelForOptions, resolveSelectableModel } from "@t3tools/shared/model";
 import { makeWindow } from "@t3tools/shared/usageFormat";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -115,11 +115,11 @@ type ModelPickerItem = {
 };
 
 export function resolveModelPickerSelectedModel(input: {
-  driverKind: ProviderDriverKind | undefined;
+  entry: Pick<ProviderInstanceEntry, "driverKind" | "models"> | null | undefined;
   model: string;
   options: ReadonlyArray<ModelEsque>;
 }) {
-  if (input.driverKind === "antigravity" && input.model === ANTIGRAVITY_DEFAULT_MODEL) {
+  if (input.entry?.driverKind === "antigravity" && input.model === ANTIGRAVITY_DEFAULT_MODEL) {
     const availableModels = input.options.filter(
       (option) => option.slug !== ANTIGRAVITY_DEFAULT_MODEL && !option.isUnavailable,
     );
@@ -128,7 +128,12 @@ export function resolveModelPickerSelectedModel(input: {
       availableModels.find((option) => option.isDefault)
     );
   }
-  return input.options.find((option) => option.slug === input.model);
+  const exact = input.options.find((option) => option.slug === input.model);
+  if (exact || input.entry?.driverKind !== "codex") return exact;
+  const catalogModel = findModelForOptions(input.entry.models, input.model, input.entry.driverKind);
+  return catalogModel && !catalogModel.isCustom
+    ? input.options.find((option) => option.slug === catalogModel.slug)
+    : undefined;
 }
 
 function shouldIncludeModelPickerOption(input: {
@@ -512,7 +517,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     codexEntries[0];
   const codexTabId = codexTabEntry?.instanceId;
   const activeModel = resolveModelPickerSelectedModel({
-    driverKind: activeEntry?.driverKind,
+    entry: activeEntry,
     model: props.model,
     options: modelOptionsByInstance.get(props.activeInstanceId) ?? [],
   });
@@ -524,7 +529,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const selectedModelKeys = props.selectedModels?.map((selection) => {
     const entry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
     const model = resolveModelPickerSelectedModel({
-      driverKind: entry?.driverKind,
+      entry,
       model: selection.model,
       options: modelOptionsByInstance.get(selection.instanceId) ?? [],
     });
@@ -613,13 +618,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
+      const selectedSlug =
+        entry.driverKind === "codex" &&
+        instanceId === props.activeInstanceId &&
+        resolvedModel === activeModelSlug
+          ? props.model
+          : resolvedModel;
       const reasoningDescriptor = resolveModelReasoningDescriptor(entry, resolvedModel);
       seedRememberedModelEffortInDraftStore({
         instanceId,
-        modelSlug: resolvedModel,
+        modelSlug: selectedSlug,
         descriptor: reasoningDescriptor,
       });
-      onInstanceModelChange(instanceId, resolvedModel);
+      onInstanceModelChange(instanceId, selectedSlug);
     }
     return resolvedModel;
   };

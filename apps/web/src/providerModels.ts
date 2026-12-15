@@ -5,10 +5,16 @@ import {
   ProviderDriverKind,
   type ModelCapabilities,
   type ProviderInstanceId,
+  type ProviderOptionSelection,
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { createModelCapabilities, resolveSelectableModel } from "@t3tools/shared/model";
+import {
+  createModelCapabilities,
+  findModelForOptions,
+  resolveSelectableModel,
+} from "@t3tools/shared/model";
+import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
@@ -38,15 +44,25 @@ export function isRuntimeModelDefaultAlias(
   );
 }
 
-// Antigravity lists its default model only as an alias, which a slug lookup would call missing.
-export function keepsUnavailableModelOptions(
+export function isComposerModelUnavailable(
+  models: ReadonlyArray<ServerProviderModel>,
   provider: ProviderDriverKind,
   model: string | null | undefined,
+  options?: ReadonlyArray<ProviderOptionSelection> | null,
 ): boolean {
+  if (!model || isRuntimeModelDefaultAlias(provider, model)) return false;
+  const match = findProviderModelForOptions(models, model, provider);
+  if (match) {
+    return (
+      !match.isCustom &&
+      !match.capabilities?.optionDescriptors?.length &&
+      Boolean(options?.some(({ id }) => REASONING_EFFORT_OPTION_IDS.includes(id)))
+    );
+  }
   return (
-    provider !== "antigravity" &&
-    !isRuntimeModelDefaultAlias(provider, model) &&
-    hasRuntimeModelCatalog(provider)
+    hasRuntimeModelCatalog(provider) ||
+    ((provider === "codex" || provider === "claudeAgent") &&
+      models.every((candidate) => candidate.isCustom))
   );
 }
 
@@ -84,14 +100,28 @@ export function resolveSelectableProvider(
   return providers.find((candidate) => candidate.enabled)?.driver ?? DEFAULT_DRIVER_KIND;
 }
 
+function findProviderModelForOptions(
+  models: ReadonlyArray<ServerProviderModel>,
+  model: string | null | undefined,
+  provider: ProviderDriverKind,
+): ServerProviderModel | undefined {
+  const exactOrCodexAlias = findModelForOptions(models, model, provider);
+  if (exactOrCodexAlias) return exactOrCodexAlias;
+  const candidates =
+    provider === "codex" && /^(?:codex\/)?gpt-/.test(model?.trim() ?? "")
+      ? models.filter((candidate) => !candidate.isCustom)
+      : models;
+  const slug = resolveSelectableModel(provider, model, candidates);
+  return candidates.find((candidate) => candidate.slug === slug);
+}
+
 export function getProviderModelCapabilities(
   models: ReadonlyArray<ServerProviderModel>,
   model: string | null | undefined,
   provider: ProviderDriverKind,
   includePlanAgent = false,
 ): ModelCapabilities {
-  const slug = resolveSelectableModel(provider, model, models);
-  const selectedModel = models.find((candidate) => candidate.slug === slug);
+  const selectedModel = findProviderModelForOptions(models, model, provider);
   const caps = selectedModel?.capabilities ?? EMPTY_CAPABILITIES;
   if (includePlanAgent) {
     return caps;

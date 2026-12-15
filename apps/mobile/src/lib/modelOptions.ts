@@ -22,6 +22,7 @@ import {
 } from "@t3tools/contracts";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
+  findModelForOptions,
   formatModelChoiceLabel,
   formatModelSlugName,
   getProviderOptionDescriptors,
@@ -220,7 +221,7 @@ function normalizeSelectionOptions(
   selection: ModelSelection,
   capabilities: ModelCapabilities | null,
 ): ModelSelection {
-  if (!capabilities) {
+  if (!capabilities?.optionDescriptors?.length) {
     return selection;
   }
   if (!selection.options?.length) {
@@ -484,8 +485,14 @@ export function buildModelOptions(
     );
     if (order.size > 0)
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
+    const activeSlug =
+      fallbackModelSelection?.instanceId === provider.instanceId
+        ? fallbackModelSelection.model
+        : undefined;
+    const activeModel = findModelForOptions(provider.models, activeSlug, provider.driver);
     for (const model of models) {
-      const key = `${provider.instanceId}:${model.slug}`;
+      const slug = model === activeModel && activeSlug ? activeSlug : model.slug;
+      const key = `${provider.instanceId}:${slug}`;
       options.set(key, {
         key,
         label: formatModelChoiceLabel(model.name),
@@ -508,7 +515,7 @@ export function buildModelOptions(
         selection: normalizeSelectionOptions(
           {
             instanceId: provider.instanceId,
-            model: model.slug,
+            model: slug,
           },
           model.capabilities,
         ),

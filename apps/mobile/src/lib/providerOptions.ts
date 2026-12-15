@@ -19,6 +19,7 @@ import {
   isReasoningSelect,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
+import { formatModelSelectionEffort } from "@t3tools/client-runtime/state/thread-execution";
 
 export function modelEffortMenu(input: {
   readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
@@ -30,12 +31,36 @@ export function modelEffortMenu(input: {
   const candidates = descriptors.filter(isReasoningSelect);
   const descriptor =
     candidates.find((candidate) => candidate.role === "reasoning") ?? candidates[0];
-  if (!descriptor) return null;
+  if (!descriptor) {
+    if (descriptors.length) return null;
+    const saved = formatModelSelectionEffort(selection, [], reportedSelection);
+    return saved
+      ? {
+          descriptor: null,
+          choices: [],
+          currentValue: saved,
+          currentLabel: saved,
+          locked: false,
+          change: () => null,
+        }
+      : null;
+  }
   const choices = selectableProviderOptionChoices(descriptor);
   const traits = getPromptControlledTraits(descriptors, prompt);
   const promptControlled =
     traits.ultrathinkPromptControlled && descriptor.id === traits.primarySelectDescriptor?.id;
-  if (choices.length < 2 && !(promptControlled && choices.length === 1)) return null;
+  if (choices.length === 0) return null;
+  if (choices.length === 1 && !promptControlled) {
+    const only = choices[0]!;
+    return {
+      descriptor,
+      choices: [],
+      currentValue: only.id,
+      currentLabel: only.label,
+      locked: false,
+      change: () => null,
+    };
+  }
   const currentValue = promptControlled
     ? "ultrathink"
     : getDescriptorStringValue(descriptor, selection, reportedSelection);

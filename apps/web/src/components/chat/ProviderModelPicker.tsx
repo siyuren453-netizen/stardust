@@ -175,12 +175,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const selectedInstanceOptions = props.modelOptionsByInstance.get(activeInstanceId) ?? [];
   const selectedModel =
     resolveModelPickerSelectedModel({
-      driverKind: activeEntry?.driverKind,
+      entry: activeEntry,
       model: props.model,
       options: selectedInstanceOptions,
     }) ??
     retainedModelWhileProviderLocked(activeEntry, props.model) ??
-    (activeEntry?.driverKind === "opencode" || activeEntry?.driverKind === "antigravity"
+    (activeEntry?.driverKind === "opencode" ||
+    activeEntry?.driverKind === "antigravity" ||
+    activeEntry?.driverKind === "codex"
       ? undefined
       : selectedInstanceOptions[0]);
   const useChip = Boolean(
@@ -290,7 +292,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       (candidate) => candidate.instanceId === selection.instanceId,
     );
     const model = resolveModelPickerSelectedModel({
-      driverKind: entry?.driverKind,
+      entry,
       model: selection.model,
       options: props.modelOptionsByInstance.get(selection.instanceId) ?? [],
     });

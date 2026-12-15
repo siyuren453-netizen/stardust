@@ -12,6 +12,7 @@ import {
 import {
   type CustomModelDefinition,
   createModelSelection,
+  findModelForOptions,
   normalizeCustomModelSlug,
   readCustomModelEntries,
   resolveSelectableModel,
@@ -277,6 +278,22 @@ export function resolveAppModelSelectionForInstance(
     entry,
     resolutionOptions?.preserveUnavailableSelection ? selectedModel : null,
   );
+  const savedModel = normalizeCustomModelSlug(selectedModel);
+  if (
+    resolutionOptions?.preserveUnavailableSelection &&
+    entry.driverKind === "codex" &&
+    savedModel
+  ) {
+    const matched = findModelForOptions(entry.models, savedModel, entry.driverKind);
+    const { hiddenModels } = readInstanceModelPreferences(settings, entry.instanceId);
+    if (
+      !hiddenModels.includes(savedModel) &&
+      (entry.models.every((model) => model.isCustom) ||
+        (matched && !matched.isCustom && options.some((option) => option.slug === matched.slug)))
+    ) {
+      return savedModel;
+    }
+  }
   const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
   if (resolvedSelection) {
     return resolvedSelection;

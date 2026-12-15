@@ -798,6 +798,32 @@ describe("provider-reported model selection", () => {
 });
 
 describe("formatModelSelectionEffort", () => {
+  it("keeps the saved effort while a catalog reloads and only accepts a matching report", () => {
+    const selected = createModelSelection(ProviderInstanceId.make("codex"), "codex/gpt-6.3-astra");
+    const saved = { ...selected, options: [{ id: "reasoningEffort", value: "ultra" }] };
+    const reported = { ...selected, options: [{ id: "reasoningEffort", value: "low" }] };
+    expect(formatModelSelectionEffort(saved, [], reported)).toBe("ultra");
+    expect(formatModelSelectionEffort(selected, [], reported)).toBe("low");
+    expect(formatModelSelectionEffort(selected, [], { ...reported, model: "other" })).toBeNull();
+    expect(
+      formatModelSelectionEffort(selected, [], {
+        ...reported,
+        instanceId: ProviderInstanceId.make("other"),
+      }),
+    ).toBeNull();
+    expect(formatModelSelectionEffort(selected)).toBeNull();
+    expect(
+      formatModelSelectionEffort(saved, [
+        {
+          slug: saved.model,
+          name: "Astra",
+          isCustom: false,
+          capabilities: { optionDescriptors: [] },
+        },
+      ]),
+    ).toBe("ultra");
+  });
+
   it("labels an old Ultracode effort by the effort it runs at", () => {
     const models = [
       {

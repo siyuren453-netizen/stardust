@@ -45,18 +45,17 @@ export function ComposerModelControl(props: {
 
   const tPool = useCodexQuotaPoolText();
   const descriptors = resolveProviderOptionDescriptors({
-    capabilities: props.modelOption?.capabilities,
+    capabilities: props.modelOption?.isUnavailable ? null : props.modelOption?.capabilities,
     selections: props.selection?.options,
   });
-  const effort =
-    props.selection && !props.modelOption?.isUnavailable
-      ? modelEffortMenu({
-          descriptors,
-          selection: props.selection,
-          reportedSelection: props.reportedSelection,
-          prompt: props.prompt,
-        })
-      : null;
+  const effort = props.selection
+    ? modelEffortMenu({
+        descriptors,
+        selection: props.selection,
+        reportedSelection: props.reportedSelection,
+        prompt: props.prompt,
+      })
+    : null;
   const isPooledCodex =
     props.codexQuotaPool != null &&
     props.codexQuotaPool.accountCount >= 2 &&
@@ -100,10 +99,7 @@ export function ComposerModelControl(props: {
   );
   if (!effort) return model;
   return (
-    <View
-      className="min-w-0 flex-1 flex-row items-center justify-between"
-      style={{ maxWidth: "100%" }}
-    >
+    <View className="min-w-0 flex-1 flex-row items-center gap-1" style={{ maxWidth: "100%" }}>
       <View className="min-w-0 shrink">{model}</View>
       <ModelEffortMenu
         key={props.modelOption?.key}

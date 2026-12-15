@@ -8,6 +8,7 @@ import {
   createModelCapabilities,
   createModelSelection,
   DEFAULT_VARIANT_CHOICE_ID,
+  findModelForOptions,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
@@ -38,6 +39,20 @@ const codexCaps: ModelCapabilities = createModelCapabilities({
 });
 
 describe("descriptor helpers", () => {
+  it("uses only the matching built-in Codex model for option metadata across a catalog refresh", () => {
+    const bare = { slug: "gpt-6.3-astra", name: "Astra", isCustom: false, capabilities: codexCaps };
+    const qualified = { ...bare, slug: "codex/gpt-6.3-astra" };
+    const custom = { ...bare, isCustom: true };
+    expect(findModelForOptions([bare], qualified.slug, "codex")).toBe(bare);
+    expect(findModelForOptions([qualified], bare.slug, "codex")).toBe(qualified);
+    expect(findModelForOptions([bare, qualified], qualified.slug, "codex")).toBe(qualified);
+    expect(findModelForOptions([qualified, custom], bare.slug, "codex")).toBe(custom);
+    expect(findModelForOptions([custom], qualified.slug, "codex")).toBeUndefined();
+    expect(findModelForOptions([bare], qualified.slug, "opencode")).toBeUndefined();
+    expect(findModelForOptions([bare], "codex-aeon/gpt-6.3-astra", "codex")).toBeUndefined();
+    expect(findModelForOptions([bare], "codex/gpt-6.2-astra", "codex")).toBeUndefined();
+  });
+
   it("builds dispatch options only from explicit selections", () => {
     const descriptors = getProviderOptionDescriptors({
       caps: codexCaps,

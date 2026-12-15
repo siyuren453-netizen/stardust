@@ -216,8 +216,11 @@ export function describeComposerEffort(
     return index < 0 ? null : index / (choices.length - 1);
   })();
   const level = (() => {
-    if (reasoning?.type !== "select" || ultrathink) return undefined;
+    if (!compactTrack || effortDisplay !== "bars" || reasoning?.type !== "select" || ultrathink) {
+      return undefined;
+    }
     const choices = selectableProviderOptionChoices(reasoning);
+    if (choices.length < 2) return undefined;
     const current = getDescriptorStringValue(
       reasoning,
       modelSelection,
@@ -226,6 +229,7 @@ export function describeComposerEffort(
     const index = choices.findIndex((choice) => choice.id === current);
     return index < 0 ? undefined : galaxyEffortStops(choices)[index];
   })();
+  const detail = visibility.modelIsUnavailable && word ? translateUiText(word) : display.label;
   const fast = display.speedLabel === "Fast" || display.speedLabel === "Ultrafast";
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindow =
@@ -236,9 +240,9 @@ export function describeComposerEffort(
       traits.reportedModelSelection,
     );
   if (!word && !glyph && sliderRatio === null && !fast && !display.ultracode && !contextWindow)
-    return { suffix: null, detail: display.label };
+    return { suffix: null, detail };
   return {
-    detail: display.label,
+    detail,
     ...(level === undefined ? {} : { level }),
     suffix: (
       <span
@@ -247,7 +251,7 @@ export function describeComposerEffort(
           size === "sm" && "-ms-0.5",
         )}
       >
-        {compactTrack ? null : word ? (
+        {level !== undefined ? null : word ? (
           <CosmicTierPill
             ratio={sliderRatio}
             word={word}
@@ -410,6 +414,7 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
   }, [instanceId, model]);
 
   if (traits.modelIsUnavailable) {
+    if (traits.descriptors.length === 0) return <NoEffortRow />;
     return (
       <>
         {traits.descriptors.map((descriptor) => {

@@ -77,14 +77,14 @@ const option: ModelOption = {
   },
 };
 
-function renderControl(disabled: boolean, iconOnly: boolean) {
+function renderControl(disabled: boolean, iconOnly: boolean, current: ModelOption | null = option) {
   vi.clearAllMocks();
   const onPress = vi.fn();
   const onPromptChange = vi.fn();
   const onUpdate = vi.fn();
   const html = renderToStaticMarkup(
     <ComposerModelControl
-      modelOption={option}
+      modelOption={current}
       selection={option.selection}
       provider={ProviderDriverKind.make("codex")}
       prompt="Keep this draft"
@@ -99,6 +99,38 @@ function renderControl(disabled: boolean, iconOnly: boolean) {
   );
   return { html, onPress, onUpdate, onPromptChange };
 }
+
+it("keeps the selected level visible without offering stale choices while the catalog refreshes", () => {
+  for (const current of [
+    null,
+    { ...option, capabilities: null },
+    { ...option, isUnavailable: true },
+  ]) {
+    const { html } = renderControl(false, false, current);
+    expect(html).toContain("Ultra");
+    expect(controls.effort).not.toHaveBeenCalled();
+  }
+  expect(renderControl(false, false).html).toContain("Ultra");
+  expect(controls.effort).toHaveBeenCalledOnce();
+});
+
+it("keeps a single verified effort visible without an empty menu", () => {
+  const html = renderControl(false, false, {
+    ...option,
+    capabilities: {
+      optionDescriptors: [
+        {
+          id: "reasoningEffort",
+          type: "select",
+          label: "Reasoning",
+          options: [{ id: "ultra", label: "Ultra" }],
+        },
+      ],
+    },
+  }).html;
+  expect(html).toContain("Ultra");
+  expect(controls.effort).not.toHaveBeenCalled();
+});
 
 it("changes effort directly without opening the model sheet or editing the draft", () => {
   const { html, onPress, onUpdate, onPromptChange } = renderControl(false, false);

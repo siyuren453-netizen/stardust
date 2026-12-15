@@ -24,7 +24,8 @@ export function ModelEffortMenu(props: {
   const gt = useGT();
   const messages = useMessages();
   const { menu } = props;
-  const title = localizeReasoningDescriptorLabel(menu.descriptor.label, messages);
+  const title = localizeReasoningDescriptorLabel(menu.descriptor?.label ?? "Reasoning", messages);
+  const disabled = props.disabled || menu.choices.length === 0;
   const current = menu.currentLabel ?? gt("Default");
   const label = localizeReasoningEffortLabel(current, messages) ?? current;
   const accessibilityLabel = [props.modelLabel, title, label].join(", ");
@@ -41,7 +42,7 @@ export function ModelEffortMenu(props: {
       >
         {label}
       </AppText>
-      {!props.disabled ? (
+      {!disabled ? (
         <SymbolView
           name={menu.locked ? "info.circle" : "chevron.down"}
           size={10}
@@ -52,13 +53,14 @@ export function ModelEffortMenu(props: {
     </View>
   );
   const triggerStyle = {
+    flexShrink: 0,
     minHeight: 44,
     minWidth: 44,
     maxWidth: props.compact ? 72 : 104,
     justifyContent: "center",
     alignItems: "center",
   } as const;
-  if (props.disabled) {
+  if (disabled) {
     return (
       <View
         accessible

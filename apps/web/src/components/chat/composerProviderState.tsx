@@ -12,12 +12,11 @@ import {
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
-  normalizeModelSlug,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
 
 import type { DraftId } from "../../composerDraftStore";
-import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
+import { getProviderModelCapabilities, isComposerModelUnavailable } from "../../providerModels";
 import {
   getReasoningTraitStep,
   type PromptUltrathink,
@@ -86,20 +85,16 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
     promptInjectionState = "none",
     includePlanAgent,
   } = input;
-  if (keepsUnavailableModelOptions(provider, model)) {
-    const normalizedModel = normalizeModelSlug(model, provider);
-    const modelIsInCatalog = models.some((candidate) => candidate.slug === normalizedModel);
-    if (!modelIsInCatalog) {
-      const preservedOptions = modelOptions?.filter(
-        (option) => includePlanAgent || option.id !== "agent" || option.value !== "plan",
-      );
-      return {
-        provider,
-        promptEffort: null,
-        modelOptionsForDispatch:
-          preservedOptions && preservedOptions.length > 0 ? preservedOptions : undefined,
-      };
-    }
+  if (isComposerModelUnavailable(models, provider, model, modelOptions)) {
+    const preservedOptions = modelOptions?.filter(
+      (option) => includePlanAgent || option.id !== "agent" || option.value !== "plan",
+    );
+    return {
+      provider,
+      promptEffort: null,
+      modelOptionsForDispatch:
+        preservedOptions && preservedOptions.length > 0 ? preservedOptions : undefined,
+    };
   }
   const { caps, selections } = resolveComposerOptionSelections(
     models,

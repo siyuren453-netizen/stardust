@@ -2156,7 +2156,9 @@ function ThreadSettingsModelsScreen() {
           ? { onBack: () => navigation.goBack() }
           : {
               onClose: presentation.onClose,
-              closeAccessibilityLabel: gt("Cancel thread settings"),
+              ...(session.pendingModel
+                ? { closeAccessibilityLabel: gt("Cancel thread settings") }
+                : {}),
             })}
         search={search}
         menus={
@@ -2179,13 +2181,15 @@ function ThreadSettingsModelsScreen() {
               ]
             : []
         }
-        optionsVersion={[session.showLegacy, session.hasLegacyModels]}
-        confirm={{
-          label: session.pendingModel
-            ? gt("Save", { $context: "verb, button" })
-            : gt("Done", { $context: "button that closes the sheet" }),
-          onPress: commitAndClose,
-        }}
+        optionsVersion={[session.showLegacy, session.hasLegacyModels, session.pendingModel?.key]}
+        {...(session.pendingModel
+          ? {
+              confirm: {
+                label: gt("Save", { $context: "verb, button" }),
+                onPress: commitAndClose,
+              },
+            }
+          : {})}
         hideBottomBorder
       />
       <ScreenContent>

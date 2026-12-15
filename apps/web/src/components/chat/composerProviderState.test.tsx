@@ -7,7 +7,9 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
-import { readPromptUltrathink } from "./TraitsPicker";
+import { describeComposerEffort } from "./ComposerModelEffort";
+import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import { getTraitsSectionVisibility, readPromptUltrathink } from "./traitsLogic";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
 const MODEL = "test-model";
@@ -225,6 +227,108 @@ describe("readPromptUltrathink", () => {
     expect(readPromptUltrathink("ultrathink about the bug")).toBe("body");
     expect(readPromptUltrathink("Ultrathink: ultrathink harder")).toBe("body");
   });
+});
+
+describe("Codex composer effort after a catalog refresh", () => {
+  const storedSlug = "codex/gpt-6.3-astra";
+  const catalogSlug = "gpt-6.3-astra";
+  const [catalogModel] = modelWith([
+    selectDescriptor("reasoningEffort", [
+      { id: "high", label: "High", isDefault: true },
+      { id: "xhigh", label: "Extra High" },
+    ]),
+  ]);
+  const traits = {
+    provider: PROVIDER,
+    instanceId: ProviderInstanceId.make("codex-work"),
+    model: storedSlug,
+    models: [{ ...catalogModel!, slug: catalogSlug, name: "GPT 6.3 Astra" }],
+    modelOptions: selections(["reasoningEffort", "xhigh"]),
+    onModelOptionsChange: () => {},
+  };
+
+  it("marks the built-in catalog row as selected and uses its real levels", () => {
+    expect(
+      resolveModelPickerSelectedModel({
+        entry: { driverKind: PROVIDER, models: traits.models },
+        model: traits.model,
+        options: traits.models,
+      })?.slug,
+    ).toBe(catalogSlug);
+    expect(describeComposerEffort(traits, "bars", "sm", true)).toMatchObject({
+      detail: "Extra High",
+      level: 3,
+    });
+    expect(describeComposerEffort(traits, "label", "sm", true)).toMatchObject({
+      detail: "Extra High",
+      suffix: expect.anything(),
+    });
+    expect(describeComposerEffort(traits, "label", "sm", true).level).toBeUndefined();
+    expect(
+      getComposerReasoningStep({ ...traits, prompt: "", cursor: 0, direction: -1 })?.modelOptions,
+    ).toEqual(selections(["reasoningEffort", "high"]));
+  });
+
+  it("shows the saved level while the catalog is empty without offering controls to change it", () => {
+    const missing = { ...traits, models: [] };
+    expect(getTraitsSectionVisibility(missing).modelIsUnavailable).toBe(true);
+    expect(describeComposerEffort(missing, "bars", "xs", true)).toMatchObject({
+      suffix: expect.anything(),
+      detail: "Extra High",
+    });
+    expect(describeComposerEffort(missing, "bars", "xs", true).level).toBeUndefined();
+    expect(
+      getComposerReasoningStep({ ...missing, prompt: "", cursor: 0, direction: -1 }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["codex", "codex/gpt-6.3-astra", "reasoningEffort"],
+    ["antigravity", "gemini-4-neon", "thought_level"],
+    ["claudeAgent", "claude-opus-5-5", "effort"],
+    ["acpRegistry", "claude-fable-5-2-medium", "thought_level"],
+  ] as const)("keeps %s effort while model metadata is unavailable", (driver, model, option) => {
+    const pending = {
+      ...traits,
+      provider: ProviderDriverKind.make(driver),
+      instanceId: ProviderInstanceId.make(driver),
+      model,
+      models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+      modelOptions: selections([option, "high"]),
+    };
+    expect(describeComposerEffort(pending, "label", "xs", true).detail).toBe("High");
+    expect(getComposerProviderState(pending).modelOptionsForDispatch).toEqual(pending.modelOptions);
+    expect(
+      getComposerReasoningStep({ ...pending, prompt: "", cursor: 0, direction: 1 }),
+    ).toBeNull();
+  });
+
+  it.each([
+    [PROVIDER, true],
+    [ProviderDriverKind.make("claudeAgent"), false],
+  ])(
+    "does not borrow options across a custom alias or a different driver (%s, custom %s)",
+    (provider, isCustom) => {
+      const models = traits.models.map((model) => ({ ...model, isCustom }));
+      expect(
+        resolveModelPickerSelectedModel({
+          entry: { driverKind: provider, models },
+          model: traits.model,
+          options: models,
+        }),
+      ).toBeUndefined();
+      expect(
+        getComposerReasoningStep({
+          ...traits,
+          provider,
+          models,
+          prompt: "",
+          cursor: 0,
+          direction: -1,
+        }),
+      ).toBeNull();
+    },
+  );
 });
 
 describe("getComposerReasoningStep", () => {

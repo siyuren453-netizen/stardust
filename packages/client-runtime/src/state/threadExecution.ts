@@ -394,7 +394,14 @@ export function formatModelSelectionEffort(
   reportedSelection?: ModelSelection | null,
 ): string | null {
   const caps = models.find((model) => model.slug === selection.model)?.capabilities;
-  if (!caps) return null;
+  if (!caps?.optionDescriptors?.length) {
+    const reported =
+      reportedSelection?.instanceId === selection.instanceId &&
+      reportedSelection.model === selection.model
+        ? reportedSelection
+        : undefined;
+    return readSelectedEffortValue(selection) ?? readSelectedEffortValue(reported);
+  }
   const options = withLegacyUltracodeEffort(caps.optionDescriptors, selection.options);
   const current = options ? { ...selection, options } : selection;
   const selectDescriptors = (caps.optionDescriptors ?? []).filter(

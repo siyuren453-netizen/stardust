@@ -523,8 +523,71 @@ describe("instance-scoped model selection", () => {
     });
 
     expect(state.selectedModel).toBe("gpt-5.6-sol");
+    expect(state.modelOptions?.[instanceId]).toBeUndefined();
     expect(dispatch.modelOptionsForDispatch).toBeUndefined();
   });
+
+  it.each([
+    { storedSlug: "codex/gpt-6.3-astra", catalogSlug: "gpt-6.3-astra", isCustom: false },
+    { storedSlug: "gpt-6.3-astra", catalogSlug: "codex/gpt-6.3-astra", isCustom: false },
+    { storedSlug: "codex/gpt-6.3-astra", catalogSlug: null, isCustom: false },
+    { storedSlug: "codex/gpt-6.3-astra", catalogSlug: "gpt-6.3-astra", isCustom: true },
+  ])(
+    "keeps stored Codex model $storedSlug when the catalog has $catalogSlug (custom: $isCustom)",
+    ({ storedSlug, catalogSlug, isCustom }) => {
+      const instanceId = ProviderInstanceId.make("codex_work");
+      const driver = ProviderDriverKind.make("codex");
+      const stored = createModelSelection(instanceId, storedSlug, [
+        { id: "reasoningEffort", value: "xhigh" },
+      ]);
+      const snapshot = provider({ provider: driver, instanceId });
+      const models: ServerProvider["models"] = catalogSlug
+        ? [
+            {
+              slug: catalogSlug,
+              name: "GPT 6.3 Astra",
+              isCustom,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "reasoningEffort",
+                    label: "Reasoning effort",
+                    type: "select",
+                    options: [
+                      { id: "high", label: "High", isDefault: true },
+                      { id: "xhigh", label: "Extra High" },
+                    ],
+                  },
+                ],
+              },
+            },
+          ]
+        : [];
+      const state = deriveEffectiveComposerModelState({
+        threadStarted: true,
+        draft: null,
+        providers: [
+          provider({ instanceId: "codex", models: ["gpt-other"] }),
+          { ...snapshot, models },
+        ],
+        selectedProvider: driver,
+        selectedInstanceId: instanceId,
+        threadModelSelection: stored,
+        projectModelSelection: null,
+        settings: settingsWithProviderInstances(),
+      });
+      const dispatch = getComposerProviderState({
+        provider: driver,
+        model: state.selectedModel,
+        models,
+        modelOptions: state.modelOptions?.[instanceId],
+      });
+
+      expect(
+        createModelSelection(instanceId, state.selectedModel, dispatch.modelOptionsForDispatch),
+      ).toEqual(stored);
+    },
+  );
 
   it("sends a Cursor thread's stored model and options when the catalog lacks them", () => {
     const instanceId = ProviderInstanceId.make("cursor");

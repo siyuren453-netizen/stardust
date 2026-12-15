@@ -1,5 +1,9 @@
 import { uiText } from "~/i18n";
 import {
+  isReasoningEffortDescriptor,
+  localizeReasoningEffortLabel,
+} from "@t3tools/client-runtime/state/thread-execution";
+import {
   getDescriptorStringValue,
   getTraitSelectChange,
   isReasoningSelect,
@@ -18,11 +22,10 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
-  normalizeModelSlug,
 } from "@t3tools/shared/model";
 
 import type { DraftId } from "../../composerDraftStore";
-import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
+import { getProviderModelCapabilities, isComposerModelUnavailable } from "../../providerModels";
 
 export type ProviderOptions = ReadonlyArray<ProviderOptionSelection>;
 
@@ -62,22 +65,21 @@ function savedOptionLabel(id: string): string {
 function buildUnavailableModelOptionDescriptors(
   selections: ProviderOptions | null | undefined,
 ): ReadonlyArray<ProviderOptionDescriptor> {
-  return (selections ?? []).map((selection) =>
-    typeof selection.value === "boolean"
-      ? {
-          id: selection.id,
-          label: savedOptionLabel(selection.id),
-          type: "boolean" as const,
-          currentValue: selection.value,
-        }
-      : {
-          id: selection.id,
-          label: savedOptionLabel(selection.id),
-          type: "select" as const,
-          options: [{ id: selection.value, label: selection.value }],
-          currentValue: selection.value,
-        },
-  );
+  return (selections ?? []).map(({ id, value }) => {
+    const label = savedOptionLabel(id);
+    if (typeof value === "boolean") {
+      return { id, label, type: "boolean", currentValue: value };
+    }
+    const descriptor = { id, label, type: "select" as const };
+    const valueLabel = isReasoningEffortDescriptor(descriptor)
+      ? localizeReasoningEffortLabel(value)
+      : value;
+    return {
+      ...descriptor,
+      options: [{ id: value, label: valueLabel ?? value }],
+      currentValue: value,
+    };
+  });
 }
 
 export type TraitsPersistence =
@@ -104,9 +106,7 @@ function getSelectedTraits(
   includePlanAgent: boolean | undefined,
 ) {
   const caps = getProviderModelCapabilities(models, model, provider, includePlanAgent);
-  const modelIsUnavailable =
-    keepsUnavailableModelOptions(provider, model) &&
-    !models.some((candidate) => candidate.slug === normalizeModelSlug(model, provider));
+  const modelIsUnavailable = isComposerModelUnavailable(models, provider, model, modelOptions);
   const descriptors = modelIsUnavailable
     ? buildUnavailableModelOptionDescriptors(
         includePlanAgent
