@@ -1173,26 +1173,20 @@ html:root [data-context-handoff][data-v9-ctx-tone="bad"]:hover {
   border-radius: 999px;
   font-size: 12px;
   color: var(--v9-fg-2);
-  background: var(--v9-surface);
-  box-shadow: 0 0 0 0.5px var(--v9-line);
+  background: var(--v9-fill);
   transition:
     background 160ms ease,
     transform 180ms var(--v9-spring, cubic-bezier(0.3, 0.7, 0.2, 1));
 }
 [data-v10-home-chips] [data-draft-workspace-notice] button:hover,
 [data-v10-home-chips] [data-draft-workspace-notice] button[data-popup-open] {
-  background: var(--v9-fill);
+  background: var(--v9-fill-hover);
 }
 [data-v10-home-chips]:has(button[data-popup-open]) [data-draft-worktree-hint] {
   visibility: hidden;
 }
 [data-v10-home-chips] [data-draft-workspace-notice] button:active {
   transform: scale(0.97);
-}
-html.dark [data-v10-home-chips] [data-draft-workspace-notice] button,
-.dark [data-v10-home-chips] [data-draft-workspace-notice] button {
-  background: var(--v9-surface);
-  box-shadow: 0 0 0 0.5px var(--v9-line);
 }
 
 /* Cobalt B asymmetric user message bubble corner (16px 16px 4px 16px). */

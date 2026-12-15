@@ -21,6 +21,26 @@ vi.mock(import("../../hooks/useNowSecond"), () => ({
   useNowSecond: vi.fn(() => Date.parse("2026-12-01T10:12:00.000Z")),
 }));
 
+it("keeps the model in view while running or awaiting a decision, without cluttering idle rows", async () => {
+  const base = makeThreadFixture();
+  const thread = {
+    ...base,
+    modelSelection: { ...base.modelSelection, model: "codex/gpt-6.3-astra" },
+  };
+  await using screen = await render(
+    <>
+      <ThreadStatusLine thread={thread} status="working" unread={false} />
+      <ThreadStatusLine thread={thread} status="approval" unread={false} />
+      <ThreadStatusLine thread={thread} status="ready" unread={false} />
+    </>,
+  );
+  expect(
+    [...screen.container.querySelectorAll("[data-active-thread-model]")].map(
+      (el) => el.textContent,
+    ),
+  ).toEqual(["6.3 Astra", "6.3 Astra"]);
+});
+
 it("pairs the provider ring with a localized status, error reason, runtime and relative time", async () => {
   using _locale = testUiLocale("zh-CN");
   const thread = makeThreadFixture();

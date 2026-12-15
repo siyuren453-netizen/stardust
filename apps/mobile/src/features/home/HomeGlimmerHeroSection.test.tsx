@@ -23,7 +23,7 @@ vi.mock("../../lib/glimmerDepthSurface", () => ({
 
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
 import { makeThreadShellFixture } from "../../test-fixtures";
-import type { ThreadListV2ListItem } from "../threads/threadListV2";
+import { buildThreadListV2ListItems, type ThreadListV2ListItem } from "../threads/threadListV2";
 import {
   buildHomeDisplayListItems,
   resolveHomeQuotaThemeColors,
@@ -197,6 +197,38 @@ describe("Recent rows and quota colors", () => {
       },
       makeRow("d", "slim"),
     ];
+    const createdAt = new Date(FIXED_NOW_MS).toISOString();
+    const drafts = buildThreadListV2ListItems({
+      items: [],
+      pendingTasks: ["first", "second"].map((key) => ({
+        kind: "draft",
+        key,
+        environmentId: envId,
+        projectId,
+        projectTitle: undefined,
+        projectCwd: undefined,
+        title: key,
+        createdAt,
+        draftKey: key,
+        draft: {
+          text: key,
+          attachments: [],
+          project: { environmentId: envId, projectId, createdAt },
+        },
+      })),
+    });
+    const withDrafts = buildHomeDisplayListItems({
+      items: [...drafts, ...list],
+      heroThreadKeys: new Set(),
+      showGlimmerHero: true,
+      isRainyWindow: false,
+      nowMs: FIXED_NOW_MS,
+    });
+    expect(withDrafts.slice(0, 3)).toMatchObject([
+      { type: "v2-pending", groupPosition: "first", showTrailingDivider: true },
+      { type: "v2-pending", groupPosition: "last", showTrailingDivider: false },
+      { type: "v2-thread", groupPosition: "first", showActiveDivider: true },
+    ]);
     expect(resolveHomeRowGroupPosition(list, 0)).toBe("first");
     expect(resolveHomeRowGroupPosition(list, 1)).toBe("middle");
     expect(resolveHomeRowGroupPosition(list, 2)).toBe("last");

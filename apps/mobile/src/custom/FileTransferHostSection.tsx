@@ -127,7 +127,7 @@ export function fileTransferHostSectionContent({
                     paddingHorizontal: 20,
                     paddingTop: 4,
                     paddingBottom: 14,
-                    borderBottomWidth: 1,
+                    borderBottomWidth: StyleSheet.hairlineWidth,
                     borderBottomColor: tokens.line,
                   }
                 : { borderWidth: StyleSheet.hairlineWidth }
@@ -156,7 +156,7 @@ export function fileTransferHostSectionContent({
                         disabled={isLast}
                         onPress={() => navigateHostDirectory(crumb.path)}
                         hitSlop={4}
-                        className="rounded-lg px-1.5 py-0.5 active:opacity-65"
+                        className="min-h-11 justify-center rounded-lg px-1.5 py-0.5 active:opacity-65"
                       >
                         <AppText
                           textRole="caption"
@@ -196,7 +196,7 @@ export function fileTransferHostSectionContent({
                   }
                 }}
                 className={cn(
-                  "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
+                  "min-h-11 flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
                   !tokens && "rounded-xl border border-border-subtle bg-subtle",
                   (hostParentPath === null || hostListLoading) && "opacity-45",
                 )}
@@ -240,7 +240,7 @@ export function fileTransferHostSectionContent({
                   returnKeyType="search"
                   style={[
                     {
-                      minHeight: 36,
+                      minHeight: 44,
                       paddingLeft: 32,
                       paddingRight: hostSearchDraft.length > 0 ? 30 : 10,
                       paddingVertical: 0,
@@ -293,8 +293,8 @@ export function fileTransferHostSectionContent({
                   accessibilityState={{ selected: hostSort === "mtime" }}
                   onPress={() => handleHostSortChange("mtime")}
                   className={cn(
-                    !tokens && "rounded-lg px-2.5 py-1.5",
-                    !tokens && hostSort === "mtime" && "bg-primary",
+                    !tokens && "min-h-11 justify-center rounded-lg px-2.5 py-1.5",
+                    !tokens && hostSort === "mtime" && "bg-card",
                   )}
                   style={
                     tokens
@@ -312,9 +312,7 @@ export function fileTransferHostSectionContent({
                     className={cn(
                       "font-t3-medium",
                       !tokens &&
-                        (hostSort === "mtime"
-                          ? "text-primary-foreground"
-                          : "text-foreground-muted"),
+                        (hostSort === "mtime" ? "text-foreground" : "text-foreground-muted"),
                     )}
                     style={
                       tokens
@@ -333,8 +331,8 @@ export function fileTransferHostSectionContent({
                   accessibilityState={{ selected: hostSort === "name" }}
                   onPress={() => handleHostSortChange("name")}
                   className={cn(
-                    !tokens && "rounded-lg px-2.5 py-1.5",
-                    !tokens && hostSort === "name" && "bg-primary",
+                    !tokens && "min-h-11 justify-center rounded-lg px-2.5 py-1.5",
+                    !tokens && hostSort === "name" && "bg-card",
                   )}
                   style={
                     tokens
@@ -352,7 +350,7 @@ export function fileTransferHostSectionContent({
                     className={cn(
                       "font-t3-medium",
                       !tokens &&
-                        (hostSort === "name" ? "text-primary-foreground" : "text-foreground-muted"),
+                        (hostSort === "name" ? "text-foreground" : "text-foreground-muted"),
                     )}
                     style={
                       tokens
@@ -451,7 +449,7 @@ export function fileTransferHostSectionContent({
         <AppText
           textRole="footnote"
           className={cn("font-t3-semibold", !tokens && "text-foreground")}
-          style={tokens ? { fontSize: 15, color: tokens.t1 } : undefined}
+          style={tokens ? { fontSize: 16, color: tokens.t1 } : undefined}
         >
           {hostSearchQuery ? "没有匹配的文件或文件夹" : "这个目录是空的"}
         </AppText>

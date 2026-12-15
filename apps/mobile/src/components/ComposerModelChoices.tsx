@@ -93,12 +93,17 @@ export function ComposerModelChoices(props: {
         <Pressable
           accessibilityRole="button"
           onPress={props.onBrowse}
-          className="mt-1 min-h-11 flex-row items-center justify-center gap-1 rounded-2xl active:bg-subtle"
+          className="min-h-[46px] flex-row items-center gap-2 rounded-xl px-3 py-1 active:bg-subtle"
         >
-          <AppText className="font-t3-medium text-sm" style={{ color: tokens.accentText }}>
+          <AppText
+            numberOfLines={2}
+            maxFontSizeMultiplier={1.4}
+            className="min-w-0 flex-1 font-t3-medium text-sm"
+            style={{ color: tokens.accentText }}
+          >
             {gt("All models and settings")}
           </AppText>
-          <SymbolView name="chevron.right" size={11} tintColor={tokens.accentText} />
+          <SymbolView name="chevron.right" size={12} tintColor={tokens.t3} />
         </Pressable>
       }
     >
@@ -133,36 +138,39 @@ export function ComposerModelChoices(props: {
               .filter(Boolean)
               .join(", ")}
             onPress={() => (active ? props.onClose() : props.onSelect({ ...model, selection }))}
-            className="min-h-12 flex-row items-center gap-3 rounded-2xl px-3 py-2 active:opacity-60"
-            style={{ backgroundColor: active ? tokens.accentSoft : undefined }}
+            className="min-h-[50px] flex-row items-center gap-3 rounded-xl px-3 py-2 active:bg-subtle"
           >
             <ProviderIcon
               provider={model.providerDriver}
               iconUrl={model.providerIconUrl}
-              size={21}
+              size={20}
             />
             <View className="min-w-0 flex-1">
-              <AppText className="font-t3-medium text-base" numberOfLines={1}>
+              <AppText className="font-t3-medium text-base" numberOfLines={2}>
                 {model.label}
               </AppText>
               {duplicate ? (
-                <AppText className="text-xs text-foreground-muted" numberOfLines={1}>
+                <AppText className="text-xs text-foreground-muted" numberOfLines={2}>
                   {model.providerLabel}
                 </AppText>
               ) : null}
             </View>
             {level ? (
               <AppText
-                numberOfLines={1}
-                className="text-sm"
-                style={{ color: active ? tokens.accentText : tokens.t2, maxWidth: "33%" }}
+                numberOfLines={2}
+                className="max-w-[30%] text-right text-xs text-foreground-muted"
               >
                 {level}
               </AppText>
             ) : null}
-            <View className="size-4 justify-center">
+            <View className="size-[18px] items-center justify-center">
               {active ? (
-                <SymbolView name="checkmark" size={15} tintColor={tokens.accentText} />
+                <SymbolView
+                  name="checkmark"
+                  size={17}
+                  weight="semibold"
+                  tintColor={tokens.accentText}
+                />
               ) : null}
             </View>
           </Pressable>

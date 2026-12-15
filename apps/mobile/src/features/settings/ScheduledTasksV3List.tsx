@@ -15,7 +15,9 @@ import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
-import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
+import { ListSection } from "../../components/ui/ListSection";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { formatNextScheduledTaskRun } from "./scheduledTaskPresentation";
 
@@ -117,8 +119,7 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const tokens = getGlimmerDepthTokens(props.appearance);
-  const isDark = props.appearance === "dark";
+  const tokens = useGlimmerDepthTokens(props.appearance);
   const [filter, setFilter] = useState<ScheduledTaskFilter>("all");
 
   const enabledCount = props.tasks.filter((task) => task.enabled).length;
@@ -138,47 +139,14 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
     { value: "paused", label: gt("Paused {count}", { count: pausedCount }) },
   ];
 
-  const activePillStyle = isDark
-    ? {
-        backgroundColor: "#232C3B",
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: "rgba(255, 255, 255, 0.08)",
-      }
-    : {
-        backgroundColor: tokens.surfaceCardSolid,
-        shadowColor: "#0F1724",
-        shadowOpacity: 0.08,
-        shadowRadius: 4,
-        shadowOffset: { width: 0, height: 1 },
-        elevation: 1,
-      };
-
   return (
-    <View style={{ gap: 14 }}>
+    <View className="gap-3">
       {props.environmentLabel ? (
-        <Text
-          numberOfLines={1}
-          style={{
-            paddingHorizontal: 2,
-            fontSize: 12.5,
-            fontWeight: "500",
-            color: tokens.t3,
-          }}
-        >
+        <Text className="px-2 font-t3-medium text-sm text-foreground-secondary">
           {props.environmentLabel}
         </Text>
       ) : null}
-
-      <View
-        accessibilityRole="tablist"
-        style={{
-          flexDirection: "row",
-          gap: 4,
-          padding: 4,
-          borderRadius: 15,
-          backgroundColor: tokens.surfaceSubtle,
-        }}
-      >
+      <View accessibilityRole="tablist" className="flex-row items-stretch rounded-xl bg-subtle p-1">
         {segmentOptions.map((option) => {
           const active = filter === option.value;
           return (
@@ -186,32 +154,30 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
               key={option.value}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
-              hitSlop={{ top: 4, bottom: 4 }}
               onPress={() => {
                 void Haptics.selectionAsync();
                 setFilter(option.value);
               }}
               style={({ pressed }) => ({
                 flex: 1,
-                minHeight: 40,
-                paddingVertical: 7,
-                borderRadius: 11,
+                minHeight: 44,
+                paddingVertical: 4,
+                borderRadius: 8,
                 alignItems: "center",
                 justifyContent: "center",
                 paddingHorizontal: 6,
                 opacity: pressed ? 0.78 : 1,
-                ...(active ? activePillStyle : {}),
+                backgroundColor: active ? tokens.segOn : "transparent",
               })}
             >
               <Text
-                numberOfLines={1}
-                maxFontSizeMultiplier={1.25}
                 style={[
                   GLIMMER_TABULAR_NUM_STYLE,
                   {
-                    fontSize: 13,
+                    textAlign: "center",
+                    fontSize: 14,
                     fontWeight: active ? "500" : "400",
-                    color: active ? tokens.t1 : tokens.t2,
+                    color: active ? tokens.accentText : tokens.t2,
                   },
                 ]}
               >
@@ -222,38 +188,21 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
         })}
       </View>
 
-      <View style={{ gap: 7 }}>
-        <Text
-          style={[
-            GLIMMER_TABULAR_NUM_STYLE,
-            {
-              paddingHorizontal: 2,
-              fontSize: 12.5,
-              color: tokens.t3,
-            },
-          ]}
-        >
-          {gt("Task list · {count}", { count: filteredTasks.length })}
-        </Text>
-
+      <ListSection>
         <View
-          style={{
-            backgroundColor: tokens.surfaceCard,
-            borderRadius: 18,
-            paddingHorizontal: 14,
-            paddingVertical: 2,
-          }}
+          className="px-3.5"
+          accessibilityLabel={gt("Task list · {count}", { count: filteredTasks.length })}
         >
           {props.error ? (
-            <Text style={{ paddingVertical: 16, fontSize: 13.5, color: tokens.paceOverText }}>
+            <Text style={{ paddingVertical: 16, fontSize: 14, color: tokens.paceOverText }}>
               {props.error}
             </Text>
           ) : props.loading ? (
-            <Text style={{ paddingVertical: 16, fontSize: 13.5, color: tokens.t3 }}>
+            <Text style={{ paddingVertical: 16, fontSize: 14, color: tokens.t3 }}>
               {gt("Loading tasks…")}
             </Text>
           ) : filteredTasks.length === 0 ? (
-            <Text style={{ paddingVertical: 16, fontSize: 13.5, color: tokens.t3 }}>
+            <Text style={{ paddingVertical: 16, fontSize: 14, color: tokens.t3 }}>
               {props.tasks.length === 0
                 ? gt("No scheduled tasks yet.")
                 : gt("No tasks in this filter.")}
@@ -288,8 +237,9 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                 <View
                   key={task.id}
                   style={{
-                    paddingVertical: 12,
-                    gap: 7,
+                    paddingTop: 10,
+                    paddingBottom: 4,
+                    gap: 2,
                     ...(index > 0
                       ? {
                           borderTopWidth: StyleSheet.hairlineWidth,
@@ -306,70 +256,83 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                       gap: 10,
                     }}
                   >
-                    <Menu
-                      shouldOpenOnLongPress
-                      actions={[
-                        { id: "edit", title: gt("Edit") },
-                        ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
-                          ? [{ id: "thread", title: gt("Open thread") }]
-                          : []),
-                        {
-                          id: "toggle",
-                          title: task.enabled ? gt("Pause") : gt("Resume"),
-                          attributes: { disabled: !props.canOperate },
-                        },
-                        ...(task.schedule.type === "webhook"
-                          ? []
-                          : [
-                              {
-                                id: "run",
-                                title: gt("Run now"),
-                                attributes: { disabled: !props.canOperate },
-                              },
-                            ]),
-                        {
-                          id: "delete",
-                          title: gt("Delete"),
-                          attributes: { destructive: true, disabled: !props.canOperate },
-                        },
-                      ]}
-                      onPressAction={({ nativeEvent }) => {
-                        const action = nativeEvent.event;
-                        if (action === "edit") props.onEdit(task);
-                        else if (action === "thread") props.onOpenThread(task);
-                        else if (action === "toggle") props.onToggle(task);
-                        else if (action === "run") props.onRunNow(task);
-                        else if (action === "delete") props.onDelete(task);
-                      }}
-                    >
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={gt("Edit {title}", { title: task.title })}
-                        onPress={() => props.onEdit(task)}
-                        style={({ pressed }) => ({
-                          flex: 1,
-                          minWidth: 0,
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 7,
-                          opacity: pressed ? 0.7 : 1,
-                        })}
+                    <View className="min-w-0 flex-1">
+                      <Menu
+                        shouldOpenOnLongPress
+                        actions={[
+                          { id: "edit", title: gt("Edit") },
+                          ...(task.threadId !== null &&
+                          scheduledTaskThreadMode(task) !== "new_thread"
+                            ? [{ id: "thread", title: gt("Open thread") }]
+                            : []),
+                          {
+                            id: "toggle",
+                            title: task.enabled ? gt("Pause") : gt("Resume"),
+                            attributes: { disabled: !props.canOperate },
+                          },
+                          ...(task.schedule.type === "webhook"
+                            ? []
+                            : [
+                                {
+                                  id: "run",
+                                  title: gt("Run now"),
+                                  attributes: { disabled: !props.canOperate },
+                                },
+                              ]),
+                          {
+                            id: "delete",
+                            title: gt("Delete"),
+                            attributes: { destructive: true, disabled: !props.canOperate },
+                          },
+                        ]}
+                        onPressAction={({ nativeEvent }) => {
+                          const action = nativeEvent.event;
+                          if (action === "edit") props.onEdit(task);
+                          else if (action === "thread") props.onOpenThread(task);
+                          else if (action === "toggle") props.onToggle(task);
+                          else if (action === "run") props.onRunNow(task);
+                          else if (action === "delete") props.onDelete(task);
+                        }}
                       >
-                        <ProviderIcon provider={task.modelSelection.instanceId} size={16} />
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            flexShrink: 1,
-                            fontSize: 15,
-                            fontWeight: "500",
-                            color: tokens.t1,
-                          }}
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={gt("Edit {title}", { title: task.title })}
+                          onPress={() => props.onEdit(task)}
+                          style={({ pressed }) => ({
+                            minHeight: 44,
+                            minWidth: 0,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 7,
+                            opacity: pressed ? 0.7 : 1,
+                          })}
                         >
-                          {task.title}
-                        </Text>
-                      </Pressable>
-                    </Menu>
-
+                          <ProviderIcon provider={task.modelSelection.instanceId} size={20} />
+                          <View className="min-w-0 flex-1 gap-0.5">
+                            <Text
+                              numberOfLines={2}
+                              style={{
+                                flexShrink: 1,
+                                fontSize: 16,
+                                fontWeight: "500",
+                                color: tokens.t1,
+                              }}
+                            >
+                              {task.title}
+                            </Text>
+                            <Text
+                              numberOfLines={2}
+                              style={[
+                                GLIMMER_TABULAR_NUM_STYLE,
+                                { fontSize: 14, lineHeight: 19, color: tokens.t2 },
+                              ]}
+                            >
+                              {metaText}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      </Menu>
+                    </View>
                     <ThemedSwitch
                       accessibilityLabel={gt("Task enabled")}
                       value={task.enabled}
@@ -377,30 +340,19 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                       onValueChange={() => props.onToggle(task)}
                     />
                   </View>
-
-                  <View style={{ paddingLeft: 23, gap: 3 }}>
+                  {task.blockedByPolicy ? (
                     <Text
                       numberOfLines={2}
-                      style={[
-                        GLIMMER_TABULAR_NUM_STYLE,
-                        { fontSize: 13, lineHeight: 18, color: tokens.t2 },
-                      ]}
+                      style={{ marginLeft: 27, fontSize: 12, lineHeight: 16, color: tokens.t2 }}
                     >
-                      {metaText}
+                      {task.blockedByPolicy}
                     </Text>
-                    {task.blockedByPolicy ? (
-                      <Text
-                        numberOfLines={2}
-                        style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}
-                      >
-                        {task.blockedByPolicy}
-                      </Text>
-                    ) : null}
-                  </View>
+                  ) : null}
 
                   <View
                     style={{
-                      paddingLeft: 23,
+                      minHeight: 36,
+                      paddingLeft: 27,
                       flexDirection: "row",
                       alignItems: "center",
                       justifyContent: "space-between",
@@ -416,39 +368,23 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                         flex: 1,
                       }}
                     >
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          gap: 2.5,
-                          flexShrink: 0,
-                        }}
-                      >
-                        {([1, 2, 3, 4, 5, 6, 7] as const).map((slot) => {
-                          const dot = history.dots[slot - 1] ?? "skip";
-                          return (
-                            <View
-                              key={`${task.id}-slot-${slot}`}
-                              style={{
-                                width: 6,
-                                height: dot === "fail" ? 14 : dot === "skip" ? 6 : 11,
-                                borderRadius: 1.5,
-                                backgroundColor:
-                                  dot === "fail"
-                                    ? tokens.paceOver
-                                    : dot === "skip"
-                                      ? tokens.trackBg
-                                      : tokens.quotaFill,
-                              }}
-                            />
-                          );
-                        })}
-                      </View>
+                      {history.totalShown > 0 ? (
+                        <NeutralStatusMark
+                          kind={
+                            task.lastRunStatus === "running"
+                              ? "running"
+                              : history.failedCount
+                                ? "approval"
+                                : "done"
+                          }
+                          appearance={props.appearance}
+                          size={12}
+                        />
+                      ) : null}
                       <Text
-                        numberOfLines={1}
                         style={[
                           GLIMMER_TABULAR_NUM_STYLE,
-                          { fontSize: 12, color: tokens.t3, flexShrink: 1 },
+                          { fontSize: 12, color: tokens.t2, flexShrink: 1 },
                         ]}
                       >
                         {historySummary}
@@ -462,17 +398,18 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                         disabled={!props.canOperate}
                         onPress={() => props.onRunNow(task)}
                         style={({ pressed }) => ({
-                          height: 28,
-                          paddingHorizontal: 10,
-                          borderRadius: 9999,
-                          backgroundColor: tokens.surfaceSubtle,
+                          minHeight: 44,
+                          maxWidth: "44%",
+                          paddingHorizontal: 4,
                           alignItems: "center",
                           justifyContent: "center",
                           flexShrink: 0,
                           opacity: !props.canOperate ? 0.45 : pressed ? 0.72 : 1,
                         })}
                       >
-                        <Text style={{ fontSize: 12, color: tokens.t1 }}>{gt("Run now")}</Text>
+                        <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.accentText }}>
+                          {gt("Run now")}
+                        </Text>
                       </Pressable>
                     ) : null}
                   </View>
@@ -481,31 +418,11 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
             })
           )}
         </View>
-      </View>
+      </ListSection>
 
       {recentRuns.length > 0 ? (
-        <View style={{ gap: 7 }}>
-          <Text
-            style={[
-              GLIMMER_TABULAR_NUM_STYLE,
-              {
-                paddingHorizontal: 2,
-                fontSize: 12.5,
-                color: tokens.t3,
-              },
-            ]}
-          >
-            {gt("Recent runs · {count}", { count: recentRuns.length })}
-          </Text>
-
-          <View
-            style={{
-              backgroundColor: tokens.surfaceCard,
-              borderRadius: 18,
-              paddingHorizontal: 14,
-              paddingVertical: 2,
-            }}
-          >
+        <ListSection title={gt("Recent runs · {count}", { count: recentRuns.length })}>
+          <View className="px-3.5">
             {recentRuns.map((task, index) => {
               const failed = task.lastRunStatus === "failed" || Boolean(task.lastRunError);
               const running = task.lastRunStatus === "running";
@@ -571,7 +488,7 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                   <Text
                     style={[
                       GLIMMER_TABULAR_NUM_STYLE,
-                      { fontSize: 12, color: tokens.t3, flexShrink: 0 },
+                      { fontSize: 12, color: tokens.t3, maxWidth: "38%", textAlign: "right" },
                     ]}
                   >
                     {task.lastRunAt
@@ -582,7 +499,7 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
               );
             })}
           </View>
-        </View>
+        </ListSection>
       ) : null}
     </View>
   );

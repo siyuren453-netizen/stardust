@@ -90,6 +90,7 @@ import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQ
 import {
   buildComposerModelOptions,
   buildModelOptions,
+  formatMobileModelDisplayName,
   isCodexQuotaPoolActiveForConfig,
   isModelSelectionUnavailable,
   serverConfigForCwd,
@@ -598,6 +599,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       environmentId: props.environmentId,
       threadTitle: displayThreadTitle(props.selectedThread.title, messages),
       projectTitle: project?.title.trim() || props.environmentLabel || gt("Glimmer"),
+      modelTitle:
+        formatMobileModelDisplayName(currentModelSelection.model) ?? currentModelSelection.model,
     });
   };
 
@@ -647,7 +650,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     <>
       {queuedEdit !== null && queuedEdit.existingAttachments.length > 0 ? (
         <Animated.View
-          className="px-[14px] pb-2.5 pt-2"
+          className="px-[16px] pb-1 pt-2"
           entering={COMPOSER_ATTACHMENT_ENTERING}
           exiting={FadeOut.duration(120)}
         >
@@ -661,7 +664,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ) : null}
       {stripAttachments.length > 0 || pendingNativeImageCount > 0 ? (
         <Animated.View
-          className="px-[14px] pb-2.5 pt-2"
+          className="px-[16px] pb-1 pt-2"
           entering={COMPOSER_ATTACHMENT_ENTERING}
           exiting={FadeOut.duration(120)}
         >
@@ -700,58 +703,56 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ).length ?? 0)
     : 0;
   const modelControl = (
-    <View className="min-w-0 flex-1 flex-row items-center">
-      <ComposerModelControl
-        size={usesLargeControls ? "large" : "regular"}
-        environmentId={props.environmentId}
-        modelOptions={modelOptions}
-        serverConfig={props.serverConfig}
-        onSelectModel={(option) => {
-          if (props.isDraft) {
-            props.onSelectDraftModel?.(option.key, option.selection.options);
-            return;
-          }
-          selectThreadModel(
-            {
-              environmentId: props.environmentId,
-              threadId: props.selectedThread.id,
-              draftKey: composerDraftKey,
-            },
-            option.selection,
-          );
-        }}
-        modelOption={currentModelOption}
-        selection={currentModelSelection}
-        provider={selectedProviderStatus?.driver}
-        reportedSelection={props.reportedModelSelection}
-        prompt={draftMessage}
-        codexQuotaPool={
-          isCodexQuotaPooled && pooledCodexAccountCount >= 2
-            ? { accountCount: pooledCodexAccountCount }
-            : null
+    <ComposerModelControl
+      size={usesLargeControls ? "large" : "regular"}
+      environmentId={props.environmentId}
+      modelOptions={modelOptions}
+      serverConfig={props.serverConfig}
+      onSelectModel={(option) => {
+        if (props.isDraft) {
+          props.onSelectDraftModel?.(option.key, option.selection.options);
+          return;
         }
-        compact
-        disabled={isSubmissionLocked || operateDenied}
-        onPromptChange={onChangeDraftMessage}
-        onUpdateOptionSelections={(options) => {
-          if (props.isDraft) {
-            props.onUpdateDraftModelOptions?.(options);
-            return;
-          }
-          selectThreadModelOptions(
-            {
-              environmentId: props.environmentId,
-              threadId: props.selectedThread.id,
-              draftKey: composerDraftKey,
-            },
-            currentModelSelection,
-            options,
-            currentModelOption?.providerDriver,
-          );
-        }}
-        onPress={openSettings}
-      />
-    </View>
+        selectThreadModel(
+          {
+            environmentId: props.environmentId,
+            threadId: props.selectedThread.id,
+            draftKey: composerDraftKey,
+          },
+          option.selection,
+        );
+      }}
+      modelOption={currentModelOption}
+      selection={currentModelSelection}
+      provider={selectedProviderStatus?.driver}
+      reportedSelection={props.reportedModelSelection}
+      prompt={draftMessage}
+      codexQuotaPool={
+        isCodexQuotaPooled && pooledCodexAccountCount >= 2
+          ? { accountCount: pooledCodexAccountCount }
+          : null
+      }
+      compact
+      disabled={isSubmissionLocked || operateDenied}
+      onPromptChange={onChangeDraftMessage}
+      onUpdateOptionSelections={(options) => {
+        if (props.isDraft) {
+          props.onUpdateDraftModelOptions?.(options);
+          return;
+        }
+        selectThreadModelOptions(
+          {
+            environmentId: props.environmentId,
+            threadId: props.selectedThread.id,
+            draftKey: composerDraftKey,
+          },
+          currentModelSelection,
+          options,
+          currentModelOption?.providerDriver,
+        );
+      }}
+      onPress={openSettings}
+    />
   );
 
   const compactBeforeSend =
@@ -845,8 +846,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <ComposerSurface
           animateLayout={false}
           style={{
-            borderRadius: usesLargeControls ? 31 : 27,
-            borderCurve: "circular",
+            borderRadius: usesLargeControls ? 28 : 24,
+            borderCurve: "continuous",
             overflow: "hidden",
             paddingVertical: surfacePaddingVertical,
           }}
@@ -874,7 +875,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           ) : null}
           <View>
             <ComposerDictationDraftContent compact hidden={showsCompactDictation}>
-              <View style={{ paddingHorizontal: 14 }}>
+              <View style={{ paddingHorizontal: 16 }}>
                 <ComposerEditor
                   hidden={props.hidden}
                   draftKey={composerDraftKey}
@@ -1013,7 +1014,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 />
               </View>
               {compactControl ? <View className="px-3">{compactControl}</View> : null}
-              <View className="h-[44px] flex-row items-center px-1">
+              <View className="min-h-[44px] flex-row items-center px-1">
                 <ComposerAttachmentButton
                   size={usesLargeControls ? "large" : "regular"}
                   disabled={isSubmissionLocked}

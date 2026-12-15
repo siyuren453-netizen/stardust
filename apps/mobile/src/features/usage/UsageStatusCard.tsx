@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -16,8 +16,6 @@ export function UsageStatusCard(props: {
       accessibilityLiveRegion="polite"
       accessibilityState={{ busy: Boolean(props.busy) }}
       style={{
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: tokens.line,
         borderRadius: 16,
         backgroundColor: tokens.surfaceCard,
         paddingHorizontal: 16,

@@ -14,11 +14,13 @@ import {
   filterHomeThreadsByAssistantVisibility,
   filterHomeThreadsByScope,
   findHomeProjectScope,
+  hasHomeListActivity,
   isAssistantOwnedThread,
   resolveHomeAssistantChatTarget,
   resolveHomeGlimmerStatusEnvironment,
   shouldCollapseHomeQuotaCard,
 } from "./homeThreadList";
+import { homeListFilterProjects } from "./home-list-filter-menu";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { m } from "../../i18n/messages";
 import { buildHomeDisplayListItems } from "./glimmerHomeHero";
@@ -133,6 +135,43 @@ describe("home project scopes", () => {
     ).toEqual([threads[1]!.id]);
   });
 
+  it("only lets drafts on the visible computer and project keep recent settled sessions folded", () => {
+    const mac = EnvironmentId.make("mac");
+    const windows = EnvironmentId.make("windows");
+    const projectId = ProjectId.make("app");
+    const input = {
+      threads: [],
+      pendingTasks: [{ environmentId: windows, projectId }],
+      environmentId: mac,
+      projectRefs: [{ environmentId: mac, projectId }],
+      now: "2026-06-01T00:00:00.000Z",
+      settlementEnvironmentIds: new Set([mac]),
+      snoozeEnvironmentIds: new Set([mac]),
+      queuedThreadKeys: new Set<string>(),
+    };
+    expect(hasHomeListActivity(input)).toBe(false);
+    expect(hasHomeListActivity({ ...input, environmentId: null })).toBe(false);
+    expect(hasHomeListActivity({ ...input, projectRefs: null })).toBe(false);
+    expect(
+      hasHomeListActivity({ ...input, pendingTasks: [{ environmentId: mac, projectId }] }),
+    ).toBe(true);
+    const settled = makeThread({
+      environmentId: mac,
+      projectId,
+      id: ThreadId.make("done"),
+      title: "Done",
+      settledOverride: "settled",
+    });
+    expect(hasHomeListActivity({ ...input, threads: [settled] })).toBe(false);
+    expect(
+      hasHomeListActivity({
+        ...input,
+        threads: [settled],
+        queuedThreadKeys: new Set(["mac:done"]),
+      }),
+    ).toBe(true);
+  });
+
   it("keeps repository identity from an older duplicate when the freshness winner lacks it", () => {
     const localEnvironmentId = EnvironmentId.make("environment-local");
     const remoteEnvironmentId = EnvironmentId.make("environment-remote");
@@ -200,13 +239,47 @@ describe("home project scopes", () => {
       }),
     );
 
+    const scopes = buildHomeProjectScopes({
+      projects,
+      environmentId: null,
+      projectGroupingMode: "repository",
+    });
+    expect(scopes).toHaveLength(2);
+    expect(homeListFilterProjects(scopes, []).map((project) => project.label)).toEqual([
+      "app · /workspaces/project-one",
+      "app · /workspaces/project-two",
+    ]);
+  });
+
+  it("distinguishes same-named projects by host without repeating it on unique names", () => {
+    const mac = EnvironmentId.make("mac");
+    const pc = EnvironmentId.make("pc");
+    const scopes = buildHomeProjectScopes({
+      projects: [
+        makeProject({ environmentId: mac, id: ProjectId.make("a"), title: "App" }),
+        makeProject({
+          environmentId: pc,
+          id: ProjectId.make("b"),
+          title: "App",
+          pinnedAt: "2026-06-02T00:00:00Z",
+        }),
+        makeProject({ environmentId: mac, id: ProjectId.make("c"), title: "Docs" }),
+        makeProject({
+          environmentId: pc,
+          id: ProjectId.make("d"),
+          title: "Docs",
+          archivedAt: "2026-06-02T00:00:00Z",
+        }),
+      ],
+      environmentId: null,
+      projectGroupingMode: "separate",
+    });
     expect(
-      buildHomeProjectScopes({
-        projects,
-        environmentId: null,
-        projectGroupingMode: "repository",
-      }),
-    ).toHaveLength(2);
+      homeListFilterProjects(scopes, [
+        { environmentId: mac, label: "Studio" },
+        { environmentId: pc, label: "Laptop" },
+      ]).map((project) => project.label),
+    ).toEqual(["App · Laptop", "App · Studio", "Docs"]);
   });
 
   it("prefers an exact scope key over a project ID that collides with it", () => {

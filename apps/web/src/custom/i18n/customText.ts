@@ -37,6 +37,12 @@ export const DEFAULT_QUICK_PROMPTS: readonly QuickPromptItem[] = Object.freeze([
 ]);
 
 const CUSTOM_ZH_CN = {
+  // Model picker labels
+  "Cyber Access": "完全访问",
+  Standard: "标准",
+  Fast: "快速",
+  Ultra: "极高",
+
   // Active status labels
   "Needs approval": "待审批",
   "Needs answer": "待回答",

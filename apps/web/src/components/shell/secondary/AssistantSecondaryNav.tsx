@@ -53,8 +53,9 @@ function BotSettingsNavigation({ assistantId }: { assistantId: string }) {
           search={{ host: assistant.environmentId }}
           aria-current={assistantId === assistant.id ? "page" : undefined}
           className={cn(
-            "flex items-center gap-2.5 rounded-lg px-2 py-1.25 hover:bg-muted",
-            assistantId === assistant.id && "bg-muted",
+            "flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            assistantId === assistant.id &&
+              "bg-(--shell-selected-row) hover:bg-(--shell-selected-row)",
           )}
         >
           <AssistantAvatar
@@ -71,7 +72,7 @@ function BotSettingsNavigation({ assistantId }: { assistantId: string }) {
           <span className="min-w-0">
             <span className="block truncate text-stardust-body font-medium">{assistant.title}</span>
             {machineName ? (
-              <span className="block wrap-anywhere text-xs font-semibold text-foreground">
+              <span className="block wrap-anywhere text-xs text-muted-foreground">
                 {" "}
                 {machineName}
               </span>

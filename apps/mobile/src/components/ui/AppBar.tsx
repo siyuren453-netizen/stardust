@@ -184,11 +184,15 @@ export function AppBar(props: AppBarProps) {
         },
       ]
     : trailingMenus;
+  // compactToolbar: false pins the field under the title so the keyboard never carries it down.
+  const pinnedSearch =
+    search?.mode === "inline" && search.compactToolbar === false && !compactSearch;
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
   const duoBottomSearch =
     search !== undefined &&
     !compactSearch &&
+    !pinnedSearch &&
     NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED &&
     isDuoDevice(deviceType);
   const headerBackVisible =
@@ -203,6 +207,7 @@ export function AppBar(props: AppBarProps) {
   const showsSearchButton =
     search?.mode === "inline" &&
     !compactSearch &&
+    !pinnedSearch &&
     !duoBottomSearch &&
     NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED;
   const trailingCount =
@@ -268,12 +273,14 @@ export function AppBar(props: AppBarProps) {
                 headerSearchBarOptions: compactSearch
                   ? undefined
                   : {
-                      allowToolbarIntegration: true,
-                      ...(duoBottomSearch
-                        ? { placement: "integrated" as const }
-                        : NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED && search.mode === "inline"
-                          ? { placement: "integratedButton" as const }
-                          : undefined),
+                      allowToolbarIntegration: !pinnedSearch,
+                      ...(pinnedSearch
+                        ? { placement: "stacked" as const, hideWhenScrolling: false }
+                        : duoBottomSearch
+                          ? { placement: "integrated" as const }
+                          : NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED && search.mode === "inline"
+                            ? { placement: "integratedButton" as const }
+                            : undefined),
                       autoCapitalize: "none",
                       hideNavigationBar: false,
                       ...(search.mode === "inline" || duoBottomSearch

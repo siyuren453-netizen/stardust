@@ -5924,6 +5924,7 @@
   "844f6c8d82ecce5d": "Kürzlich aktualisiert",
   "f77af0fd4c6acea1": "Neueste",
   "fc18975e50af8dca": "Die nächste Seite konnte nicht geladen werden.",
+  "6c9ddaddd15094b9": "Could not load issues",
   "283ada62d3847554": "{count, plural, one {{count} Projekt} other {{count} Projekte}}",
   "7cae1b414ae74c6b": "Dieser Tracker kann gerade nicht gelesen werden.",
   "beea95f3311c84c0": "Issue-Pfad",
@@ -5944,6 +5945,15 @@
       "v": "v"
     },
     " Die geladenen Issues werden angezeigt."
+  ],
+  "98517e71817c06d8": "Sign in to GitHub in settings, then retry to load issues.",
+  "a2d93b0c24141513": [
+    "Open settings for ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
   ],
   "952ef13679903db1": "Nichts passt dazu.",
   "50d0eefcbc70f840": "Keine Issues mit diesen Filtern.",

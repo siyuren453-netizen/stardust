@@ -196,7 +196,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
           drawDistance={450}
-          estimatedItemSize={152}
+          estimatedItemSize={72}
           data={downloadsLoaded ? visibleDownloadedFiles : []}
           extraData={downloadsListExtraData}
           keyExtractor={(file) => file.id}
@@ -218,25 +218,22 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           onEndReached={loadMoreDownloadedFiles}
           onEndReachedThreshold={0.4}
           renderItem={({ item: file, index }) => (
-            <View className="mb-2.5">
-              <DownloadedFileCard
-                file={file}
-                isLast={index === visibleDownloadedFiles.length - 1}
-                opening={openingDownloadId === file.id}
-                deleting={deletingDownloadId === file.id}
-                busy={downloadsActionBusy}
-                nowMs={nowMs}
-                isRainyWindow={isRainyWindow}
-                surface={surface}
-                onPreviewImage={(target) => {
-                  void Haptics.selectionAsync().catch(() => undefined);
-                  setPreviewImage(target);
-                }}
-                onOpenOrShare={(target) => void handleOpenDownloadedFile(target)}
-                onShare={(target) => void handleShareDownloadedFile(target)}
-                onDelete={handleDeleteDownloadedFile}
-              />
-            </View>
+            <DownloadedFileCard
+              file={file}
+              isFirst={index === 0}
+              isLast={index === visibleDownloadedFiles.length - 1}
+              opening={openingDownloadId === file.id}
+              deleting={deletingDownloadId === file.id}
+              busy={downloadsActionBusy}
+              nowMs={nowMs}
+              onPreviewImage={(target) => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                setPreviewImage(target);
+              }}
+              onOpenOrShare={(target) => void handleOpenDownloadedFile(target)}
+              onShare={(target) => void handleShareDownloadedFile(target)}
+              onDelete={handleDeleteDownloadedFile}
+            />
           )}
         />
       ) : !isConnected ? (
@@ -359,8 +356,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               downloading={activeDownloadHostPath === entry.path}
               transferBusy={fileTransferControlsBusy}
               nowMs={nowMs}
-              isRainyWindow={isRainyWindow}
-              surface={surface}
               onOpenFolder={(target) => navigateHostDirectory(target.path)}
               onDownloadFile={(target) => handleDownloadHostFileAndShare(target)}
             />
@@ -376,7 +371,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
           drawDistance={450}
-          estimatedItemSize={146}
+          estimatedItemSize={68}
           data={initialLoading ? [] : sortedItems}
           extraData={dropboxListExtraData}
           keyExtractor={(item) => item.id}
@@ -410,8 +405,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               deleting={deletingId === item.id}
               transferBusy={fileTransferControlsBusy}
               nowMs={nowMs}
-              isRainyWindow={isRainyWindow}
-              surface={surface}
+              tokens={depthTokens}
               onCopyText={(entry) => void handleCopyText(entry)}
               onPreviewText={(entry) => void handlePreviewText(entry)}
               onDownloadFile={(entry) => handleDownloadAndShare(entry)}

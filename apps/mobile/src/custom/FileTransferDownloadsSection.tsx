@@ -77,141 +77,50 @@ export function fileTransferDownloadsSectionContent({
         <Notice message={downloadsError} tone="danger" icon="exclamationmark.triangle" />
       ) : null}
 
-      {/* Overview section: total count, storage usage, refresh & clear all */}
-      <View
-        className={cn("gap-3", !tokens && "rounded-2xl border border-border-subtle bg-card p-4")}
-        style={
-          tokens
-            ? {
-                paddingHorizontal: 20,
-                paddingTop: 14,
-                paddingBottom: 14,
-                borderBottomWidth: 1,
-                borderBottomColor: tokens.line,
-              }
-            : { borderWidth: StyleSheet.hairlineWidth }
-        }
-      >
-        <View className="flex-row items-start justify-between gap-3">
-          <View className="min-w-0 flex-1 gap-1">
-            <View className="flex-row items-center gap-2">
-              {!tokens ? (
-                <SymbolView
-                  name="tray.and.arrow.down"
-                  size={15}
-                  tintColorClassName="accent-primary"
-                />
-              ) : null}
-              <AppText
-                textRole="body"
-                className={cn("font-t3-semibold tabular-nums", !tokens && "text-foreground")}
-                style={
-                  tokens
-                    ? [
-                        GLIMMER_TABULAR_NUM_STYLE,
-                        { fontSize: 17, lineHeight: 22, fontWeight: "600", color: tokens.t1 },
-                      ]
-                    : undefined
-                }
-              >
-                {!downloadsLoaded
-                  ? null
-                  : downloadedFiles.length > 0
-                    ? `${downloadedFiles.length} 个文件 · 共 ${formatFileTransferSize(downloadedTotalBytes)}`
-                    : "暂无已下载文件 · 共 0 B"}
-              </AppText>
-            </View>
-            <AppText
-              textRole="micro"
-              className={cn(!tokens && "text-foreground-muted")}
-              style={tokens ? { fontSize: 12, lineHeight: 17, color: tokens.t3 } : undefined}
-            >
-              {Platform.OS === "android"
-                ? "保存在系统下载/Glimmer，文件管理器可直接查看，离线也能安装、打开或清理。"
-                : "持久化保存在本机，未连接电脑时也能预览、分享或清理。"}
+      {downloadedFiles.length > 0 || downloadsError ? (
+        <View className="flex-row flex-wrap items-center justify-between gap-x-3 rounded-2xl bg-grouped-card px-4 py-1.5">
+          {downloadedFiles.length > 0 ? (
+            <AppText className="font-t3-semibold text-base tabular-nums text-foreground">
+              {downloadedFiles.length} 个文件 · {formatFileTransferSize(downloadedTotalBytes)}
             </AppText>
-          </View>
-          {downloadsLoading ? (
-            <AppActivityIndicator
-              size="small"
-              color={tokens?.lampText}
-              colorClassName={tokens ? undefined : "accent-primary"}
-            />
           ) : null}
-        </View>
-
-        <View className="flex-row flex-wrap items-center justify-end gap-2">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="刷新已下载列表"
-            disabled={downloadsLoading || clearingDownloads}
-            onPress={() => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              void refreshDownloadedFilesNow();
-            }}
-            className={cn(
-              "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
-              !tokens && "rounded-xl border border-border-subtle bg-subtle",
-              (downloadsLoading || clearingDownloads) && "opacity-50",
-            )}
-            style={tokens ? surface.pillStyle : { borderWidth: StyleSheet.hairlineWidth }}
-          >
-            <SymbolView
-              name="arrow.clockwise"
-              size={13}
-              tintColor={tokens?.t2}
-              tintColorClassName={tokens ? undefined : "accent-icon-muted"}
-            />
-            <AppText
-              textRole="micro"
-              className={cn("font-t3-medium", !tokens && "text-foreground")}
-              style={tokens ? { color: tokens.t1 } : undefined}
+          <View className="flex-row flex-wrap items-center gap-1">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="刷新已下载列表"
+              disabled={downloadsLoading || clearingDownloads}
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                void refreshDownloadedFilesNow();
+              }}
+              className="h-11 w-11 items-center justify-center active:opacity-65 disabled:opacity-50"
             >
-              刷新
-            </AppText>
-          </Pressable>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="清空全部已下载文件"
-            disabled={downloadedFiles.length === 0 || downloadsActionBusy}
-            onPress={handleClearAllDownloads}
-            className={cn(
-              "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
-              !tokens && "rounded-xl border border-border-subtle bg-subtle",
-              (downloadedFiles.length === 0 || downloadsActionBusy) && "opacity-45",
-            )}
-            style={
-              tokens
-                ? { backgroundColor: tokens.statusErrorBg }
-                : { borderWidth: StyleSheet.hairlineWidth }
-            }
-          >
-            {clearingDownloads ? (
-              <AppActivityIndicator
-                size="small"
-                color={tokens?.bad}
-                colorClassName={tokens ? undefined : "accent-danger-foreground"}
-              />
-            ) : (
-              <SymbolView
-                name="trash"
-                size={13}
-                tintColor={tokens?.bad}
-                tintColorClassName={tokens ? undefined : "accent-danger-foreground"}
-              />
-            )}
-            <AppText
-              textRole="micro"
-              className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
-              style={tokens ? { color: tokens.bad } : undefined}
-            >
-              {clearingDownloads ? "清空中…" : "清空全部"}
-            </AppText>
-          </Pressable>
+              {downloadsLoading ? (
+                <AppActivityIndicator size="small" />
+              ) : (
+                <SymbolView
+                  name="arrow.clockwise"
+                  size={16}
+                  tintColorClassName="accent-icon-muted"
+                />
+              )}
+            </Pressable>
+            {downloadedFiles.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="清空全部已下载文件"
+                disabled={downloadsActionBusy}
+                onPress={handleClearAllDownloads}
+                className="min-h-11 justify-center px-2 active:opacity-65 disabled:opacity-50"
+              >
+                <AppText className="text-sm text-danger-foreground">
+                  {clearingDownloads ? "清空中…" : "清空全部"}
+                </AppText>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
-      </View>
-
+      ) : null}
       {/* Search bar & category filter chips when local files exist */}
       {downloadedFiles.length > 0 ? (
         <View
@@ -221,7 +130,7 @@ export function fileTransferDownloadsSectionContent({
               ? {
                   paddingHorizontal: 20,
                   paddingBottom: 12,
-                  borderBottomWidth: 1,
+                  borderBottomWidth: StyleSheet.hairlineWidth,
                   borderBottomColor: tokens.line,
                 }
               : undefined
@@ -250,7 +159,7 @@ export function fileTransferDownloadsSectionContent({
               returnKeyType="search"
               style={[
                 {
-                  height: 38,
+                  minHeight: 44,
                   paddingLeft: 32,
                   paddingRight: downloadSearchDraft.length > 0 ? 30 : 12,
                   paddingVertical: 0,
@@ -350,7 +259,7 @@ export function fileTransferDownloadsSectionContent({
       <AppText
         textRole="footnote"
         className={cn("font-t3-semibold", !tokens && "text-foreground")}
-        style={tokens ? { fontSize: 15, color: tokens.t1 } : undefined}
+        style={tokens ? { fontSize: 16, color: tokens.t1 } : undefined}
       >
         还没有已下载的文件
       </AppText>
@@ -360,8 +269,8 @@ export function fileTransferDownloadsSectionContent({
         style={tokens ? { color: tokens.t3 } : undefined}
       >
         {Platform.OS === "android"
-          ? "从「电脑文件」或「中转箱」下载的文件会保存到系统下载/Glimmer，离线也能随时打开、安装或清理。"
-          : "从「电脑文件」或「中转箱」下载的文件会持久保存在这里，离线也能随时打开、分享或清理。"}
+          ? "从「电脑文件」或「中转箱」下载后，可在系统下载/Glimmer 中离线打开。"
+          : "从「电脑文件」或「中转箱」下载后，可在这里离线打开或分享。"}
       </AppText>
     </View>
   ) : (
@@ -381,7 +290,7 @@ export function fileTransferDownloadsSectionContent({
       <AppText
         textRole="footnote"
         className={cn("font-t3-semibold", !tokens && "text-foreground")}
-        style={tokens ? { fontSize: 15, color: tokens.t1 } : undefined}
+        style={tokens ? { fontSize: 16, color: tokens.t1 } : undefined}
       >
         没有匹配的已下载文件
       </AppText>

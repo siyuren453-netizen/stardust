@@ -105,7 +105,7 @@ function WindowRow(props: {
   return (
     <View className="gap-1">
       <View className="flex-row items-baseline justify-between gap-3">
-        <Text className="text-sm text-foreground">{window.label}</Text>
+        <Text className="shrink text-sm text-foreground">{window.label}</Text>
         <Text className="text-sm font-t3-medium tabular-nums text-foreground">
           <T>
             <Var>{remaining}</Var>% left
@@ -145,11 +145,13 @@ function WindowRow(props: {
         ) : null}
       </View>
       {pace || resetsIn ? (
-        <View className="flex-row justify-between gap-3">
+        <View className="flex-row flex-wrap justify-between gap-x-3 gap-y-1">
           <Text className="text-xs text-foreground-tertiary">
             {pace ? m(PACE_LABEL[pace]) : ""}
           </Text>
-          <Text className="text-xs tabular-nums text-foreground-tertiary">{resetsIn ?? ""}</Text>
+          <Text className="shrink text-xs tabular-nums text-foreground-muted">
+            {resetsIn ?? ""}
+          </Text>
         </View>
       ) : null}
     </View>
@@ -224,7 +226,7 @@ export function AccountLimits(props: {
       <View className="flex-row items-center gap-2">
         <ProviderIcon provider={props.driver} size={16} />
         <View className="min-w-0 flex-1 flex-row items-baseline gap-2">
-          <Text className="text-base font-t3-medium text-foreground">{props.label}</Text>
+          <Text className="shrink text-base font-t3-medium text-foreground">{props.label}</Text>
           {props.instanceLabel !== props.label ? (
             <AccountInstanceLabel key={props.instanceLabel} value={props.instanceLabel} />
           ) : null}
@@ -256,7 +258,7 @@ export function AccountLimits(props: {
           className="min-h-11 justify-center"
           onPress={() => void tryOpenExternalUrl(externalUsage.url)}
         >
-          <Text className="text-sm font-t3-medium text-primary">
+          <Text className="text-sm font-t3-medium text-primary-text">
             <T>Manage usage</T>
           </Text>
         </Pressable>
@@ -320,7 +322,9 @@ export function ResetCredits(props: {
     <View className="gap-1">
       {resetCreditChoices(credits, input, now, false, m).map((choice) => (
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-          <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
+          <Text className="shrink text-[13px] tabular-nums text-foreground-muted">
+            {choice.summary}
+          </Text>
           {choice.availableCount > 0 ? (
             <Pressable
               accessibilityRole="button"

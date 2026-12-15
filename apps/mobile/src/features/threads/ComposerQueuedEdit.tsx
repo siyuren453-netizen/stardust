@@ -78,7 +78,7 @@ function QueuedEditAttachmentChip(props: {
   const url = useAssetUrl(props.environmentId, isImage ? resource : null);
 
   return (
-    <View className="max-w-[180px] flex-row items-center gap-2 rounded-xl border border-border bg-card py-1 pl-1 pr-2">
+    <View className="max-w-[204px] flex-row items-center gap-2 rounded-xl bg-subtle pl-2">
       {isImage && url !== null ? (
         <Image
           source={assetImageSource(props.environmentId, resource, url)}
@@ -88,7 +88,7 @@ function QueuedEditAttachmentChip(props: {
           accessibilityIgnoresInvertColors
         />
       ) : (
-        <View className="h-6 w-6 items-center justify-center rounded-md bg-subtle">
+        <View className="size-6 items-center justify-center">
           <SymbolView
             name={isImage ? "photo" : "doc"}
             size={12}
@@ -96,18 +96,21 @@ function QueuedEditAttachmentChip(props: {
           />
         </View>
       )}
-      <Text className="min-w-0 shrink text-xs text-foreground" numberOfLines={1}>
+      <Text
+        className="min-w-0 shrink text-xs text-foreground"
+        numberOfLines={1}
+        ellipsizeMode="middle"
+      >
         {attachment.name}
       </Text>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={gt("Remove {name}", { name: attachment.name })}
         disabled={props.disabled}
-        hitSlop={8}
         onPress={() => props.onRemove(attachment.id)}
-        className="active:opacity-70 disabled:opacity-40"
+        className="size-[44px] items-center justify-center active:opacity-70 disabled:opacity-40"
       >
-        <SymbolView name="xmark.circle.fill" size={14} tintColorClassName="accent-icon-subtle" />
+        <SymbolView name="xmark.circle.fill" size={17} tintColorClassName="accent-icon-subtle" />
       </Pressable>
     </View>
   );

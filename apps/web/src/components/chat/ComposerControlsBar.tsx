@@ -259,6 +259,7 @@ export function ComposerControlsBar(props: {
                 traits={traitsInput}
                 runtimeMode={compatibleRuntimeMode}
                 runtimeModeOptions={compatibleRuntimeModeOptions}
+                showPermissions={pickerOwnsModeShortcut}
                 onRuntimeModeChange={handleRuntimeModeChange}
               />
             ),
@@ -271,7 +272,7 @@ export function ComposerControlsBar(props: {
       splitComposerTrigger={splitDesktopTrigger}
       compactAgentTrigger={accountPicker !== null}
       // The trigger grows away from this edge when its model or effort label changes.
-      popupAlign={composerControlsCollapsed ? "start" : "end"}
+      popupAlign="start"
       disabled={providerCatalogPending || isSendBusy}
       multipleModelsEnabled={multipleModelsEnabled}
       multipleModelSelections={multipleModelSelections}

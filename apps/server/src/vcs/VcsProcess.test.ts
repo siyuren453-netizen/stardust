@@ -655,7 +655,7 @@ describe("VcsProcess.run", () => {
         );
 
         const tokenInput: VcsProcess.VcsProcessInput = {
-          operation: "GitHubCredentials.get",
+          operation: "test.gh.auth-token",
           command: "gh",
           args: ["auth", "token", "--hostname", "github.com"],
           cwd: "/workspace",

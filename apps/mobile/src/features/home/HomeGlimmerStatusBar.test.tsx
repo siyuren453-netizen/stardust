@@ -1,8 +1,14 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, PHONE_LOCAL_ENV_ID, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  PHONE_LOCAL_ENV_ID,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
 import { HomeCommandDeck } from "./HomeCommandDeck";
 import { makeMagpieQuotaFixture, makeThreadShellFixture } from "../../test-fixtures";
 import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
@@ -12,6 +18,8 @@ const harness = vi.hoisted(() => ({
   presentations: new Map(),
   updateQuota: () => {},
   refresh: vi.fn(),
+  changeModel: vi.fn(),
+  models: [] as { selection: { instanceId: string; model: string }; label: string }[],
   platform:
     process.env.T3_MOBILE_TEST_PLATFORM === "android" ? ("android" as const) : ("ios" as const),
   changeText: (_text: string) => {},
@@ -94,12 +102,12 @@ vi.mock("../../custom/phoneLocal/phoneLocalDb", () => ({
 
 vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
-vi.mock("../../lib/modelOptions", () => ({ buildModelOptions: () => [] }));
+vi.mock("../../lib/modelOptions", () => ({ buildModelOptions: () => harness.models }));
 vi.mock("../../lib/appState", () => ({ useAppActive: () => true }));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => makeMagpieQuotaFixture().now }));
 vi.mock("../../state/use-composer-drafts", () => ({
   useStickyComposerModelSelection: () => null,
-  setStickyComposerModelSelection: vi.fn(),
+  setStickyComposerModelSelection: harness.changeModel,
 }));
 vi.mock("@effect/atom-react", async () => {
   const { useSyncExternalStore } = await import("react");
@@ -156,9 +164,12 @@ function TestDevices(props: Partial<HomeGlimmerStatusBarProps>) {
 function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.providers = [];
+  harness.models = [];
+  harness.changeModel.mockClear();
   const container = document.createElement("div");
   const root = createRoot(container);
   return {
+    root,
     container,
     render: (props: Partial<HomeGlimmerStatusBarProps>) =>
       act(() => root.render(<TestDevices {...props} />)),
@@ -273,7 +284,6 @@ describe("HomeGlimmerHeroSection", () => {
       act(() =>
         root.render(
           <HomeGlimmerHeroSection
-            appearance="light"
             visible={false}
             attentionThreads={attentionThreads}
             runningThreads={runningThreads}
@@ -324,6 +334,133 @@ describe("HomeGlimmerHeroSection", () => {
 });
 
 describe("HomeCommandDeck quota", () => {
+  it("identifies the computer behind a pooled reading when no host filter is set", () => {
+    using screen = setup();
+    const { providers, usageLimitSources } = makeMagpieQuotaFixture();
+    harness.presentations = new Map([
+      [mac, { connection: { phase: "connected" }, serverConfig: { providers, usageLimitSources } }],
+      [windows, { connection: { phase: "connected" }, serverConfig: { providers: [] } }],
+    ]);
+    const render = (selected: EnvironmentId | null) =>
+      act(() =>
+        screen.root.render(
+          <HomeCommandDeck
+            appearance="light"
+            isRainyWindow={false}
+            visible
+            selectedEnvironmentId={selected}
+            devices={{
+              environments,
+              attentionThreads: [],
+              runningThreads: [],
+              onEnvironmentChange: vi.fn(),
+            }}
+            activity={{
+              attentionThreads: [],
+              runningThreads: [],
+              getThreadSubtitle: () => "",
+              onSelectThread: vi.fn(),
+            }}
+          />,
+        ),
+      );
+    render(null);
+    const summary = () =>
+      screen.container.querySelector<HTMLButtonElement>('button[aria-label^="Remaining quota"]')!;
+    expect(summary().textContent).toContain("Mac Mini");
+    expect(summary().textContent).toContain("70%");
+    render(windows);
+    expect(screen.container.textContent).not.toContain("70%");
+    expect(summary().textContent).toContain("No limits available");
+  });
+
+  it("opens the limits for the same pooled account shown in settings", () => {
+    using screen = setup();
+    const { providers, usageLimitSources } = makeMagpieQuotaFixture();
+    const open = vi.fn();
+    harness.presentations = new Map([
+      [mac, { connection: { phase: "connected" }, serverConfig: { providers, usageLimitSources } }],
+    ]);
+    act(() =>
+      screen.root.render(
+        <HomeGlimmerQuotaSummary
+          accounts
+          appearance="dark"
+          selectedEnvironmentId={mac}
+          visible
+          onOpenUsage={open}
+        />,
+      ),
+    );
+    const codex = [...screen.container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Codex"),
+    )!;
+    expect(codex.textContent).toContain("70%");
+    act(() => codex.click());
+    expect(open).toHaveBeenCalledWith(mac);
+  });
+
+  it("does not assign another account's measured quota to a selected account with no reading", () => {
+    using screen = setup();
+    const { providers } = makeMagpieQuotaFixture();
+    const codex = providers[0]!;
+    const backup = {
+      ...codex,
+      instanceId: ProviderInstanceId.make("codex-backup"),
+      displayName: "Backup",
+      usageLimits: {
+        checkedAt: codex.usageLimits.checkedAt,
+        windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 10 }],
+      },
+    };
+    harness.presentations = new Map([
+      [mac, { connection: { phase: "connected" }, serverConfig: { providers: [codex, backup] } }],
+    ]);
+    act(() =>
+      screen.root.render(
+        <HomeGlimmerQuotaSummary
+          accounts
+          appearance="light"
+          selectedEnvironmentId={mac}
+          visible
+          onOpenUsage={vi.fn()}
+        />,
+      ),
+    );
+    const account = [...screen.container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Codex"),
+    )!;
+    expect(account.textContent).toContain("Unavailable");
+    expect(account.textContent).not.toContain("90%");
+
+    const lowAccount = {
+      ...codex,
+      usageLimits: {
+        checkedAt: codex.usageLimits.checkedAt,
+        windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 95 }],
+      },
+    };
+    harness.models = [lowAccount, backup].map(({ instanceId }) => ({
+      selection: { instanceId, model: "same-model" },
+      label: "Same model",
+    }));
+    act(() => {
+      harness.presentations = new Map([
+        [
+          mac,
+          { connection: { phase: "connected" }, serverConfig: { providers: [lowAccount, backup] } },
+        ],
+      ]);
+      harness.updateQuota();
+    });
+    expect(account.textContent).toContain("5%");
+    act(() => account.click());
+    expect(harness.changeModel).toHaveBeenCalledWith({
+      instanceId: backup.instanceId,
+      model: "same-model",
+    });
+  });
+
   it("expands readings for one host, opens its limits and pauses refresh while hidden or offline", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.createElement("div");

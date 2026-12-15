@@ -393,11 +393,11 @@ export function DraftHeroHeadline({
             : uiText("Which star shall we start from?")}
         </span>
       </h1>
-      <p className="mt-1.5 text-center text-xs text-muted-foreground sm:mt-2 sm:text-sm">
-        {hasContinuation
-          ? uiText("Start something new, or continue below")
-          : uiText("Hand your ideas to Stardust and watch them gather into galaxies.")}
-      </p>
+      {hasContinuation ? (
+        <p className="mt-1.5 text-center text-xs text-muted-foreground sm:mt-2 sm:text-sm">
+          {uiText("Start something new, or continue below")}
+        </p>
+      ) : null}
       {!hasResolvedProject && !isScratchDraft ? (
         <div className="mt-2">{projectSelector}</div>
       ) : null}

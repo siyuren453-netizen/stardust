@@ -67,6 +67,7 @@ import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/Works
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { PanelLayoutControls } from "~/components/chat/PanelLayoutControls";
+import { sourceControlHostSettingsSearchId } from "~/components/settings/settingsSearch";
 import { Button } from "~/components/ui/button";
 import {
   Empty,
@@ -134,6 +135,7 @@ const SORT_OPTIONS = [
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueListSort>>;
 
 const PAGE_SIZE = 50;
+const GITHUB_AUTH_REQUIRED = "GitHub authentication is unavailable. Sign in and retry.";
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
@@ -234,13 +236,6 @@ export function IssuesPage() {
         listInput,
       );
   const list = useIssueList(targets);
-  // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
-  useLiveRefresh(
-    () => {
-      if (!list.isPending) list.reload();
-    },
-    { key: JSON.stringify(targets) },
-  );
 
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
   const held = holdIssuePages(list.answers, pages);
@@ -318,7 +313,42 @@ export function IssuesPage() {
           ]),
         )
       : held;
-  const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
+  const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated").map(
+    (group) => {
+      const authEnvironments = new Set<EnvironmentId>();
+      if (group.tracker.tracker === "github") {
+        const trackerKey = issueTrackerKey(group.tracker);
+        for (const [environmentId, page] of shown) {
+          if (
+            page.answer.trackers.some(
+              (tracker) =>
+                tracker.detail === GITHUB_AUTH_REQUIRED && issueTrackerKey(tracker) === trackerKey,
+            )
+          ) {
+            authEnvironments.add(environmentId);
+          }
+        }
+        for (const error of group.errors) {
+          if (error.message === GITHUB_AUTH_REQUIRED) authEnvironments.add(error.environmentId);
+        }
+      }
+      return { ...group, authEnvironments };
+    },
+  );
+  const waitingForSignIn =
+    groups.some((group) => group.authEnvironments.size > 0) &&
+    groups.every((group) => !group.tracker.configured);
+  // Restarting an in-flight read loses the scopes already loaded.
+  useLiveRefresh(
+    () => {
+      if (!list.isPending) list.reload();
+    },
+    {
+      key: JSON.stringify(targets),
+      // Keep a failed listing visible until retry, while still refreshing any readable trackers.
+      enabled: list.error === null && !waitingForSignIn,
+    },
+  );
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
@@ -516,6 +546,7 @@ export function IssuesPage() {
     <PullRequestListGhost />
   ) : noneAnswered && list.error ? (
     <PullRequestsUnavailableState
+      title={gt("Could not load issues")}
       error={list.error}
       onRetry={list.retry}
       refreshing={list.isPending}
@@ -582,22 +613,74 @@ export function IssuesPage() {
                 })}
               </span>
             </h2>
-            {!group.tracker.configured ? (
+            {group.authEnvironments.size > 0 ? (
+              <div className="flex flex-col gap-2 px-3 py-2">
+                <p role="status" className="text-sm text-muted-foreground">
+                  <T>Sign in to GitHub in settings, then retry to load issues.</T>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {[...group.authEnvironments].map((environmentId) => {
+                    const label = environmentLabels.get(environmentId);
+                    return (
+                      <Button
+                        key={environmentId}
+                        size="xs"
+                        variant="outline"
+                        onClick={() =>
+                          void navigate({
+                            to: "/settings/source-control",
+                            search: { machine: environmentId },
+                            hash: sourceControlHostSettingsSearchId("github"),
+                          })
+                        }
+                      >
+                        {label && group.authEnvironments.size > 1 ? (
+                          <T>
+                            Open settings for <Var>{label}</Var>
+                          </T>
+                        ) : (
+                          gt("Open settings")
+                        )}
+                      </Button>
+                    );
+                  })}
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={list.refresh}
+                    disabled={list.isPending}
+                    aria-busy={list.isPending}
+                  >
+                    <T>Retry</T>
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            {!group.tracker.configured && group.tracker.detail !== GITHUB_AUTH_REQUIRED ? (
               <p className="px-3 text-sm text-muted-foreground">
                 {group.tracker.detail === null
                   ? gt("This tracker cannot be read right now.")
                   : issueTrackerDetailText(group.tracker.detail, resolve)}
               </p>
             ) : null}
-            {group.errors.map((error) => (
-              <p
-                key={`${error.environmentId}:${error.projectTitle}`}
-                className="px-3 text-xs text-destructive"
-              >
-                {error.projectTitle}: {error.message}
-              </p>
-            ))}
-            {group.tracker.configured && group.rows.length === 0 && group.errors.length === 0 ? (
+            {group.errors
+              .filter(
+                (error) =>
+                  !group.authEnvironments.has(error.environmentId) ||
+                  error.message !== GITHUB_AUTH_REQUIRED,
+              )
+              .map((error) => (
+                <p
+                  key={`${error.environmentId}:${error.projectTitle}`}
+                  className="px-3 text-xs text-destructive"
+                >
+                  {error.projectTitle}: {error.message}
+                </p>
+              ))}
+            {group.tracker.configured &&
+            group.rows.length === 0 &&
+            group.errors.length === 0 &&
+            group.authEnvironments.size === 0 ? (
               <p className="px-3 text-sm text-muted-foreground">
                 {debouncedQuery ? (
                   <T>Nothing matches that.</T>

@@ -113,7 +113,7 @@ function AgentMessageFoldHeader(props: {
       }
       accessibilityState={{ expanded: props.expanded }}
       hitSlop={4}
-      className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
+      className="min-h-[44px] flex-row items-center gap-1.5 px-3.5 py-2"
       onPress={() => {
         void Haptics.selectionAsync();
         props.onToggle();
@@ -181,6 +181,7 @@ function ThreadAutomationMessageRow(props: {
         className="min-w-0 rounded-[20px]"
         style={{
           backgroundColor: props.bubbleColor,
+          borderCurve: "continuous",
           ...(props.bubbleBorderColor !== null
             ? { borderWidth: StyleSheet.hairlineWidth, borderColor: props.bubbleBorderColor }
             : null),
@@ -198,7 +199,7 @@ function ThreadAutomationMessageRow(props: {
           }
           accessibilityState={{ expanded: props.expanded }}
           hitSlop={4}
-          className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
+          className="min-h-[44px] flex-row items-center gap-1.5 px-3.5 py-2"
           onPress={() => {
             void Haptics.selectionAsync();
             props.onToggle();
@@ -211,7 +212,10 @@ function ThreadAutomationMessageRow(props: {
             tintColorClassName="accent-user-bubble-foreground-muted"
             type="monochrome"
           />
-          <Text className="font-t3-medium text-sm text-user-bubble-foreground-muted">
+          <Text
+            numberOfLines={1}
+            className="max-w-[50%] font-t3-medium text-sm text-user-bubble-foreground-muted"
+          >
             <T>Automation</T>
           </Text>
           <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
@@ -242,7 +246,7 @@ function ThreadAutomationMessageRow(props: {
         ) : null}
       </View>
       {props.expanded ? (
-        <View className="mt-1 flex-row items-center justify-end gap-2 pr-0.5">
+        <View className="mt-1 max-w-full flex-row flex-wrap items-center justify-end gap-2 pr-0.5">
           {props.scheduledTaskId ? (
             <Pressable
               accessibilityRole="link"
@@ -502,7 +506,7 @@ export function renderUserMessageEntry(
     );
   }
 
-  const enterAnimated = isFreshTimestamp(message.createdAt);
+  const enterAnimated = !props.reduceMotion && isFreshTimestamp(message.createdAt);
   const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
   // A linked environment's agent sent it from a thread there.
   const senderRef =
@@ -555,11 +559,11 @@ export function renderUserMessageEntry(
   return (
     <Animated.View
       // A prompt sits close to its own response; the answer's margin separates turns.
-      className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
+      className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-3")}
       {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
     >
       {presentation.attribution === "t3code" ? (
-        <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
+        <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted">
           {m(msg("Sent by Glimmer"))}
         </Text>
       ) : null}
@@ -641,6 +645,7 @@ export function renderUserMessageEntry(
                 className={props.isRainyWindow ? "min-w-0" : "min-w-0 rounded-[20px]"}
                 style={{
                   backgroundColor: userBubbleColor,
+                  borderCurve: "continuous",
                   ...(props.isRainyWindow
                     ? {
                         borderTopLeftRadius: 20,
@@ -648,7 +653,9 @@ export function renderUserMessageEntry(
                         borderBottomLeftRadius: 20,
                         borderBottomRightRadius: 6,
                       }
-                    : null),
+                    : props.userMessageGrouping.groupedWithNext
+                      ? { borderBottomRightRadius: 8 }
+                      : null),
                   ...(props.userBubbleBorderColor !== null &&
                   props.userBubbleBorderColor !== "transparent"
                     ? {
@@ -847,7 +854,7 @@ export function renderUserMessageEntry(
         return (
           <View
             onTouchStart={props.onInteractiveTouch}
-            className="mt-1 flex-row items-center justify-end gap-1.5 pr-0.5"
+            className="mt-1 max-w-full flex-row flex-wrap items-center justify-end gap-1.5 pr-0.5"
           >
             {showAgentSenderLink && senderRef ? (
               <OpenSenderThreadButton

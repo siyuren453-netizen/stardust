@@ -5,9 +5,12 @@ import {
   type TimelineEntriesInput,
   type TimelineEntriesProjection,
 } from "../session-logic";
+import { createTimelineProjectionCache } from "./timelineProjectionCache";
 
-const MAX_CACHED_ENTRY_PROJECTIONS = 16;
-const cachedEntryProjections = new Map<string, TimelineEntriesProjection>();
+const cachedEntryProjections = createTimelineProjectionCache<
+  TimelineEntriesInput,
+  TimelineEntriesProjection
+>(sameInput);
 
 function sameInput(left: TimelineEntriesInput, right: TimelineEntriesInput): boolean {
   return (
@@ -21,26 +24,6 @@ function sameInput(left: TimelineEntriesInput, right: TimelineEntriesInput): boo
   );
 }
 
-function readCachedProjection(
-  cacheKey: string,
-  input: TimelineEntriesInput,
-): TimelineEntriesProjection | null {
-  const cached = cachedEntryProjections.get(cacheKey);
-  if (!cached || !sameInput(cached.input, input)) return null;
-  cachedEntryProjections.delete(cacheKey);
-  cachedEntryProjections.set(cacheKey, cached);
-  return cached;
-}
-
-function writeCachedProjection(cacheKey: string, projection: TimelineEntriesProjection): void {
-  cachedEntryProjections.delete(cacheKey);
-  cachedEntryProjections.set(cacheKey, projection);
-  if (cachedEntryProjections.size > MAX_CACHED_ENTRY_PROJECTIONS) {
-    const oldest = cachedEntryProjections.keys().next().value;
-    if (oldest !== undefined) cachedEntryProjections.delete(oldest);
-  }
-}
-
 export function useIncrementalTimelineEntries(
   threadKey: string | null,
   timelineInput: TimelineEntriesInput,
@@ -51,21 +34,21 @@ export function useIncrementalTimelineEntries(
   const input = { ...timelineInput, resolve: timelineInput.resolve ?? resolve };
   const cacheKey = threadKey === null ? null : `${threadKey}\u0000${locale}`;
   const [state, setState] = useState(() => {
-    const reused = cacheKey === null ? null : readCachedProjection(cacheKey, input);
+    const reused = cacheKey === null ? null : cachedEntryProjections.read(cacheKey, input);
     const projection = reused ?? deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
-    if (cacheKey !== null && reused === null) writeCachedProjection(cacheKey, projection);
+    if (cacheKey !== null && reused === null) cachedEntryProjections.write(cacheKey, projection);
     return { threadKey, locale, projection };
   });
   const reusable = state.threadKey === threadKey && state.locale === locale;
   if (reusable && sameInput(state.projection.input, input)) {
     return state.projection.entries;
   }
-  const shared = cacheKey === null ? null : readCachedProjection(cacheKey, input);
+  const shared = cacheKey === null ? null : cachedEntryProjections.read(cacheKey, input);
   const projection =
     shared ??
     deriveTimelineEntriesFromVisibleTurnItemsWithState(input, reusable ? state.projection : null);
   if (cacheKey !== null && shared === null) {
-    writeCachedProjection(cacheKey, projection);
+    cachedEntryProjections.write(cacheKey, projection);
   }
   setState({ threadKey, locale, projection });
   return projection.entries;

@@ -64,13 +64,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
-import {
-  GLIMMER_TABULAR_NUM_STYLE,
-  getGlimmerDepthTokens,
-  type GlimmerDepthTokens,
-} from "../../lib/glimmerDepthSurface";
+import type { GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import type { MessageResolver } from "../../i18n/messages";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
@@ -120,8 +116,8 @@ const WINDOW_OPTIONS = [
   },
 ] as const;
 
-const CHART_HEIGHT = 180;
-const WIDE_CHART_HEIGHT = 260;
+const CHART_HEIGHT = 144;
+const WIDE_CHART_HEIGHT = 196;
 // Below this the page keeps the phone's single column.
 const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
@@ -159,10 +155,7 @@ function UsageScreen(props: {
   const workspaceBottomClearance = useWorkspaceTabs()?.bottomClearance ?? 0;
   const scrollContent = useRef<ComponentRef<typeof View>>(null);
   const usageScroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
-  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
-  const rainyTokens = isRainyWindow ? tokens : null;
+  const tokens = useGlimmerDepthTokens();
   const viewOptions = VIEW_OPTIONS.map((option) => ({
     ...option,
     label: m(option.label),
@@ -288,7 +281,19 @@ function UsageScreen(props: {
     isPast24Hours,
     timeZone: window.timeZone,
   };
-  const providers = <ProviderSection merged={merged} metric={metric} compact={wide} />;
+  const hasActivity = merged.records > 0 || merged.totalTokens > 0 || merged.costUsd > 0;
+  const hasChart = chartTotals.some((period) =>
+    metric === "cost" ? period.costUsd > 0 : period.totalTokens > 0,
+  );
+  const providers = (
+    <BreakdownSection
+      merged={merged}
+      metric={metric}
+      group="provider"
+      columns={1}
+      compact={wide && hasChart}
+    />
+  );
 
   const selectEnvironment = (value: string) => {
     if (value === "all") {
@@ -458,16 +463,16 @@ function UsageScreen(props: {
             ref={scrollContent}
             collapsable={false}
             className="w-full self-center"
-            style={{ maxWidth: MAX_CONTENT_WIDTH, gap: 12 }}
+            style={{ maxWidth: MAX_CONTENT_WIDTH, gap: 8 }}
           >
             <View
               testID="usage-v3-segment-control"
               style={{
                 flexDirection: "row",
-                padding: 4,
-                gap: 4,
-                borderRadius: 15,
-                backgroundColor: tokens.surfaceSubtle,
+                padding: 3,
+                gap: 3,
+                borderRadius: 12,
+                backgroundColor: tokens.seg,
               }}
             >
               {viewOptions.map((option) => {
@@ -485,27 +490,14 @@ function UsageScreen(props: {
                     }}
                     style={({ pressed }) => ({
                       flex: 1,
-                      minHeight: 40,
-                      paddingVertical: 7,
+                      minHeight: 34,
+                      paddingVertical: 5,
                       paddingHorizontal: 6,
-                      borderRadius: 11,
+                      borderRadius: 9,
                       alignItems: "center",
                       justifyContent: "center",
                       opacity: pressed ? 0.78 : 1,
-                      backgroundColor: active
-                        ? tokens.isDark
-                          ? "#232C3B"
-                          : tokens.surfaceCardSolid
-                        : "transparent",
-                      ...(active && !tokens.isDark
-                        ? {
-                            shadowColor: "#0F1724",
-                            shadowOffset: { width: 0, height: 1 },
-                            shadowOpacity: 0.08,
-                            shadowRadius: 4,
-                            elevation: 1,
-                          }
-                        : null),
+                      backgroundColor: active ? tokens.segOn : "transparent",
                     })}
                   >
                     <Text
@@ -513,8 +505,8 @@ function UsageScreen(props: {
                       style={{
                         textAlign: "center",
                         fontSize: 14,
-                        fontWeight: active ? "500" : "400",
-                        color: active ? tokens.t1 : tokens.t2,
+                        fontWeight: active ? "600" : "500",
+                        color: active ? tokens.accentText : tokens.t2,
                       }}
                     >
                       {option.label}
@@ -598,12 +590,7 @@ function UsageScreen(props: {
                     />
                   ) : null}
                   {merged.duplicateSources.length > 0 ? (
-                    <Text
-                      className="text-sm text-foreground-muted"
-                      style={
-                        rainyTokens ? { paddingHorizontal: 16, color: rainyTokens.t3 } : undefined
-                      }
-                    >
+                    <Text className="px-1 text-sm text-foreground-muted">
                       <T>
                         Counted once across environments sharing a transcript directory:{" "}
                         <Var>{merged.duplicateSources.join(", ")}</Var>
@@ -620,65 +607,74 @@ function UsageScreen(props: {
                   ) : report.hasTotals ? (
                     <>
                       {sourceMessages.map((message) => (
-                        <Text
-                          key={message}
-                          className="text-sm text-foreground-muted"
-                          style={
-                            rainyTokens
-                              ? { paddingHorizontal: 16, color: rainyTokens.t3 }
-                              : undefined
-                          }
-                        >
+                        <Text key={message} className="px-1 text-sm text-foreground-muted">
                           {message}
                         </Text>
                       ))}
                       <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
-                        {wide ? (
-                          <View
-                            className="flex-row gap-6"
-                            style={isRainyWindow ? { paddingHorizontal: 16 } : undefined}
-                          >
-                            <View className="w-72 gap-6">
-                              <View
-                                className={cn(
-                                  !isRainyWindow &&
-                                    "rounded-[20px] border-continuous bg-grouped-card p-4",
-                                )}
-                              >
-                                <UsageSummary merged={merged} metric={metric} />
-                              </View>
-                              {providers}
+                        {!hasActivity ? (
+                          !progress.label &&
+                          sourceMessages.length === 0 &&
+                          report.issues.length === 0 ? (
+                            <View className="items-center rounded-2xl bg-grouped-card px-4 py-6">
+                              <Text className="text-sm text-foreground-muted">
+                                <T>No activity in this window.</T>
+                              </Text>
                             </View>
-                            <View className="min-w-0 flex-1">
-                              <ChartCard
-                                {...chart}
-                                height={WIDE_CHART_HEIGHT}
-                                fill
-                                title={
-                                  isPast24Hours
-                                    ? metric === "cost"
-                                      ? gt("Hourly cost")
-                                      : gt("Hourly processed tokens")
-                                    : metric === "cost"
-                                      ? gt("Daily cost")
-                                      : gt("Daily processed tokens")
-                                }
-                              />
-                            </View>
-                          </View>
+                          ) : null
                         ) : (
                           <>
-                            <ChartCard {...chart} height={CHART_HEIGHT} />
-                            {providers}
+                            {wide && hasChart ? (
+                              <View className="flex-row gap-3">
+                                <View className="w-64 gap-3">
+                                  <View className="rounded-2xl bg-grouped-card p-4">
+                                    <UsageSummary merged={merged} metric={metric} />
+                                  </View>
+                                  {providers}
+                                </View>
+                                <View className="min-w-0 flex-1">
+                                  <ChartCard
+                                    {...chart}
+                                    height={WIDE_CHART_HEIGHT}
+                                    fill
+                                    title={
+                                      isPast24Hours
+                                        ? metric === "cost"
+                                          ? gt("Hourly cost")
+                                          : gt("Hourly processed tokens")
+                                        : metric === "cost"
+                                          ? gt("Daily cost")
+                                          : gt("Daily processed tokens")
+                                    }
+                                  />
+                                </View>
+                              </View>
+                            ) : (
+                              <>
+                                {hasChart ? (
+                                  <ChartCard {...chart} height={CHART_HEIGHT} />
+                                ) : (
+                                  <View className="rounded-2xl bg-grouped-card p-4">
+                                    <UsageSummary merged={merged} metric={metric} />
+                                  </View>
+                                )}
+                                {providers}
+                              </>
+                            )}
+                            <TotalsSection
+                              merged={merged}
+                              isPast24Hours={isPast24Hours}
+                              columns={width >= 900 ? 6 : wide ? 3 : 2}
+                            />
+                            <CostSection merged={merged} wide={wide} />
+                            <BreakdownSection
+                              merged={merged}
+                              metric={metric}
+                              group="model"
+                              columns={wide ? 2 : 1}
+                            />
                           </>
                         )}
-                        <TotalsSection
-                          merged={merged}
-                          isPast24Hours={isPast24Hours}
-                          columns={width >= 900 ? 6 : wide ? 3 : 2}
-                        />
-                        <CostSection merged={merged} wide={wide} />
-                        <ModelsSection merged={merged} metric={metric} columns={wide ? 2 : 1} />
                       </UsageUpdating>
                     </>
                   ) : null}
@@ -714,18 +710,22 @@ function UsageFilterMenu(props: {
       accessible
       accessibilityRole="button"
       accessibilityLabel={`${props.accessibilityLabel}, ${props.label}`}
-      style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%" }}
+      style={{
+        flexShrink: 1,
+        minWidth: 0,
+        maxWidth: "100%",
+        justifyContent: "center",
+        minHeight: 44,
+      }}
       actions={props.actions}
       onPressAction={({ nativeEvent }) => props.onSelect(nativeEvent.event)}
     >
       <View
         style={{
-          minHeight: 44,
+          minHeight: 34,
           paddingHorizontal: 10,
           paddingVertical: 6,
-          borderRadius: 16,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: active ? tokens.accentText : tokens.hairlineStrong,
+          borderRadius: 10,
           backgroundColor: active ? tokens.chipActiveBg : tokens.surfaceCard,
           flexDirection: "row",
           alignItems: "center",
@@ -787,7 +787,7 @@ function UsageUpdating({
       ) : null}
       <Animated.View
         style={dimStyle}
-        className="gap-6"
+        className="gap-3"
         accessibilityState={{ busy: label !== null }}
       >
         {children}
@@ -796,48 +796,8 @@ function UsageUpdating({
   );
 }
 
-function RainyUsageFlatSection(props: {
-  readonly title: string;
-  readonly tokens: GlimmerDepthTokens;
-  readonly children: ReactNode;
-}) {
-  return (
-    <View style={{ gap: 8 }}>
-      <Text
-        style={{
-          paddingHorizontal: 20,
-          fontSize: 13,
-          lineHeight: 18,
-          fontWeight: "600",
-          letterSpacing: 0.2,
-          color: props.tokens.t2,
-        }}
-      >
-        {props.title}
-      </Text>
-      <View
-        style={{
-          marginHorizontal: 16,
-          borderRadius: 16,
-          backgroundColor: props.tokens.sheet,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: props.tokens.line,
-          overflow: "hidden",
-          ...(!props.tokens.isDark
-            ? {
-                shadowColor: "#0F1724",
-                shadowOffset: { width: 0, height: 1 },
-                shadowOpacity: 0.04,
-                shadowRadius: 6,
-                elevation: 1,
-              }
-            : null),
-        }}
-      >
-        {props.children}
-      </View>
-    </View>
-  );
+function displayUsd(value: number, locale: string) {
+  return value > 0 && value < 0.005 ? `<${formatUsd(0.01, locale)}` : formatUsd(value, locale);
 }
 
 function ChartCard(props: {
@@ -858,65 +818,34 @@ function ChartCard(props: {
   const { merged, metric } = props;
   const colors = useProviderColors();
   const locale = useFormattingLocale();
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
-  const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
-  const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
-  const chart = hasActivity ? (
+  const peak = props.daily.reduce(
+    (max, period) => Math.max(max, metric === "cost" ? period.costUsd : period.totalTokens),
+    0,
+  );
+  const chart = (
     <UsageDailyChart days={props.days} daily={props.daily} metric={metric} height={height} />
-  ) : (
-    <View style={{ height }} className="items-center justify-center">
-      <Text
-        className="text-base text-foreground-muted"
-        style={tokens ? { color: tokens.t3 } : undefined}
-      >
-        <T>No activity in this window.</T>
-      </Text>
-    </View>
   );
 
   return (
-    <View
-      className={cn(
-        "gap-4",
-        !isRainyWindow && "rounded-[20px] border-continuous bg-grouped-card p-4",
-        props.fill && "flex-1",
-      )}
-      style={
-        tokens
-          ? {
-              marginHorizontal: props.fill ? 0 : 16,
-              padding: 16,
-              borderRadius: 16,
-              backgroundColor: tokens.sheet,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: tokens.line,
-              ...(!tokens.isDark
-                ? {
-                    shadowColor: "#0F1724",
-                    shadowOffset: { width: 0, height: 1 },
-                    shadowOpacity: 0.04,
-                    shadowRadius: 6,
-                    elevation: 1,
-                  }
-                : null),
-            }
-          : undefined
-      }
-    >
+    <View className={cn("gap-2 rounded-2xl bg-grouped-card p-4", props.fill && "flex-1")}>
       {props.title ? (
-        <Text
-          className="text-sm font-t3-medium text-foreground"
-          style={tokens ? { color: tokens.t2 } : undefined}
-        >
-          {props.title}
-        </Text>
+        <Text className="text-sm font-t3-semibold text-foreground">{props.title}</Text>
       ) : (
         <UsageSummary merged={merged} metric={metric} />
       )}
 
+      <View className="flex-row items-center gap-2">
+        <View className="h-px flex-1 bg-border-subtle" />
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          className="shrink text-xs tabular-nums text-foreground-muted"
+        >
+          {metric === "cost" ? displayUsd(peak, locale) : formatTokensCompact(peak, locale)}
+        </Text>
+      </View>
       {props.fill ? (
         // Absolute so the measured slot can shrink again when the neighbour gets shorter.
         <View
@@ -930,20 +859,17 @@ function ChartCard(props: {
         chart
       )}
 
-      <View className="gap-2">
+      <View
+        className="gap-2 border-border-subtle pt-1.5"
+        style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+      >
         <View className="flex-row items-center justify-between">
-          <Text
-            className="text-xs text-foreground-tertiary"
-            style={tokens ? { color: tokens.t3 } : undefined}
-          >
+          <Text className="shrink text-xs tabular-nums text-foreground-muted">
             {props.isPast24Hours
               ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
               : usageAxisDayLabel(props.sinceDay, locale)}
           </Text>
-          <Text
-            className="text-xs text-foreground-tertiary"
-            style={tokens ? { color: tokens.t3 } : undefined}
-          >
+          <Text className="shrink text-xs tabular-nums text-foreground-muted">
             {props.isPast24Hours
               ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
               : usageAxisDayLabel(props.untilDay, locale)}
@@ -956,10 +882,7 @@ function ChartCard(props: {
                 className="size-2 rounded-full"
                 style={{ backgroundColor: colors[provider.provider] }}
               />
-              <Text
-                className="text-xs text-foreground-muted"
-                style={tokens ? { color: tokens.t2 } : undefined}
-              >
+              <Text className="text-xs text-foreground-muted">
                 {PROVIDER_LABEL[provider.provider]}
               </Text>
             </View>
@@ -975,217 +898,143 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
   const gt = useGT();
   const formattingLocale = useFormattingLocale();
   const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens =
-    themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
+  const unpriced = metric === "cost" && merged.costQuality.unpricedShare >= 1;
   return (
     <View className="gap-0.5">
-      <Text
-        className="text-sm text-foreground-muted"
-        style={tokens ? { fontSize: 13, lineHeight: 18, color: tokens.t2 } : undefined}
-      >
+      <Text className="text-sm font-t3-medium text-foreground-muted">
         {metric === "cost" ? gt("Raw token cost") : gt("Processed tokens")}
       </Text>
       <Text
         numberOfLines={1}
         adjustsFontSizeToFit
-        className="text-4xl font-t3-bold tabular-nums text-foreground"
-        style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t1 }] : undefined}
+        className={cn(
+          "text-[32px] leading-10 font-t3-bold tabular-nums",
+          unpriced ? "text-foreground-muted" : "text-primary-text",
+        )}
       >
-        {metric === "cost"
-          ? `${formatUsd(merged.costUsd, formattingLocale)}*`
-          : formatUsageTokens(merged.totalTokens)}
+        {metric === "tokens"
+          ? formatUsageTokens(merged.totalTokens)
+          : unpriced
+            ? gt("Unpriced", { $context: "model with no known price" })
+            : `${displayUsd(merged.costUsd, formattingLocale)}*`}
       </Text>
-      <Text
-        className="text-sm text-foreground-muted"
-        style={tokens ? { fontSize: 12, lineHeight: 16, color: tokens.t3 } : undefined}
-      >
-        {metric === "cost"
-          ? gt("* if billed at full API rate")
-          : gt(
-              "{count, plural, one {Across {sessions} session} other {Across {sessions} sessions}}",
-              {
-                count: merged.sessions,
-                sessions: formatCount(merged.sessions, formattingLocale),
-              },
-            )}
-      </Text>
+      {!unpriced ? (
+        <Text className="text-xs text-foreground-muted">
+          {metric === "cost"
+            ? gt("* if billed at full API rate")
+            : gt(
+                "{count, plural, one {Across {sessions} session} other {Across {sessions} sessions}}",
+                {
+                  count: merged.sessions,
+                  sessions: formatCount(merged.sessions, formattingLocale),
+                },
+              )}
+        </Text>
+      ) : null}
     </View>
   );
 }
 
-function ProviderSection(props: {
+function BreakdownSection(props: {
   readonly merged: MergedUsage;
   readonly metric: UsageChartMetric;
-  /** Drops the share bar so the list fits beside the chart. */
-  readonly compact: boolean;
+  readonly group: "provider" | "model";
+  readonly columns: 1 | 2;
+  readonly compact?: boolean;
 }) {
-  const { merged, metric } = props;
+  const { merged, metric, group, columns } = props;
   const colors = useProviderColors();
   const gt = useGT();
-  const formattingLocale = useFormattingLocale();
-  const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
-  if (merged.providers.length === 0) return null;
+  const locale = useFormattingLocale();
+  const rows = group === "provider" ? merged.providers : merged.models;
+  if (rows.length === 0) return null;
 
-  // Hermes lacks toSorted.
-  const ordered = [...merged.providers].sort((a, b) =>
-    metric === "cost" ? b.costUsd - a.costUsd : b.totalTokens - a.totalTokens,
+  const ordered = [...rows].sort((a, b) =>
+    metric === "cost"
+      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
+      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
+  );
+  const pricedProviders = new Set(
+    group === "provider"
+      ? merged.models
+          .filter((model) => !isModelCostUnknown(model) && model.records > 0)
+          .map((model) => model.provider)
+      : [],
   );
 
-  if (isRainyWindow) {
-    const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
-    return (
-      <RainyUsageFlatSection title={gt("Providers")} tokens={tokens}>
-        {ordered.map((provider, index) => {
-          const share = metric === "cost" ? provider.costShare : provider.tokenShare;
+  return (
+    <SettingsSection title={group === "provider" ? gt("Providers") : gt("By model")}>
+      <View className="flex-row flex-wrap">
+        {ordered.map((row, index) => {
+          const isModel = "model" in row;
+          const unknown = isModel
+            ? isModelCostUnknown(row)
+            : row.records > 0 && row.costUsd === 0 && !pricedProviders.has(row.provider);
+          const title = isModel
+            ? (formatMobileModelDisplayName(row.model) ?? row.model)
+            : PROVIDER_LABEL[row.provider];
+          const tokens = formatTokensCompact(row.totalTokens, locale);
+          const cost = unknown
+            ? gt("Unpriced", { $context: "model with no known price" })
+            : displayUsd(row.costUsd, locale);
+          const share = metric === "cost" ? row.costShare : row.tokenShare;
+          const hasShare =
+            metric === "cost" ? !unknown && merged.costUsd > 0 : merged.totalTokens > 0;
+          const detail =
+            metric === "tokens"
+              ? unknown
+                ? gt("{share} of tokens · no known rates", { share: formatPercent(share) })
+                : gt("{share} of tokens · {cost}", { share: formatPercent(share), cost })
+              : unknown
+                ? gt("no known rates · {tokens} tokens", { tokens })
+                : gt("{share} of cost · {tokens} tokens", {
+                    share: hasShare ? formatPercent(share) : "–",
+                    tokens,
+                  });
           return (
             <View
-              key={provider.provider}
+              key={isModel ? `${row.provider}:${row.model}` : row.provider}
+              className="gap-1 border-border-subtle px-3.5 py-2.5"
               style={{
-                paddingHorizontal: props.compact ? 12 : 16,
-                paddingVertical: props.compact ? 10 : 12,
-                gap: props.compact ? 3 : 8,
-                ...(index > 0
-                  ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tokens.line }
-                  : null),
+                width: `${100 / columns}%`,
+                borderTopWidth: index >= columns ? StyleSheet.hairlineWidth : 0,
+                borderLeftWidth: index % columns ? StyleSheet.hairlineWidth : 0,
               }}
             >
-              <View className="flex-row items-baseline justify-between gap-3">
-                <View className="flex-row items-center gap-2">
+              <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <View className="max-w-full flex-row items-center gap-2">
                   <View
                     className="size-2 rounded-full"
-                    style={{ backgroundColor: colors[provider.provider] }}
+                    style={{ backgroundColor: colors[row.provider] }}
                   />
-                  <Text
-                    style={{
-                      fontSize: props.compact ? 15 : 17,
-                      lineHeight: 22,
-                      fontWeight: "600",
-                      color: tokens.t1,
-                    }}
-                  >
-                    {PROVIDER_LABEL[provider.provider]}
-                  </Text>
+                  <Text className="shrink text-[15px] font-t3-medium text-foreground">{title}</Text>
                 </View>
                 <Text
-                  style={[
-                    GLIMMER_TABULAR_NUM_STYLE,
-                    {
-                      fontSize: props.compact ? 15 : 16,
-                      lineHeight: 20,
-                      fontWeight: "600",
-                      color: tokens.t1,
-                    },
-                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  className={cn(
+                    "ml-auto max-w-full text-[16px] font-t3-semibold tabular-nums",
+                    unknown && metric === "cost" ? "text-foreground-muted" : "text-foreground",
+                  )}
                 >
-                  {metric === "cost"
-                    ? formatUsd(provider.costUsd, formattingLocale)
-                    : formatUsageTokens(provider.totalTokens)}
+                  {row.records === 0 ? "–" : metric === "tokens" ? tokens : cost}
                 </Text>
               </View>
-              {props.compact ? null : (
-                <View
-                  style={{
-                    height: 6,
-                    borderRadius: 3,
-                    backgroundColor: tokens.line,
-                    overflow: "hidden",
-                    flexDirection: "row",
-                  }}
-                >
+              {row.records > 0 ? (
+                <Text className="pl-4 text-xs tabular-nums text-foreground-muted">{detail}</Text>
+              ) : null}
+              {group === "provider" && !props.compact && hasShare && row.records > 0 ? (
+                <View className="mt-1 h-1 overflow-hidden rounded-full bg-subtle">
                   <View
-                    style={{
-                      flex: share,
-                      height: 6,
-                      borderRadius: 3,
-                      backgroundColor: tokens.t1,
-                      opacity: 0.86,
-                    }}
+                    className="h-full rounded-full"
+                    style={{ width: `${share * 100}%`, backgroundColor: colors[row.provider] }}
                   />
-                  <View style={{ flex: Math.max(0, 1 - share) }} />
                 </View>
-              )}
-              <Text style={{ fontSize: 12, lineHeight: 16, color: tokens.t3 }}>
-                {metric === "cost"
-                  ? gt("{share} of cost · {tokens} tokens", {
-                      share: formatPercent(share),
-                      tokens: formatUsageTokens(provider.totalTokens),
-                    })
-                  : gt("{share} of tokens · {cost}", {
-                      share: formatPercent(share),
-                      cost: formatUsd(provider.costUsd, formattingLocale),
-                    })}
-              </Text>
+              ) : null}
             </View>
           );
         })}
-      </RainyUsageFlatSection>
-    );
-  }
-
-  return (
-    <SettingsSection title={gt("Providers")}>
-      {ordered.map((provider, index) => {
-        const share = metric === "cost" ? provider.costShare : provider.tokenShare;
-        return (
-          <View
-            key={provider.provider}
-            className={cn(
-              props.compact ? "gap-0.5 px-4 py-3" : "gap-2 p-4",
-              index > 0 && "border-t border-border-subtle",
-            )}
-          >
-            <View className="flex-row items-baseline justify-between gap-3">
-              <View className="flex-row items-center gap-2">
-                <View
-                  className="size-2.5 rounded-full"
-                  style={{ backgroundColor: colors[provider.provider] }}
-                />
-                <Text
-                  className={
-                    props.compact ? "text-base text-foreground" : "text-lg text-foreground"
-                  }
-                >
-                  {PROVIDER_LABEL[provider.provider]}
-                </Text>
-              </View>
-              <Text
-                className={
-                  props.compact
-                    ? "text-base tabular-nums text-foreground"
-                    : "text-lg tabular-nums text-foreground"
-                }
-              >
-                {metric === "cost"
-                  ? formatUsd(provider.costUsd, formattingLocale)
-                  : formatUsageTokens(provider.totalTokens)}
-              </Text>
-            </View>
-            {props.compact ? null : (
-              <View className="h-1.5 flex-row overflow-hidden rounded-full bg-subtle">
-                <View
-                  className="h-full rounded-full"
-                  style={{ flex: share, backgroundColor: colors[provider.provider] }}
-                />
-                <View style={{ flex: 1 - share }} />
-              </View>
-            )}
-            <Text className="text-sm text-foreground-muted">
-              {metric === "cost"
-                ? gt("{share} of cost · {tokens} tokens", {
-                    share: formatPercent(share),
-                    tokens: formatUsageTokens(provider.totalTokens),
-                  })
-                : gt("{share} of tokens · {cost}", {
-                    share: formatPercent(share),
-                    cost: formatUsd(provider.costUsd, formattingLocale),
-                  })}
-            </Text>
-          </View>
-        );
-      })}
+      </View>
     </SettingsSection>
   );
 }
@@ -1199,8 +1048,7 @@ function TotalsSection(props: {
   const gt = useGT();
   const formattingLocale = useFormattingLocale();
   const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
+  const unpriced = merged.costQuality.unpricedShare >= 1;
   const activePeriods = (props.isPast24Hours ? merged.hourly : merged.daily).filter(
     (period) => period.totalTokens > 0,
   ).length;
@@ -1208,78 +1056,71 @@ function TotalsSection(props: {
   const observedInput = merged.uncachedInputTokens + merged.cachedInputTokens;
   const cachedShare = observedInput === 0 ? 0 : merged.cachedInputTokens / observedInput;
 
-  const cells = (
-    <View
-      className="flex-row flex-wrap"
-      style={isRainyWindow ? { paddingHorizontal: 12 } : undefined}
-    >
-      <MetricCell
-        columns={props.columns}
-        label={gt("Processed tokens")}
-        value={formatUsageTokens(merged.totalTokens)}
-        detail={
-          props.isPast24Hours
-            ? gt("{tokens} per active hour", { tokens: formatUsageTokens(periodAverage) })
-            : gt("{tokens} per active day", { tokens: formatUsageTokens(periodAverage) })
-        }
-      />
-      <MetricCell
-        columns={props.columns}
-        label={gt("Cache savings")}
-        value={formatUsd(merged.costQuality.cacheSavingsUsd, formattingLocale)}
-        detail={
-          merged.costUsd > 0
-            ? gt("{ratio}x the raw cost", {
-                ratio: (merged.costQuality.cacheSavingsUsd / merged.costUsd).toFixed(1),
-              })
-            : gt("vs full input rates", {
-                $context: "detail under the cache savings amount, compared with full input prices",
-              })
-        }
-      />
-      <MetricCell
-        columns={props.columns}
-        label={gt("Cached input")}
-        value={formatUsageTokens(merged.cachedInputTokens)}
-        detail={gt("{share} of observed input", { share: formatPercent(cachedShare) })}
-      />
-      <MetricCell
-        columns={props.columns}
-        label={gt("Uncached input")}
-        value={formatUsageTokens(merged.uncachedInputTokens)}
-        detail={gt("{tokens} cache writes", {
-          tokens: formatUsageTokens(merged.cacheCreationTokens),
-        })}
-      />
-      <MetricCell
-        columns={props.columns}
-        label={gt("Output", { $context: "output tokens" })}
-        value={formatUsageTokens(merged.outputTokens)}
-        detail={gt("incl. {tokens} reasoning", {
-          tokens: formatUsageTokens(merged.reasoningTokens),
-        })}
-      />
-      <MetricCell
-        columns={props.columns}
-        label={gt("Unpriced", { $context: "share of usage records with no known price" })}
-        value={formatPercent(merged.costQuality.unpricedShare)}
-        detail={gt("of records, excluded from cost", {
-          $context: "detail under a percentage of usage records that have no known price",
-        })}
-      />
-    </View>
+  return (
+    <SettingsSection title={gt("Totals")}>
+      <View className="flex-row flex-wrap px-1.5 py-1">
+        <MetricCell
+          columns={props.columns}
+          label={gt("Processed tokens")}
+          value={formatUsageTokens(merged.totalTokens)}
+          detail={
+            activePeriods === 0
+              ? null
+              : props.isPast24Hours
+                ? gt("{tokens} per active hour", { tokens: formatUsageTokens(periodAverage) })
+                : gt("{tokens} per active day", { tokens: formatUsageTokens(periodAverage) })
+          }
+        />
+        <MetricCell
+          columns={props.columns}
+          label={gt("Cache savings")}
+          value={unpriced ? "–" : displayUsd(merged.costQuality.cacheSavingsUsd, formattingLocale)}
+          detail={
+            unpriced
+              ? null
+              : gt("vs full input rates", {
+                  $context:
+                    "detail under the cache savings amount, compared with full input prices",
+                })
+          }
+        />
+        <MetricCell
+          columns={props.columns}
+          label={gt("Cached input")}
+          value={formatUsageTokens(merged.cachedInputTokens)}
+          detail={
+            observedInput === 0
+              ? null
+              : gt("{share} of observed input", { share: formatPercent(cachedShare) })
+          }
+        />
+        <MetricCell
+          columns={props.columns}
+          label={gt("Uncached input")}
+          value={formatUsageTokens(merged.uncachedInputTokens)}
+          detail={gt("{tokens} cache writes", {
+            tokens: formatUsageTokens(merged.cacheCreationTokens),
+          })}
+        />
+        <MetricCell
+          columns={props.columns}
+          label={gt("Output", { $context: "output tokens" })}
+          value={formatUsageTokens(merged.outputTokens)}
+          detail={gt("incl. {tokens} reasoning", {
+            tokens: formatUsageTokens(merged.reasoningTokens),
+          })}
+        />
+        <MetricCell
+          columns={props.columns}
+          label={gt("Unpriced", { $context: "share of usage records with no known price" })}
+          value={formatPercent(merged.costQuality.unpricedShare)}
+          detail={gt("of records, excluded from cost", {
+            $context: "detail under a percentage of usage records that have no known price",
+          })}
+        />
+      </View>
+    </SettingsSection>
   );
-
-  if (isRainyWindow) {
-    const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
-    return (
-      <RainyUsageFlatSection title={gt("Totals")} tokens={tokens}>
-        {cells}
-      </RainyUsageFlatSection>
-    );
-  }
-
-  return <SettingsSection title={gt("Totals")}>{cells}</SettingsSection>;
 }
 
 function CostSection(props: { readonly merged: MergedUsage; readonly wide: boolean }) {
@@ -1287,9 +1128,6 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
   const { categoryCost, speedCost } = props.merged;
   const colors = useUsageMixColors();
   const gt = useGT();
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
-  const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   const byType = [
     {
       label: gt("Input", { $context: "input tokens" }),
@@ -1330,46 +1168,29 @@ function CostSection(props: { readonly merged: MergedUsage; readonly wide: boole
   ];
   if (props.merged.costUsd <= 0) return null;
 
-  const content = (
-    <View className={props.wide ? "flex-row" : undefined}>
-      <View className={props.wide ? "min-w-0 flex-1" : undefined}>
-        <ShareBar label={gt("By type")} segments={byType} />
-      </View>
-      {speedCost.fast + speedCost.ultrafast > 0 ? (
-        <View
-          className={cn(
-            props.wide ? "min-w-0 flex-1" : undefined,
-            !isRainyWindow &&
-              (props.wide ? "border-l border-border-subtle" : "border-t border-border-subtle"),
-          )}
-          style={
-            tokens
-              ? props.wide
-                ? { borderLeftWidth: 1, borderLeftColor: tokens.line }
-                : { borderTopWidth: 1, borderTopColor: tokens.line }
-              : undefined
-          }
-        >
-          <ShareBar
-            label={gt("By speed")}
-            segments={bySpeed}
-            aside={gt("{cost} premium", { cost: formatUsd(speedCost.premium, locale) })}
-          />
-        </View>
-      ) : null}
-    </View>
-  );
-
-  if (tokens) {
-    return (
-      <RainyUsageFlatSection title={gt("Cost", { $context: "section heading" })} tokens={tokens}>
-        {content}
-      </RainyUsageFlatSection>
-    );
-  }
-
   return (
-    <SettingsSection title={gt("Cost", { $context: "section heading" })}>{content}</SettingsSection>
+    <SettingsSection title={gt("Cost", { $context: "section heading" })}>
+      <View className={props.wide ? "flex-row" : undefined}>
+        <View className={props.wide ? "min-w-0 flex-1" : undefined}>
+          <ShareBar label={gt("By type")} segments={byType} />
+        </View>
+        {speedCost.fast + speedCost.ultrafast > 0 ? (
+          <View
+            className={
+              props.wide
+                ? "min-w-0 flex-1 border-l border-border-subtle"
+                : "border-t border-border-subtle"
+            }
+          >
+            <ShareBar
+              label={gt("By speed")}
+              segments={bySpeed}
+              aside={gt("{cost} premium", { cost: displayUsd(speedCost.premium, locale) })}
+            />
+          </View>
+        ) : null}
+      </View>
+    </SettingsSection>
   );
 }
 
@@ -1379,68 +1200,37 @@ function ShareBar(props: {
   readonly aside?: string;
 }) {
   const locale = useFormattingLocale();
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens =
-    themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   const visible = props.segments.filter((segment) => segment.value > 0);
   if (visible.length === 0) return null;
+  const total = visible.reduce((sum, segment) => sum + segment.value, 0);
 
   return (
-    <View
-      className={cn("gap-3", !tokens && "p-4")}
-      style={tokens ? { paddingHorizontal: 16, paddingVertical: 12 } : undefined}
-    >
-      <View className="flex-row items-baseline justify-between gap-3">
-        <Text
-          className="text-sm text-foreground-muted"
-          style={tokens ? { fontSize: 13, lineHeight: 18, color: tokens.t2 } : undefined}
-        >
-          {props.label}
-        </Text>
+    <View className="gap-2 px-3.5 py-3">
+      <View className="flex-row flex-wrap items-baseline justify-between gap-x-2">
+        <Text className="text-sm font-t3-medium text-foreground">{props.label}</Text>
         {props.aside ? (
-          <Text
-            className="text-sm tabular-nums text-foreground-muted"
-            style={
-              tokens
-                ? [GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, lineHeight: 18, color: tokens.t3 }]
-                : undefined
-            }
-          >
-            {props.aside}
-          </Text>
+          <Text className="shrink text-xs tabular-nums text-foreground-muted">{props.aside}</Text>
         ) : null}
       </View>
-      <View className="flex-row gap-0.5" style={{ height: tokens ? 6 : 8 }}>
+      <View className="h-2 flex-row gap-0.5 overflow-hidden rounded-full">
         {visible.map((segment) => (
           <View
             key={segment.label}
-            className="h-full rounded-sm"
-            style={{ flex: segment.value, backgroundColor: segment.color }}
+            style={{ flex: segment.value / total, backgroundColor: segment.color }}
           />
         ))}
       </View>
-      <View className="flex-row flex-wrap gap-x-4 gap-y-1.5">
+      <View className="gap-1.5">
         {visible.map((segment) => (
-          <View key={segment.label} className="flex-row items-center gap-1.5">
-            <View className="size-2 rounded-sm" style={{ backgroundColor: segment.color }} />
+          <View key={segment.label} className="flex-row flex-wrap items-center gap-x-2">
+            <View className="size-2 rounded-full" style={{ backgroundColor: segment.color }} />
+            <Text className="shrink text-sm text-foreground-muted">{segment.label}</Text>
             <Text
-              className="text-sm text-foreground-muted"
-              style={tokens ? { fontSize: 13, lineHeight: 18, color: tokens.t2 } : undefined}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              className="ml-auto max-w-full text-sm font-t3-semibold tabular-nums text-foreground"
             >
-              {segment.label}
-            </Text>
-            <Text
-              className="text-sm tabular-nums text-foreground"
-              style={
-                tokens
-                  ? [
-                      GLIMMER_TABULAR_NUM_STYLE,
-                      { fontSize: 13, lineHeight: 18, fontWeight: "500", color: tokens.t1 },
-                    ]
-                  : undefined
-              }
-            >
-              {formatUsd(segment.value, locale)}
+              {displayUsd(segment.value, locale)}
             </Text>
           </View>
         ))}
@@ -1452,163 +1242,22 @@ function ShareBar(props: {
 function MetricCell(props: {
   readonly label: string;
   readonly value: string;
-  readonly detail: string;
+  readonly detail: string | null;
   readonly columns: number;
 }) {
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens =
-    themeId === "rainy-window" ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
   return (
-    <View
-      className={cn("gap-0.5", !tokens && "p-4")}
-      style={{
-        width: `${100 / props.columns}%`,
-        ...(tokens ? { paddingHorizontal: 8, paddingVertical: 10 } : null),
-      }}
-    >
+    <View className="gap-0.5 px-2 py-2.5" style={{ width: `${100 / props.columns}%` }}>
+      <Text className="text-[13px] text-foreground-muted">{props.label}</Text>
       <Text
-        className="text-sm text-foreground-muted"
-        style={tokens ? { fontSize: 13, lineHeight: 18, color: tokens.t2 } : undefined}
-      >
-        {props.label}
-      </Text>
-      <Text
-        className="text-xl font-t3-medium tabular-nums text-foreground"
-        style={
-          tokens
-            ? [
-                GLIMMER_TABULAR_NUM_STYLE,
-                { fontSize: 22, lineHeight: 28, fontWeight: "600", color: tokens.t1 },
-              ]
-            : undefined
-        }
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        className="text-[21px] leading-7 font-t3-semibold tabular-nums text-foreground"
       >
         {props.value}
       </Text>
-      <Text
-        className="text-xs text-foreground-tertiary"
-        style={tokens ? { fontSize: 12, lineHeight: 16, color: tokens.t3 } : undefined}
-      >
-        {props.detail}
-      </Text>
+      {props.detail ? <Text className="text-xs text-foreground-muted">{props.detail}</Text> : null}
     </View>
   );
-}
-
-function ModelsSection(props: {
-  readonly merged: MergedUsage;
-  readonly metric: UsageChartMetric;
-  readonly columns: 1 | 2;
-}) {
-  const { merged, metric } = props;
-  const colors = useProviderColors();
-  const gt = useGT();
-  const formattingLocale = useFormattingLocale();
-  const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
-  const tokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
-  if (merged.models.length === 0) return null;
-
-  // Hermes lacks toSorted.
-  const ordered = [...merged.models].sort((a, b) =>
-    metric === "cost"
-      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
-      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
-  );
-
-  const grid = (
-    <View className="flex-row flex-wrap">
-      {ordered.map((model, index) => (
-        <View
-          key={`${model.provider}:${model.model}`}
-          className={cn(
-            "flex-row items-center gap-3",
-            !isRainyWindow && "p-4",
-            !isRainyWindow && index >= props.columns && "border-t border-border-subtle",
-            !isRainyWindow && index % props.columns === 1 && "border-l border-border-subtle",
-          )}
-          style={[
-            { width: `${100 / props.columns}%` },
-            tokens ? { paddingHorizontal: 16, paddingVertical: 12 } : undefined,
-            tokens && index >= props.columns
-              ? { borderTopWidth: 1, borderTopColor: tokens.line }
-              : undefined,
-            tokens && index % props.columns === 1
-              ? { borderLeftWidth: 1, borderLeftColor: tokens.line }
-              : undefined,
-          ]}
-        >
-          <View
-            className="size-2 shrink-0 rounded-full"
-            style={{ backgroundColor: colors[model.provider] }}
-          />
-          <View className="min-w-0 flex-1 gap-0.5">
-            <Text
-              className="text-base text-foreground"
-              numberOfLines={1}
-              style={
-                tokens
-                  ? { fontSize: 15, lineHeight: 20, fontWeight: "500", color: tokens.t1 }
-                  : undefined
-              }
-            >
-              {formatMobileModelDisplayName(model.model) ?? model.model}
-            </Text>
-            <Text
-              className="text-sm text-foreground-muted"
-              style={tokens ? { fontSize: 12, lineHeight: 16, color: tokens.t3 } : undefined}
-            >
-              {metric === "tokens"
-                ? isModelCostUnknown(model)
-                  ? gt("{share} of tokens · no known rates", {
-                      share: formatPercent(model.tokenShare),
-                    })
-                  : gt("{share} of tokens · {cost}", {
-                      share: formatPercent(model.tokenShare),
-                      cost: formatUsd(model.costUsd, formattingLocale),
-                    })
-                : isModelCostUnknown(model)
-                  ? gt("no known rates · {tokens} tokens", {
-                      tokens: formatUsageTokens(model.totalTokens),
-                    })
-                  : gt("{share} of cost · {tokens} tokens", {
-                      share: formatPercent(model.costShare),
-                      tokens: formatUsageTokens(model.totalTokens),
-                    })}
-            </Text>
-          </View>
-          <Text
-            className="text-base tabular-nums text-foreground"
-            style={
-              tokens
-                ? [
-                    GLIMMER_TABULAR_NUM_STYLE,
-                    { fontSize: 15, lineHeight: 20, fontWeight: "600", color: tokens.t1 },
-                  ]
-                : undefined
-            }
-          >
-            {metric === "tokens"
-              ? formatUsageTokens(model.totalTokens)
-              : isModelCostUnknown(model)
-                ? gt("Unpriced", { $context: "model with no known price" })
-                : formatUsd(model.costUsd, formattingLocale)}
-          </Text>
-        </View>
-      ))}
-    </View>
-  );
-
-  if (tokens) {
-    return (
-      <RainyUsageFlatSection title={gt("By model")} tokens={tokens}>
-        {grid}
-      </RainyUsageFlatSection>
-    );
-  }
-
-  return <SettingsSection title={gt("By model")}>{grid}</SettingsSection>;
 }
 
 function usageEnvironmentStatus(

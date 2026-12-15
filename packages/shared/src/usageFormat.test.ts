@@ -127,6 +127,19 @@ describe("usage source messages", () => {
     });
   });
 
+  it("leaves the summary empty when Cursor is off but preserves login guidance", () => {
+    const source = malformedSource(0, {
+      status: "missing",
+      scannedFiles: 0,
+      distinctSessions: 0,
+      message: "Cursor account usage is off on this environment.",
+      fingerprint: { ...malformedSource(0).fingerprint, provider: "cursor" },
+    });
+    expect(usageSourceMessages([source])).toEqual([]);
+    const login = "Cursor account history needs a Cursor CLI login on this server.";
+    expect(usageSourceMessages([{ ...source, message: login }])).toEqual([login]);
+  });
+
   it("retains other diagnostics beside the combined warning", () => {
     const source = malformedSource(1);
     const readFailure = "2 transcript path(s) could not be read; usage may be incomplete.";
@@ -211,7 +224,7 @@ describe("hourly usage formatting", () => {
       expect(formatHourShort(instant, "UTC", true, locale)).not.toContain("18");
     }
     expect(formatDateTimeShort(instant, "UTC", true, "fr")).not.toContain("18");
-    expect(formatHourShort(instant, "UTC", false, "es")).toBe("18:00");
+    expect(formatHourShort(instant, "UTC", false, "es")).toBe("18:03");
   });
 
   it("builds an exact minute-aligned 24-hour request", () => {

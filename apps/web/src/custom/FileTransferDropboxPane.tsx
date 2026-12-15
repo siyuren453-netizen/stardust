@@ -19,6 +19,7 @@ import {
 } from "./fileTransferClient";
 import { FileTransferImageThumb } from "./FileTransferPreviews";
 import { isElectron } from "../env";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { IncrementalLoadFooter } from "./FileTransferRows";
 import type { FileTransferHostViewProps } from "./FileTransferHostView";
 
@@ -115,6 +116,7 @@ export function FileTransferDropboxPane({
   | "handleShowAllDropboxItems"
 >) {
   const text = useUiText();
+  const isTouch = useMediaQuery({ pointer: "coarse" });
   return (
     <section
       ref={dropboxScrollRef}
@@ -172,7 +174,7 @@ export function FileTransferDropboxPane({
             <span className="text-stardust-body text-muted-foreground">
               <strong className="font-medium text-foreground">{t("Upload title")}</strong>
               {" · "}
-              {t("Upload subtitle", { limit: maxLimitLabel })}
+              {t(isTouch ? "Upload subtitle touch" : "Upload subtitle", { limit: maxLimitLabel })}
             </span>
           </button>
         </div>
@@ -192,7 +194,9 @@ export function FileTransferDropboxPane({
             onKeyDown={handleTextKeyDown}
           />
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">{t("Shortcut hint")}</span>
+            <span className="text-xs text-muted-foreground">
+              {t(isTouch ? "Shortcut hint touch" : "Shortcut hint")}
+            </span>
             <button
               type="button"
               aria-label={t(sendingText ? "Sending text" : "Send text")}

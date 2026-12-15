@@ -106,8 +106,8 @@ function ButlerTaskList({ tasks }: { tasks: readonly ActiveButlerTask[] }) {
     failed > 0 ? t("{count} failed", { count: String(failed) }) : null,
   ].filter((part): part is string => part !== null);
   return (
-    <section className="my-2 rounded-lg border border-border text-stardust-body">
-      <div className="flex min-h-7.5 flex-wrap items-center justify-between gap-x-2 border-b border-border px-3">
+    <section className="@container/tasks my-2 rounded-xl bg-muted/45 text-stardust-body">
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-2 border-b border-border/60 px-3 py-1">
         <h2 className="font-medium">
           {t("{count} tasks delegated", { count: String(tasks.length) })}
         </h2>
@@ -119,7 +119,7 @@ function ButlerTaskList({ tasks }: { tasks: readonly ActiveButlerTask[] }) {
         return (
           <div
             key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
-            className="grid grid-cols-[22px_auto_minmax(0,1fr)_auto] items-center gap-2.5 border-border px-3 py-1.75 not-last:border-b"
+            className="grid grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 border-border/60 px-3 py-2 not-last:border-b @min-[28rem]/tasks:grid-cols-[22px_auto_minmax(0,1fr)_auto]"
           >
             <AssistantAvatar
               preset={
@@ -130,8 +130,10 @@ function ButlerTaskList({ tasks }: { tasks: readonly ActiveButlerTask[] }) {
               statusRing={ring}
               className="size-5.5"
             />
-            <strong className="max-w-28 truncate font-medium">{assistant.title}</strong>
-            <span className="truncate text-muted-foreground">
+            <strong className="truncate font-medium @min-[28rem]/tasks:max-w-28">
+              {assistant.title}
+            </strong>
+            <span className="truncate text-muted-foreground @max-[28rem]/tasks:col-span-2 @max-[28rem]/tasks:col-start-2 @max-[28rem]/tasks:row-start-2">
               {displayThreadTitle(thread.title)}
             </span>
             <div className="flex flex-wrap justify-end gap-2 text-xs">
@@ -252,7 +254,7 @@ function ButlerWorkspace({
     </div>
   );
   const commands = (
-    <div className="mb-2 flex gap-1.5 overflow-x-auto whitespace-nowrap [scrollbar-width:none]">
+    <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1">
       {(
         [
           "Split up and delegate in parallel",
@@ -262,8 +264,8 @@ function ButlerWorkspace({
       ).map((key) => (
         <Button
           key={key}
-          size="xs-pill"
-          variant="outline"
+          size="xs"
+          variant="ghost-muted"
           disabled={!canOperate}
           onClick={() => insert(t(key))}
         >
@@ -271,7 +273,7 @@ function ButlerWorkspace({
         </Button>
       ))}
       <Popover>
-        <PopoverTrigger render={<Button size="xs-pill" variant="outline" />}>
+        <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
           <PlusIcon />
           {t("Templates")}
         </PopoverTrigger>
@@ -421,6 +423,8 @@ export function AssistantConversation({
 
   const renderHeader = (situation?: React.ReactNode) => (
     <PageTopBar
+      className="@container/assistant-bar gap-1.5"
+      tagsClassName="shrink-[3]"
       title={
         <span data-assistant-conversation-header="" className="flex min-w-0 items-center gap-2">
           {onBack ? (
@@ -454,7 +458,7 @@ export function AssistantConversation({
                 <button
                   type="button"
                   aria-label={t("Assistant options")}
-                  className="inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-md text-sm font-semibold outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
+                  className="inline-flex min-h-7 min-w-0 cursor-pointer items-center gap-1 rounded-md text-stardust-card font-semibold outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
                 />
               }
             >
@@ -695,65 +699,90 @@ export function AssistantConversation({
         profile.kind === "butler" ? (
           situation
         ) : (
-          <span className="whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+          <span className="truncate text-xs text-muted-foreground @max-[28rem]/assistant-bar:sr-only">
             {t("Specialist")}
           </span>
         )
       }
       actions={
         <>
-          <Button
-            size="xs"
-            variant="ghost-muted"
+          <SharedTooltipTrigger
+            label={t("Full conversation")}
             render={
-              <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(threadRef)} />
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                render={
+                  <Link to="/$environmentId/$threadId" params={buildThreadRouteParams(threadRef)} />
+                }
+              />
             }
           >
             <ExternalLinkIcon />
-            <span className="max-[480px]:sr-only">{t("Full conversation")}</span>
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost-muted"
+            <span className="@max-[52rem]/assistant-bar:sr-only">{t("Full conversation")}</span>
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            label={t("Bot Home")}
             render={
-              <Link
-                to="/$environmentId/$threadId"
-                params={buildThreadRouteParams(threadRef)}
-                hash="bot-home"
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                render={
+                  <Link
+                    to="/$environmentId/$threadId"
+                    params={buildThreadRouteParams(threadRef)}
+                    hash="bot-home"
+                  />
+                }
               />
             }
           >
             <PanelRightIcon />
-            <span className="max-[480px]:sr-only">{t("Bot Home")}</span>
-          </Button>
-          <Button size="xs" variant="ghost-muted" onClick={() => setMaterialsOpen(true)}>
+            <span className="@max-[52rem]/assistant-bar:sr-only">{t("Bot Home")}</span>
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            label={t("Materials")}
+            render={
+              <Button size="xs" variant="ghost-muted" onClick={() => setMaterialsOpen(true)} />
+            }
+          >
             <BookOpenIcon />
-            <span className="max-[480px]:sr-only">{t("Materials")}</span>
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={!supported}
-            onClick={() =>
-              void navigate({
-                to: "/bots/$assistantId/settings",
-                params: { assistantId: assistant.id },
-                search: { host: assistant.environmentId },
-              })
+            <span className="@max-[52rem]/assistant-bar:sr-only">{t("Materials")}</span>
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            label={t("Settings")}
+            render={
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={!supported}
+                onClick={() =>
+                  void navigate({
+                    to: "/bots/$assistantId/settings",
+                    params: { assistantId: assistant.id },
+                    search: { host: assistant.environmentId },
+                  })
+                }
+              />
             }
           >
             <Settings2Icon />
-            <span className="max-[480px]:sr-only">{t("Settings")}</span>
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={creating || !canOperate || !supported}
-            onClick={() => void openNew()}
+            <span className="@max-[52rem]/assistant-bar:sr-only">{t("Settings")}</span>
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            label={t("New chat")}
+            render={
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={creating || !canOperate || !supported}
+                onClick={() => void openNew()}
+              />
+            }
           >
             <PlusIcon />
-            <span className="max-[480px]:sr-only">{t("New chat")}</span>
-          </Button>
+            <span className="@max-[30rem]/assistant-bar:sr-only">{t("New chat")}</span>
+          </SharedTooltipTrigger>
         </>
       }
     />
@@ -788,7 +817,11 @@ export function AssistantConversation({
       />
       <SharedTooltipTrigger
         label={profile.role}
-        render={<p className="max-w-full truncate text-sm text-muted-foreground">{profile.role}</p>}
+        render={
+          <p className="line-clamp-2 max-w-full wrap-anywhere text-pretty text-sm leading-relaxed text-muted-foreground">
+            {profile.role}
+          </p>
+        }
       />
     </div>
   );
@@ -837,7 +870,7 @@ export function AssistantConversation({
   return (
     <div
       data-assistant-workspace=""
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-card [&_.chat-composer-lane]:px-5.5 [&_.messages-timeline-scroll]:px-5.5 [&_[data-slot=composer-host]]:rounded-lg [&_[data-slot=composer-host]]:bg-background [&_[data-slot=composer-host]]:focus-within:after:border-border [&_[data-user-message-bubble]]:bg-muted"
+      className="@container/assistant flex min-h-0 min-w-0 flex-1 flex-col bg-card [&_.chat-composer-lane]:px-3 [&_.messages-timeline-scroll]:px-3 @min-[32rem]/assistant:[&_.chat-composer-lane]:px-5.5 @min-[32rem]/assistant:[&_.messages-timeline-scroll]:px-5.5 [&_[data-slot=composer-host]]:bg-background [&_[data-user-message-bubble]]:bg-muted"
     >
       {profile.kind === "butler" && situationThreads ? (
         <ButlerWorkspace

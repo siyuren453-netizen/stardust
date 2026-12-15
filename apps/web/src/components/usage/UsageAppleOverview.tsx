@@ -123,6 +123,8 @@ type ProviderTotals = {
   readonly cachedInputTokens: number;
   readonly outputTokens: number;
   readonly sessions: number;
+  readonly unpricedRecords: number;
+  readonly records: number;
   readonly share: number;
 };
 
@@ -147,6 +149,8 @@ function providerTotals(
       cachedInputTokens: sumModels((entry) => entry.tokens.cachedInputTokens),
       outputTokens: sumModels((entry) => entry.tokens.outputTokens),
       sessions: sum((entry) => entry.sessions),
+      records: sum((entry) => entry.records),
+      unpricedRecords: modelRows.reduce((total, entry) => total + entry.unpricedRecords, 0),
       share: sum((entry) => (metric === "cost" ? entry.costShare : entry.tokenShare)),
     };
   });
@@ -1472,7 +1476,9 @@ export function V9CostDashboard({
                     </div>
                     <div data-ctv9="prov-right">
                       <div data-ctv9="prov-right-main" data-ctv9-num>
-                        {formatUsd(row.costUsd)}
+                        {row.records > 0 && row.unpricedRecords >= row.records
+                          ? copy("Unpriced")
+                          : formatUsd(row.costUsd)}
                       </div>
                       <div data-ctv9="prov-right-sub" data-ctv9-num>
                         {formatTokens(row.totalTokens)}
@@ -2361,7 +2367,9 @@ export function V9TokensDashboard({
                         {formatTokens(row.totalTokens)}
                       </div>
                       <div data-ctv9="prov-right-sub" data-ctv9-num>
-                        {formatUsdCompact(row.costUsd)}
+                        {row.records > 0 && row.unpricedRecords >= row.records
+                          ? copy("Unpriced")
+                          : formatUsdCompact(row.costUsd)}
                       </div>
                     </div>
                   </button>

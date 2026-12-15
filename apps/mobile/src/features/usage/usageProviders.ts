@@ -37,13 +37,13 @@ export function useUsageMixColors() {
   const { themeAppearance: scheme } = useAppearancePreferences();
   const dark = scheme === "dark";
   return {
-    input: dark ? "#737373" : "#848484",
-    cacheRead: dark ? "#282828" : "#c0c0c0",
-    cacheWrite: dark ? "#949494" : "#6d6d6d",
-    output: dark ? "#e6e6e6" : "#3c3c43",
-    other: dark ? "#494949" : "#a3a3a3",
-    standard: dark ? "#313131" : "#b8b8b8",
-    fast: dark ? "#838383" : "#797979",
-    ultrafast: dark ? "#e6e6e6" : "#3c3c43",
+    input: dark ? "#69B4FF" : "#1473D4",
+    cacheRead: dark ? "#4AC6AE" : "#178579",
+    cacheWrite: dark ? "#BCA0FA" : "#8760C8",
+    output: dark ? "#F9B578" : "#CA702D",
+    other: dark ? "#9AA7BD" : "#64748B",
+    standard: dark ? "#69B4FF" : "#1473D4",
+    fast: dark ? "#BCA0FA" : "#8760C8",
+    ultrafast: dark ? "#F9B578" : "#CA702D",
   };
 }

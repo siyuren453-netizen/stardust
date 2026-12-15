@@ -13,7 +13,7 @@ import {
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -361,6 +361,30 @@ it("exposes group chat rooms and delegated tasks once in the top filter bar with
   await expect
     .element(screen.getByRole("button", { name: "Tasks filter", pressed: true }))
     .toBeVisible();
+});
+
+it("keeps search available across assistant filters and clears it without losing keyboard focus", async () => {
+  await using screen = await render(<AssistantSecondaryNav />, { router: "/bots" });
+  const search = screen.getByRole("searchbox", { name: "Search assistants and tasks" });
+  await search.fill("review");
+  await screen.getByRole("button", { name: "Tasks filter" }).click();
+  await expect.element(search).toHaveValue("review");
+  await screen.getByRole("button", { name: "Clear search" }).click();
+  await expect.element(search).toHaveFocus();
+  await expect.element(search).toHaveValue("");
+  await search.fill("草稿");
+  const composing = new KeyboardEvent("keydown", {
+    key: "Escape",
+    isComposing: true,
+    bubbles: true,
+  });
+  await act(() => search.element().dispatchEvent(composing));
+  await expect.element(search).toHaveValue("草稿");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toHaveFocus();
 });
 
 describe("AssistantHubPage TaskFamilyState", () => {

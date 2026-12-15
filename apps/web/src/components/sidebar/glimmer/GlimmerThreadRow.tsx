@@ -527,7 +527,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           providerEntryByInstanceId={providerEntriesByEnv}
           status={markStatus}
         />
-        <div className="shell-thread-title-line">
+        <div
+          className={cn(
+            "shell-thread-title-line",
+            canOperateThread &&
+              !isThreadRunning &&
+              !isConfirmingArchive &&
+              "group-hover/menu-sub-item:pe-7 group-focus-within/menu-sub-item:pe-7 max-sm:pe-7",
+          )}
+        >
           {canOperateThread && renamingThreadKey === threadKey ? (
             <input
               ref={handleRenameInputRef}
@@ -549,9 +557,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       isActive
                         ? "font-medium text-sidebar-foreground"
                         : "font-normal text-sidebar-foreground/90",
-                      canOperateThread &&
-                        !isThreadRunning &&
-                        "group-hover/menu-sub-item:pr-7 group-focus-within/menu-sub-item:pr-7 max-sm:pr-7",
                     )}
                     // oxlint-disable-next-line t3code/no-native-title-tooltip -- The sidebar exposes truncated names through a native hover title.
                     title={displayThreadTitle(thread.title)}
@@ -587,11 +592,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <SquarePenIcon aria-hidden className="size-3" />
             </SharedTooltipTrigger>
           ) : null}
-          {compactRow ? (
+          {compactRow && !isConfirmingArchive ? (
             <span
               className={cn(
-                "ml-auto min-w-fit shrink-0 tabular-nums transition-opacity group-hover/menu-sub-item:opacity-0 group-focus-within/menu-sub-item:opacity-0",
-                isHighlighted ? "text-sidebar-foreground/75" : "text-(--glimmer-t3)",
+                "ms-auto min-w-fit shrink-0 tabular-nums",
+                canOperateThread &&
+                  !isThreadRunning &&
+                  "group-hover/menu-sub-item:hidden group-focus-within/menu-sub-item:hidden max-sm:hidden",
+                isHighlighted ? "text-sidebar-foreground/75" : "text-(--glimmer-t2)",
               )}
             >
               <ThreadListTime
@@ -625,7 +633,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-label={uiText("Confirm archive {0}", {
                 "0": stardustDisplayText(thread.title),
               })}
-              className="absolute z-10 top-1.5 right-1.5 inline-flex h-6 cursor-pointer items-center rounded-md bg-destructive/12 px-2 text-2xs font-medium text-destructive transition-colors hover:bg-destructive/18 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-destructive/40"
+              className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded-md bg-destructive/12 px-2 text-2xs font-medium text-destructive transition-colors hover:bg-destructive/18 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-destructive/40"
               onPointerDown={stopPropagationOnPointerDown}
               onClick={handleConfirmArchiveClick}
             >
@@ -796,7 +804,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         "inline-flex max-w-[clamp(3.75rem,34cqi,7.5rem)] min-w-0 shrink-0 items-center gap-0.5 text-2xs leading-none",
                         isHighlighted
                           ? "text-sidebar-foreground/75"
-                          : "text-(--glimmer-t3,var(--muted-foreground))",
+                          : "text-(--glimmer-t2,var(--muted-foreground))",
                       )}
                     />
                   }
@@ -815,7 +823,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   "min-w-fit shrink-0 tabular-nums",
-                  isHighlighted ? "text-sidebar-foreground/75" : "text-(--glimmer-t3)",
+                  isHighlighted ? "text-sidebar-foreground/75" : "text-(--glimmer-t2)",
                 )}
               >
                 <ThreadListTime

@@ -89,7 +89,7 @@ function harness(
             stderr: "no oauth token",
             stderrTruncated: false,
           },
-          "command-failed",
+          "authentication",
         );
       }
       // gh hands the enterprise variables to every host but github.com.
@@ -196,7 +196,7 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("caches a signed-out gh result until it expires or CLI sign-in is detected", () => {
+  it.effect("caches a signed-out gh result until CLI sign-in is detected", () => {
     const signedOut = [undefined];
     const { layer, calls } = harness({}, signedOut);
     return Effect.gen(function* () {
@@ -207,9 +207,9 @@ describe("GitHubCredentials", () => {
       expect((yield* Effect.flip(get))._tag).toBe("GitHubNotSignedInError");
       expect(calls).toEqual([["auth", "token", "--hostname", "github.com"]]);
 
-      yield* TestClock.adjust("252 seconds");
+      yield* TestClock.adjust("8 hours");
       expect((yield* Effect.flip(get))._tag).toBe("GitHubNotSignedInError");
-      expect(calls).toHaveLength(2);
+      expect(calls).toHaveLength(1);
 
       signedOut.pop();
       expect((yield* Effect.flip(get))._tag).toBe("GitHubNotSignedInError");
@@ -225,7 +225,7 @@ describe("GitHubCredentials", () => {
       expect(Redacted.value((yield* get).token)).toBe("active-token");
       yield* discovery.probe("/repo");
       expect(Redacted.value((yield* get).token)).toBe("active-token");
-      expect(calls).toHaveLength(3);
+      expect(calls).toHaveLength(2);
     }).pipe(
       Effect.provide(layer),
       Effect.provideService(SpawnExecutableResolution, async (command) => command),

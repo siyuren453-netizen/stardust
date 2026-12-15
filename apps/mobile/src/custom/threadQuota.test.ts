@@ -2,11 +2,13 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  UsageLimitSourceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 
 import { makeMagpieQuotaFixture } from "../test-fixtures";
+import { magpieQuotaSummary } from "@t3tools/shared/usageLimits";
 import { CODEX_QUOTA_POOL_GROUP_KEY } from "./codexQuotaPool";
 import {
   buildThreadQuotaOverview,
@@ -420,6 +422,76 @@ describe("threadQuota", () => {
     expect(overview.pillLabel).toBe("额度 79%");
     expect(overview.pillTone).toBe("healthy");
     expect(overview.byProviderKey.get(magpieCodexId)?.id).toBe("http:magpie-codex");
+  });
+
+  it("keeps the named Magpie aggregate through a failed refresh without inventing a reset", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const summary = {
+      id: UsageLimitSourceId.make("pool"),
+      kind: "http" as const,
+      label: "Local gateway",
+      checkedAt: new Date(NOW - 8 * 60_000).toISOString(),
+      accounts: [],
+      quotaAccounts: [
+        {
+          id: "magpie-codex",
+          label: "Magpie 智能换号 · 8/12 个账号有额度",
+          providerInstanceId: instanceId,
+          windows: [
+            {
+              id: "primary",
+              kind: "session" as const,
+              label: "Session",
+              usedPercent: 60,
+              resetsAt: new Date(NOW - 1000).toISOString(),
+            },
+            { id: "secondary", kind: "weekly" as const, label: "Weekly", usedPercent: 45 },
+          ],
+        },
+      ],
+    };
+    const input = {
+      providers: [
+        makeProvider({
+          instanceId,
+          driver: "codex",
+          usageLimits: {
+            checkedAt: new Date(NOW).toISOString(),
+            windows: [
+              { id: "primary", kind: "session" as const, label: "Session", usedPercent: 5 },
+            ],
+          },
+        }),
+      ],
+      activeSelection: { instanceId, model: "gpt-6.3-astra" },
+      now: NOW,
+    };
+    expect(magpieQuotaSummary(summary)).toEqual({
+      name: "Magpie 智能",
+      summary: "8/12 个账号有额度",
+    });
+    for (const source of [summary, { ...summary, error: "timeout" }]) {
+      const overview = buildThreadQuotaOverview({ ...input, usageLimitSources: [source] });
+      expect(overview.cards).toHaveLength(1);
+      expect(overview.activeCard).toMatchObject({
+        shortLabel: "Magpie 智能",
+        title: "Magpie 智能",
+        headlinePercent: 40,
+        staleCheckedAt: summary.checkedAt,
+      });
+      expect(overview.activeCard?.primaryWindows.map(({ percent }) => percent)).toEqual([40, 55]);
+    }
+    const other = buildThreadQuotaOverview({
+      ...input,
+      usageLimitSources: [
+        {
+          ...summary,
+          quotaAccounts: [{ ...summary.quotaAccounts[0]!, label: "someone@demo.invalid" }],
+        },
+      ],
+    });
+    expect(other.activeCard?.shortLabel).toBe("Codex");
+    expect(other.activeCard?.title).not.toContain("@");
   });
 
   it("keeps custom-endpoint Codex out of the official Codex pool and subscription quota cards", () => {

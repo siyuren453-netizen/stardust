@@ -638,7 +638,7 @@ it("greets a new draft in Stardust's own words, with the project name in the sen
     const text = heading.element().textContent ?? "";
     expect(JSON.stringify(text)).toMatch(/微光已就位。今天在render点亮什么？/);
   });
-  await expect.element(page.getByText("把想法交给微光，慢慢聚成星系。")).toBeVisible();
+  await expect.element(page.getByText("把想法交给微光，慢慢聚成星系。")).not.toBeInTheDocument();
 });
 
 const draftGitStatus = (isRepo: boolean) => ({

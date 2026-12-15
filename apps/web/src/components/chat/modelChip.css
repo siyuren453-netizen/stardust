@@ -6,19 +6,17 @@ html:root [data-v9-unified-model-btn][data-stardust-model-chip] {
   min-height: 28px;
   padding-inline: 3px 9px;
   gap: 0;
-  background: var(--apple-fill, var(--muted));
+  background: transparent;
   color: var(--foreground);
-  box-shadow: inset 0 0 0 1px var(--v9-hair);
 }
 html:root.dark [data-v9-unified-model-btn][data-stardust-model-chip] {
   --chip-ink-text: var(--background);
 }
 html:root [data-v9-unified-model-btn][data-stardust-model-chip]:is(:hover, [data-popup-open]) {
-  background: var(--apple-fill-hover, var(--accent));
-  box-shadow: inset 0 0 0 1px var(--v9-line-strong);
+  background: var(--v9-fill);
 }
 html:root [data-v9-unified-model-btn][data-stardust-model-chip][data-popup-open] {
-  box-shadow: inset 0 0 0 1px var(--v9-ac-ring);
+  background: var(--v9-fill-hover);
 }
 [data-stardust-model-chip] [data-model-chip-copy] {
   text-box: normal;
@@ -30,10 +28,8 @@ html:root [data-v9-unified-model-btn][data-stardust-model-chip][data-popup-open]
   width: 22px;
   height: 22px;
   border-radius: 7px;
-  background: var(--card);
-  box-shadow:
-    inset 0 0 0 0.5px var(--border),
-    0 1px 2px rgb(0 0 0 / 6%);
+  background: transparent;
+  box-shadow: none;
 }
 [data-stardust-model-chip] [data-v9-logo-chip] svg {
   width: 15px;
@@ -66,7 +62,7 @@ html:root [data-v9-unified-model-btn][data-stardust-model-chip][data-popup-open]
   max-width: 10rem;
   align-items: center;
   font-size: 12px;
-  font-weight: 560;
+  font-weight: 500;
   line-height: 15px;
   letter-spacing: 0.005em;
 }

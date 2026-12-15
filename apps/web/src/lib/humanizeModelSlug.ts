@@ -1,3 +1,4 @@
+import { formatModelChoiceLabel } from "@t3tools/shared/model";
 const UPPERCASE_WORDS = new Set(["gpt", "glm", "api", "ai"]);
 
 function formatWord(word: string): string {
@@ -27,4 +28,8 @@ export function humanizeModelSlug(raw: string | null | undefined): string | null
     words.push(part);
   }
   return words.map(formatWord).join(" ");
+}
+
+export function threadModelName(slug: string): string {
+  return formatModelChoiceLabel(humanizeModelSlug(slug) ?? slug);
 }

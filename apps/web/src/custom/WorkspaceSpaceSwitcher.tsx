@@ -72,7 +72,7 @@ export function WorkspaceSpaceSegmentedBar() {
       role="tablist"
       aria-label={t("Workspace space switcher")}
       data-slot="workspace-space-switcher"
-      className="mb-1.5 grid h-7.5 grid-cols-2 items-center gap-0.5 rounded-lg bg-(--glimmer-seg) p-0.5"
+      className="mt-1 mb-1.5 grid h-8 grid-cols-2 items-center gap-0.5 rounded-lg bg-(--glimmer-seg) p-0.5"
     >
       <SharedTooltipTrigger
         label={t("Switch to code space")}
@@ -86,8 +86,8 @@ export function WorkspaceSpaceSegmentedBar() {
             className={cn(
               "flex h-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-stardust-body leading-none outline-none transition-colors duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
               spaces.activeSpace === "code"
-                ? "bg-(--glimmer-pick) font-semibold text-sidebar-foreground shadow-glimmer-pick dark:bg-(--glimmer-seg-on)"
-                : "bg-transparent font-medium text-(--glimmer-t2) hover:text-sidebar-foreground",
+                ? "bg-(--glimmer-pick) font-medium text-sidebar-foreground shadow-xs/5 dark:bg-(--glimmer-seg-on)"
+                : "bg-transparent text-(--glimmer-t2) hover:text-sidebar-foreground",
             )}
           />
         }
@@ -108,8 +108,8 @@ export function WorkspaceSpaceSegmentedBar() {
             className={cn(
               "flex h-full min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-stardust-body leading-none outline-none transition-colors duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
               spaces.activeSpace === "chat"
-                ? "bg-(--glimmer-pick) font-semibold text-sidebar-foreground shadow-glimmer-pick dark:bg-(--glimmer-seg-on)"
-                : "bg-transparent font-medium text-(--glimmer-t2) hover:text-sidebar-foreground",
+                ? "bg-(--glimmer-pick) font-medium text-sidebar-foreground shadow-xs/5 dark:bg-(--glimmer-seg-on)"
+                : "bg-transparent text-(--glimmer-t2) hover:text-sidebar-foreground",
             )}
           />
         }
@@ -143,7 +143,7 @@ function ChatSpaceThreadRow({
   const title = thread.title.trim() || t("Untitled chat");
 
   return (
-    <li className="group/chat-row flex items-center gap-1">
+    <li className="group/chat-row flex min-w-0 items-center gap-1">
       <button
         type="button"
         aria-current={active ? "page" : undefined}
@@ -151,8 +151,8 @@ function ChatSpaceThreadRow({
         className={cn(
           "flex min-h-7.5 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-stardust-body leading-4.5 outline-none transition-colors duration-(--motion-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
           active
-            ? "bg-(--glimmer-pick) font-medium text-sidebar-foreground shadow-glimmer-pick"
-            : "text-(--glimmer-t2) hover:bg-(--glimmer-hover) hover:text-sidebar-foreground",
+            ? "bg-(--shell-selected-row) font-medium text-sidebar-foreground"
+            : "text-sidebar-foreground hover:bg-sidebar-row-hover",
         )}
       >
         <MessageCircleIcon
@@ -164,7 +164,7 @@ function ChatSpaceThreadRow({
           {projectTitle ? (
             <span
               data-chat-space-project=""
-              className="min-w-0 truncate text-2xs leading-3.5 font-normal text-sidebar-muted-foreground"
+              className="min-w-0 truncate text-xs leading-4 font-normal text-sidebar-muted-foreground"
             >
               {projectTitle}
             </span>

@@ -776,7 +776,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
             <SpeedSegment
               key={option.id}
               checked={option.id === traits.selectValue(speedSelect)}
-              label={option.label}
+              label={uiText(option.label)}
               bolt={
                 option.label === "Ultrafast"
                   ? "ultrafast"
@@ -793,8 +793,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
               <SpeedSegment
                 key={String(value)}
                 checked={(fastToggle.currentValue === true) === value}
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- Claude's own speed names, kept in English like the agent's other options
-                label={value ? "Fast" : "Standard"}
+                label={uiText(value ? "Fast" : "Standard")}
                 bolt={value ? "fast" : undefined}
                 onPick={() => traits.changeBoolean(fastToggle.id, value)}
               />
@@ -806,6 +805,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
 
 function UltracodeControl(props: { traits: TraitsSelectionInput }) {
   const traits = useTraitsSelection(props.traits);
+  const uiText = useUiText();
   const { ultracodeToggle } = splitSpeed(traits.selectDescriptors, traits.booleanDescriptors);
   if (traits.modelIsUnavailable || !ultracodeToggle) return null;
   const on = ultracodeToggle.currentValue === true;
@@ -819,7 +819,7 @@ function UltracodeControl(props: { traits: TraitsSelectionInput }) {
         onClick={() => traits.changeBoolean(ultracodeToggle.id, !on)}
       >
         <WorkflowIcon aria-hidden="true" className="size-3" />
-        {ultracodeToggle.label}
+        {uiText(ultracodeToggle.label)}
       </button>
     </div>
   );
@@ -975,6 +975,7 @@ export function ComposerPickerFooter(props: {
   traits: TraitsSelectionInput | null;
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
+  showPermissions?: boolean;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
   useProviderRuntimeModeLimits(use(RuntimeModeLimitsTargetContext), "picker");
@@ -986,11 +987,13 @@ export function ComposerPickerFooter(props: {
           <UltracodeControl traits={props.traits} />
         </div>
       ) : null}
-      <InlinePermissions
-        runtimeMode={props.runtimeMode}
-        options={props.runtimeModeOptions}
-        onChange={props.onRuntimeModeChange}
-      />
+      {props.showPermissions !== false ? (
+        <InlinePermissions
+          runtimeMode={props.runtimeMode}
+          options={props.runtimeModeOptions}
+          onChange={props.onRuntimeModeChange}
+        />
+      ) : null}
     </div>
   );
 }

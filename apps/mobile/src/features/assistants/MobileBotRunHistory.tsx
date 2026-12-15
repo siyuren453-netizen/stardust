@@ -8,6 +8,7 @@ import {
   type BotRunTreeNode,
 } from "@t3tools/shared/custom/orca-bot-types";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { SettingsSection } from "../settings/components/SettingsSection";
 import { AppText } from "../../components/ui/AppText";
 import type { BotHomeClient } from "../../custom/botHomeClient";
 import { useThreadShells } from "../../state/entities";
@@ -45,14 +46,22 @@ function RunRow({
   const contents = (
     <>
       <View className="flex-row items-start justify-between gap-2">
-        <AppText className="flex-1 font-t3-semibold text-foreground">
+        <AppText className="min-w-0 flex-1 font-t3-medium text-base text-foreground">
           {title ? triggers[run.trigger] : run.title}
         </AppText>
-        <View className="rounded-full bg-subtle px-2 py-0.5">
-          <AppText className="text-xs text-foreground">{statuses[run.status]}</AppText>
+        <View className="max-w-[40%]">
+          <AppText
+            className={
+              run.status === "failed"
+                ? "text-right text-2xs text-danger-foreground"
+                : "text-right text-2xs text-foreground-secondary"
+            }
+          >
+            {statuses[run.status]}
+          </AppText>
         </View>
       </View>
-      <AppText className="text-xs text-foreground-muted">
+      <AppText className="text-2xs text-foreground-muted">
         {[
           title ? null : triggers[run.trigger],
           started.toLocaleString(locale),
@@ -70,13 +79,13 @@ function RunRow({
   return threadId ? (
     <Pressable
       accessibilityRole="button"
-      className="gap-1 rounded-xl bg-card p-3"
+      className="gap-1 px-3.5 py-2.5"
       onPress={() => openThread(threadId)}
     >
       {contents}
     </Pressable>
   ) : (
-    <View className="gap-1 rounded-xl bg-card p-3">{contents}</View>
+    <View className="gap-1 px-3.5 py-2.5">{contents}</View>
   );
 }
 
@@ -192,9 +201,13 @@ export function MobileBotRunHistory({
       ) : !page || page.runs.length === 0 ? (
         <AppText>{page ? gt("No runs yet") : gt("Loading…")}</AppText>
       ) : null}
-      {page?.runs.map((run) => (
-        <RunRow key={run.id} run={run} openThread={openThread} />
-      ))}
+      {page && page.runs.length > 0 ? (
+        <SettingsSection showDividers dividerInsetLeft={14}>
+          {page.runs.map((run) => (
+            <RunRow key={run.id} run={run} openThread={openThread} />
+          ))}
+        </SettingsSection>
+      ) : null}
       {tree.length > 0 ? (
         <BotSection title={gt("Derived tasks")}>
           <TaskTree nodes={tree} openThread={openThread} />

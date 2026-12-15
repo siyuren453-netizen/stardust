@@ -13,12 +13,8 @@ import {
   type UnifiedQuotaDetailTarget,
   type UnifiedQuotaWindowItem,
 } from "../../custom/codexQuotaPool";
-import {
-  GLIMMER_TABULAR_NUM_STYLE,
-  getGlimmerDepthTokens,
-  type GlimmerDepthTokens,
-} from "../../lib/glimmerDepthSurface";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 
 const FIVE_HOURS_MS = 5 * 3_600_000;
 const ONE_DAY_MS = 24 * 3_600_000;
@@ -205,7 +201,7 @@ function QuotaWindowBar(props: {
   const { remainingPercent, expectedRemainingPercent } = metrics;
   const resetCopy = formatDetailedResetCopy(window.resetsInMs, gt);
   const tone = usageQuotaTone(metrics);
-  const width = remainingPercent ?? 0;
+
   return (
     <View style={{ gap: 4 }}>
       <View style={styles.line}>
@@ -224,40 +220,46 @@ function QuotaWindowBar(props: {
         <Text
           style={[
             GLIMMER_TABULAR_NUM_STYLE,
-            { fontSize: 13, fontWeight: "600", color: usageToneColor(tone, tokens, tokens.t2) },
+            { fontSize: 14, fontWeight: "600", color: usageToneColor(tone, tokens, tokens.t1) },
           ]}
         >
           {remainingPercent === null ? "–" : gt("{percent}% left", { percent: remainingPercent })}
         </Text>
       </View>
-      <View style={{ height: 12, justifyContent: "center" }}>
-        <View style={{ height: 6, borderRadius: 3, backgroundColor: tokens.trackBg }}>
-          {width > 0 ? (
+      {remainingPercent !== null ? (
+        <View style={{ height: 10, justifyContent: "center" }}>
+          <View style={{ height: 6, borderRadius: 3, backgroundColor: tokens.trackBg }}>
+            {remainingPercent > 0 ? (
+              <View
+                style={{
+                  width: `${remainingPercent}%`,
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: usageToneColor(
+                    tone,
+                    tokens,
+                    tokens.isDark ? tokens.accentText : tokens.accent,
+                  ),
+                }}
+              />
+            ) : null}
+          </View>
+          {expectedRemainingPercent !== null ? (
             <View
+              pointerEvents="none"
               style={{
-                width: `${width}%`,
-                height: 6,
-                borderRadius: 3,
-                backgroundColor: usageToneColor(tone, tokens, tokens.quotaFill),
+                position: "absolute",
+                left: `${expectedRemainingPercent}%`,
+                marginLeft: -1,
+                width: 2,
+                height: 12,
+                borderRadius: 1,
+                backgroundColor: tokens.quotaPace,
               }}
             />
           ) : null}
         </View>
-        {expectedRemainingPercent !== null ? (
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              left: `${expectedRemainingPercent}%`,
-              marginLeft: -1,
-              width: 2,
-              height: 12,
-              borderRadius: 1,
-              backgroundColor: tokens.quotaPace,
-            }}
-          />
-        ) : null}
-      </View>
+      ) : null}
       {window.description ? (
         <Text style={{ fontSize: 12, color: tokens.t3 }}>{window.description}</Text>
       ) : null}
@@ -315,13 +317,17 @@ function QuotaAccountRow(props: {
       ]}
     >
       <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dot }} />
-      <Text numberOfLines={grid ? 2 : 0} style={{ flex: 1, fontSize: 13, color: tokens.t1 }}>
+      <Text
+        numberOfLines={grid ? 2 : 0}
+        ellipsizeMode="middle"
+        style={{ flex: 1, fontSize: grid ? 13 : 14, color: tokens.t1 }}
+      >
         {name}
       </Text>
       <Text
         style={[
           GLIMMER_TABULAR_NUM_STYLE,
-          { fontSize: 12, fontWeight: "600", color: usageToneColor(tone, tokens, tokens.t2) },
+          { fontSize: 13, fontWeight: "600", color: usageToneColor(tone, tokens, tokens.t1) },
         ]}
       >
         {value}
@@ -351,8 +357,7 @@ export function UsageV3LimitsCard(props: {
   readonly onOpenDetail: (target: UnifiedQuotaDetailTarget) => void;
 }) {
   const gt = useGT();
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const tokens = useGlimmerDepthTokens();
   const [expanded, setExpanded] = useState(false);
   const openDetail = useOpenUsageAccount(props.environmentIds, props.onOpenDetail);
   const { card } = props;
@@ -383,33 +388,56 @@ export function UsageV3LimitsCard(props: {
               : overPaceWindow.title,
           })
         : (singleAccount?.statusLabel ?? card.badges.find(({ tone }) => tone !== "muted")?.text);
-  const stateBackground =
-    tone === "critical"
-      ? tokens.statusErrorBg
-      : tone === "warning"
-        ? tokens.isDark
-          ? "#382C1B"
-          : "#FFF0D7"
-        : tokens.surfaceSubtle;
   const accountNames = usageAccountNames(card.accounts);
   const largePool = count > 6;
-  const grid = count > 2 && (largePool || !expanded);
+  const grid = count > 2 && !expanded;
   const visibleAccounts = largePool && !expanded ? card.accounts.slice(0, 5) : card.accounts;
   const toggleAccounts = () => {
     void Haptics.selectionAsync().catch(() => undefined);
     setExpanded((current) => !current);
   };
-  const renderAccount = (account: UnifiedQuotaAccountItem, index: number) => (
-    <QuotaAccountRow
-      key={account.key}
-      account={account}
-      name={accountNames[index] ?? account.name}
-      grid={grid}
-      tokens={tokens}
-      openDetail={openDetail}
-    />
-  );
-  const rows = visibleAccounts.map(renderAccount);
+  const renderAccount = (account: UnifiedQuotaAccountItem, index: number) => {
+    const row = (
+      <QuotaAccountRow
+        key={account.key}
+        account={account}
+        name={accountNames[index] ?? account.name}
+        grid={grid}
+        tokens={tokens}
+        openDetail={openDetail}
+      />
+    );
+    if (grid || account.detailTarget || account.windows.length === 0) return row;
+    return (
+      <View
+        key={account.key}
+        className="gap-1.5 border-border-subtle py-2.5"
+        style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+      >
+        <View className="flex-row flex-wrap justify-between gap-x-2">
+          <Text className="shrink text-sm font-t3-medium text-foreground">
+            {accountNames[index] ?? account.name}
+          </Text>
+          <Text
+            className="shrink text-xs"
+            style={{ color: account.isErrorStatus ? tokens.bad : tokens.t3 }}
+          >
+            {account.statusLabel}
+          </Text>
+        </View>
+        {account.windows.map((window) => (
+          <QuotaWindowBar
+            key={window.key}
+            window={window}
+            title={usageWindowTitle(window, gt)}
+            metrics={computeUsageWindowMetrics(window)}
+            tokens={tokens}
+          />
+        ))}
+      </View>
+    );
+  };
+  const rows = count > 1 ? visibleAccounts.map(renderAccount) : [];
   const showToggle = count > 2;
   const toggleLabel = expanded
     ? largePool
@@ -428,10 +456,7 @@ export function UsageV3LimitsCard(props: {
       style={({ pressed }) => [
         styles.accountRow,
         cell
-          ? [
-              styles.gridCell,
-              { borderStyle: "dashed", borderWidth: 1, borderColor: tokens.hairlineStrong },
-            ]
+          ? [styles.gridCell, { backgroundColor: tokens.accentSoft }]
           : { borderTopColor: tokens.line, borderTopWidth: StyleSheet.hairlineWidth },
         { justifyContent: "center", opacity: pressed ? 0.7 : 1 },
       ]}
@@ -456,30 +481,33 @@ export function UsageV3LimitsCard(props: {
   return (
     <View
       testID={`usage-v3-card-${card.id}`}
-      style={[styles.card, { backgroundColor: tokens.surfaceCard, borderColor: tokens.line }]}
+      style={[styles.card, { backgroundColor: tokens.surfaceCard }]}
     >
       <View style={styles.line}>
         <View style={[styles.inline, { flex: 1, flexWrap: "wrap" }]}>
-          <ProviderIcon provider={card.driver} size={16} />
-          <Text style={{ fontSize: 15, fontWeight: "600", color: tokens.t1 }}>{headingTitle}</Text>
-          {kindLabel ? <Text style={{ fontSize: 12, color: tokens.t3 }}>{kindLabel}</Text> : null}
+          <ProviderIcon provider={card.driver} size={18} />
+          <Text style={{ flexShrink: 1, fontSize: 16, fontWeight: "600", color: tokens.t1 }}>
+            {headingTitle}
+          </Text>
+          {kindLabel ? (
+            <Text style={{ flexShrink: 1, fontSize: 12, color: tokens.t3 }}>{kindLabel}</Text>
+          ) : null}
           {card.environmentLabel ? (
-            <Text style={{ fontSize: 12, color: tokens.t3 }}>{card.environmentLabel}</Text>
+            <Text style={{ flexShrink: 1, fontSize: 12, color: tokens.t3 }}>
+              {card.environmentLabel}
+            </Text>
           ) : null}
         </View>
         {stateLabel ? (
           <View
             style={{
-              flexShrink: 1,
-              paddingHorizontal: 8,
-              paddingVertical: 4,
-              borderRadius: 10,
-              backgroundColor: stateBackground,
+              maxWidth: "45%",
             }}
           >
             <Text
               style={{
-                fontSize: 12,
+                textAlign: "right",
+                fontSize: 13,
                 fontWeight: "500",
                 color: usageToneColor(tone, tokens, tokens.t2),
               }}
@@ -536,11 +564,10 @@ export function UsageV3LimitsCard(props: {
 
 const styles = StyleSheet.create({
   card: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 18,
+    borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    gap: 10,
+    gap: 8,
   },
   inline: { flexDirection: "row", alignItems: "center", gap: 6 },
   line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
@@ -553,7 +580,7 @@ const styles = StyleSheet.create({
   },
   gridCell: {
     flexGrow: 1,
-    flexBasis: 124,
+    flexBasis: 112,
     alignSelf: "stretch",
     minWidth: 0,
     paddingHorizontal: 8,

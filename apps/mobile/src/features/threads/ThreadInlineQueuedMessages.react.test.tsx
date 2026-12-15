@@ -22,15 +22,11 @@ vi.mock("react-native", () => ({
       {props.children}
     </button>
   ),
-  StyleSheet: { hairlineWidth: 1 },
   View: (props: { testID?: string; children?: ReactNode }) => (
     <div data-testid={props.testID}>{props.children}</div>
   ),
 }));
-vi.mock("react-native-svg", () => ({
-  default: (props: { children?: ReactNode }) => <svg>{props.children}</svg>,
-  Path: () => <path />,
-}));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: (props: { children?: ReactNode }) => <span>{props.children}</span>,
 }));
@@ -106,7 +102,7 @@ describe("ThreadInlineQueuedBubbleList", () => {
 });
 
 describe("ThreadFloatingHeader compact model formatters", () => {
-  it("shortens model names and effort labels to fit the top capsule", () => {
+  it("shortens model names and effort labels to fit the thread header", () => {
     expect(formatCompactModelShortName("Claude Opus 4.6", "claude-opus-4-6")).toBe("Opus");
     expect(formatCompactModelShortName("Claude Sonnet 4.6", "claude-sonnet-4-6")).toBe("Sonnet");
     expect(formatCompactModelShortName("Gemini 4 Neon", "gemini-4-neon")).toBe("Neon");

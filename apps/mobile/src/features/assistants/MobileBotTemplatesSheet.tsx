@@ -4,6 +4,8 @@ import { Pressable, View } from "react-native";
 import { mascotAvatar } from "@t3tools/shared/custom/orca-bot-mascots";
 import type { BotTemplate } from "@t3tools/shared/custom/orca-bot-templates";
 import { AppText } from "../../components/ui/AppText";
+import { SettingsSection } from "../settings/components/SettingsSection";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { MobileBotAvatar } from "../../custom/AssistantHubPanel";
 import { BotAction, BotError, BotField, BotSection, BotSheet } from "./MobileBotSheetControls";
 import { searchMobileBotTemplates } from "./mobileBotProvisioning";
@@ -88,22 +90,36 @@ export function MobileBotTemplatesSheet(props: {
           <BotField label={gt("Search templates")} value={query} change={setQuery} />
           {groups.length === 0 ? <AppText>{gt("No matching templates")}</AppText> : null}
           {groups.map(({ category, templates }) => (
-            <BotSection key={category} title={labels[category]}>
+            <SettingsSection
+              key={category}
+              title={labels[category]}
+              showDividers
+              dividerInsetLeft={62}
+            >
               {templates.map((template) => (
                 <Pressable
                   key={template.id}
                   accessibilityRole="button"
-                  className="min-h-14 flex-row items-center gap-3 rounded-xl bg-card px-3 py-2 active:opacity-65"
+                  className="min-h-14 flex-row items-center gap-3 px-3.5 py-2.5 active:opacity-65"
                   onPress={() => setSelected(template)}
                 >
                   <MobileBotAvatar avatar={mascotAvatar(template.mascot)} size={36} />
-                  <View className="flex-1 gap-1">
-                    <AppText className="font-t3-semibold text-foreground">{name(template)}</AppText>
-                    <AppText className="text-foreground-muted">{description(template)}</AppText>
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <AppText className="font-t3-medium text-base text-foreground">
+                      {name(template)}
+                    </AppText>
+                    <AppText numberOfLines={2} className="text-sm text-foreground-secondary">
+                      {description(template)}
+                    </AppText>
                   </View>
+                  <SymbolView
+                    name="chevron.right"
+                    size={12}
+                    tintColorClassName="accent-icon-muted"
+                  />
                 </Pressable>
               ))}
-            </BotSection>
+            </SettingsSection>
           ))}
         </>
       )}

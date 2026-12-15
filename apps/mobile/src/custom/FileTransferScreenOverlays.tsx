@@ -64,7 +64,7 @@ export function DownloadedImagePreviewModal(props: {
             accessibilityLabel="关闭图片预览"
             onPress={props.onClose}
             hitSlop={10}
-            className="h-9 w-9 items-center justify-center rounded-full bg-white/15 active:opacity-70"
+            className="h-11 w-11 items-center justify-center rounded-full bg-white/15 active:opacity-70"
           >
             <SymbolView name="xmark" size={16} tintColor="#ffffff" />
           </Pressable>
@@ -97,16 +97,6 @@ export function DownloadedImagePreviewModal(props: {
               )}
               <AppText textRole="footnote" className="font-t3-semibold text-black">
                 {props.opening ? "打开中…" : "打开 / 分享"}
-              </AppText>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="关闭预览"
-              onPress={props.onClose}
-              className="rounded-full bg-white/15 px-5 py-2.5 active:opacity-75"
-            >
-              <AppText textRole="footnote" className="font-t3-medium text-white">
-                关闭
               </AppText>
             </Pressable>
           </View>
@@ -157,7 +147,7 @@ export function TextContentPreviewModal(props: {
           )}
           style={
             tokens
-              ? { borderBottomWidth: 1, borderBottomColor: tokens.line }
+              ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: tokens.line }
               : { borderBottomWidth: StyleSheet.hairlineWidth }
           }
         >
@@ -186,7 +176,7 @@ export function TextContentPreviewModal(props: {
             onPress={props.onClose}
             hitSlop={10}
             className={cn(
-              "h-9 w-9 items-center justify-center rounded-full active:opacity-70",
+              "h-11 w-11 items-center justify-center rounded-full active:opacity-70",
               !tokens && "bg-subtle",
             )}
             style={tokens ? { backgroundColor: tokens.sheet2 } : undefined}
@@ -220,12 +210,12 @@ export function TextContentPreviewModal(props: {
         {item ? (
           <View
             className={cn(
-              "flex-row items-center justify-end gap-2.5 px-4 pt-3",
+              "flex-row flex-wrap items-center justify-end gap-2.5 px-4 pt-3",
               !tokens && "border-t border-border-subtle",
             )}
             style={
               tokens
-                ? { borderTopWidth: 1, borderTopColor: tokens.line }
+                ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tokens.line }
                 : { borderTopWidth: StyleSheet.hairlineWidth }
             }
           >
@@ -235,7 +225,7 @@ export function TextContentPreviewModal(props: {
                 accessibilityLabel={revealed ? "隐藏原文" : "显示原文"}
                 onPress={() => setRevealedItemId(revealed ? null : item.id)}
                 className={cn(
-                  "mr-auto flex-row items-center gap-1.5 rounded-full px-3.5 py-2 active:opacity-75",
+                  "mr-auto min-h-11 flex-row items-center gap-1.5 rounded-full px-3.5 py-2 active:opacity-75",
                   !tokens && "bg-subtle",
                 )}
                 style={tokens ? props.surface.pillStyle : undefined}
@@ -255,21 +245,6 @@ export function TextContentPreviewModal(props: {
                 </AppText>
               </Pressable>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="关闭预览"
-              onPress={props.onClose}
-              className={cn("rounded-full px-4 py-2 active:opacity-75", !tokens && "bg-subtle")}
-              style={tokens ? props.surface.pillStyle : undefined}
-            >
-              <AppText
-                textRole="footnote"
-                className={cn("font-t3-medium", !tokens && "text-foreground")}
-                style={tokens ? { color: tokens.t1 } : undefined}
-              >
-                关闭
-              </AppText>
-            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={props.copied ? "已复制全文" : "复制全文"}
@@ -336,7 +311,7 @@ export function ActiveTransferProgressCard(props: {
     <View
       className={cn(
         "gap-2.5 p-3.5",
-        !props.isRainyWindow && "rounded-2xl border border-primary bg-card",
+        !props.isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
       )}
       style={tokens ? props.surface.panelStyle : { borderWidth: StyleSheet.hairlineWidth }}
     >
@@ -369,7 +344,10 @@ export function ActiveTransferProgressCard(props: {
           accessibilityLabel="取消当前传输"
           onPress={props.onCancel}
           hitSlop={8}
-          className={cn("rounded-full px-2.5 py-1 active:opacity-70", !tokens && "bg-subtle")}
+          className={cn(
+            "min-h-11 justify-center rounded-full px-2.5 py-1 active:opacity-70",
+            !tokens && "bg-subtle",
+          )}
           style={tokens ? { backgroundColor: tokens.statusErrorBg } : undefined}
         >
           <AppText

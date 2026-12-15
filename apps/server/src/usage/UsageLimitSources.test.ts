@@ -187,7 +187,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
 });
 
 it.effect(
-  "retries transient HTTP transport errors and preserves last-good HTTP quotas across a single transient miss",
+  "retains timestamped HTTP readings only across transient misses of the same configured login",
   () => {
     const window = { id: "primary", kind: "session", label: "5 hours", usedPercent: 18 };
     const accounts = [
@@ -237,7 +237,7 @@ it.effect(
       expect(recovered).toMatchObject({ kind: "http", quotaAccounts: accounts });
       expect(recovered?.error).toBeUndefined();
 
-      // First full transient miss preserves previous valid quotaAccounts instead of flashing red.
+      // A failed refresh must never advance the time of the last reading.
       mode = "alwaysFail";
       attempts = 0;
       const miss1 = yield* Effect.forkChild(sources.refresh);
@@ -246,9 +246,10 @@ it.effect(
       expect(attempts).toBe(2);
       const preserved = (yield* sources.current)[0];
       expect(preserved).toMatchObject({ kind: "http", quotaAccounts: accounts });
-      expect(preserved?.error).toBeUndefined();
+      expect(preserved?.error).toBeDefined();
+      expect(preserved?.checkedAt).toEqual(recovered?.checkedAt);
 
-      // Second consecutive full failure surfaces the real error honestly.
+      // A longer outage keeps the same reading until the next good response.
       attempts = 0;
       const miss2 = yield* Effect.forkChild(sources.refresh);
       yield* TestClock.adjust("500 millis");
@@ -258,7 +259,22 @@ it.effect(
         accounts: [],
         error: "Could not read the HTTP quota source.",
       });
-      expect((yield* sources.current)[0]?.quotaAccounts).toBeUndefined();
+      expect((yield* sources.current)[0]).toEqual(preserved);
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const id = UsageLimitSourceId.make("magpie-quotas");
+      const config = (yield* settings.getSettings).usageLimitSources[id]!;
+      for (const patch of [{ managementKey: "another-login" }, { url: config.url + "?team=2" }]) {
+        mode = "ok";
+        yield* sources.refresh;
+        expect((yield* sources.current)[0]?.error).toBeUndefined();
+        yield* settings.updateSettings({ usageLimitSources: { [id]: { ...config, ...patch } } });
+        mode = "alwaysFail";
+        const miss = yield* Effect.forkChild(sources.refresh);
+        yield* TestClock.adjust("500 millis");
+        yield* Fiber.join(miss);
+        expect((yield* sources.current)[0]?.quotaAccounts).toBeUndefined();
+        yield* settings.updateSettings({ usageLimitSources: { [id]: config } });
+      }
     }).pipe(
       Effect.provide([
         Layer.succeed(SecretResolver.SecretResolver, {

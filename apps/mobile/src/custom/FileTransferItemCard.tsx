@@ -8,8 +8,7 @@ import { View, Pressable, StyleSheet } from "react-native";
 import Svg, { Path, Rect } from "react-native-svg";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
-import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
-import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import type { CustomServerConnection } from "./customHttp";
 import {
   buildFileTransferImageSourceAsync,
@@ -20,7 +19,6 @@ import {
   formatFileTransferExpiry,
 } from "./fileTransfer";
 import { isSensitiveTransferText, summarizeTransferTextTitle } from "./fileTransferSensitiveText";
-import { type SurfacePalette } from "./fileTransferScreenPresentation";
 
 function TransferImageThumbnail(props: {
   readonly connection: CustomServerConnection | null;
@@ -239,16 +237,14 @@ export function TransferItemCard(props: {
   readonly deleting: boolean;
   readonly transferBusy: boolean;
   readonly nowMs: number;
-  readonly isRainyWindow: boolean;
-  readonly surface: SurfacePalette;
+  readonly tokens: GlimmerDepthTokens;
   readonly onCopyText: (item: FileTransferItem) => void;
   readonly onPreviewText: (item: FileTransferItem) => void;
   readonly onDownloadFile: (item: FileTransferItem) => void;
   readonly onDelete: (item: FileTransferItem) => void;
 }) {
   const gt = useGT();
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const { tokens } = props;
   const { item } = props;
   const text = item.kind === "text";
   const rawText = item.textContent ?? item.textPreview ?? item.name;
@@ -331,7 +327,13 @@ export function TransferItemCard(props: {
             accessibilityRole="button"
             disabled={props.deleting || busy}
             onPress={() => (text ? props.onPreviewText(item) : props.onDownloadFile(item))}
-            style={{ flexDirection: "row", alignItems: "center", gap: 9, minWidth: 0 }}
+            style={{
+              minHeight: 44,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 9,
+              minWidth: 0,
+            }}
           >
             {item.isImage ? (
               <TransferImageThumbnail
@@ -358,7 +360,7 @@ export function TransferItemCard(props: {
               <AppText
                 numberOfLines={text ? 2 : 1}
                 ellipsizeMode={text ? "tail" : "middle"}
-                style={{ fontSize: 13.5, fontWeight: "500", color: tokens.t1, lineHeight: 18 }}
+                style={{ fontSize: 16, fontWeight: "500", color: tokens.t1, lineHeight: 22 }}
               >
                 {titleText}
               </AppText>
@@ -371,7 +373,6 @@ export function TransferItemCard(props: {
                 }}
               >
                 <AppText
-                  numberOfLines={1}
                   style={[
                     GLIMMER_TABULAR_NUM_STYLE,
                     { fontSize: 12, color: tokens.t3, flexShrink: 1 },
@@ -404,7 +405,7 @@ export function TransferItemCard(props: {
           onPress={() => (text ? props.onCopyText(item) : props.onDownloadFile(item))}
           hitSlop={4}
           style={({ pressed }) => ({
-            minHeight: 40,
+            minHeight: 44,
             paddingHorizontal: 11,
             borderRadius: 9999,
             backgroundColor: tokens.surfaceSubtle,
@@ -420,7 +421,7 @@ export function TransferItemCard(props: {
           })}
         >
           <AppText
-            style={{ fontSize: 12.5, fontWeight: "500", color: tokens.t1, textAlign: "center" }}
+            style={{ fontSize: 14, fontWeight: "500", color: tokens.t1, textAlign: "center" }}
           >
             {action}
           </AppText>

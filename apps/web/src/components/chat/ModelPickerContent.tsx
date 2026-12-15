@@ -463,6 +463,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onFocusEffort?: () => void;
   /** Closes the list column, inside the popup's fixed height. */
   listFooter?: ReactNode;
+  initialPage?: "model" | "agents" | "auto";
 }) {
   const m = useMessages();
   const uiText = useUiText();
@@ -544,7 +545,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const activeAgentId =
     codexTabId && codexEntryIds.has(props.activeInstanceId) ? codexTabId : props.activeInstanceId;
-  const [page, setPage] = useState<string | null>(null);
   const catalogFavorites = catalogModelFavorites(favorites, (id) => {
     const entry = entryByInstanceId.get(id);
     return entry && { driver: entry.driverKind, models: entry.models };
@@ -887,10 +887,15 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     .sort((left, right) => Number(right.selected) - Number(left.selected));
   const availableAgents = agents.filter((agent) => !agent.disabled);
   const onlyAgent = availableAgents.length === 1 ? availableAgents[0] : undefined;
+  const [page, setPage] = useState<string | null>(() =>
+    props.initialPage === "model"
+      ? (availableAgents.find((agent) => agent.selected)?.key ?? null)
+      : null,
+  );
   const selectedAgent =
     page && page !== "favorites"
       ? agents.find((agent) => agent.key === page)
-      : page === null
+      : page === null && (props.initialPage ?? "auto") === "auto"
         ? onlyAgent
         : undefined;
   const selectedInstanceId: ModelPickerTabId =

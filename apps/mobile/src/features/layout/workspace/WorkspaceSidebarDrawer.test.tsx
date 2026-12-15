@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 
 const mockDispatch = vi.fn();
+const mockNavigate = vi.fn();
 const mockSelectTab = vi.fn();
 const mockSelectDetail = vi.fn();
 const mockStartNewTask = vi.fn();
@@ -20,7 +21,7 @@ vi.mock("@react-navigation/native", () => ({
         { key: "tool", name: "FileTransfer" },
       ],
     }),
-  useNavigation: () => ({ dispatch: mockDispatch, navigate: vi.fn() }),
+  useNavigation: () => ({ dispatch: mockDispatch, navigate: mockNavigate }),
 }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => new Map(),
@@ -572,6 +573,12 @@ it("follows the route or calling thread without redirecting an unavailable host"
     mockEnvironmentsRef.current = [local, { ...remote, connection: { phase: "offline" } }];
     show("env-2");
     expect(container.textContent).toContain("Remote PC offline");
+    act(() => container.querySelectorAll("button").item(2).click());
+    expect(mockNavigate).toHaveBeenCalledWith("Connections");
+    mockEnvironmentsRef.current = [];
+    show();
+    act(() => container.querySelector("button")!.click());
+    expect(mockNavigate).toHaveBeenCalledWith("ConnectionsNew");
     mockEnvironmentsRef.current = [local];
     show("env-2");
     expect(container.textContent).toContain("Select a connected environment.");

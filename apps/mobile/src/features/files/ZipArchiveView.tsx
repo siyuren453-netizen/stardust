@@ -268,7 +268,7 @@ function ZipTreeRowView(props: {
       accessibilityState={entry ? undefined : { expanded: !props.collapsed }}
       onPress={() => (entry ? props.onOpen(entry) : props.onToggle(node.path))}
       className="mx-2 min-h-[44px] flex-row items-center gap-1.5 rounded-lg pr-2.5 active:bg-subtle android:min-h-[48px]"
-      style={{ paddingLeft: 8 + depth * 18 }}
+      style={{ paddingLeft: 8 + Math.min(depth, 5) * 12 }}
     >
       <View className="w-4 items-center">
         {entry ? null : (
@@ -283,10 +283,14 @@ function ZipTreeRowView(props: {
       <View className="w-5 items-center">
         <PierreEntryIcon path={node.path} kind={entry ? "file" : "directory"} size={17} />
       </View>
-      <Text className="min-w-0 flex-1 text-[15px] text-foreground" numberOfLines={1}>
+      <Text
+        className="min-w-0 flex-1 text-base text-foreground"
+        ellipsizeMode="middle"
+        numberOfLines={1}
+      >
         {folder ? (
           <>
-            <Text className="text-[15px] text-foreground-muted">{folder.prefix}</Text>
+            <Text className="text-base text-foreground-muted">{folder.prefix}</Text>
             {folder.name}
           </>
         ) : (
@@ -457,7 +461,7 @@ function ZipArchiveList(props: {
                 )}
                 placeholderTextColorClassName="accent-placeholder"
                 cursorColorClassName="accent-focus"
-                className="min-w-0 flex-1 font-sans text-[15px] text-foreground"
+                className="min-w-0 flex-1 font-sans text-base text-foreground"
                 value={query}
                 onChangeText={setQuery}
               />

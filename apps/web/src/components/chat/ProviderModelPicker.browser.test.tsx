@@ -57,87 +57,91 @@ it("shows the saved model as unavailable without offering to select it from an e
   expect(onInstanceModelChange).not.toHaveBeenCalled();
 });
 
-it("opens on the active agent and supports keyboard navigation and returning", async () => {
-  const entries = deriveProviderInstanceEntries(
-    Array.from({ length: 8 }, (_, index) => ({
-      instanceId: ProviderInstanceId.make(`claude-${index}`),
-      driver: ProviderDriverKind.make("claudeAgent"),
-      displayName: `Claude account ${index + 1}`,
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready" as const,
-      auth: { status: "authenticated" as const },
-      checkedAt: "2026-01-01T00:00:00.000Z",
-      models: [],
-      slashCommands: [],
-      skills: [],
-    })),
-  );
-  const modelOptions = new Map(
-    entries.map((entry, index) => [
-      entry.instanceId,
-      [{ slug: `model-${index}`, name: `Model ${index + 1}` }],
-    ]),
-  );
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    favorites: [{ provider: entries[7]!.instanceId, model: "model-7" }],
-  });
-  using _settings = {
-    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
-  };
-  await using screen = await render(
-    <ProviderModelPicker
-      environmentId={null}
-      activeInstanceId={entries[0]!.instanceId}
-      model="model-0"
-      lockedProvider={null}
-      instanceEntries={entries}
-      modelOptionsByInstance={modelOptions}
-      triggerAriaLabel="Choose model"
-      onInstanceModelChange={() => {}}
-    />,
-  );
-  await screen.getByRole("button", { name: "Choose model" }).click();
-  const toolbar = page.getByRole("toolbar", { name: "Agents" });
-  const first = toolbar.getByRole("button", { name: "Claude account 1", exact: true });
-  const last = toolbar.getByRole("button", { name: "Claude account 8", exact: true });
-  await expect.element(first).toHaveFocus();
-  await expect.element(first).toHaveAttribute("aria-pressed", "true");
-  await expect.element(page.getByRole("option", { name: /Model 1/ })).not.toBeInTheDocument();
+it.each([false, true])(
+  "opens on the active agent and supports keyboard navigation and returning (composer owned: %s)",
+  async (isComposerOwned) => {
+    const entries = deriveProviderInstanceEntries(
+      Array.from({ length: 8 }, (_, index) => ({
+        instanceId: ProviderInstanceId.make(`claude-${index}`),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: `Claude account ${index + 1}`,
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready" as const,
+        auth: { status: "authenticated" as const },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      })),
+    );
+    const modelOptions = new Map(
+      entries.map((entry, index) => [
+        entry.instanceId,
+        [{ slug: `model-${index}`, name: `Model ${index + 1}` }],
+      ]),
+    );
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      favorites: [{ provider: entries[7]!.instanceId, model: "model-7" }],
+    });
+    using _settings = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+    };
+    await using screen = await render(
+      <ProviderModelPicker
+        environmentId={null}
+        isComposerOwned={isComposerOwned}
+        activeInstanceId={entries[0]!.instanceId}
+        model="model-0"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={modelOptions}
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={() => {}}
+      />,
+    );
+    await screen.getByRole("button", { name: "Choose model" }).click();
+    const toolbar = page.getByRole("toolbar", { name: "Agents" });
+    const first = toolbar.getByRole("button", { name: "Claude account 1", exact: true });
+    const last = toolbar.getByRole("button", { name: "Claude account 8", exact: true });
+    await expect.element(first).toHaveFocus();
+    await expect.element(first).toHaveAttribute("aria-pressed", "true");
+    await expect.element(page.getByRole("option", { name: /Model 1/ })).not.toBeInTheDocument();
 
-  await toolbar.getByRole("button", { name: "Frequent" }).click();
-  await expect.element(page.getByRole("option", { name: /Model 8\b/ })).toBeVisible();
-  await expect.element(page.getByRole("option", { name: /Model 1\b/ })).not.toBeInTheDocument();
-  await userEvent.keyboard("{ArrowLeft}");
-  await expect.element(first).toHaveFocus();
+    await toolbar.getByRole("button", { name: "Frequent" }).click();
+    await expect.element(page.getByRole("option", { name: /Model 8\b/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /Model 1\b/ })).not.toBeInTheDocument();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(first).toHaveFocus();
 
-  const search = page.getByRole("combobox");
-  await search.fill("Model");
-  await expect.element(page.getByRole("option", { name: /Model 1\b/ })).toBeVisible();
-  await expect.element(page.getByRole("option", { name: /Model 8\b/ })).toBeVisible();
-  await search.fill("");
-  await userEvent.keyboard("{ArrowDown}");
-  await userEvent.keyboard("{ArrowDown}".repeat(7));
-  await expect.element(last).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("option", { name: /Model 8\b/ })).toBeVisible();
-  await expect.element(page.getByRole("option", { name: /Model 1\b/ })).not.toBeInTheDocument();
-  await search.fill("Model 1");
-  await expect.element(page.getByRole("option", { name: /Model 1\b/ })).not.toBeInTheDocument();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(first).toHaveFocus();
+    const search = page.getByRole("combobox");
+    await search.fill("Model");
+    await expect.element(page.getByRole("option", { name: /Model 1\b/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /Model 8\b/ })).toBeVisible();
+    await search.fill("");
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard("{ArrowDown}".repeat(7));
+    await expect.element(last).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("option", { name: /Model 8\b/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /Model 1\b/ })).not.toBeInTheDocument();
+    await search.fill("Model 1");
+    await expect.element(page.getByRole("option", { name: /Model 1\b/ })).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(first).toHaveFocus();
 
-  await userEvent.keyboard("{Enter}");
-  await userEvent.keyboard("{Backspace}");
-  await expect.element(first).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
-  await page.getByRole("button", { name: "Back to agents" }).click();
-  await expect.element(first).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(search).not.toBeInTheDocument();
-});
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(first).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await page.getByRole("button", { name: "Back to agents" }).click();
+    await expect.element(first).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(search).not.toBeInTheDocument();
+  },
+);
 
 it("keeps a saved Codex favorite on the new catalog row when another model is selected", async () => {
   const id = ProviderInstanceId.make("codex");
@@ -732,4 +736,74 @@ it("shortens the option summary before the model name in the split composer trig
   // With room to spare, the whole summary shows.
   (trigger.parentElement as HTMLElement).style.width = "640px";
   await expect.poll(() => detail.scrollWidth <= detail.clientWidth).toBe(true);
+});
+
+it("switches between split triggers and opens the selected model's channel inside a narrow window", async () => {
+  const id = ProviderInstanceId.make("gateway");
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId: id,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "Gateway",
+      subProviders: [{ name: "East" }, { name: "West" }],
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const models = [
+    { slug: "one", name: "First model", subProvider: "East" },
+    { slug: "two", name: "Second model", subProvider: "West" },
+  ];
+  function Picker() {
+    const [model, setModel] = useState("two");
+    return (
+      <div className="fixed inset-x-2 bottom-2 flex">
+        <ProviderModelPicker
+          environmentId={null}
+          activeInstanceId={id}
+          model={model}
+          lockedProvider={null}
+          instanceEntries={entries}
+          modelOptionsByInstance={new Map([[id, models]])}
+          isComposerOwned
+          splitComposerTrigger
+          effortColumn={<div />}
+          onInstanceModelChange={(_, slug) => setModel(slug)}
+        />
+      </div>
+    );
+  }
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(360, 640);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  await using screen = await render(<Picker />);
+  const modelButton = screen.getByRole("button", { name: "Second model" });
+  const agentsButton = screen.getByRole("button", { name: "Choose agent" });
+  const first = page.getByRole("option", { name: /First model/ });
+  const second = page.getByRole("option", { name: /Second model/ });
+  await modelButton.click();
+  await expect.element(second).toBeVisible();
+  await expect.element(first).not.toBeInTheDocument();
+  const bounds = page.getByRole("dialog").element().getBoundingClientRect();
+  expect(bounds.left).toBeGreaterThanOrEqual(0);
+  expect(bounds.right).toBeLessThanOrEqual(window.innerWidth);
+  await agentsButton.click();
+  const toolbar = page.getByRole("toolbar", { name: "Agents" });
+  await expect.element(toolbar).toBeVisible();
+  await modelButton.click();
+  await expect.element(second).toBeVisible();
+  await expect.element(toolbar).not.toBeInTheDocument();
+  await expect.element(page.getByRole("combobox")).toHaveFocus();
+  await agentsButton.click();
+  await page.getByRole("combobox").fill("model");
+  await expect.element(second).toBeVisible();
+  await first.click();
+  await expect.element(screen.getByRole("button", { name: "First model" })).toBeVisible();
 });

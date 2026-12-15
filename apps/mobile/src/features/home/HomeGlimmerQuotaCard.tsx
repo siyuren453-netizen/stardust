@@ -1,3 +1,4 @@
+import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import { Menu } from "../../components/ui/Menu";
 import { buildModelOptions } from "../../lib/modelOptions";
 import {
@@ -5,11 +6,11 @@ import {
   useStickyComposerModelSelection,
 } from "../../state/use-composer-drafts";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { isPhoneLocalEnvironmentId, type EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text as RNText, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -24,6 +25,7 @@ import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { environmentPresentations } from "../../state/presentation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { connectionTone } from "../connection/connectionTone";
+import { refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
 import { useConversationLimits } from "../usage/useConversationLimits";
 import {
   resolveHomeQuotaThemeColors,
@@ -74,7 +76,7 @@ export function selectHomeQuotaRings(
     slots.push({
       id: codex.id,
       kind: "codex",
-      label: "Codex",
+      label: codex.shortLabel,
       percent: codex.headlinePercent,
     });
   }
@@ -115,8 +117,7 @@ function resolveRingStrokeColor(item: HomeQuotaRingItem, colors: HomeQuotaThemeC
   if (item.percent === null) return colors.mutedDot;
   if (item.percent <= 15) return colors.bad;
   if (item.percent <= 30) return colors.warn;
-  if (item.kind === "codex") return colors.ok;
-  return colors.accent;
+  return colors.t3;
 }
 
 function resolveRingValueColor(item: HomeQuotaRingItem, colors: HomeQuotaThemeColors): string {
@@ -137,27 +138,64 @@ export interface HomeGlimmerQuotaSummaryProps {
   readonly onOpenUsage?: ((environmentId: EnvironmentId) => void) | undefined;
 }
 
+function QuotaRetry({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const registry = useContext(RegistryContext);
+  const gt = useGT();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gt("Refresh limits")}
+      accessibilityState={{ busy }}
+      disabled={busy}
+      onPress={() => {
+        if (busy) return;
+        setBusy(true);
+        void refreshEnvironmentLimits(registry, environmentId).finally(() => setBusy(false));
+      }}
+      className="min-h-11 min-w-11 flex-row items-center justify-end gap-1 active:opacity-60"
+    >
+      <SymbolView name="arrow.clockwise" size={14} tintColorClassName="accent-primary-text" />
+      <RNText className="text-sm font-t3-medium text-primary-text">
+        {busy ? gt("Refreshing…") : gt("Retry")}
+      </RNText>
+    </Pressable>
+  );
+}
+
 function HomeQuotaDeckBar(props: {
+  readonly environmentId: EnvironmentId;
   readonly cards: ReadonlyArray<ThreadQuotaProviderCard>;
+  readonly host: string | null;
   readonly connectionLabel: string | null;
   readonly colors: HomeQuotaThemeColors;
   readonly onOpenUsage: (() => void) | undefined;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  const t = useCodexQuotaPoolText();
   const measured = props.cards.filter((card) => card.headlinePercent !== null);
+  const staleCards = measured.filter((card) => card.staleCheckedAt !== undefined);
+  const saved = staleCards.length > 0;
   const rings = selectHomeQuotaRings(measured);
   const expandable = rings.length > 0;
   const expanded = expandable && open;
   const label = gt("Remaining quota");
   const status = props.connectionLabel ?? (!expandable ? gt("No limits available") : null);
   const summary = !expanded && !status ? selectCompactHomeQuotaRing(rings)?.ring : null;
+  const cached = saved && summary && staleCards.some((card) => card.id === summary.id);
+  const summaryText = summary && (cached ? `${summary.label} · ${gt("Cached")}` : summary.label);
   const actionable = expandable || !!props.onOpenUsage;
   return (
-    <View className="mx-3 border-t-border" style={{ borderTopWidth: StyleSheet.hairlineWidth }}>
+    <View className="mx-3.5 border-t-border" style={{ borderTopWidth: StyleSheet.hairlineWidth }}>
       <Pressable
         accessibilityRole={actionable ? "button" : "text"}
-        accessibilityLabel={[label, status, summary && `${summary.label} ${summary.percent}%`]
+        accessibilityLabel={[
+          label,
+          props.host,
+          status,
+          summary && `${summaryText} ${summary.percent}%`,
+        ]
           .filter(Boolean)
           .join(", ")}
         accessibilityState={expandable ? { expanded } : undefined}
@@ -170,16 +208,23 @@ function HomeQuotaDeckBar(props: {
         className="min-h-[44px] flex-row items-center gap-2 py-2 active:opacity-75"
       >
         <View className="min-w-0 flex-1 flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          <RNText className="text-sm font-t3-medium text-foreground-secondary">{label}</RNText>
+          <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-1.5">
+            <RNText className="max-w-full text-sm text-foreground-secondary">{label}</RNText>
+            {props.host ? (
+              <RNText numberOfLines={1} className="min-w-0 shrink text-2xs text-foreground-muted">
+                {props.host}
+              </RNText>
+            ) : null}
+          </View>
           {status ? (
-            <RNText className="text-xs text-foreground-muted">{status}</RNText>
+            <RNText className="max-w-full text-2xs text-foreground-muted">{status}</RNText>
           ) : summary ? (
             <View className="max-w-full flex-row items-center gap-1.5">
               <RNText
                 numberOfLines={1}
-                className="min-w-0 shrink text-xs text-foreground-secondary"
+                className="min-w-0 shrink text-sm text-foreground-secondary"
               >
-                {summary.label}
+                {summaryText}
               </RNText>
               <RNText
                 className="text-sm font-t3-semibold"
@@ -202,10 +247,43 @@ function HomeQuotaDeckBar(props: {
         ) : null}
       </Pressable>
       {expanded ? (
-        <View className="gap-3 pb-2">
+        <View className="gap-2 pb-2.5">
           {rings.map((ring) => {
             const percent = Math.max(0, Math.min(100, Math.round(ring.percent ?? 0)));
             const card = measured.find((item) => item.id === ring.id);
+            if (card?.magpieSummary && card.primaryWindows.length > 0) {
+              return (
+                <View
+                  key={ring.id}
+                  className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1"
+                >
+                  <RNText className="text-sm font-t3-medium text-foreground">{ring.label}</RNText>
+                  <View className="flex-row flex-wrap items-center gap-x-3">
+                    {card.primaryWindows.slice(0, 2).map((window) => (
+                      <View key={window.key} className="flex-row items-center gap-1">
+                        <RNText className="text-2xs text-foreground-secondary">
+                          {window.label}
+                        </RNText>
+                        <RNText
+                          className="text-sm font-t3-semibold"
+                          style={[
+                            GLIMMER_TABULAR_NUM_STYLE,
+                            {
+                              color: resolveRingValueColor(
+                                { ...ring, percent: window.percent },
+                                props.colors,
+                              ),
+                            },
+                          ]}
+                        >
+                          {window.percent == null ? "–" : `${window.percent}%`}
+                        </RNText>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              );
+            }
             const limitingWindow = card?.primaryWindows.find(
               (window) => window.percent === ring.percent,
             );
@@ -214,17 +292,31 @@ function HomeQuotaDeckBar(props: {
               limitingWindow?.key,
             );
             const color =
-              percent <= 30 || (pace !== null && 100 - percent > pace)
-                ? props.colors.warn
-                : percent >= 85
-                  ? props.colors.ok
-                  : props.colors.accent;
+              percent <= 15
+                ? props.colors.bad
+                : percent <= 30 || (pace !== null && 100 - percent > pace)
+                  ? props.colors.warn
+                  : props.colors.t3;
             return (
-              <View key={ring.id} className="gap-1.5">
-                <View className="flex-row flex-wrap items-center justify-between gap-x-2">
-                  <RNText className="text-sm text-foreground">{ring.label}</RNText>
+              <View key={ring.id} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+                <RNText
+                  numberOfLines={1}
+                  className="min-w-0 basis-20 grow shrink text-sm text-foreground"
+                >
+                  {ring.label}
+                </RNText>
+                <View className="min-w-0 basis-32 grow-[2] shrink flex-row items-center gap-3">
+                  <View
+                    className="h-1 min-w-0 flex-1 overflow-hidden rounded-full"
+                    style={{ backgroundColor: props.colors.mutedDot }}
+                  >
+                    <View
+                      className="h-full rounded-full"
+                      style={{ width: `${percent}%`, backgroundColor: color }}
+                    />
+                  </View>
                   <RNText
-                    className="text-sm font-t3-semibold"
+                    className="min-w-11 text-right text-sm font-t3-medium"
                     style={[
                       GLIMMER_TABULAR_NUM_STYLE,
                       { color: resolveRingValueColor(ring, props.colors) },
@@ -233,30 +325,47 @@ function HomeQuotaDeckBar(props: {
                     {`${percent}%`}
                   </RNText>
                 </View>
-                <View
-                  className="h-1 overflow-hidden rounded-full"
-                  style={{ backgroundColor: props.colors.mutedDot }}
-                >
-                  <View
-                    className="h-full rounded-full"
-                    style={{ width: `${percent}%`, backgroundColor: color }}
-                  />
-                </View>
               </View>
             );
           })}
+        </View>
+      ) : null}
+      {expanded && saved ? (
+        <View className="flex-row items-center gap-2">
+          <View className="min-w-0 flex-1">
+            {staleCards.map((card) => {
+              const checked = Date.parse(card.staleCheckedAt ?? "");
+              return (
+                <RNText key={card.id} className="text-2xs text-foreground-secondary">
+                  {card.shortLabel} ·{" "}
+                  {Number.isFinite(checked)
+                    ? t("Updated at {time}", {
+                        time: new Date(checked).toLocaleTimeString(undefined, {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        }),
+                      })
+                    : gt("Cached")}
+                </RNText>
+              );
+            })}
+          </View>
+          {props.connectionLabel === null ? (
+            <QuotaRetry environmentId={props.environmentId} />
+          ) : null}
         </View>
       ) : null}
       {expanded && props.onOpenUsage ? (
         <Pressable
           accessibilityRole="button"
           onPress={props.onOpenUsage}
-          className="min-h-[44px] flex-row items-center justify-between gap-2 active:opacity-70"
+          className="min-h-[44px] flex-row items-center justify-between gap-2 border-t-border active:opacity-70"
+          style={{ borderTopWidth: StyleSheet.hairlineWidth }}
         >
-          <RNText className="shrink text-sm font-t3-medium text-primary-text">
+          <RNText className="shrink text-sm font-t3-medium text-foreground">
             {gt("Usage limits")}
           </RNText>
-          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
+          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
         </Pressable>
       ) : null}
     </View>
@@ -326,6 +435,7 @@ function useHomeQuotaSource(props: HomeQuotaSourceProps) {
 
 export function HomeCommandDeckQuota(
   props: HomeQuotaSourceProps & {
+    readonly environments: readonly HomeListFilterMenuEnvironment[];
     readonly onOpenUsage?: ((environmentId: EnvironmentId) => void) | undefined;
   },
 ) {
@@ -334,9 +444,16 @@ export function HomeCommandDeckQuota(
   const { overview, tokens, activeEntry, connected } = useHomeQuotaSource(props);
   if (!activeEntry) return null;
   const { phase, awaitingApproval } = activeEntry.presentation.connection;
+  const hosts = props.environments.filter((env) => !isPhoneLocalEnvironmentId(env.environmentId));
+  const host =
+    props.selectedEnvironmentId === null && hosts.length > 1
+      ? hosts.find((env) => env.environmentId === activeEntry.environmentId)?.label.trim()
+      : null;
   return (
     <HomeQuotaDeckBar
       key={activeEntry.environmentId}
+      environmentId={activeEntry.environmentId}
+      host={host || null}
       cards={overview.cards}
       colors={tokens}
       connectionLabel={
@@ -348,6 +465,67 @@ export function HomeCommandDeckQuota(
       }
       onOpenUsage={props.onOpenUsage && (() => props.onOpenUsage?.(activeEntry.environmentId))}
     />
+  );
+}
+
+function AccountRow(props: {
+  readonly icon: ReactNode;
+  readonly title: string;
+  readonly subtitle: string | null;
+  readonly value: string;
+  readonly valueColor: string;
+  readonly action: string;
+  readonly kind?: "switch" | "backup" | "details";
+  readonly divider: boolean;
+  readonly onPress: (() => void) | undefined;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[props.title, props.subtitle, props.value, props.action]
+        .filter(Boolean)
+        .join(", ")}
+      onPress={props.onPress}
+      className="flex-row items-center gap-3 px-3.5 active:opacity-70"
+    >
+      <View className="size-5 items-center justify-center">{props.icon}</View>
+      <View
+        className="min-h-[52px] min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 gap-y-1 border-b-border py-2.5"
+        style={props.divider ? { borderBottomWidth: StyleSheet.hairlineWidth } : undefined}
+      >
+        <View className="min-w-0 grow shrink basis-28 gap-0.5">
+          <RNText numberOfLines={2} className="font-t3-medium text-base text-foreground">
+            {props.title}
+          </RNText>
+          {props.subtitle ? (
+            <RNText numberOfLines={2} className="text-2xs text-foreground-muted">
+              {props.subtitle}
+            </RNText>
+          ) : null}
+        </View>
+        <View className="max-w-full flex-row flex-wrap items-center gap-x-1.5 gap-y-1">
+          <RNText
+            className="max-w-full text-sm font-t3-medium"
+            style={[GLIMMER_TABULAR_NUM_STYLE, { color: props.valueColor }]}
+          >
+            {props.value}
+          </RNText>
+          {props.kind === "backup" ? (
+            <RNText className="max-w-full text-sm font-t3-medium text-primary-text">
+              {props.action}
+            </RNText>
+          ) : props.kind === "switch" ? (
+            <SymbolView
+              name="arrow.left.arrow.right"
+              size={14}
+              tintColorClassName="accent-icon-muted"
+            />
+          ) : props.onPress ? (
+            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+          ) : null}
+        </View>
+      </View>
+    </Pressable>
   );
 }
 
@@ -409,11 +587,11 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
   if (props.accounts) {
     const extraCount = extraHttpCards.length + customApiSites.length;
     return (
-      <View className="overflow-hidden rounded-2xl border border-border bg-card">
+      <View className="overflow-hidden rounded-2xl bg-card">
         {primaryCardByDriver.map(({ driver, providers, selected, card }, index) => {
           const pool = card?.codexPoolSummary;
           const account = pool?.accounts.find((a) => a.instanceId === selected?.instanceId);
-          const percent = account?.bottleneckRemainingPercent ?? card?.headlinePercent;
+          const percent = account ? account.bottleneckRemainingPercent : card?.headlinePercent;
           const low = percent != null && percent <= 25;
           const lowColor = percent != null && percent <= 15 ? tokens.bad : tokens.warn;
           const choices = providers.flatMap((p) => {
@@ -433,10 +611,9 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                       model.label,
                     ].join(" · "),
                     model: model.selection,
-                    remaining:
-                      poolAccount?.bottleneckRemainingPercent ??
-                      overview.byProviderKey.get(p.instanceId)?.headlinePercent ??
-                      null,
+                    remaining: poolAccount
+                      ? poolAccount.bottleneckRemainingPercent
+                      : (overview.byProviderKey.get(p.instanceId)?.headlinePercent ?? null),
                   },
                 ]
               : [];
@@ -453,19 +630,35 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             .sort((a, b) => (b.remaining ?? 0) - (a.remaining ?? 0))[0];
           const quick = low && backup;
           const hasNextRow = index < primaryCardByDriver.length - 1 || extraCount > 0;
-          const rowTitle = primaryDisplayNames[index]!;
+          const rowTitle = card?.magpieSummary ? card.shortLabel : primaryDisplayNames[index]!;
           const unavailableLabel = gt("Unavailable");
-          const subtitle = resolveAccountRowSubtitle({
-            title: rowTitle,
-            accountName: account?.identity.name,
-            displayName: selected?.displayName,
-            plan: selected?.auth.label ?? account?.identity.plan,
-            email: selected?.auth.email,
-            statusText: card?.statusText,
-            redundantLabels: percent == null ? [unavailableLabel] : undefined,
-          });
+          const subtitle =
+            card?.magpieSummary ??
+            resolveAccountRowSubtitle({
+              title: rowTitle,
+              accountName: account?.identity.name,
+              displayName: selected?.displayName,
+              plan: selected?.auth.label ?? account?.identity.plan,
+              email: selected?.auth.email,
+              statusText: card?.statusText,
+              redundantLabels: percent == null ? [unavailableLabel] : undefined,
+            });
+          const value = percent == null ? unavailableLabel : `${percent}%`;
+          const action = quick
+            ? gt("Switch to backup")
+            : choices.length > 1
+              ? gt("Switch")
+              : gt("Manage");
           const row = (
-            <Pressable
+            <AccountRow
+              icon={<ProviderIcon provider={driver} size={20} />}
+              title={rowTitle}
+              subtitle={subtitle}
+              value={value}
+              valueColor={low ? lowColor : percent == null ? tokens.t3 : tokens.t1}
+              action={action}
+              kind={quick ? "backup" : choices.length > 1 ? "switch" : "details"}
+              divider={hasNextRow}
               onPress={
                 quick
                   ? () => setStickyComposerModelSelection({ ...preferred, ...backup.model })
@@ -473,50 +666,14 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
                     ? openLimits
                     : undefined
               }
-              accessibilityRole="button"
-              className={`min-h-[54px] flex-row items-center gap-3 px-3.5 py-2.5 ${hasNextRow ? "border-b border-border" : ""}`}
-            >
-              <ProviderIcon provider={driver} size={19} />
-              <View className="min-w-0 flex-1">
-                <RNText numberOfLines={1} className="font-t3-semibold text-base text-foreground">
-                  {rowTitle}
-                </RNText>
-                {subtitle ? (
-                  <RNText numberOfLines={1} className="text-xs text-foreground-muted">
-                    {subtitle}
-                  </RNText>
-                ) : null}
-                {low ? (
-                  <RNText
-                    numberOfLines={1}
-                    style={{ color: lowColor }}
-                    className="font-t3-medium text-xs"
-                  >
-                    {gt("Consider switching to backup")}
-                  </RNText>
-                ) : null}
-              </View>
-              <RNText
-                numberOfLines={1}
-                style={
-                  low ? [GLIMMER_TABULAR_NUM_STYLE, { color: lowColor }] : GLIMMER_TABULAR_NUM_STYLE
-                }
-                className={
-                  low ? "shrink-0 font-t3-semibold text-sm" : "shrink-0 text-sm text-foreground"
-                }
-              >
-                {percent == null ? unavailableLabel : `${percent}%`}
-              </RNText>
-              <RNText numberOfLines={1} className="shrink-0 text-sm text-primary-text">
-                {quick ? gt("Switch to backup") : choices.length > 1 ? gt("Switch") : gt("Manage")}
-              </RNText>
-            </Pressable>
+            />
           );
           return quick || choices.length < 2 ? (
             <View key={driver}>{row}</View>
           ) : (
             <Menu
               key={driver}
+              accessibilityLabel={[rowTitle, subtitle, value, action].filter(Boolean).join(", ")}
               title={gt("Account for new conversations")}
               actions={choices.map((c) => ({
                 id: c.id,
@@ -547,53 +704,23 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             percent == null ? [rightValueLabel] : undefined,
           );
           return (
-            <Pressable
+            <AccountRow
               key={card.id}
-              accessibilityRole="button"
+              icon={
+                card.driver ? (
+                  <ProviderIcon provider={card.driver} size={20} />
+                ) : (
+                  <SymbolView name="server.rack" size={17} tintColorClassName="accent-icon-muted" />
+                )
+              }
+              title={card.title}
+              subtitle={subtitle}
+              value={rightValueLabel}
+              valueColor={low ? lowColor : percent == null ? tokens.t3 : tokens.t1}
+              action={gt("Details")}
+              divider={hasNextRow}
               onPress={openLimits}
-              className={`min-h-[54px] flex-row items-center gap-3 px-3.5 py-2.5 ${hasNextRow ? "border-b border-border" : ""}`}
-            >
-              {card.driver ? (
-                <ProviderIcon provider={card.driver} size={19} />
-              ) : (
-                <View className="size-[19px] items-center justify-center">
-                  <SymbolView name="server.rack" size={16} tintColorClassName="accent-icon-muted" />
-                </View>
-              )}
-              <View className="min-w-0 flex-1">
-                <RNText numberOfLines={1} className="font-t3-semibold text-base text-foreground">
-                  {card.title}
-                </RNText>
-                {subtitle ? (
-                  <RNText numberOfLines={1} className="text-xs text-foreground-muted">
-                    {subtitle}
-                  </RNText>
-                ) : null}
-                {low ? (
-                  <RNText
-                    numberOfLines={1}
-                    style={{ color: lowColor }}
-                    className="font-t3-medium text-xs"
-                  >
-                    {gt("Consider switching to backup")}
-                  </RNText>
-                ) : null}
-              </View>
-              <RNText
-                numberOfLines={1}
-                style={
-                  low ? [GLIMMER_TABULAR_NUM_STYLE, { color: lowColor }] : GLIMMER_TABULAR_NUM_STYLE
-                }
-                className={
-                  low ? "shrink-0 font-t3-semibold text-sm" : "shrink-0 text-sm text-foreground"
-                }
-              >
-                {rightValueLabel}
-              </RNText>
-              <RNText numberOfLines={1} className="shrink-0 text-sm text-primary-text">
-                {gt("Details")}
-              </RNText>
-            </Pressable>
+            />
           );
         })}
         {customApiSites.map((site, index) => {
@@ -613,36 +740,23 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
             [valueLabel],
           );
           return (
-            <Pressable
+            <AccountRow
               key={site.key}
-              accessibilityRole="button"
+              icon={<SymbolView name="cloud" size={18} tintColorClassName="accent-icon-muted" />}
+              title={site.siteName}
+              subtitle={siteSubtitle}
+              value={valueLabel}
+              valueColor={
+                site.error
+                  ? tokens.bad
+                  : site.formattedAmount || site.unlimited
+                    ? tokens.t1
+                    : tokens.t3
+              }
+              action={gt("Manage")}
+              divider={hasNextRow}
               onPress={openLimits}
-              className={`min-h-[54px] flex-row items-center gap-3 px-3.5 py-2.5 ${hasNextRow ? "border-b border-border" : ""}`}
-            >
-              <View className="size-[19px] items-center justify-center">
-                <SymbolView name="cloud" size={16} tintColorClassName="accent-icon-muted" />
-              </View>
-              <View className="min-w-0 flex-1">
-                <RNText numberOfLines={1} className="font-t3-semibold text-base text-foreground">
-                  {site.siteName}
-                </RNText>
-                {siteSubtitle ? (
-                  <RNText numberOfLines={1} className="text-xs text-foreground-muted">
-                    {siteSubtitle}
-                  </RNText>
-                ) : null}
-              </View>
-              <RNText
-                numberOfLines={1}
-                style={GLIMMER_TABULAR_NUM_STYLE}
-                className="shrink-0 text-sm text-foreground"
-              >
-                {valueLabel}
-              </RNText>
-              <RNText numberOfLines={1} className="shrink-0 text-sm text-primary-text">
-                {gt("Manage")}
-              </RNText>
-            </Pressable>
+            />
           );
         })}
       </View>

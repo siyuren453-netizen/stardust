@@ -301,7 +301,7 @@ export const SidebarProjectsContent = memo(function SidebarProjectsContent(
               render={
                 <Button
                   size="icon-sm"
-                  variant="secondary"
+                  variant="ghost"
                   data-slot="sidebar-new-thread-pill"
                   aria-label={uiText("New thread")}
                   onClick={() => openCommandPalette({ open: "new-thread-in" })}

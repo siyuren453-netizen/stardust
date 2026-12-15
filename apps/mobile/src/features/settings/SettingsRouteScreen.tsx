@@ -239,6 +239,7 @@ function ConfiguredSettingsRouteScreen() {
         icon: "person.crop.circle",
         label: gt("T3 Account"),
         value: accountLabel,
+        valuePosition: isSignedIn ? "below" : "trailing",
         disabled: !isLoaded,
         onPress: () => navigation.navigate("SettingsAuth"),
       }}
@@ -259,9 +260,14 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
+  const trimmedQuery = query.trim();
   const overflowRows = useOverflowRows();
-  const shortcuts = [useEnvironmentsRow(), usePhoneLocalControlRow()];
-  const indexSections = useSettingsIndexSections();
+  const shortcuts = [
+    useEnvironmentsRow(),
+    usePhoneLocalControlRow(),
+    ...(props.account ? [props.account] : []),
+  ];
+  const indexSections = useSettingsIndexSections(Boolean(trimmedQuery));
   const navigation = useNavigation();
   const { themeAppearance } = useAppearancePreferences();
   const screenActive = useTabScreenActive();
@@ -271,13 +277,12 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   const openUsage = () =>
     usageInBar ? selectTab("usage") : pushSettings(navigation, "SettingsUsage");
   const usageLabel = gt("Usage", { $context: "screen title" });
-  const trimmedQuery = query.trim();
-  const sections = filterSettingsSections(
+  const [firstSection, ...sections] = filterSettingsSections(
     buildSettingsListSections<SettingsListRow>({
       query: trimmedQuery,
       primaryTabs,
       connections: [
-        ...shortcuts,
+        ...(trimmedQuery ? shortcuts : []),
         {
           id: "SettingsUsage",
           icon: NAVIGATION_TAB_ICONS.usage,
@@ -302,13 +307,6 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
               ? selectTab("systemMetrics")
               : navigation.navigate("SystemMetrics"),
         },
-        ...(props.account ? [props.account] : []),
-        {
-          id: "SettingsNotifications",
-          icon: "bell.badge",
-          label: gt("Notifications"),
-          target: "SettingsNotifications",
-        },
       ],
       overflowRows,
       indexSections,
@@ -321,6 +319,14 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
     query,
     m,
   );
+  const renderSection = (section: SettingsListSection) => (
+    <SettingsSection key={section.rows[0]?.id} title={section.title} showDividers>
+      {section.rows.map(({ id, ...row }) => (
+        <SettingsRow key={id} {...row} />
+      ))}
+    </SettingsSection>
+  );
+
   return (
     <View collapsable={false} className="flex-1">
       <ScrollView
@@ -328,7 +334,7 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className={`flex-1 ${listSurface}`}
-        contentContainerClassName="gap-5 px-4 pt-4"
+        contentContainerClassName="gap-4 px-4 pt-2"
         contentContainerStyle={{
           // Keeps the final rows cleanly above the floating tab bar, search field, and keyboard.
           paddingBottom: Math.max(
@@ -338,60 +344,44 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
         }}
       >
         {!trimmedQuery && (
-          <>
-            <SettingsSection showDividers dividerInsetLeft={62}>
-              {shortcuts.map(({ id, ...row }) => (
-                <SettingsRow key={id} {...row} />
-              ))}
-            </SettingsSection>
-            <View className="gap-1.5">
-              <View className="flex-row flex-wrap items-center justify-between gap-x-2 px-1.5">
-                <Text className="shrink font-t3-semibold text-sm text-foreground-secondary">
-                  {gt("Accounts and quota")}
-                </Text>
-                {!usageInBar && (
-                  <Pressable
-                    accessibilityRole="button"
-                    hitSlop={6}
-                    onPress={openUsage}
-                    className="min-h-11 flex-row items-center gap-1 px-1 active:opacity-70"
-                  >
-                    <Text className="text-sm text-primary-text">{usageLabel}</Text>
-                    <SymbolView
-                      name="chevron.right"
-                      size={12}
-                      tintColorClassName="accent-primary"
-                    />
-                  </Pressable>
-                )}
-              </View>
-              <HomeGlimmerQuotaSummary
-                accounts
-                visible={screenActive}
-                appearance={themeAppearance}
-                selectedEnvironmentId={null}
-                onOpenUsage={(environmentId) =>
-                  pushSettings(navigation, "SettingsUsage", { tab: "limits", environmentId })
-                }
-              />
-            </View>
-          </>
+          <SettingsSection showDividers>
+            {shortcuts.map(({ id, ...row }) => (
+              <SettingsRow key={id} {...row} />
+            ))}
+          </SettingsSection>
         )}
-        {sections.length ? (
-          sections.map((section, index) => (
-            <SettingsSection
-              key={section.title ?? `untitled-${index}`}
-              title={section.title}
-              edgeToEdge={false}
-              showDividers
-              dividerInsetLeft={62}
-            >
-              {section.rows.map(({ id, ...row }) => (
-                <SettingsRow key={id} {...row} />
-              ))}
-            </SettingsSection>
-          ))
-        ) : (
+        {firstSection ? renderSection(firstSection) : null}
+        {!trimmedQuery && (
+          <View className="gap-1">
+            <View className="flex-row flex-wrap items-center justify-between gap-x-2 px-2">
+              <Text className="shrink font-t3-medium text-sm text-foreground-muted">
+                {gt("Accounts and quota")}
+              </Text>
+              {!usageInBar && (
+                <Pressable
+                  accessibilityRole="button"
+                  hitSlop={6}
+                  onPress={openUsage}
+                  className="min-h-8 flex-row items-center gap-1 active:opacity-70"
+                >
+                  <Text className="text-sm text-primary-text">{usageLabel}</Text>
+                  <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
+                </Pressable>
+              )}
+            </View>
+            <HomeGlimmerQuotaSummary
+              accounts
+              visible={screenActive}
+              appearance={themeAppearance}
+              selectedEnvironmentId={null}
+              onOpenUsage={(environmentId) =>
+                pushSettings(navigation, "SettingsUsage", { tab: "limits", environmentId })
+              }
+            />
+          </View>
+        )}
+        {sections.map(renderSection)}
+        {!firstSection ? (
           <View style={{ paddingHorizontal: 16, paddingTop: 24 }}>
             <EmptyState
               variant="plain"
@@ -401,25 +391,18 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
               onAction={() => workspace?.dispatch({ type: "query", tab: "settings", query: "" })}
             />
           </View>
-        )}
+        ) : null}
       </ScrollView>
     </View>
   );
 }
 
-function useSettingsIndexSections(): SettingsListSection[] {
+function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
   const gt = useGT();
   const navigation = useNavigation();
-  const isSidebar = use(SettingsSidebarContext) !== null;
-  const { themeId, themeMode } = useAppearancePreferences();
-  const isRainyWindow = !isSidebar && themeId === "rainy-window";
-  const appearanceValue = isRainyWindow
-    ? themeMode === "light"
-      ? gt("Light")
-      : themeMode === "dark"
-        ? gt("Dark")
-        : gt("System")
-    : undefined;
+  const { themeMode } = useAppearancePreferences();
+  const appearanceValue =
+    themeMode === "light" ? gt("Light") : themeMode === "dark" ? gt("Dark") : gt("System");
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -450,12 +433,11 @@ function useSettingsIndexSections(): SettingsListSection[] {
     {
       rows: [
         page("SettingsOrganization", "gearshape", gt("General")),
-        page(
-          "SettingsAppearance",
-          "paintbrush",
-          gt("Appearance"),
-          appearanceValue ? { value: appearanceValue } : undefined,
-        ),
+        page("SettingsNotifications", "bell.badge", gt("Notifications")),
+        page("SettingsAppearance", "paintbrush", gt("Appearance"), {
+          value: appearanceValue,
+          valuePosition: "trailing",
+        }),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt("Chat")),
         ...(Platform.OS === "ios" && navigationCustomizationAvailable()
           ? [page("SettingsNavigation", "line.3.horizontal", gt("Navigation tabs"))]
@@ -496,7 +478,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
           "SettingsProjectOverview",
           "folder",
           gt("Projects"),
-          selectedProjectKey !== null ? { value: projectLabel } : undefined,
+          selectedProjectKey !== null ? { value: projectLabel, valuePosition: "below" } : undefined,
         ),
         serverPage(
           "SettingsEnvironmentSourceControl",
@@ -510,7 +492,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
       rows: [
         serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt("Maintenance")),
         page("SettingsClientStorage", "internaldrive", gt("Storage"), {
-          value: gt("Session data management and cleanup"),
+          value: searching ? gt("Session data management and cleanup") : undefined,
           valuePosition: "below",
         }),
         page("SettingsLabs", "flask", gt("Labs")),

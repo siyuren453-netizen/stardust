@@ -31,6 +31,7 @@ export function ComposerInlineControl(props: {
   readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
   readonly emphasized?: boolean;
+  readonly expanded?: boolean;
   /** The control asks for a decision; it stays usable. */
   readonly tone?: "warning";
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
@@ -66,11 +67,13 @@ export function ComposerInlineControl(props: {
         accessibilityHint={props.accessibilityHint}
         accessibilityRole={props.static ? undefined : "button"}
         accessibilityState={
-          props.static ? undefined : { disabled: props.disabled, selected: props.selected }
+          props.static
+            ? undefined
+            : { disabled: props.disabled, selected: props.selected, expanded: props.expanded }
         }
         className={cn(
-          "h-[44px] flex-row items-center rounded-xl active:bg-subtle",
-          props.compact ? "min-w-11 justify-center gap-1 px-1" : "gap-2 px-2",
+          "min-h-[44px] flex-row items-center rounded-xl active:bg-subtle",
+          props.compact ? "min-w-[44px] justify-center gap-1.5 px-1" : "gap-2 px-2",
         )}
         disabled={props.disabled || props.static}
         onPress={props.onPress}
@@ -105,7 +108,7 @@ export function ComposerInlineControl(props: {
             <Text
               className={cn(
                 "font-t3-medium",
-                props.size === "large" ? "text-base" : props.compact ? "text-xs" : "text-sm",
+                props.size === "large" ? "text-base" : "text-sm",
                 props.tone === "warning"
                   ? "text-warning-foreground"
                   : props.emphasized || props.selected

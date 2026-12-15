@@ -501,6 +501,7 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
   readonly environmentId: EnvironmentId;
   readonly threadTitle: string;
   readonly projectTitle: string;
+  readonly modelTitle: string;
 }): void {
   if (!canRegisterRemoteLiveActivities() || !relayTokenProvider) {
     return;
@@ -521,6 +522,7 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
 function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
   readonly threadTitle: string;
   readonly projectTitle: string;
+  readonly modelTitle: string;
 }): void {
   try {
     if (getAgentLiveActivities().length > 0) {
@@ -540,7 +542,7 @@ function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
             threadId: "",
             projectTitle: input.projectTitle,
             threadTitle: input.threadTitle,
-            modelTitle: "",
+            modelTitle: input.modelTitle,
             phase: "starting",
             status: m(msg("Connecting", { $context: "agent status" })),
             updatedAt: nowIso,

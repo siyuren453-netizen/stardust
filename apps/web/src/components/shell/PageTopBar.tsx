@@ -33,14 +33,14 @@ export function PageTopBar(props: {
       {settingsTopBar?.title ? (
         <div className="min-w-0">{settingsTopBar.title}</div>
       ) : (
-        <Heading className="min-w-0 truncate text-sm font-semibold text-foreground">
+        <Heading className="min-w-[12.5rem] flex-1 basis-0 truncate text-sm font-semibold text-foreground max-[24rem]:min-w-0">
           {props.title}
         </Heading>
       )}
       {props.tags ? (
         <div
           className={cn(
-            "flex min-w-0 shrink items-center gap-2 overflow-hidden",
+            "flex min-w-0 shrink items-center gap-2 overflow-hidden @max-[48rem]/quota-header:max-w-32 @max-[32rem]/quota-header:max-w-24",
             props.tagsClassName,
           )}
         >

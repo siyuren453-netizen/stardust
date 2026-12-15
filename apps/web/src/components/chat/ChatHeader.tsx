@@ -337,7 +337,7 @@ export const ChatHeader = memo(function ChatHeader({
                     autoFocus
                     dir="auto"
                     aria-label={gt("Thread title")}
-                    className="min-w-0 flex-1 rounded-sm bg-transparent text-sm font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
+                    className="min-w-0 flex-1 rounded-sm bg-transparent text-stardust-card font-semibold text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
                     defaultValue={renamingTitle}
                     onBlur={(event) => {
                       if (renameCommittedRef.current) return;
@@ -370,7 +370,7 @@ export const ChatHeader = memo(function ChatHeader({
                     label={localizedThreadTitle}
                   >
                     <span className="min-w-0" dir={textDirection(activeThreadTitle)}>
-                      <WorkspaceBreadcrumbText className="text-sm font-semibold text-foreground">
+                      <WorkspaceBreadcrumbText className="text-stardust-card font-semibold text-foreground">
                         {localizedThreadTitle}
                       </WorkspaceBreadcrumbText>
                     </span>
@@ -391,7 +391,7 @@ export const ChatHeader = memo(function ChatHeader({
                     }
                     label={localizedThreadTitle}
                   >
-                    <WorkspaceBreadcrumbText className="text-sm font-semibold text-foreground">
+                    <WorkspaceBreadcrumbText className="text-stardust-card font-semibold text-foreground">
                       {localizedThreadTitle}
                     </WorkspaceBreadcrumbText>
                   </SharedTooltipTrigger>
@@ -475,7 +475,7 @@ export const ChatHeader = memo(function ChatHeader({
                 render={
                   <span
                     data-chat-header-machine=""
-                    className="inline-flex h-6 min-w-0 max-w-32 items-center gap-1 rounded-md bg-(--chat-fill) px-1.5 text-xs text-muted-foreground ring-1 ring-inset ring-border/60 [-webkit-app-region:no-drag] @max-[48rem]/quota-header:max-w-20 @max-[32rem]/quota-header:max-w-12"
+                    className="inline-flex h-6 min-w-0 max-w-32 items-center gap-1 rounded-md bg-(--chat-fill) px-1.5 text-xs text-foreground ring-1 ring-inset ring-border/60 [-webkit-app-region:no-drag] @max-[48rem]/quota-header:max-w-20 @max-[32rem]/quota-header:max-w-12"
                   />
                 }
               >
@@ -502,7 +502,7 @@ export const ChatHeader = memo(function ChatHeader({
                 render={
                   <span
                     className={cn(
-                      "hidden h-6 min-w-0 items-center gap-1 rounded-md bg-(--chat-fill) px-1.5 font-mono text-xs text-muted-foreground ring-1 ring-inset ring-border/60 [-webkit-app-region:no-drag]",
+                      "hidden h-6 min-w-0 items-center gap-1 px-1 font-mono text-xs text-muted-foreground [-webkit-app-region:no-drag]",
                       waiting || subagentsControl
                         ? "@min-[64rem]/quota-header:inline-flex"
                         : "@min-[44rem]/quota-header:inline-flex",

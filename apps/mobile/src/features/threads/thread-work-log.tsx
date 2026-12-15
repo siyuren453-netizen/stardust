@@ -2,7 +2,7 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
@@ -810,7 +810,7 @@ function HighlightedCodeText({
     ];
   });
   return (
-    <Text selectable className="font-mono text-2xs leading-normal text-foreground">
+    <Text selectable className="font-mono text-xs leading-normal text-foreground">
       {highlighted ?? code}
     </Text>
   );
@@ -836,6 +836,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   },
 ) {
   const { row, expanded } = props;
+  const tokens = useGlimmerDepthTokens(props.themeAppearance);
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
@@ -916,13 +917,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               className={
                 warning
                   ? "min-w-0 flex-1 font-t3-medium text-sm text-warning-foreground"
-                  : "min-w-0 flex-1 font-t3-medium text-sm text-adaptive-rose-600-400"
+                  : "min-w-0 flex-1 font-t3-medium text-sm text-danger-foreground"
               }
             >
               {label}
             </Text>
             {props.copied ? (
-              <Text className="pr-1 font-t3-medium text-3xs text-adaptive-emerald-600-400">
+              <Text
+                className="shrink pr-1 font-t3-medium text-2xs text-update-foreground"
+                numberOfLines={1}
+              >
                 <T>Copied</T>
               </Text>
             ) : null}
@@ -1031,7 +1035,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               : null;
   const exitLine =
     failedExitCode === null ? null : (
-      <Text className="mt-1.5 font-mono text-2xs leading-normal text-danger-foreground">
+      <Text className="mt-1.5 font-mono text-xs leading-normal text-danger-foreground">
         exit {failedExitCode}
       </Text>
     );
@@ -1043,7 +1047,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
   const displayText =
     row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
-  const tokens = getGlimmerDepthTokens(props.themeAppearance);
   const stepItem = row.projectedItem.item;
   const flatStepParts = (() => {
     if (reasoning) {
@@ -1099,19 +1102,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     Boolean(row.workEntry.questionAnswer) &&
     hasQuestionAnswer(row.workEntry.questionAnswer!) &&
     !row.live;
-  const isDarkAppearance = props.themeAppearance === "dark";
 
   if (isAnsweredQuestionCard) {
     return (
       <Animated.View
         layout={WORK_LOG_LAYOUT_TRANSITION}
-        className="my-1 overflow-hidden rounded-xl border border-border-subtle px-3 py-2"
-        style={{
-          borderWidth: StyleSheet.hairlineWidth,
-          backgroundColor: isDarkAppearance
-            ? "rgba(255, 255, 255, 0.03)"
-            : "rgba(15, 23, 36, 0.025)",
-        }}
+        className="my-1 py-1"
         {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
       >
         <Pressable
@@ -1125,31 +1121,19 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             }
           }}
           onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
-          className="active:opacity-80"
+          className="min-h-[44px] justify-center active:opacity-70"
         >
           <View className="flex-row items-start justify-between gap-2">
             <Text
               numberOfLines={expanded ? undefined : 2}
-              className="min-w-0 flex-1 text-xs leading-[17px] text-foreground-muted"
+              className="min-w-0 flex-1 text-sm text-foreground-muted"
             >
               {displayText}
             </Text>
-            <View className="shrink-0 flex-row items-center gap-1.5">
-              <View
-                className="rounded-full px-2 py-0.5"
-                style={{
-                  backgroundColor: isDarkAppearance
-                    ? "rgba(52, 211, 153, 0.14)"
-                    : "rgba(22, 163, 74, 0.10)",
-                }}
-              >
-                <Text
-                  className="font-t3-semibold text-3xs"
-                  style={{ color: isDarkAppearance ? "#34D399" : "#16A34A" }}
-                >
-                  <T>Answered</T>
-                </Text>
-              </View>
+            <View className="max-w-[44%] flex-row items-center gap-1.5">
+              <Text className="shrink font-t3-medium text-2xs text-foreground-muted">
+                <T>Answered</T>
+              </Text>
               {canExpand ? (
                 <ThreadDisclosureChevron
                   expanded={expanded}
@@ -1160,11 +1144,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               ) : null}
             </View>
           </View>
-          {answerPreview ? (
-            <Text
-              numberOfLines={expanded ? undefined : 3}
-              className="mt-1 font-t3-semibold text-sm leading-5 text-foreground"
-            >
+          {!expanded && answerPreview ? (
+            <Text numberOfLines={3} className="mt-1 font-t3-medium text-sm text-foreground">
               {answerPreview}
             </Text>
           ) : null}
@@ -1174,7 +1155,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
             exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
             layout={WORK_LOG_LAYOUT_TRANSITION}
-            className="mt-2.5 border-t border-border-subtle pt-2.5"
+            className="mt-2"
           >
             <QuestionAnswerHistory
               environmentId={props.environmentId}
@@ -1239,155 +1220,79 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         }}
         onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
       >
+        <WorkLogIconSlot>
+          {toolIcon ? (
+            <ToolActivityIconView
+              environmentId={props.environmentId}
+              icon={toolIcon}
+              fallback={icon}
+              fallbackColor={props.iconSubtleColor}
+              themeAppearance={props.themeAppearance}
+            />
+          ) : (
+            <WorkLogIcon
+              icon={icon}
+              color={
+                isUsageLimit ? tokens.warn : iconIsDestructive || failed ? tokens.bad : tokens.t3
+              }
+            />
+          )}
+        </WorkLogIconSlot>
         {flatStepParts && !expanded ? (
-          <>
-            <WorkLogIconSlot>
-              {toolIcon ? (
-                <ToolActivityIconView
-                  environmentId={props.environmentId}
-                  icon={toolIcon}
-                  fallback={icon}
-                  fallbackColor={props.iconSubtleColor}
-                  themeAppearance={props.themeAppearance}
-                />
-              ) : (
-                <WorkLogIcon
-                  icon={icon}
-                  color={isStepLive ? tokens.t2 : tokens.t3}
-                  colorClassName={
-                    isUsageLimit
-                      ? "accent-warning-foreground"
-                      : iconIsDestructive
-                        ? "accent-adaptive-rose-600-400"
-                        : failed
-                          ? "accent-danger-foreground/40"
-                          : undefined
-                  }
-                />
-              )}
-            </WorkLogIconSlot>
-            <Text
-              selectable={false}
-              numberOfLines={1}
-              ellipsizeMode="tail"
-              style={{
-                flex: 1,
-                minWidth: 0,
-                fontSize: 13,
-                lineHeight: 19,
-                color: isStepLive ? tokens.t1 : tokens.t2,
-              }}
-            >
-              <Text style={{ fontWeight: "500", color: isStepLive ? tokens.t1 : tokens.t2 }}>
-                {`${flatStepParts.verb} · `}
-              </Text>
-              <Text
-                className={flatStepParts.mono ? "font-mono" : undefined}
-                style={{
-                  fontSize: flatStepParts.mono ? 12.5 : 13,
-                  color: isStepLive ? tokens.t1 : tokens.t2,
-                }}
-              >
-                {flatStepParts.target}
-              </Text>
-              {flatStepParts.note ? (
-                <Text style={{ fontSize: 12.5, color: tokens.t3 }}>{` ${flatStepParts.note}`}</Text>
-              ) : null}
+          <Text
+            selectable={false}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            className="min-w-0 flex-1 text-xs"
+            style={{ color: isStepLive ? tokens.t1 : tokens.t2 }}
+          >
+            <Text className="font-t3-medium" style={{ color: isStepLive ? tokens.t1 : tokens.t3 }}>
+              {`${flatStepParts.verb}  `}
             </Text>
-          </>
-        ) : row.live && !expanded ? (
-          <ShimmeringWorkContent
-            compact={row.groupedToolDetail}
-            environmentId={props.environmentId}
-            icon={icon}
-            iconSubtleColor={props.iconSubtleColor}
-            label={displayText}
-            showIcon
-            themeAppearance={props.themeAppearance}
-            toolIcon={toolIcon}
-          />
+            <Text
+              className={flatStepParts.mono ? "font-mono" : undefined}
+              style={{ color: isStepLive ? tokens.t1 : tokens.t2 }}
+            >
+              {flatStepParts.target}
+            </Text>
+            {flatStepParts.note ? (
+              <Text style={{ color: tokens.t3 }}>{`  ${flatStepParts.note}`}</Text>
+            ) : null}
+          </Text>
         ) : (
-          <>
-            <WorkLogIconSlot>
-              {toolIcon ? (
-                <ToolActivityIconView
-                  environmentId={props.environmentId}
-                  icon={toolIcon}
-                  fallback={icon}
-                  fallbackColor={props.iconSubtleColor}
-                  themeAppearance={props.themeAppearance}
-                />
-              ) : (
-                <WorkLogIcon
-                  icon={icon}
-                  color={props.iconSubtleColor}
-                  colorClassName={
-                    isUsageLimit
-                      ? "accent-warning-foreground"
-                      : iconIsDestructive
-                        ? "accent-adaptive-rose-600-400"
-                        : failed
-                          ? "accent-danger-foreground/40"
-                          : undefined
-                  }
-                />
-              )}
-            </WorkLogIconSlot>
-            {row.groupedToolDetail ? (
-              <Text
-                selectable={false}
-                numberOfLines={1}
-                ellipsizeMode="tail"
-                className={cn(
-                  "min-w-0 flex-1 text-xs text-foreground-muted",
-                  isUsageLimit && "font-t3-medium text-warning-foreground",
-                  !isUsageLimit && iconIsDestructive && "font-t3-medium text-adaptive-rose-600-400",
-                )}
-              >
-                {displayText}
-                {answerPreview ? (
-                  <Text
-                    className={
-                      !expanded &&
-                      row.workEntry.questionAnswer &&
-                      hasQuestionAnswer(row.workEntry.questionAnswer)
-                        ? "text-foreground"
-                        : "text-foreground-muted"
-                    }
-                  >{`  ${answerPreview}`}</Text>
-                ) : null}
-              </Text>
-            ) : (
-              <WorkLogLabel
-                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
-              >
-                {displayText}
-                {answerPreview ? (
-                  <Text
-                    className={
-                      !expanded &&
-                      row.workEntry.questionAnswer &&
-                      hasQuestionAnswer(row.workEntry.questionAnswer)
-                        ? "text-foreground"
-                        : "text-foreground-muted"
-                    }
-                  >{`  ${answerPreview}`}</Text>
-                ) : null}
-              </WorkLogLabel>
+          <Text
+            selectable={false}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            className={cn(
+              "min-w-0 flex-1",
+              row.groupedToolDetail ? "text-xs" : "text-sm",
+              isStepLive ? "text-foreground" : "text-foreground-muted",
+              isUsageLimit && "font-t3-medium text-warning-foreground",
+              iconIsDestructive && "font-t3-medium text-danger-foreground",
             )}
-          </>
+          >
+            {displayText}
+            {answerPreview ? (
+              <Text className="text-foreground-muted">{`  ${answerPreview}`}</Text>
+            ) : null}
+          </Text>
         )}
 
-        <View className="shrink-0 flex-row items-center gap-px">
+        <View className="max-w-[44%] flex-row items-center gap-px">
           {props.copied ? (
-            <Text className="pr-1 font-t3-medium text-3xs text-adaptive-emerald-600-400">
+            <Text
+              className="shrink pr-1 font-t3-medium text-2xs text-update-foreground"
+              numberOfLines={1}
+            >
               <T>Copied</T>
             </Text>
           ) : mcpSignInTarget !== null ? (
             <Text
+              numberOfLines={1}
               className={cn(
-                "pr-1 font-t3-medium text-sm",
-                mcpSignedIn ? "text-adaptive-emerald-600-400" : "text-primary",
+                "shrink pr-1 font-t3-medium text-sm",
+                mcpSignedIn ? "text-update-foreground" : "text-primary",
               )}
             >
               {mcpSignedIn ? <T>Signed in</T> : <T>Sign in</T>}
@@ -1402,14 +1307,19 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               <SymbolView
                 name="xmark"
                 size={11}
-                tintColorClassName="accent-danger-foreground/40"
+                tintColorClassName="accent-danger-foreground"
                 type="monochrome"
               />
             </View>
           ) : null}
           <View className="h-4 w-4 items-center justify-center">
             {isStepLive ? (
-              <RunningStatusRing appearance={props.themeAppearance} size={13} strokeWidth={1.6} />
+              <RunningStatusRing
+                appearance={props.themeAppearance}
+                color={tokens.accentText}
+                size={13}
+                strokeWidth={1.6}
+              />
             ) : canExpand ? (
               <ThreadDisclosureChevron
                 expanded={expanded}
@@ -1441,12 +1351,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
           exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
           layout={WORK_LOG_LAYOUT_TRANSITION}
-          className={reasoning ? "ml-2.5 py-0.5 pl-3" : "ml-2.5 pb-1 pl-3 pt-0.5"}
+          className="my-1 ml-3.5 py-1 pl-4"
           style={{
             borderLeftWidth: StyleSheet.hairlineWidth,
-            borderLeftColor: isDarkAppearance
-              ? "rgba(255, 255, 255, 0.10)"
-              : "rgba(15, 23, 36, 0.10)",
+            borderLeftColor: tokens.hairlineStrong,
           }}
         >
           {row.workEntry.questionAnswer ? (
@@ -1515,7 +1423,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                           : null;
                   return language ? (
                     <View key={key}>
-                      <Text className="font-mono text-2xs leading-normal text-foreground-muted">
+                      <Text className="font-mono text-xs leading-normal text-foreground-muted">
                         {key}
                       </Text>
                       <ToolCodeText
@@ -1538,7 +1446,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       <Text
                         key={`${index}:${line}`}
                         selectable
-                        className="font-mono text-2xs leading-normal text-foreground"
+                        className="font-mono text-xs leading-normal text-foreground"
                       >
                         {isJsonToolText(line) ? (
                           <ToolCodeText code={line} language="json" theme={props.themeAppearance} />
@@ -1551,7 +1459,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                     ) /* oxlint-enable react/no-array-index-key */,
                 )
             ) : fullDetail ? (
-              <Text selectable className="font-mono text-2xs leading-normal text-foreground-muted">
+              <Text selectable className="font-mono text-xs leading-normal text-foreground-muted">
                 {isJsonToolText(fullDetail) ? (
                   <ToolCodeText code={fullDetail} language="json" theme={props.themeAppearance} />
                 ) : (
@@ -1563,7 +1471,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               <Text
                 selectable
                 className={cn(
-                  "font-mono text-2xs leading-normal text-foreground-muted",
+                  "font-mono text-xs leading-normal text-foreground-muted",
                   (!call || call.command || call.args || call.argsText) && "mt-1.5",
                 )}
               >

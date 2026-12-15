@@ -22,9 +22,10 @@ import { observeSidebarList } from "~/lib/sidebarListMotion";
 import { MOTION, useInboxExitRows, withExitingRows } from "~/lib/workbenchMotion";
 import { DisclosureChevron, WorkbenchDisclosure } from "./WorkbenchDisclosure";
 import { SidebarStatusGlyph } from "../shell/AgentStatusMark";
+import { threadModelName } from "~/lib/humanizeModelSlug";
 
 const ATTENTION_PILL_CLASS =
-  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2.25 text-xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink)";
+  "inline-flex h-5 shrink-0 items-center rounded-md bg-warning/15 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-warning-foreground";
 
 const ROUNDED_NUM_CLASS = "glimmer-num tabular-nums";
 
@@ -136,11 +137,12 @@ export function ActiveWorkOverview({
     const provider = sidebarProviderLabel(
       thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
     );
+    const model = threadModelName(thread.modelSelection.model);
     const detailParts = attention
-      ? [projectName, status ? inboxLabel(status) : null, provider]
-      : [projectName, fallback ?? status, provider];
+      ? [model, status ? inboxLabel(status) : null, projectName, provider]
+      : [model, fallback ?? status, projectName, provider];
     const detail = detailParts.filter(Boolean).join(" · ");
-    const tooltip = [provider, projectName, status ? inboxLabel(status) : status]
+    const tooltip = [model, provider, projectName, status ? inboxLabel(status) : status]
       .filter(Boolean)
       .join(" · ");
     return (
@@ -153,7 +155,7 @@ export function ActiveWorkOverview({
                 onClick={() => go(thread)}
                 aria-current={activeKey === key ? "page" : undefined}
                 data-active-work-row={attention ? "needs-you" : "running"}
-                className="min-h-11.5 min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--glimmer-pick) aria-[current=page]:shadow-glimmer-pick"
+                className="min-h-11.5 min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--shell-selected-row)"
               >
                 <span
                   // The title keeps its width; its tail fades under the hover actions.
@@ -347,7 +349,7 @@ export function ActiveWorkOverview({
               ROUNDED_NUM_CLASS,
               "ml-auto shrink-0 text-xs leading-4 font-medium",
               hasAttention
-                ? "inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-(--glimmer-inv) px-1.5 text-(--glimmer-inv-ink)"
+                ? "inline-flex h-4 min-w-4 items-center justify-center rounded-md bg-warning/15 px-1.5 text-warning-foreground"
                 : "text-sidebar-muted-foreground",
             )}
           >

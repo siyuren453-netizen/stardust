@@ -8,6 +8,7 @@ import {
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type ServerSettings,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import {
   extractCustomApiProviderMetadata,
@@ -15,8 +16,8 @@ import {
   type CustomApiBalanceProviderMetadata,
 } from "@t3tools/shared/customApiBalance";
 import {
-  collectHttpQuotaSources,
   collectLimitAccounts,
+  magpieQuotaSummary,
   collectLimitPools,
   quotaAccounts,
   remainingPercent,
@@ -952,6 +953,7 @@ export interface SidebarQuotaSummaryRow {
   readonly id: string;
   readonly provider: ProviderDriverKind | "custom";
   readonly shortLabel: string;
+  readonly isMagpie?: boolean;
   readonly remainingPercent: number | null;
   readonly window?: ServerProviderUsageWindow | undefined;
   readonly health: SidebarQuotaHealthLevel;
@@ -963,6 +965,9 @@ export interface SidebarQuotaSummaryRow {
 }
 
 export interface SidebarHttpQuotaCardItem {
+  readonly checkedAt: string;
+  readonly stale: boolean;
+  readonly magpieSummary: string | undefined;
   readonly id: string;
   readonly label: string;
   readonly accountCount: number;
@@ -1034,11 +1039,17 @@ function formatSummaryTooltip(input: {
   });
 }
 
-export function summarizeHttpQuotaSource(
-  source: ReturnType<typeof collectHttpQuotaSources>[number],
+function summarizeHttpQuotaSource(
+  source: UsageLimitSourceSnapshot,
+  environmentId: EnvironmentId,
+  environmentLabel: string | undefined,
+  connected: boolean,
   now: number,
 ): SidebarHttpQuotaCardItem {
   const quotaAccountsList = source.quotaAccounts ?? [];
+  const magpie = magpieQuotaSummary(source);
+  const name = magpie?.name ?? source.label;
+  let resetPassed = false;
   const groups = new Map<
     string,
     {
@@ -1056,6 +1067,7 @@ export function summarizeHttpQuotaSource(
       const key = `${window.kind}:${window.id}`;
       const left = remainingPercent(window);
       const resetAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.POSITIVE_INFINITY;
+      if (resetAt <= now) resetPassed = true;
       const normalizedReset =
         Number.isFinite(resetAt) && resetAt > now ? resetAt : Number.POSITIVE_INFINITY;
       const existing = groups.get(key);
@@ -1092,10 +1104,22 @@ export function summarizeHttpQuotaSource(
   const minRemaining =
     windows.length > 0 ? Math.min(...windows.map((window) => remainingPercent(window))) : null;
   return {
-    id: `custom:${source.key}`,
-    label: source.label,
+    id: `custom:${environmentId}:${source.id}`,
+    label: environmentLabel ? `${name} · ${environmentLabel}` : name,
+    magpieSummary: magpie?.summary,
+    checkedAt: source.checkedAt,
+    stale:
+      windows.length > 0 &&
+      (resetPassed ||
+        quotaReadingStale(
+          { checkedAt: source.checkedAt, windows },
+          now,
+          connected,
+          !!source.error,
+          QUOTA_TOPBAR_FRESH_MS,
+        )),
     accountCount: quotaAccountsList.length,
-    error: minRemaining === null ? source.error : undefined,
+    error: source.error,
     minRemaining,
     windows,
   };
@@ -1107,41 +1131,28 @@ export function buildSidebarHttpQuotaCards(
 ): readonly SidebarHttpQuotaCardItem[] {
   if (!presentations) return [];
   const cards: SidebarHttpQuotaCardItem[] = [];
-  const seenKeys = new Set<string>();
-
-  for (const source of collectHttpQuotaSources(presentations)) {
-    seenKeys.add(source.key);
-    cards.push(summarizeHttpQuotaSource(source, now));
-  }
-
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      const key = `${environmentId}:${source.id}`;
-      if (seenKeys.has(key)) continue;
-      if (!source.error) continue;
-      if (source.accounts.length > 0 || (source.quotaAccounts?.length ?? 0) > 0) continue;
-      const label =
-        presentations.size > 1
-          ? `${presentation.entry.target.label} · ${source.label}`
-          : source.label;
-      cards.push({
-        id: `custom:${key}`,
-        label,
-        accountCount: 0,
-        error: source.error,
-        minRemaining: null,
-        windows: [],
-      });
+      if (source.kind !== "http" && (!source.error || source.accounts.length > 0)) continue;
+      cards.push(
+        summarizeHttpQuotaSource(
+          source,
+          environmentId,
+          presentations.size > 1 ? presentation.entry.target.label : undefined,
+          presentation.connection.phase === "connected",
+          now,
+        ),
+      );
     }
   }
-
-  return cards;
+  return cards.toSorted((a, b) => Number(!!b.magpieSummary) - Number(!!a.magpieSummary));
 }
 
 export function buildSidebarQuotaSummaryRows(input: {
   readonly accounts: readonly QuotaAccount[];
   readonly codexPool: CodexQuotaPool | null;
   readonly presentations?: QuotaTopbarPresentations | undefined;
+  readonly httpCards?: readonly SidebarHttpQuotaCardItem[];
   readonly now: number;
 }): readonly SidebarQuotaSummaryRow[] {
   const cards = buildSidebarQuotaCards({
@@ -1231,25 +1242,29 @@ export function buildSidebarQuotaSummaryRows(input: {
     });
   }
 
-  for (const source of buildSidebarHttpQuotaCards(input.presentations, input.now)) {
-    const hasError = Boolean(source.error);
-    const remaining = hasError ? null : source.minRemaining;
+  for (const source of input.httpCards ??
+    buildSidebarHttpQuotaCards(input.presentations, input.now)) {
+    const remaining = source.minRemaining;
+    const hasError = !!source.error && remaining === null;
     const accountCount = source.accountCount > 1 ? source.accountCount : undefined;
     rows.push({
       id: source.id,
       provider: "custom",
       shortLabel: source.label,
+      isMagpie: !!source.magpieSummary,
       remainingPercent: remaining,
       window: leastRemainingWindow(source.windows, remainingPercent),
-      health: classifySidebarQuotaHealth(remaining, hasError),
+      health: source.stale ? "unknown" : classifySidebarQuotaHealth(remaining, hasError),
       ...(hasError ? { probeFailed: true } : {}),
       ...(accountCount !== undefined ? { accountCount } : {}),
       ...(source.error !== undefined ? { statusMessage: source.error } : {}),
       tooltip: formatSummaryTooltip({
-        label: source.label,
+        label: source.magpieSummary
+          ? `Codex · ${source.label} · ${source.magpieSummary}`
+          : source.label,
         accountCount,
         remainingPercent: remaining,
-        statusMessage: source.error,
+        statusMessage: hasError ? source.error : undefined,
       }),
     });
   }
@@ -1258,6 +1273,7 @@ export function buildSidebarQuotaSummaryRows(input: {
     .map((row, index) => ({ row, index }))
     .toSorted(
       (left, right) =>
+        Number(!!right.row.isMagpie) - Number(!!left.row.isMagpie) ||
         sidebarQuotaDriverRank(left.row.provider) - sidebarQuotaDriverRank(right.row.provider) ||
         left.index - right.index,
     )

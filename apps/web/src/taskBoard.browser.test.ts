@@ -61,3 +61,28 @@ it("does not publish identical polls, slows blurred windows and stops hidden tim
     }
   }
 });
+
+it("does not retry an offline service on every focus event", async () => {
+  using _timers = fakeTimers();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  using visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  using focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  using fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("down", { status: 503 }));
+  useTaskBoard.setState({ data: null, error: null, loading: true });
+  const stop = startTaskBoardPolling();
+  try {
+    await refreshTaskBoard();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(useTaskBoard.getState().error).toBe("Task board service is offline");
+    visible.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    focus.mockReturnValue(false);
+  } finally {
+    stop();
+  }
+});

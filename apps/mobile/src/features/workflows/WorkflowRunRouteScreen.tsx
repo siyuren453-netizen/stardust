@@ -308,14 +308,16 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     >
       <View className="gap-1 px-1">
         <View className="flex-row items-start gap-3">
-          <Text className="min-w-0 flex-1 font-t3-bold text-lg text-foreground">{run.title}</Text>
+          <Text className="min-w-0 flex-1 font-t3-semibold text-base text-foreground">
+            {run.title}
+          </Text>
           <Text className={cn("font-t3-medium text-sm", WORKFLOW_TONE_CLASS[state.tone])}>
             {state.word}
           </Text>
         </View>
         <View className="flex-row items-center gap-2">
           <WorkflowChip name={run.workflow} />
-          <Text className="text-xs text-foreground-muted">
+          <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
             <T>
               <Var>{run.workflow}</Var> · started{" "}
               <Var>
@@ -329,14 +331,14 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
             accessibilityRole="link"
             disabled={openSubject === null}
             onPress={openSubject ?? undefined}
-            className="flex-row items-center gap-1.5 self-start pt-1 active:opacity-60"
+            className="min-h-11 max-w-full flex-row items-center gap-1.5 self-start active:opacity-60"
           >
             <Text
               className={cn(
-                "text-sm",
+                "shrink text-sm",
                 openSubject === null ? "text-foreground-secondary" : "text-primary",
               )}
-              numberOfLines={1}
+              numberOfLines={2}
             >
               {workflowSubjectLine(run.subject)}
             </Text>

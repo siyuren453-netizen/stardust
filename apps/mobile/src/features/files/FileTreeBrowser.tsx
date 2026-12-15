@@ -49,7 +49,9 @@ const FileTreeRow = function FileTreeRow(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={node.path}
-      accessibilityState={{ selected: props.selected }}
+      accessibilityState={
+        node.kind === "directory" ? { expanded: props.expanded } : { selected: props.selected }
+      }
       onPressIn={() => {
         if (node.kind === "file") {
           props.onPreviewFile?.(node.path);
@@ -66,7 +68,7 @@ const FileTreeRow = function FileTreeRow(props: {
         "mx-2 min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle android:min-h-[48px]",
         props.selected && "bg-thread-selected",
       )}
-      style={{ paddingLeft: 8 + depth * 18 }}
+      style={{ paddingLeft: 8 + Math.min(depth, 5) * 12 }}
     >
       {node.kind === "directory" ? (
         <SymbolView
@@ -81,13 +83,14 @@ const FileTreeRow = function FileTreeRow(props: {
       <PierreEntryIcon path={node.path} kind={node.kind} size={17} />
       <Text
         className={cn(
-          "min-w-0 flex-1 text-sm leading-normal",
+          "min-w-0 flex-1 text-base leading-normal",
           props.selected
             ? "font-t3-bold text-thread-selected-foreground"
             : node.ignored
               ? "font-t3-medium text-foreground-tertiary"
               : "font-t3-medium text-foreground-secondary",
         )}
+        ellipsizeMode="middle"
         numberOfLines={1}
       >
         {node.name}
@@ -256,15 +259,15 @@ export function FileTreeBrowser(props: {
         </>
       }
       ListEmptyComponent={
-        <View className="px-4 py-5">
+        <View className="items-center px-6 py-10">
           {props.error && props.entries.length === 0 ? (
             <>
-              <Text className="text-sm font-t3-bold text-foreground">
+              <Text className="text-center text-base font-t3-semibold text-foreground">
                 <T>Files unavailable</T>
               </Text>
               <Text
                 accessibilityRole="alert"
-                className="mt-1 text-xs leading-normal text-foreground-muted"
+                className="mt-1 text-center text-sm leading-normal text-foreground-muted"
               >
                 {props.error}
               </Text>
@@ -281,10 +284,10 @@ export function FileTreeBrowser(props: {
             <AppActivityIndicator size="small" />
           ) : (
             <>
-              <Text className="text-sm font-t3-bold text-foreground">
+              <Text className="text-center text-base font-t3-semibold text-foreground">
                 <T>No files found</T>
               </Text>
-              <Text className="mt-1 text-xs leading-normal text-foreground-muted">
+              <Text className="mt-1 text-center text-sm leading-normal text-foreground-muted">
                 {props.searchQuery.trim().length > 0
                   ? gt("Try a different search.")
                   : gt("The workspace is empty.")}

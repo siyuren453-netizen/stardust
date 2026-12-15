@@ -122,16 +122,14 @@ export function buildHomeDisplayListItems(input: {
   return ordered.map((entry, index): ThreadListV2ListItem => {
     const groupPosition = resolveHomeRowGroupPosition(ordered, index);
     if (entry.type === "v2-pending") {
-      const next = ordered[index + 1];
-      const showTrailingDivider =
-        (next?.type === "v2-pending" && !next.showPendingDivider) ||
-        (next?.type === "v2-thread" && next.item.variant === "card");
+      const showTrailingDivider = groupPosition === "first" || groupPosition === "middle";
       return showTrailingDivider === entry.showTrailingDivider &&
         groupPosition === entry.groupPosition
         ? entry
         : { ...entry, showTrailingDivider, groupPosition };
     }
     if (entry.type !== "v2-thread") return entry;
+    const startsAfterPending = ordered[index - 1]?.type === "v2-pending";
     const next = ordered[index + 1];
     const showTrailingDivider =
       entry.item.variant === "card" &&
@@ -156,13 +154,20 @@ export function buildHomeDisplayListItems(input: {
           )
         : entry.timeLabel;
     if (
+      !startsAfterPending &&
       showTrailingDivider === entry.showTrailingDivider &&
       timeLabel === entry.timeLabel &&
       groupPosition === entry.groupPosition
     ) {
       return entry;
     }
-    return { ...entry, showTrailingDivider, timeLabel, groupPosition };
+    return {
+      ...entry,
+      ...(startsAfterPending ? { showActiveDivider: true } : {}),
+      showTrailingDivider,
+      timeLabel,
+      groupPosition,
+    };
   });
 }
 
@@ -233,15 +238,19 @@ export function selectCompactHomeQuotaRing<T extends CompactHomeQuotaRingLike>(
 
 export type HomeRowGroupPosition = "solo" | "first" | "middle" | "last";
 
-function rowGroupFamily(item: ThreadListV2ListItem | undefined): "card" | "slim" | null {
+function rowGroupFamily(
+  item: ThreadListV2ListItem | undefined,
+): "pending" | "card" | "slim" | null {
   if (!item) return null;
-  if (item.type === "v2-pending") return "card";
+  if (item.type === "v2-pending") return "pending";
   if (item.type === "v2-thread") return item.item.variant;
   return null;
 }
 
 function startsNewRowGroup(item: ThreadListV2ListItem | undefined): boolean {
-  return item?.type === "v2-thread" && item.showActiveDivider === true;
+  return item?.type === "v2-pending"
+    ? item.showPendingDivider
+    : item?.type === "v2-thread" && item.showActiveDivider === true;
 }
 
 export function resolveHomeRowGroupPosition(

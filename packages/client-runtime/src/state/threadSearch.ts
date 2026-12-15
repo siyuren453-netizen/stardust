@@ -33,6 +33,13 @@ let localThreadOpensVersion = 0;
  * to the server now.
  */
 export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, now: number) {
+  // This map only exists to suppress duplicate commands during the server's
+  // merge window. Retain no entry after that window, so opening many distinct
+  // threads over a long-lived client cannot grow it forever.
+  const expiredBefore = now - THREAD_OPEN_DEDUPE_MS;
+  for (const [key, sentAt] of sentThreadOpens) {
+    if (sentAt <= expiredBefore) sentThreadOpens.delete(key);
+  }
   const key = `${environmentId}:${threadId}`;
   localThreadOpens.set(key, now);
   localThreadOpensVersion += 1;

@@ -16,6 +16,7 @@ import {
 import { ProviderIcon } from "../components/ProviderIcon";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
+import { ListSection } from "../components/ui/ListSection";
 import { Menu } from "../components/ui/Menu";
 import type { MenuProps } from "../components/ui/Menu.types";
 import { NeutralStatusMark } from "../components/ui/NeutralStatusMark";
@@ -44,6 +45,7 @@ import {
   buildMobileAssistantCards,
   filterMobileAssistantHub,
   formatAssistantListTime,
+  type AssistantHubCardItem,
   type AssistantMood,
   type MobileAssistantThread,
 } from "./assistantProfiles";
@@ -185,7 +187,6 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
 const ASSISTANT_STATUS_WORKING = msg("Working", { $context: "assistant list compact status" });
 const ASSISTANT_STATUS_WAITING = msg("Waiting", { $context: "assistant list compact status" });
 const ASSISTANT_STATUS_UNREAD = msg("New message", { $context: "assistant list compact status" });
-const BUTLER_NO_DELEGATED = msg("No active delegated tasks");
 
 function renderAssistantInlineStatus(input: {
   readonly mood: AssistantMood;
@@ -194,39 +195,33 @@ function renderAssistantInlineStatus(input: {
   readonly resolve: ReturnType<typeof useMessages>;
 }) {
   const { mood, appearance, tokens, resolve } = input;
-  if (mood === "working") {
-    return (
-      <View className="flex-row items-center gap-1">
-        <NeutralStatusMark kind="running" appearance={appearance} size={12} />
-        <AppText style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: tokens.t2 }}>
-          {resolve(ASSISTANT_STATUS_WORKING)}
-        </AppText>
-      </View>
-    );
-  }
-  if (mood === "waiting" || mood === "error") {
-    return (
-      <View className="flex-row items-center gap-1">
-        <NeutralStatusMark kind="approval" appearance={appearance} size={13} />
-        <AppText style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: tokens.t1 }}>
-          {resolve(ASSISTANT_STATUS_WAITING)}
-        </AppText>
-      </View>
-    );
-  }
-  if (mood === "unread") {
-    return (
-      <View className="flex-row items-center gap-1">
+  const waiting = mood === "waiting" || mood === "error";
+  if (!waiting && mood !== "working" && mood !== "unread") return null;
+  return (
+    <View className="max-w-[48%] flex-row items-center gap-1">
+      {mood === "unread" ? (
         <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tokens.accent }} />
-        <AppText
-          style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: tokens.accentText }}
-        >
-          {resolve(ASSISTANT_STATUS_UNREAD)}
-        </AppText>
-      </View>
-    );
-  }
-  return null;
+      ) : (
+        <NeutralStatusMark
+          kind={waiting ? "approval" : "running"}
+          appearance={appearance}
+          size={12}
+        />
+      )}
+      <AppText
+        className="shrink font-t3-medium text-2xs"
+        style={{ color: mood === "unread" ? tokens.accentText : waiting ? tokens.t1 : tokens.t2 }}
+      >
+        {resolve(
+          mood === "unread"
+            ? ASSISTANT_STATUS_UNREAD
+            : waiting
+              ? ASSISTANT_STATUS_WAITING
+              : ASSISTANT_STATUS_WORKING,
+        )}
+      </AppText>
+    </View>
+  );
 }
 
 function resolveButlerDelegatedSummary(input: {
@@ -257,15 +252,12 @@ function resolveButlerDelegatedSummary(input: {
     );
   }
   if (parts.length > 0) return parts.join(" · ");
-  if (input.delegatedCount > 0) {
-    return input.resolve(
-      msg("{count} delegated", {
-        count: input.delegatedCount,
-        $context: "butler delegated summary",
-      }),
-    );
-  }
-  return input.resolve(BUTLER_NO_DELEGATED);
+  return input.resolve(
+    msg("{count} delegated", {
+      count: input.delegatedCount,
+      $context: "butler delegated summary",
+    }),
+  );
 }
 
 type AssistantCardMenu = Pick<MenuProps, "actions" | "onPressAction">;
@@ -283,24 +275,32 @@ function AssistantCardTrigger({
   );
 }
 
-function AssistantMachineLabel(props: { label: string; tokens: GlimmerDepthTokens }) {
+function ButlerTaskSummary<T extends MobileAssistantThread>({
+  card,
+}: {
+  readonly card: Extract<AssistantHubCardItem<T>, { kind: "existing" }>;
+}) {
+  const m = useMessages();
+  const providers = new Set<string>();
+  for (const task of card.delegatedTasks) {
+    const provider = task.thread.modelSelection?.provider;
+    if (provider) providers.add(provider);
+    if (providers.size === 3) break;
+  }
   return (
-    <AppText
-      numberOfLines={1}
-      style={{
-        alignSelf: "flex-start",
-        maxWidth: "100%",
-        paddingHorizontal: 6,
-        borderRadius: 6,
-        backgroundColor: props.tokens.surfaceSubtle,
-        color: props.tokens.t2,
-        fontSize: 12,
-        lineHeight: 19,
-        fontWeight: "500",
-      }}
-    >
-      {props.label}
-    </AppText>
+    <View className="flex-row items-center gap-1.5">
+      {Array.from(providers, (provider) => (
+        <ProviderIcon key={provider} provider={provider} size={14} />
+      ))}
+      <AppText className="shrink text-2xs text-foreground-secondary">
+        {resolveButlerDelegatedSummary({
+          runningCount: card.runningCount,
+          waitingCount: card.waitingCount,
+          delegatedCount: card.delegatedCount,
+          resolve: m,
+        })}
+      </AppText>
+    </View>
   );
 }
 
@@ -333,65 +333,171 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
     query: activeQuery,
   });
 
-  const configuredButlers = filtered.configured.filter((card) => card.isButler);
   const getAssistantMenu = Platform.OS === "ios" ? props.getAssistantMenu : undefined;
-  const presetButler = filtered.presets.find((card) => card.isButler);
-  const machineLabel = (environmentId: EnvironmentId) =>
-    props.showMachineLabels
-      ? (props.environmentLabelById?.get(environmentId) ?? environmentId)
-      : null;
-  const configuredSpecialists = filtered.configured.filter((card) => !card.isButler);
-  const presetSpecialists = filtered.presets.filter((card) => !card.isButler);
-  const totalSpecialistsCount = configuredSpecialists.length + presetSpecialists.length;
-  const totalDelegatedCount = data.tasks.length;
+  const cards = [...filtered.configured, ...filtered.presets];
+  const butlers =
+    props.excludeButler || props.showTasksOnly || filter !== "all"
+      ? []
+      : cards.filter((card) => card.isButler);
+  const specialists =
+    props.showTasksOnly || filter === "delegated" ? [] : cards.filter((card) => !card.isButler);
   const visibleTasks = filtered.tasks;
-
-  const showButlerSection =
-    !props.excludeButler &&
-    !props.showTasksOnly &&
-    filter === "all" &&
-    (configuredButlers.length > 0 || presetButler !== undefined);
-  const showSpecialistsSection = !props.showTasksOnly && filter !== "delegated";
   const showDelegatedSection =
-    props.showTasksOnly ||
-    filter === "delegated" ||
-    (trimmedQuery.length > 0 && visibleTasks.length > 0);
+    trimmedQuery.length > 0
+      ? visibleTasks.length > 0
+      : props.showTasksOnly || filter === "delegated";
 
   const filterChips = [
     { id: "all" as const, label: gt("All"), count: null },
     { id: "specialists" as const, label: gt("Specialists"), count: null },
-    { id: "delegated" as const, label: gt("Delegated tasks"), count: totalDelegatedCount },
+    { id: "delegated" as const, label: gt("Delegated tasks"), count: visibleTasks.length },
   ];
 
-  const groupStyle: ViewStyle = {
-    backgroundColor: tokens.sheet,
-    borderRadius: 23,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: tokens.line,
-    paddingHorizontal: 16,
-    ...tokens.cardShadow,
+  const renderRow = (card: AssistantHubCardItem<T>, index: number) => {
+    const existing = card.kind === "existing" ? card : null;
+    const payload = existing && {
+      assistant: existing.thread,
+      threadId: existing.thread.id,
+      environmentId: existing.thread.environmentId,
+      latestConversationId: existing.history[0]?.id ?? existing.thread.id,
+    };
+    const host =
+      existing && props.showMachineLabels
+        ? (props.environmentLabelById?.get(existing.thread.environmentId) ??
+          existing.thread.environmentId)
+        : null;
+    const time = existing && formatAssistantListTime(existing.latestActivityAt, now);
+    const status = renderAssistantInlineStatus({
+      mood: card.mood,
+      appearance: resolvedAppearance,
+      tokens,
+      resolve: m,
+    });
+    const showSummary =
+      existing?.isButler &&
+      (existing.delegatedCount > 0 || existing.runningCount > 0 || existing.waitingCount > 0);
+    const creating = card.kind === "preset" && props.creatingPreset === card.preset;
+    return (
+      <AssistantCardTrigger
+        key={card.key}
+        testID={card.isButler ? "assistant-butler-card" : undefined}
+        accessibilityRole="button"
+        accessibilityLabel={host ? `${card.name} · ${host}` : card.name}
+        accessibilityHint={
+          existing
+            ? existing.isButler && !showSummary
+              ? gt("No active delegated tasks")
+              : undefined
+            : card.isButler
+              ? gt("Enable the butler")
+              : gt("Tap to enable")
+        }
+        menu={payload && existing ? getAssistantMenu?.(payload, existing.history) : undefined}
+        disabled={!existing && props.creatingPreset != null}
+        onPress={() => {
+          if (payload) props.onOpenAssistant?.(payload);
+          else if (card.kind === "preset")
+            props.onCreateAssistant?.({
+              preset: card.preset,
+              name: card.name,
+              profile: card.profile,
+            });
+        }}
+        onLongPress={payload ? () => props.onLongPressAssistant?.(payload) : undefined}
+        style={({ pressed }) => ({
+          paddingHorizontal: 14,
+          minHeight: 64,
+          paddingVertical: 10,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          opacity: pressed ? 0.68 : 1,
+        })}
+      >
+        {index > 0 ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              start: 64,
+              end: 0,
+              height: StyleSheet.hairlineWidth,
+              backgroundColor: tokens.line,
+            }}
+          />
+        ) : null}
+        <AssistantAvatarSvg
+          preset={card.preset}
+          bot={
+            existing ? props.bots?.find((bot) => bot.threadId === existing.thread.id) : undefined
+          }
+          botClient={props.botClient}
+          appearance={resolvedAppearance}
+          eyeColor={tokens.avatarEye}
+          slotIndex={card.isButler ? undefined : index}
+          size={38}
+          mood={card.mood}
+          hideStatusDot
+        />
+        <View className="min-w-0 flex-1 gap-0.5">
+          <View className="flex-row items-center gap-2">
+            <AppText
+              numberOfLines={2}
+              className="min-w-0 flex-1 font-t3-semibold text-base text-foreground"
+            >
+              {card.name}
+            </AppText>
+            {status}
+            {!status && !host && time ? (
+              <AppText
+                className="max-w-[40%] text-2xs text-foreground-muted"
+                style={GLIMMER_TABULAR_NUM_STYLE}
+              >
+                {time}
+              </AppText>
+            ) : null}
+          </View>
+          {card.subtitle || card.role ? (
+            <AppText numberOfLines={1} className="text-sm text-foreground-secondary">
+              {card.subtitle || card.role}
+            </AppText>
+          ) : null}
+          {host || (status && time) ? (
+            <View className="flex-row items-center gap-2">
+              {host ? (
+                <AppText
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                  className="min-w-0 flex-1 text-2xs text-foreground-muted"
+                >
+                  {host}
+                </AppText>
+              ) : null}
+              {time ? (
+                <AppText
+                  className="max-w-[48%] text-2xs text-foreground-muted"
+                  style={GLIMMER_TABULAR_NUM_STYLE}
+                >
+                  {time}
+                </AppText>
+              ) : null}
+            </View>
+          ) : null}
+          {existing && showSummary ? <ButlerTaskSummary card={existing} /> : null}
+        </View>
+        {!existing ? (
+          creating ? (
+            <AppText className="max-w-[32%] text-2xs text-foreground-muted">
+              {gt("Creating…")}
+            </AppText>
+          ) : (
+            <SymbolView name="plus" size={18} tintColor={tokens.t2} />
+          )
+        ) : null}
+      </AssistantCardTrigger>
+    );
   };
-  const specialistRowStyle: ViewStyle = {
-    minHeight: 60,
-    paddingVertical: 9,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  };
-
-  const specialistDividerStyle: ViewStyle = {
-    position: "absolute",
-    top: 0,
-    start: 50,
-    end: 0,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: tokens.line,
-  };
-
-  const isEmpty =
-    !showButlerSection &&
-    (!showSpecialistsSection || totalSpecialistsCount === 0) &&
-    (!showDelegatedSection || visibleTasks.length === 0);
 
   return (
     <NativeScrollView
@@ -405,8 +511,8 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         <View className="px-4 pb-2 pt-1">
           <View
             style={{
-              height: 44,
-              borderRadius: 16,
+              minHeight: 44,
+              borderRadius: 12,
               backgroundColor: tokens.surfaceSubtle,
               paddingHorizontal: 12,
               flexDirection: "row",
@@ -417,12 +523,13 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             <SymbolView name="magnifyingglass" size={15} tintColor={tokens.t3} />
             <AppTextInput
               accessibilityLabel={gt("Search")}
+              className="min-h-11 border-0 bg-transparent px-0"
               value={activeQuery}
               onChangeText={props.onQueryChange ?? setQuery}
               placeholder={gt("Search assistants or delegated tasks")}
               style={{
                 flex: 1,
-                fontSize: 15,
+                fontSize: 16,
                 color: tokens.t1,
                 paddingVertical: 0,
               }}
@@ -434,25 +541,8 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       {!props.showTasksOnly ? (
         <View
           accessibilityRole="tablist"
-          style={{
-            marginHorizontal: 16,
-            marginBottom: 6,
-            alignSelf: "flex-start",
-            flexDirection: "row",
-            alignItems: "center",
-            paddingHorizontal: 3,
-          }}
+          className="mx-4 mb-3 flex-row items-stretch rounded-xl bg-subtle p-1"
         >
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              inset: 0,
-              marginVertical: 4,
-              borderRadius: 20,
-              backgroundColor: tokens.seg,
-            }}
-          />
           {filterChips.map((chip) => {
             const active = filter === chip.id;
             return (
@@ -461,496 +551,46 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
                 onPress={() => setFilter(chip.id)}
-                style={{
-                  minWidth: 44,
-                  minHeight: 44,
-                  flexShrink: 1,
-                  justifyContent: "center",
-                }}
+                className="min-h-11 min-w-0 grow shrink flex-row items-center justify-center gap-1 rounded-lg px-1 py-1"
+                style={{ backgroundColor: active ? tokens.segOn : "transparent" }}
               >
-                <View
-                  style={{
-                    minHeight: 31,
-                    marginVertical: 6,
-                    paddingHorizontal: 14,
-                    borderRadius: 999,
-                    backgroundColor: active ? tokens.segOn : "transparent",
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 5,
-                    ...(active ? tokens.cardShadow : {}),
-                  }}
+                <AppText
+                  style={{ color: active ? tokens.accentText : tokens.t2 }}
+                  className="shrink text-center font-t3-medium text-sm"
                 >
+                  {chip.label}
+                </AppText>
+                {chip.count !== null && chip.count > 0 ? (
                   <AppText
-                    numberOfLines={1}
-                    style={{
-                      flexShrink: 1,
-                      fontSize: 14,
-                      lineHeight: 19,
-                      fontWeight: active ? "600" : "500",
-                      color: active ? tokens.accentText : tokens.t2,
-                    }}
+                    style={GLIMMER_TABULAR_NUM_STYLE}
+                    className="text-2xs text-foreground-muted"
                   >
-                    {chip.label}
+                    {chip.count}
                   </AppText>
-                  {chip.count !== null && chip.count > 0 ? (
-                    <AppText
-                      style={[
-                        GLIMMER_TABULAR_NUM_STYLE,
-                        {
-                          fontSize: 13,
-                          lineHeight: 16,
-                          fontWeight: "600",
-                          color: active ? tokens.accentText : tokens.t1,
-                        },
-                      ]}
-                    >
-                      {chip.count}
-                    </AppText>
-                  ) : null}
-                </View>
+                ) : null}
               </Pressable>
             );
           })}
         </View>
       ) : null}
-
-      <View style={{ paddingHorizontal: 16, paddingTop: 6, gap: 18 }}>
-        {showButlerSection &&
-          configuredButlers.map((configuredButler) => {
-            const { thread, history, name } = configuredButler;
-            const host = machineLabel(thread.environmentId);
-            const butlerPayload = {
-              assistant: thread,
-              threadId: thread.id,
-              environmentId: thread.environmentId,
-              latestConversationId: history[0]?.id ?? thread.id,
-            };
-            const butlerProviderHints = (() => {
-              const seen = new Set<string>();
-              const providers: string[] = [];
-              for (const task of configuredButler.delegatedTasks) {
-                const p = task.thread.modelSelection?.provider;
-                if (!p || seen.has(p)) continue;
-                seen.add(p);
-                providers.push(p);
-                if (providers.length >= 3) break;
-              }
-              return providers;
-            })();
-            return (
-              <AssistantCardTrigger
-                key={configuredButler.key}
-                accessibilityRole="button"
-                accessibilityLabel={host ? `${name} · ${host}` : name}
-                testID="assistant-butler-card"
-                menu={getAssistantMenu?.(butlerPayload, configuredButler.history)}
-                onPress={() => props.onOpenAssistant?.(butlerPayload)}
-                onLongPress={() => props.onLongPressAssistant?.(butlerPayload)}
-                style={({ pressed }) => ({
-                  ...groupStyle,
-                  paddingTop: 14,
-                  paddingBottom: 12,
-                  gap: 12,
-                  opacity: pressed ? 0.78 : 1,
-                })}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                  <AssistantAvatarSvg
-                    preset="butler"
-                    bot={props.bots?.find((bot) => bot.threadId === configuredButler.thread.id)}
-                    botClient={props.botClient}
-                    appearance={resolvedAppearance}
-                    eyeColor={tokens.avatarEye}
-                    size={44}
-                    mood={configuredButler.mood}
-                    hideStatusDot
-                  />
-                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: 8,
-                      }}
-                    >
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
-                        <AppText
-                          numberOfLines={1}
-                          style={{
-                            fontSize: 17,
-                            lineHeight: 22,
-                            fontWeight: "600",
-                            color: tokens.t1,
-                            flexShrink: 1,
-                          }}
-                        >
-                          {configuredButler.name}
-                        </AppText>
-                        <View
-                          style={{
-                            minHeight: 21,
-                            paddingHorizontal: 7,
-                            borderRadius: 7,
-                            backgroundColor: tokens.chipActiveBg,
-                            justifyContent: "center",
-                          }}
-                        >
-                          <AppText
-                            style={{
-                              fontSize: 12,
-                              lineHeight: 15,
-                              fontWeight: "500",
-                              color: tokens.t2,
-                            }}
-                          >
-                            {gt("Lead")}
-                          </AppText>
-                        </View>
-                      </View>
-                      {renderAssistantInlineStatus({
-                        mood: configuredButler.mood,
-                        appearance: resolvedAppearance,
-                        tokens,
-                        resolve: m,
-                      })}
-                    </View>
-                    {host ? <AssistantMachineLabel label={host} tokens={tokens} /> : null}
-                    <AppText
-                      numberOfLines={1}
-                      style={{ fontSize: 14, lineHeight: 19, color: tokens.t3 }}
-                    >
-                      {configuredButler.subtitle || configuredButler.role}
-                    </AppText>
-                  </View>
-                </View>
-
-                <View
-                  style={{
-                    paddingTop: 10,
-                    borderTopWidth: StyleSheet.hairlineWidth,
-                    borderTopColor: tokens.line,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                  }}
-                >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
-                    {butlerProviderHints.length > 0 ? (
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                        {butlerProviderHints.map((provider) => (
-                          <ProviderIcon key={provider} provider={provider} size={14} />
-                        ))}
-                      </View>
-                    ) : null}
-                    <AppText
-                      numberOfLines={1}
-                      style={{ fontSize: 12.5, lineHeight: 16, color: tokens.t2, flexShrink: 1 }}
-                    >
-                      {resolveButlerDelegatedSummary({
-                        runningCount: configuredButler.runningCount,
-                        waitingCount: configuredButler.waitingCount,
-                        delegatedCount: configuredButler.delegatedCount,
-                        resolve: m,
-                      })}
-                    </AppText>
-                  </View>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-                    <AppText
-                      style={[
-                        GLIMMER_TABULAR_NUM_STYLE,
-                        { fontSize: 12.5, lineHeight: 16, color: tokens.t3 },
-                      ]}
-                    >
-                      {formatAssistantListTime(configuredButler.latestActivityAt, now)}
-                    </AppText>
-                    <SymbolView name="chevron.right" size={12} tintColor={tokens.t3} />
-                  </View>
-                </View>
-              </AssistantCardTrigger>
-            );
-          })}
-        {showButlerSection && presetButler ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={presetButler.name}
-            testID="assistant-butler-card"
-            onPress={() =>
-              props.onCreateAssistant?.({
-                preset: "butler",
-                name: presetButler.name,
-                profile: presetButler.profile,
-              })
+      <View className="gap-4 px-4">
+        {butlers.length > 0 ? (
+          <ListSection title={gt("Lead")}>{butlers.map(renderRow)}</ListSection>
+        ) : null}
+        {specialists.length > 0 ? (
+          <ListSection
+            title={
+              filter === "all"
+                ? gt("Specialists · {count}", { count: specialists.length })
+                : undefined
             }
-            style={({ pressed }) => ({
-              ...groupStyle,
-              paddingTop: 14,
-              paddingBottom: 12,
-              gap: 12,
-              opacity: pressed ? 0.78 : 1,
-            })}
           >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-              <AssistantAvatarSvg
-                preset="butler"
-                appearance={resolvedAppearance}
-                eyeColor={tokens.avatarEye}
-                size={44}
-                hideStatusDot
-              />
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <AppText
-                    numberOfLines={1}
-                    style={{
-                      flexShrink: 1,
-                      fontSize: 17,
-                      lineHeight: 22,
-                      fontWeight: "600",
-                      color: tokens.t1,
-                    }}
-                  >
-                    {presetButler.name}
-                  </AppText>
-                  <View
-                    style={{
-                      minHeight: 21,
-                      paddingHorizontal: 7,
-                      borderRadius: 7,
-                      backgroundColor: tokens.chipActiveBg,
-                      justifyContent: "center",
-                    }}
-                  >
-                    <AppText
-                      style={{
-                        fontSize: 12,
-                        lineHeight: 15,
-                        fontWeight: "500",
-                        color: tokens.t2,
-                      }}
-                    >
-                      {gt("Lead")}
-                    </AppText>
-                  </View>
-                </View>
-                <AppText
-                  numberOfLines={1}
-                  style={{ fontSize: 14, lineHeight: 19, color: tokens.t3 }}
-                >
-                  {presetButler.role}
-                </AppText>
-              </View>
-            </View>
-            <View
-              style={{
-                paddingTop: 10,
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: tokens.line,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <AppText
-                style={{
-                  flexShrink: 1,
-                  fontSize: 15,
-                  lineHeight: 20,
-                  fontWeight: "500",
-                  color: tokens.accentText,
-                }}
-              >
-                {gt("Enable the butler")}
-              </AppText>
-              <SymbolView name="chevron.right" size={13} tintColor={tokens.accentText} />
-            </View>
-          </Pressable>
+            {specialists.map(renderRow)}
+          </ListSection>
         ) : null}
-
-        {showSpecialistsSection && totalSpecialistsCount > 0 ? (
-          <View style={{ gap: 10 }}>
-            <AppText
-              accessibilityRole="header"
-              style={{
-                paddingHorizontal: 4,
-                fontSize: 17,
-                lineHeight: 23,
-                fontWeight: "600",
-                color: tokens.t1,
-              }}
-            >
-              {gt("Specialists · {count}", { count: totalSpecialistsCount })}
-            </AppText>
-            <View style={groupStyle}>
-              {configuredSpecialists.map((card, index) => {
-                const payload = {
-                  assistant: card.thread,
-                  threadId: card.thread.id,
-                  environmentId: card.thread.environmentId,
-                  latestConversationId: card.history[0]?.id ?? card.thread.id,
-                };
-                const statusNode = renderAssistantInlineStatus({
-                  mood: card.mood,
-                  appearance: resolvedAppearance,
-                  tokens,
-                  resolve: m,
-                });
-                const timeText = formatAssistantListTime(card.latestActivityAt, now);
-                const host = machineLabel(card.thread.environmentId);
-                return (
-                  <AssistantCardTrigger
-                    key={card.key}
-                    menu={getAssistantMenu?.(payload, card.history)}
-                    accessibilityRole="button"
-                    accessibilityLabel={host ? `${card.name} · ${host}` : card.name}
-                    onPress={() => props.onOpenAssistant?.(payload)}
-                    onLongPress={() => props.onLongPressAssistant?.(payload)}
-                    style={({ pressed }) => ({
-                      ...specialistRowStyle,
-                      opacity: pressed ? 0.74 : 1,
-                    })}
-                  >
-                    {index > 0 ? (
-                      <View pointerEvents="none" style={specialistDividerStyle} />
-                    ) : null}
-                    <AssistantAvatarSvg
-                      preset={card.preset}
-                      bot={props.bots?.find((bot) => bot.threadId === card.thread.id)}
-                      botClient={props.botClient}
-                      appearance={resolvedAppearance}
-                      eyeColor={tokens.avatarEye}
-                      slotIndex={index}
-                      size={38}
-                      mood={card.mood}
-                      hideStatusDot
-                    />
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 8,
-                        }}
-                      >
-                        <AppText
-                          numberOfLines={1}
-                          style={{
-                            fontSize: 16,
-                            lineHeight: 21,
-                            fontWeight: "600",
-                            color: tokens.t1,
-                            flexShrink: 1,
-                          }}
-                        >
-                          {card.name}
-                        </AppText>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                          {statusNode}
-                          {statusNode && timeText ? (
-                            <AppText style={{ fontSize: 12.5, color: tokens.t3 }}>·</AppText>
-                          ) : null}
-                          {timeText ? (
-                            <AppText
-                              style={[
-                                GLIMMER_TABULAR_NUM_STYLE,
-                                { fontSize: 12.5, lineHeight: 16, color: tokens.t3 },
-                              ]}
-                            >
-                              {timeText}
-                            </AppText>
-                          ) : null}
-                        </View>
-                      </View>
-                      {host ? <AssistantMachineLabel label={host} tokens={tokens} /> : null}
-                      <AppText
-                        numberOfLines={1}
-                        style={{ fontSize: 14, lineHeight: 19, color: tokens.t3 }}
-                      >
-                        {card.subtitle || card.role}
-                      </AppText>
-                    </View>
-                  </AssistantCardTrigger>
-                );
-              })}
-
-              {presetSpecialists.map((card, presetIndex) => {
-                const rowIndex = configuredSpecialists.length + presetIndex;
-                return (
-                  <Pressable
-                    key={card.key}
-                    accessibilityRole="button"
-                    accessibilityLabel={card.name}
-                    disabled={props.creatingPreset !== null && props.creatingPreset !== undefined}
-                    onPress={() =>
-                      props.onCreateAssistant?.({
-                        preset: card.preset,
-                        name: card.name,
-                        profile: card.profile,
-                      })
-                    }
-                    style={({ pressed }) => ({
-                      ...specialistRowStyle,
-                      opacity: pressed ? 0.74 : 1,
-                    })}
-                  >
-                    {rowIndex > 0 ? (
-                      <View pointerEvents="none" style={specialistDividerStyle} />
-                    ) : null}
-                    <AssistantAvatarSvg
-                      preset={card.preset}
-                      appearance={resolvedAppearance}
-                      eyeColor={tokens.avatarEye}
-                      slotIndex={rowIndex}
-                      size={38}
-                      hideStatusDot
-                    />
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 8,
-                        }}
-                      >
-                        <AppText
-                          numberOfLines={1}
-                          style={{
-                            fontSize: 16,
-                            lineHeight: 21,
-                            fontWeight: "600",
-                            color: tokens.t1,
-                            flexShrink: 1,
-                          }}
-                        >
-                          {card.name}
-                        </AppText>
-                        <AppText style={{ fontSize: 12.5, lineHeight: 16, color: tokens.t3 }}>
-                          {props.creatingPreset === card.preset
-                            ? gt("Creating…")
-                            : gt("Tap to enable")}
-                        </AppText>
-                      </View>
-                      <AppText
-                        numberOfLines={1}
-                        style={{ fontSize: 14, lineHeight: 19, color: tokens.t3 }}
-                      >
-                        {card.role}
-                      </AppText>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        ) : null}
-
         {showDelegatedSection ? (
           <AssistantHubDelegatedSection
+            showTitle={filter !== "delegated"}
             tasks={visibleTasks}
             appearance={resolvedAppearance}
             tokens={tokens}
@@ -960,7 +600,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           />
         ) : null}
 
-        {isEmpty ? (
+        {!butlers.length && !specialists.length && !showDelegatedSection ? (
           <AppText style={{ paddingVertical: 20, fontSize: 14, color: tokens.t3 }}>
             {gt("No results")}
           </AppText>

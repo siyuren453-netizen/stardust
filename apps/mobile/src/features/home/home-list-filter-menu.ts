@@ -1,3 +1,4 @@
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -6,7 +7,12 @@ import { msg } from "gt-react-native";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { m, type MessageResolver } from "../../i18n/messages";
+import {
+  buildMobileMachineContext,
+  resolveProjectGroupMachineLabel,
+} from "../../lib/machineLabels";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
+import type { HomeProjectScope } from "./homeThreadList";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
@@ -32,6 +38,42 @@ export function homeListFilterEnvironments(
 export interface HomeListFilterMenuProject {
   readonly key: string;
   readonly label: string;
+}
+
+function duplicateLabels(labels: readonly string[]) {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const label of labels) {
+    if (seen.has(label)) duplicates.add(label);
+    seen.add(label);
+  }
+  return duplicates;
+}
+
+export function homeListFilterProjects(
+  scopes: readonly HomeProjectScope[],
+  environments: readonly HomeListFilterMenuEnvironment[],
+  resolve: MessageResolver = m,
+): HomeListFilterMenuProject[] {
+  const groups = pickableProjectGroups(scopes);
+  const context = buildMobileMachineContext(environments);
+  const duplicateTitles = duplicateLabels(groups.map((group) => group.title));
+  const candidates = groups.map((group) => {
+    if (!duplicateTitles.has(group.title)) return group.title;
+    const machine = resolveProjectGroupMachineLabel(
+      { environmentIds: group.projectRefs.map((ref) => ref.environmentId), context },
+      resolve,
+    );
+    return machine ? `${group.title} · ${machine}` : group.title;
+  });
+  const duplicates = duplicateLabels(candidates);
+  return groups.map(({ key, representative }, index) => {
+    const label = candidates[index]!;
+    return {
+      key,
+      label: duplicates.has(label) ? `${label} · ${representative.workspaceRoot}` : label,
+    };
+  });
 }
 
 export function buildHomeListFilterMenuItems(

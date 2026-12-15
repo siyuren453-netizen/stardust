@@ -2098,7 +2098,17 @@ describe("suppressHttpQuotaCoveredProviders", () => {
     // Uncovered providers remain untouched.
     expect(shaped[1]).toEqual(claude);
 
-    // When the HTTP source errors, the single-account Codex card automatically falls back to visible.
+    // A stale HTTP pool still represents its provider. A source without readings does not.
+    const cached = [{ ...activeHttpPool[0]!, error: "offline" }];
+    expect(sameHttpQuotaCoverage(activeHttpPool, cached)).toBe(true);
+    expect(suppressHttpQuotaCoveredProviders([codex], cached)[0]).toEqual(shapedCodex);
+    const empty = [
+      {
+        ...activeHttpPool[0]!,
+        quotaAccounts: [{ ...activeHttpPool[0]!.quotaAccounts![0]!, windows: [] }],
+      },
+    ];
+    expect(sameHttpQuotaCoverage(failedHttpPool, empty)).toBe(true);
     const fallback = suppressHttpQuotaCoveredProviders([codex, claude], failedHttpPool);
     expect(isCodexQuotaPoolEligibleProvider(fallback[0]!)).toBe(true);
     expect(fallback[0]!.usageLimits?.windows).toHaveLength(1);

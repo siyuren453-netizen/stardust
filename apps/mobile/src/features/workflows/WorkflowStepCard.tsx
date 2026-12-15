@@ -23,7 +23,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, Var, useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -46,13 +46,14 @@ export function Card(props: { readonly tone?: "input" | "failed"; readonly child
   return (
     <View
       className={cn(
-        "gap-2 rounded-2xl border p-4",
+        "gap-2 rounded-2xl p-4",
         props.tone === "input"
           ? "border-warning-border bg-warning"
           : props.tone === "failed"
             ? "border-danger-border bg-danger/5"
-            : "border-border bg-card",
+            : "border-border-subtle bg-grouped-card",
       )}
+      style={{ borderWidth: StyleSheet.hairlineWidth }}
     >
       {props.children}
     </View>
@@ -66,7 +67,10 @@ export function Facts(props: {
   return (
     <View className="flex-row flex-wrap gap-1.5">
       {props.facts.map((fact) => (
-        <View key={fact.label} className="max-w-full flex-row gap-1 rounded-md bg-subtle px-2 py-1">
+        <View
+          key={fact.label}
+          className="max-w-full flex-row flex-wrap gap-1 rounded-md bg-subtle px-2 py-1"
+        >
           <Text className="text-xs text-foreground-muted">{fact.label}</Text>
           <Text className="shrink font-t3-medium text-xs text-foreground">{fact.value}</Text>
         </View>
@@ -197,7 +201,7 @@ export function BeatCard(props: {
       ) : null}
       {answer === null ? <Facts facts={summary.facts} /> : null}
       {thread === null && child === null ? null : (
-        <View className="flex-row gap-2 pt-1">
+        <View className="flex-row flex-wrap gap-2 pt-1">
           {thread === null ? null : (
             <Button
               size="compact"

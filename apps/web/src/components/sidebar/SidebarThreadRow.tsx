@@ -21,7 +21,7 @@ import {
 import { memo, useState } from "react";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { displayThreadTitle } from "~/i18n";
-import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
+import { threadModelName } from "~/lib/humanizeModelSlug";
 import { cn } from "~/lib/utils";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -354,7 +354,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   );
   const modelLabel = selectedModel
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : (humanizeModelSlug(thread.modelSelection.model) ?? thread.modelSelection.model);
+    : threadModelName(thread.modelSelection.model);
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,
@@ -426,7 +426,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             className={cn(
               "group/sidebar-row group/v2-row relative flex min-h-7.5 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1 text-left text-stardust-body leading-4.5 outline-none transition-colors duration-(--motion-hover)",
               props.isHighlighted || props.isRouteActive
-                ? "bg-(--glimmer-pick) text-sidebar-foreground shadow-glimmer-pick"
+                ? "bg-(--shell-selected-row) text-sidebar-foreground"
                 : "text-sidebar-muted-foreground/80 hover:bg-(--glimmer-hover) hover:text-sidebar-foreground",
               props.isRouteActive &&
                 "before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0.5 before:w-[2.5px] before:rounded-full before:bg-(--glimmer-accent) before:content-['']",

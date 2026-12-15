@@ -141,9 +141,9 @@ function SidebarBot({
           draggable={false}
           params={botThreadParams(history[0] ?? assistant)}
           activeProps={{
-            className: "bg-accent text-foreground font-medium",
+            className: "bg-(--shell-selected-row) text-foreground font-medium",
           }}
-          className="flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-xs text-foreground transition-colors hover:bg-accent"
+          className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-stardust-body text-foreground transition-colors hover:bg-sidebar-row-hover aria-[current=page]:hover:bg-(--shell-selected-row)"
         >
           <AssistantAvatar
             size="sm"
@@ -161,7 +161,7 @@ function SidebarBot({
           <span className="min-w-0 flex-1">
             <span className="block truncate">{assistant.title}</span>
             {machineName ? (
-              <span className="block wrap-anywhere text-2xs font-semibold text-foreground">
+              <span className="block wrap-anywhere text-xs text-muted-foreground">
                 {" "}
                 {machineName}
               </span>
@@ -216,7 +216,7 @@ function SidebarBot({
         )}
       </div>
       {expanded && (
-        <div className="ml-4 mt-0.5 grid gap-0.5 border-l border-border/80 pl-2">
+        <div className="ms-4 mt-0.5 grid gap-0.5 border-s border-border/60 ps-2">
           {history.map((thread) => {
             const isRoot = thread.id === assistant.id;
             return (
@@ -324,8 +324,8 @@ function SidebarBotThread({
         to="/$environmentId/$threadId"
         draggable={false}
         params={botThreadParams(thread)}
-        activeProps={{ className: "bg-accent text-foreground font-medium" }}
-        className="min-w-0 flex-1 truncate rounded-md px-2 py-1 text-xs text-sidebar-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        activeProps={{ className: "bg-(--shell-selected-row) text-foreground font-medium" }}
+        className="min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-foreground aria-[current=page]:hover:bg-(--shell-selected-row)"
       >
         {title}
       </Link>

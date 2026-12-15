@@ -409,7 +409,7 @@ export const SidebarProjectItem = memo(function SidebarProjectItem(props: Sideba
                     <span
                       data-project-machine=""
                       aria-label={projectMachineLabel.tooltip}
-                      className="inline-flex h-4 min-w-9 max-w-[58%] shrink-[4] items-center justify-center rounded bg-(--glimmer-seg,var(--muted)) px-1.5 text-2xs leading-none font-normal text-(--glimmer-t3,var(--muted-foreground))"
+                      className="inline-flex h-4 min-w-9 max-w-[58%] shrink-[4] items-center justify-center rounded bg-(--glimmer-seg,var(--muted)) px-1.5 text-2xs leading-none font-normal text-(--glimmer-t2,var(--muted-foreground))"
                     />
                   }
                   label={projectMachineLabel.tooltip}
@@ -461,7 +461,7 @@ export const SidebarProjectItem = memo(function SidebarProjectItem(props: Sideba
                 </>
               )}
               {!projectExpanded ? (
-                <ChevronRightIcon aria-hidden="true" className="size-3 text-(--glimmer-t3)" />
+                <ChevronRightIcon aria-hidden="true" className="size-3 text-(--glimmer-t2)" />
               ) : null}
             </span>
             {/* Reserves trailing slots on touch devices where overlay buttons stay visible. */}

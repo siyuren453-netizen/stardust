@@ -1,7 +1,7 @@
 import { T } from "gt-react-native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { ComponentProps } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -26,7 +26,7 @@ export function LocalEnvironmentList({
     return (
       <View
         collapsable={false}
-        className="items-center gap-3 rounded-[24px] bg-grouped-card px-6 py-8"
+        className="items-center gap-3 rounded-2xl bg-grouped-card px-6 py-8"
       >
         <View className="h-12 w-12 items-center justify-center rounded-[16px] bg-subtle">
           <SymbolView
@@ -36,9 +36,10 @@ export function LocalEnvironmentList({
             type="monochrome"
           />
         </View>
-        <Text className="text-center text-sm leading-normal text-foreground-muted">
+        <Text className="text-center text-base font-t3-semibold text-foreground">
           <T>No environments connected yet.</T>
-          {"\n"}
+        </Text>
+        <Text className="text-center text-sm text-foreground-muted">
           <T>
             Tap <Text className="font-t3-bold text-foreground">+</Text> to add one.
           </T>
@@ -48,9 +49,12 @@ export function LocalEnvironmentList({
   }
 
   return (
-    <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
-      {environments.map((environment) => (
+    <View collapsable={false} className="overflow-hidden rounded-2xl bg-grouped-card">
+      {environments.map((environment, index) => (
         <View key={environment.environmentId} collapsable={false}>
+          {index > 0 ? (
+            <View className="mx-4 bg-border-subtle" style={{ height: StyleSheet.hairlineWidth }} />
+          ) : null}
           <ConnectionEnvironmentRow
             environment={environment}
             expanded={expandedId === environment.environmentId}

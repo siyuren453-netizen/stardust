@@ -5,7 +5,7 @@ import {
 import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Pressable, View, useWindowDimensions, type ViewInstance } from "react-native";
+import { Pressable, View, type ViewInstance } from "react-native";
 
 import { providerCatalogRefreshError } from "../features/threads/provider-catalog-refresh";
 import type { modelEffortMenu } from "../lib/providerOptions";
@@ -49,7 +49,7 @@ function RefreshChoices(props: RefreshTarget) {
       accessibilityState={{ busy }}
       disabled={busy}
       onPress={() => void reload()}
-      className="min-h-11 items-center justify-center rounded-2xl bg-subtle active:opacity-60"
+      className="min-h-[44px] items-center justify-center rounded-xl bg-subtle active:opacity-60"
     >
       <AppText className="font-t3-medium text-primary">
         {busy ? gt("Refreshing…") : gt("Refresh")}
@@ -72,8 +72,6 @@ export function ModelEffortMenu(props: {
   const anchor = useRef<ViewInstance>(null);
   const [open, setOpen] = useState(false);
   const { menu } = props;
-  const { fontScale, width } = useWindowDimensions();
-  const columns = Math.min(menu.choices.length, fontScale > 1.25 || width < 340 ? 2 : 4);
   const title = localizeReasoningDescriptorLabel(
     menu.descriptor?.label ?? "Reasoning effort",
     messages,
@@ -84,22 +82,22 @@ export function ModelEffortMenu(props: {
   const adjustable = menu.choices.length > 0 && !menu.locked;
   const close = () => setOpen(false);
   return (
-    <View
-      ref={anchor}
-      collapsable={false}
-      style={{ flexShrink: 0, maxWidth: props.compact ? 92 : 112 }}
-    >
+    <View ref={anchor} collapsable={false} className="min-w-[44px] max-w-[44%] shrink-0">
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
         accessibilityState={{ disabled: Boolean(props.disabled), expanded: open }}
         disabled={props.disabled}
-        className="min-h-11 min-w-11 items-center justify-center active:opacity-60"
+        className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-60"
         onPress={() => setOpen(true)}
       >
         <View
-          className="flex-row items-center gap-1 rounded-full px-2.5 py-1.5"
-          style={{ backgroundColor: props.disabled ? tokens.surfaceSubtle : tokens.accentSoft }}
+          className="min-h-[28px] min-w-[44px] self-stretch flex-row items-center justify-center gap-1 rounded-full py-1"
+          style={{
+            backgroundColor: props.disabled ? tokens.surfaceSubtle : tokens.accentSoft,
+            paddingHorizontal: props.compact ? 8 : 10,
+            maxWidth: props.compact ? 96 : 112,
+          }}
         >
           <AppText
             numberOfLines={1}
@@ -123,36 +121,39 @@ export function ModelEffortMenu(props: {
       {open && !props.disabled ? (
         <ComposerChoicePanel anchor={anchor} title={title} onClose={close}>
           {adjustable ? (
-            <View className="flex-row flex-wrap px-1 pb-1">
+            <View accessibilityRole="radiogroup">
               {menu.choices.map((choice) => {
                 const selected = choice.id === menu.currentValue;
                 const name = localizeReasoningEffortLabel(choice.label, messages) ?? choice.label;
                 return (
-                  <View key={choice.id} style={{ width: `${100 / columns}%` }} className="p-1">
-                    <Pressable
-                      accessibilityRole="radio"
-                      accessibilityLabel={name}
-                      accessibilityState={{ selected, checked: selected }}
-                      className="min-h-11 items-center justify-center rounded-2xl px-1 py-2 active:opacity-65"
-                      style={{ backgroundColor: selected ? tokens.accent : tokens.surfaceSubtle }}
-                      onPress={() => {
-                        const change = menu.change(choice.id);
-                        if (!change) return;
-                        close();
-                        props.onChange(change);
-                      }}
+                  <Pressable
+                    key={choice.id}
+                    accessibilityRole="radio"
+                    accessibilityLabel={name}
+                    accessibilityState={{ selected, checked: selected }}
+                    className="min-h-[46px] flex-row items-center gap-3 rounded-xl px-3 py-2 active:bg-subtle"
+                    onPress={() => {
+                      const change = menu.change(choice.id);
+                      if (!change) return;
+                      close();
+                      props.onChange(change);
+                    }}
+                  >
+                    <AppText
+                      className="min-w-0 flex-1 text-base"
+                      style={{ color: selected ? tokens.accentText : tokens.t1 }}
                     >
-                      <AppText
-                        numberOfLines={2}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.78}
-                        className="text-center font-t3-semibold text-sm"
-                        style={{ color: selected ? tokens.accentFg : tokens.t1 }}
-                      >
-                        {name}
-                      </AppText>
-                    </Pressable>
-                  </View>
+                      {name}
+                    </AppText>
+                    {selected ? (
+                      <SymbolView
+                        name="checkmark"
+                        size={17}
+                        weight="semibold"
+                        tintColor={tokens.accentText}
+                      />
+                    ) : null}
+                  </Pressable>
                 );
               })}
             </View>

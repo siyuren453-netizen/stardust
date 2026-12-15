@@ -25,7 +25,7 @@ export function ChatGptUsageSummary({
   );
   if (!usage) return null;
   return (
-    <View className="gap-1">
+    <View className="rounded-2xl bg-grouped-card px-3.5 pt-1 pb-3">
       <View className="flex-row flex-wrap items-center justify-between gap-x-3">
         <View className="max-w-full flex-row items-center gap-2">
           <ProviderIcon provider="codex" size={16} />

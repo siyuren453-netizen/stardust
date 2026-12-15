@@ -353,6 +353,19 @@ export interface LimitAccount {
   }>;
 }
 
+export function magpieQuotaSummary(
+  source: Pick<UsageLimitSourceSnapshot, "kind" | "quotaAccounts">,
+) {
+  if (source.kind !== "http" || source.quotaAccounts?.length !== 1) return null;
+  const aggregate = source.quotaAccounts[0];
+  // Only Magpie's aggregate is public copy. Other account labels can contain login identities.
+  const magpie =
+    aggregate?.id === "magpie-codex" && aggregate.providerInstanceId === "codex"
+      ? /^(Magpie 智能)换号 · (\d+\/\d+ 个账号有额度(?: · \d+ 个未更新)?)$/u.exec(aggregate.label)
+      : null;
+  return magpie ? { name: magpie[1]!, summary: magpie[2]! } : null;
+}
+
 export function collectHttpQuotaSources(
   presentations: LimitPresentations,
   showEnvironmentNames = presentations.size > 1,
@@ -364,9 +377,13 @@ export function collectHttpQuotaSources(
             {
               ...source,
               key: `${environmentId}:${source.id}`,
-              label: showEnvironmentNames
-                ? `${presentation.entry.target.label} · ${source.label}`
-                : source.label,
+              label: (() => {
+                const magpie = magpieQuotaSummary(source);
+                const label = magpie?.name ?? source.label;
+                return showEnvironmentNames
+                  ? `${presentation.entry.target.label} · ${label}`
+                  : label;
+              })(),
             },
           ]
         : [],
@@ -999,9 +1016,11 @@ export function hasProviderUsageLimits(
 function httpQuotaCoveredInstanceIds(sources: UsageLimitSourceSnapshots): ReadonlySet<string> {
   return new Set(
     sources.flatMap((source) =>
-      source.kind === "http" && source.error === undefined
+      source.kind === "http"
         ? (source.quotaAccounts ?? []).flatMap((account) =>
-            account.providerInstanceId ? [String(account.providerInstanceId)] : [],
+            account.providerInstanceId && account.windows.length > 0
+              ? [String(account.providerInstanceId)]
+              : [],
           )
         : [],
     ),

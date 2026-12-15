@@ -56,6 +56,9 @@ const guardChinese = {
   "Save login": "保存登录信息",
   "Isolated browser": "隔离浏览器",
   "Warm up": "预热",
+  "Find an account": "搜索账号或备注",
+  "No matching accounts": "没有匹配的账号",
+  "Clear search": "清除搜索",
   "No accounts": "暂无账号",
   "Refresh checks": "重新核验",
   "Exit verified": "出口已核验",
@@ -822,7 +825,7 @@ export interface GuardView {
   data: GuardOverview | null;
   tab: GuardTab;
   expanded: string;
-  collapsedAccounts: ReadonlySet<string>;
+  expandedAccount: string | null;
   selected: GuardId;
   channel: keyof typeof guardLogKinds;
   logs: GuardLog[];
@@ -850,7 +853,7 @@ export function createGuardView(
     data: null,
     tab: "accounts",
     expanded: "",
-    collapsedAccounts: new Set(),
+    expandedAccount: null,
     selected: "claude1",
     channel: "connections",
     logs: [],
@@ -894,6 +897,11 @@ export function createGuardView(
         lastStatusAt = Date.now();
         patch({
           data,
+          expandedAccount:
+            Array.isArray(data.accounts) &&
+            data.accounts.some((account) => account.id === state.expandedAccount)
+              ? state.expandedAccount
+              : null,
           statusStale: false,
           updatedAt: lastStatusAt,
           error: state.form ? state.error : "",
@@ -1182,9 +1190,7 @@ export function createGuardView(
       patch({ expanded: key === state.expanded ? "" : key });
     },
     toggleAccount(id: string) {
-      const collapsedAccounts = new Set(state.collapsedAccounts);
-      if (!collapsedAccounts.delete(id)) collapsedAccounts.add(id);
-      patch({ collapsedAccounts });
+      patch({ expandedAccount: state.expandedAccount === id ? null : id });
     },
     tab(tab: GuardTab) {
       logGeneration++;
@@ -1193,7 +1199,7 @@ export function createGuardView(
       patch({
         tab,
         expanded: "",
-        collapsedAccounts: new Set(),
+        expandedAccount: null,
         message: "",
         error: "",
         copied: null,

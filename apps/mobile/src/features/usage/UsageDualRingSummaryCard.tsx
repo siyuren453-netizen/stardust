@@ -6,8 +6,8 @@ import Svg, { Circle } from "react-native-svg";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import type { UnifiedQuotaCardModel, UnifiedQuotaDetailTarget } from "../../custom/codexQuotaPool";
-import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import {
   computeUsageWindowMetrics,
   isWeeklyUsageWindow,
@@ -29,11 +29,12 @@ function QuotaRing(props: {
   readonly track: string;
 }) {
   const { radius, percent, color, track } = props;
+  if (percent === null) return null;
   const circumference = 2 * Math.PI * radius;
   return (
     <>
       <Circle cx={CENTER} cy={CENTER} r={radius} stroke={track} strokeWidth={5} fill="none" />
-      {percent !== null && percent > 0 ? (
+      {percent > 0 ? (
         <Circle
           cx={CENTER}
           cy={CENTER}
@@ -60,21 +61,22 @@ export function UsageDualRingSummaryCard(props: {
   readonly onRevealCard: (id: string) => void;
 }) {
   const gt = useGT();
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const tokens = useGlimmerDepthTokens();
   const openDetail = useOpenUsageAccount(props.environmentIds, props.onOpenDetail);
   const entries = props.cards
     .flatMap((card) => {
       const primary = primaryUsageWindow(card.windows);
       if (!primary) return [];
       const weekly = card.windows.find(
-        (window) => window !== primary && isWeeklyUsageWindow(window),
+        (window) =>
+          window !== primary && isWeeklyUsageWindow(window) && Number.isFinite(window.percent),
       );
       return [{ card, primary, weekly }];
     })
     .slice(0, 3);
   if (entries.length === 0) return null;
 
+  const single = entries.length === 1;
   const hasWeekly = entries.some(({ weekly }) => weekly !== undefined);
   const allSession = entries.every(({ primary }) => /^(session|5h)(:|$)/i.test(primary.key));
   const legend = allSession
@@ -90,12 +92,10 @@ export function UsageDualRingSummaryCard(props: {
       testID="usage-dual-ring-summary"
       style={{
         backgroundColor: tokens.surfaceCard,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: tokens.line,
-        borderRadius: 18,
-        paddingHorizontal: 14,
+        borderRadius: 16,
+        paddingHorizontal: 12,
         paddingVertical: 12,
-        gap: 10,
+        gap: 8,
       }}
     >
       <View
@@ -110,7 +110,7 @@ export function UsageDualRingSummaryCard(props: {
         <Text style={{ fontSize: 15, fontWeight: "600", color: tokens.t1 }}>
           {gt("Remaining quota overview")}
         </Text>
-        <Text style={{ fontSize: 11, color: tokens.t3 }}>{legend}</Text>
+        <Text style={{ fontSize: 12, color: tokens.t3 }}>{legend}</Text>
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 4, rowGap: 12 }}>
         {entries.map(({ card, primary, weekly }) => {
@@ -164,10 +164,11 @@ export function UsageDualRingSummaryCard(props: {
                 }
               }}
               style={({ pressed }) => ({
-                flexBasis: RING_SIZE,
+                flexBasis: 78,
                 flexGrow: 1,
                 alignItems: "center",
-                gap: 3,
+                flexDirection: single ? "row" : "column",
+                gap: single ? 14 : 3,
                 opacity: pressed ? 0.7 : 1,
               })}
             >
@@ -207,22 +208,29 @@ export function UsageDualRingSummaryCard(props: {
                   {value}
                 </Text>
               </View>
-              <Text
-                numberOfLines={2}
-                style={{ textAlign: "center", fontSize: 13, fontWeight: "600", color: tokens.t1 }}
-              >
-                {provider}
-              </Text>
-              <Text
-                numberOfLines={2}
-                style={{
-                  textAlign: "center",
-                  fontSize: 12,
-                  color: usageToneColor(tone, tokens, tokens.t2),
-                }}
-              >
-                {subtitle}
-              </Text>
+              <View style={{ flexShrink: 1, maxWidth: "100%", gap: 3 }}>
+                <Text
+                  numberOfLines={2}
+                  style={{
+                    textAlign: single ? "left" : "center",
+                    fontSize: single ? 16 : 13,
+                    fontWeight: "600",
+                    color: tokens.t1,
+                  }}
+                >
+                  {provider}
+                </Text>
+                <Text
+                  numberOfLines={2}
+                  style={{
+                    textAlign: single ? "left" : "center",
+                    fontSize: single ? 14 : 12,
+                    color: usageToneColor(tone, tokens, tokens.t2),
+                  }}
+                >
+                  {subtitle}
+                </Text>
+              </View>
             </Pressable>
           );
         })}

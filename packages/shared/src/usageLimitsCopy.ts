@@ -111,7 +111,7 @@ export function collectLimitNotices(
       if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      if (source.error) {
+      if (source.error && !(source.kind === "http" && (source.quotaAccounts?.length ?? 0) > 0)) {
         notices.add(
           `${label(environmentLabel, sourceName(source.label))}: ${formatUsageErrorForClient(source.error, resolve)}`,
         );

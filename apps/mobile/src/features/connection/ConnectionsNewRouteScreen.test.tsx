@@ -7,6 +7,7 @@ const { Children, harness } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => <>{children}</>,
   harness: {
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
+    cameraGranted: false,
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
   },
@@ -18,13 +19,6 @@ vi.mock("react-native", () => ({
   Linking: { openSettings: vi.fn() },
   StyleSheet: { absoluteFill: {} },
 }));
-vi.mock("react-native-svg", () => ({
-  default: Children,
-  Defs: Children,
-  RadialGradient: Children,
-  Rect: () => null,
-  Stop: () => null,
-}));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({
   StackActions: { replace: vi.fn() },
@@ -35,8 +29,12 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
-  CameraView: () => null,
-  useCameraPermissions: () => [null, vi.fn()],
+  CameraView: ({ onBarcodeScanned }: { onBarcodeScanned: (result: { data: string }) => void }) => (
+    <button onClick={() => onBarcodeScanned({ data: "http://host.test/pair#token=demo" })}>
+      scan
+    </button>
+  ),
+  useCameraPermissions: () => [{ granted: harness.cameraGranted }, vi.fn()],
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: vi.fn(async () => {}),
@@ -154,5 +152,27 @@ it("splits a pasted pairing link and preserves the code during address edits", (
     }
   } finally {
     act(() => root.unmount());
+  }
+});
+
+it("returns to the compact scanner entry after reading a pairing code", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.cameraGranted = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    const scanner = container.querySelector("button");
+    expect(scanner).not.toBeNull();
+    act(() => scanner!.click());
+    expect(container.querySelector("button")).toBeNull();
+    expect(container.textContent).toContain("Tap to scan");
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Code"]')?.value).toBe(
+      "demo",
+    );
+  } finally {
+    act(() => root.unmount());
+    harness.cameraGranted = false;
   }
 });

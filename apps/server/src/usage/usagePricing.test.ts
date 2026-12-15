@@ -429,6 +429,35 @@ describe("usage pricing", () => {
     expect(lookupRate(table, "example-model")).toBeNull();
   });
 
+  it.each(["gpt-6.3-astra", "codex/gpt-6.3-astra", "openai/gpt-6.3-astra"])(
+    "bills %s at long-context prices only above 272k input tokens",
+    (model) => {
+      const table = parseRateTable(BUILTIN_FALLBACK_RATE_DOCUMENT);
+      for (const speed of ["standard", "fast"] as const) {
+        const multiplier = speed === "fast" ? 2 : 1;
+        for (const long of [false, true]) {
+          const input = long ? 270_001 : 270_000;
+          const priced = priceUsage(table, {
+            ...record(model, null, speed),
+            totals: {
+              uncachedInputTokens: input,
+              cachedInputTokens: 1_000,
+              cacheCreationTokens: 1_000,
+              outputTokens: 10_000,
+              reasoningTokens: 0,
+            },
+            cacheCreation1hTokens: 500,
+          });
+          const expected = long
+            ? input * 16 + 1_000 * 0.8 + 500 * (20 + 40) + 10_000 * 60
+            : input * 8 + 1_000 * 0.4 + 500 * (10 + 20) + 10_000 * 40;
+          expect(priced.costUsd).toBeCloseTo((expected * multiplier) / 1_000_000, 10);
+        }
+      }
+      expect(lookupRate(table, "openai/third-party/gpt-6.3-astra")).toBeNull();
+    },
+  );
+
   it("parses built-in fallback rates for mainstream 2026 models, 1h cache writes, fast tiers, and long-context tiers", () => {
     const table = parseRateTable(BUILTIN_FALLBACK_RATE_DOCUMENT);
 
@@ -452,6 +481,32 @@ describe("usage pricing", () => {
       cacheReadCostPerToken: 1e-7,
       cacheCreationCostPerToken: 2.5e-6,
     });
+    expect(lookupRate(table, "gpt-6.3-astra")).toMatchObject({
+      inputCostPerToken: 8e-6,
+      outputCostPerToken: 4e-5,
+      cacheReadCostPerToken: 4e-7,
+      cacheCreationCostPerToken: 1e-5,
+      cacheCreation1hCostPerToken: 2e-5,
+      fast: {
+        inputCostPerToken: 1.6e-5,
+        outputCostPerToken: 8e-5,
+      },
+      contextTiers: [
+        {
+          thresholdTokens: 272_000,
+          rate: {
+            inputCostPerToken: 1.6e-5,
+            outputCostPerToken: 6e-5,
+            fast: {
+              inputCostPerToken: 3.2e-5,
+              outputCostPerToken: 1.2e-4,
+            },
+          },
+        },
+      ],
+    });
+    expect(lookupRate(table, "codex/gpt-6.3-astra")).toEqual(lookupRate(table, "gpt-6.3-astra"));
+    expect(lookupRate(table, "openai/gpt-6.3-astra")).toEqual(lookupRate(table, "gpt-6.3-astra"));
     expect(lookupRate(table, "gemini-4-neon")).toMatchObject({
       inputCostPerToken: 3e-6,
       outputCostPerToken: 1.5e-5,

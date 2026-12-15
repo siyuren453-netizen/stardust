@@ -42,16 +42,12 @@ export function AssistantHubAndroidHeader(props: {
             style={({ pressed }) => ({
               width: 44,
               height: 44,
-              borderRadius: 22,
-              backgroundColor: depthTokens.surfacePill,
-              borderWidth: 1,
-              borderColor: depthTokens.pillEdge,
               alignItems: "center",
               justifyContent: "center",
               opacity: pressed ? 0.72 : 1,
             })}
           >
-            <SymbolView name="chevron.left" size={18} tintColor={depthTokens.t1} />
+            <SymbolView name="chevron.left" size={20} tintColor={depthTokens.t1} />
           </Pressable>
         ) : (
           <DrawerMenuButton />
@@ -60,7 +56,7 @@ export function AssistantHubAndroidHeader(props: {
           accessibilityRole="header"
           numberOfLines={1}
           style={{
-            fontSize: 22,
+            fontSize: 20,
             lineHeight: 28,
             fontWeight: "600",
             letterSpacing: -0.44,
@@ -71,7 +67,7 @@ export function AssistantHubAndroidHeader(props: {
           {gt("Assistants")}
         </AppText>
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 0 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Search")}
@@ -79,10 +75,6 @@ export function AssistantHubAndroidHeader(props: {
           style={({ pressed }) => ({
             width: 44,
             height: 44,
-            borderRadius: 22,
-            backgroundColor: props.searchOpen ? depthTokens.chipActiveBg : depthTokens.surfacePill,
-            borderWidth: 1,
-            borderColor: depthTokens.pillEdge,
             alignItems: "center",
             justifyContent: "center",
             opacity: pressed ? 0.72 : 1,
@@ -90,8 +82,8 @@ export function AssistantHubAndroidHeader(props: {
         >
           <SymbolView
             name="magnifyingglass"
-            size={18}
-            tintColor={props.searchOpen ? depthTokens.chipActiveFg : depthTokens.t1}
+            size={20}
+            tintColor={props.searchOpen ? depthTokens.accentText : depthTokens.t1}
           />
         </Pressable>
         <Pressable
@@ -101,16 +93,12 @@ export function AssistantHubAndroidHeader(props: {
           style={({ pressed }) => ({
             width: 44,
             height: 44,
-            borderRadius: 22,
-            backgroundColor: depthTokens.surfacePill,
-            borderWidth: 1,
-            borderColor: depthTokens.pillEdge,
             alignItems: "center",
             justifyContent: "center",
             opacity: pressed ? 0.72 : 1,
           })}
         >
-          <SymbolView name="plus" size={18} tintColor={depthTokens.t1} />
+          <SymbolView name="plus" size={20} tintColor={depthTokens.t1} />
         </Pressable>
       </View>
     </View>

@@ -9,7 +9,6 @@ import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -50,6 +49,7 @@ import {
 } from "./home-route-visibility";
 import {
   buildHomeProjectScopes,
+  filterHomeThreadsByScope,
   isAssistantOwnedThread,
   resolveHomeAssistantChatTarget,
   resolveHomeProjectFilterScope,
@@ -64,7 +64,11 @@ import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmptyDetail";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
-import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import {
+  buildHomeListFilterMenuItems,
+  homeListFilterEnvironments,
+  homeListFilterProjects,
+} from "./home-list-filter-menu";
 
 export function HomeRouteScreen() {
   const gt = useGT();
@@ -191,9 +195,10 @@ export function HomeRouteScreen() {
   const { openPendingTask, confirmDeletePendingTask } =
     usePendingTaskListActions(selectThreadRoute);
   const environments = homeListFilterEnvironments(workspaceEnvironments);
-  const pairedEnvironments = homeListFilterEnvironments(workspaceEnvironments, {
-    includeDisabled: true,
-  });
+  const pairedEnvironments = useMemo(
+    () => homeListFilterEnvironments(workspaceEnvironments, { includeDisabled: true }),
+    [workspaceEnvironments],
+  );
   const availableEnvironmentIds = useMemo(
     () => new Set(pairedEnvironments.map((environment) => environment.environmentId)),
     [pairedEnvironments],
@@ -219,20 +224,27 @@ export function HomeRouteScreen() {
       ),
     [listOptions.projectGroupingMode, projects, selectedEnvironmentId, m],
   );
+  const sessionThreads = useMemo(() => filterHomeThreadsByScope(threads, "sessions"), [threads]);
   const projectFilterOptions = useMemo(
     () =>
-      pickableProjectGroups(
+      homeListFilterProjects(
         sortHomeProjectScopes({
           scopes: projectScopes,
-          threads,
-          pendingTasks: [],
-          projectSortOrder: "updated_at",
+          threads: sessionThreads,
+          pendingTasks,
+          projectSortOrder: listOptions.projectSortOrder,
         }),
-      ).map((scope) => ({
-        key: scope.key,
-        label: scope.title,
-      })),
-    [projectScopes, threads],
+        pairedEnvironments,
+        m,
+      ),
+    [
+      projectScopes,
+      sessionThreads,
+      pendingTasks,
+      listOptions.projectSortOrder,
+      pairedEnvironments,
+      m,
+    ],
   );
   const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, listOptions);
   const selectedProjectKey = selectedProjectScope?.key ?? null;
@@ -359,13 +371,13 @@ export function HomeRouteScreen() {
           onOpenArchivedThread={handleOpenArchivedThread}
           onOpenArchive={handleOpenArchive}
           pendingTasks={pendingTasks}
-          projectGroupingMode={listOptions.projectGroupingMode}
+          filterProjects={projectFilterOptions}
           projects={projects}
-          projectSortOrder={listOptions.projectSortOrder}
+          sessionThreads={sessionThreads}
           savedConnectionsById={savedConnectionsById}
           searchQuery={searchQuery}
           selectedEnvironmentId={selectedEnvironmentId}
-          selectedProjectKey={selectedProjectKey}
+          selectedProjectScope={selectedProjectScope}
           threads={threads}
           visible={visible}
         />

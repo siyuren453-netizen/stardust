@@ -541,14 +541,14 @@ export function WorkbenchInbox({
               >
                 <span>{uiText("Needs my attention")}</span>
                 {nextShortcut && attention.length > 0 ? (
-                  <span className="tracking-normal opacity-0 transition-opacity group-hover/inbox-cap:opacity-70 motion-reduce:transition-none">
+                  <span className="min-w-0 truncate tracking-normal opacity-0 transition-opacity group-hover/inbox-cap:opacity-100 motion-reduce:transition-none">
                     {uiText("Next item {shortcut}", { shortcut: nextShortcut })}
                   </span>
                 ) : null}
                 <span
                   ref={badgeRef}
                   aria-label={uiText("{count} items", { count: allRows.length })}
-                  className="ml-auto min-w-5 rounded-full bg-sidebar-border/50 px-1.5 text-center font-semibold tracking-normal tabular-nums text-sidebar-muted-foreground transition-colors duration-(--motion-hover) ease-standard motion-reduce:transition-none"
+                  className="ms-auto min-w-5 shrink-0 px-1 text-center font-medium tracking-normal tabular-nums text-sidebar-muted-foreground transition-colors duration-(--motion-hover) ease-standard motion-reduce:transition-none"
                 >
                   {allRows.length}
                 </span>
@@ -585,7 +585,7 @@ export function WorkbenchInbox({
                               else if (thread) openThread(thread);
                             }}
                             aria-current={activeKey === key ? "page" : undefined}
-                            className="relative block w-full min-w-0 rounded-lg py-1.5 pe-2 ps-5 text-left outline-none hover:bg-sidebar-row-hover active:bg-sidebar-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-sidebar-row-active"
+                            className="relative block w-full min-w-0 rounded-lg py-1.5 pe-2 ps-5 text-left outline-none hover:bg-sidebar-row-hover active:bg-sidebar-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--shell-selected-row)"
                           >
                             {thread && !boardTask ? null : (
                               <span
@@ -717,7 +717,7 @@ export function WorkbenchInbox({
                           data-inbox-done-thread={thread.id}
                           onClick={() => navigate(ref)}
                           aria-current={activeKey === inboxThreadKey(thread) ? "page" : undefined}
-                          className="relative block w-full min-w-0 rounded-lg py-1.5 pe-2 ps-5 text-left opacity-65 outline-none transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none hover:bg-sidebar-row-hover hover:opacity-100 active:bg-sidebar-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-sidebar-row-active aria-[current=page]:opacity-100"
+                          className="relative block w-full min-w-0 rounded-lg py-1.5 pe-2 ps-5 text-left opacity-65 outline-none transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none hover:bg-sidebar-row-hover hover:opacity-100 active:bg-sidebar-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--shell-selected-row) aria-[current=page]:opacity-100"
                         >
                           <span className="workbench-row-fade flex min-w-0 items-baseline gap-2">
                             <span className="min-w-0 flex-1 truncate text-stardust-body leading-4.5 text-sidebar-foreground">

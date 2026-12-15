@@ -15,6 +15,8 @@ import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgro
 import { hubRoutes } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -36,6 +38,9 @@ import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
+const encodeHttpIdentity = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Tuple([Schema.String, UsageLimitSourceConfig, Schema.String])),
+);
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
   response: HttpClientResponse.HttpClientResponse,
@@ -157,7 +162,13 @@ export const make = Effect.gen(function* () {
     return settingsSecretLiteral(resolved.managementKey);
   });
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
-  const transientHttpMisses = new Map<string, number>();
+  const digest = yield* Digest.Digest;
+  // Bind only the currently published readings to this machine's source and resolved login.
+  // Neither the URL nor the credential digest belongs in the wire snapshot.
+  const httpIdentities = new WeakMap<
+    NonNullable<UsageLimitSourceSnapshot["quotaAccounts"]>,
+    string
+  >();
   const changes = yield* Effect.acquireRelease(
     PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>(),
     PubSub.shutdown,
@@ -184,11 +195,9 @@ export const make = Effect.gen(function* () {
     const managementKey = yield* readManagementKey(config);
     if (config.kind === "http") {
       if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) {
-        transientHttpMisses.delete(String(id));
         return { ...base, accounts: [], error: "Invalid HTTP quota source URL." };
       }
       if (typeof config.managementKey !== "string" && !managementKey) {
-        transientHttpMisses.delete(String(id));
         return { ...base, accounts: [], error: "Could not resolve the quota source token." };
       }
       const request = HttpClientRequest.get(url).pipe(
@@ -214,31 +223,41 @@ export const make = Effect.gen(function* () {
         }),
         Effect.result,
       );
+      const identity = Hex.encode(
+        yield* digest
+          .digest(
+            Digest.sha256,
+            new TextEncoder().encode(encodeHttpIdentity([id, config, managementKey])),
+          )
+          .pipe(Effect.orDie),
+      );
       if (result._tag === "Success") {
-        transientHttpMisses.delete(String(id));
+        httpIdentities.set(result.success.accounts, identity);
         return { ...base, accounts: [], quotaAccounts: result.success.accounts };
       }
-      yield* Effect.logDebug("HTTP usage limit source read failed", { id, cause: result.failure });
+      const error = "Could not read the HTTP quota source.";
+      yield* Effect.logDebug("HTTP usage limit source read failed", {
+        id,
+        type: result.failure._tag,
+      });
       if (isTransientHttpQuotaError(result.failure)) {
-        const misses = (transientHttpMisses.get(String(id)) ?? 0) + 1;
-        transientHttpMisses.set(String(id), misses);
-        if (misses < 2) {
-          const previous = (yield* Ref.get(stateRef)).find(
-            (candidate) => candidate.id === id && candidate.kind === "http",
-          );
-          if (previous?.quotaAccounts && previous.quotaAccounts.length > 0) {
-            return {
-              ...base,
-              checkedAt: previous.checkedAt,
-              accounts: [],
-              quotaAccounts: previous.quotaAccounts,
-            };
-          }
+        const previous = (yield* Ref.get(stateRef)).find(
+          (candidate) => candidate.id === id && candidate.kind === "http",
+        );
+        if (
+          previous?.quotaAccounts?.length &&
+          httpIdentities.get(previous.quotaAccounts) === identity
+        ) {
+          return {
+            ...base,
+            checkedAt: previous.checkedAt,
+            accounts: [],
+            quotaAccounts: previous.quotaAccounts,
+            error,
+          };
         }
-      } else {
-        transientHttpMisses.delete(String(id));
       }
-      return { ...base, accounts: [], error: "Could not read the HTTP quota source." };
+      return { ...base, accounts: [], error };
     }
     if (managementKey.length === 0) {
       return { ...base, accounts: [], error: missingManagementKey(config) };

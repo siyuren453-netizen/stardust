@@ -134,6 +134,13 @@ export function AgentActivityWidget(
         >
           {row.threadTitle}
         </Text>
+        {row.modelTitle ? (
+          <Text
+            modifiers={[font({ size: 10 }), foregroundStyle(secondaryForeground), lineLimit(1)]}
+          >
+            {row.modelTitle}
+          </Text>
+        ) : null}
         <Text
           modifiers={[
             font({ weight: "medium", size: 11 }),
@@ -156,7 +163,7 @@ export function AgentActivityWidget(
           {row.threadTitle}
         </Text>
         <Text modifiers={[font({ size: 11 }), foregroundStyle(secondaryForeground), lineLimit(1)]}>
-          {row.projectTitle}
+          {[row.modelTitle, row.projectTitle].filter(Boolean).join(" · ")}
         </Text>
         <Spacer minLength={8} />
         <Text

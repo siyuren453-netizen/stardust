@@ -12,7 +12,6 @@ import {
   useState,
 } from "react";
 
-import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import {
   BackgroundThreadContext,
@@ -24,7 +23,6 @@ import {
   threadRouteTargetKey,
 } from "../components/chat/threadKeepAlive";
 import { useComposerDraftStore } from "../composerDraftStore";
-import { SplitWorkbenchHost } from "../custom/SplitWorkbenchHost";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { readThreadShells } from "../state/entities";
 import { environmentThreadShells } from "../state/threads";
@@ -46,6 +44,11 @@ const PanoramicFlowView = lazy(() =>
 );
 const SystemMetricsPage = lazy(() =>
   import("../custom/SystemMetricsPage").then((mod) => ({ default: mod.SystemMetricsPage })),
+);
+const KeepAliveWorkbench = lazy(() =>
+  import("../components/chat/KeepAliveWorkbench").then((mod) => ({
+    default: mod.KeepAliveWorkbench,
+  })),
 );
 
 // Isolate parked keep-alive layers from layout/paint propagation while keeping style recalculation
@@ -96,22 +99,6 @@ function resolveKeepAliveUtilityPage(pathname: string): KeepAliveUtilityPage | n
       return null;
   }
 }
-
-const KeepAliveWorkbench = memo(function KeepAliveWorkbench({
-  target,
-  background,
-  keepAliveHidden,
-}: {
-  readonly target: ThreadRouteTarget;
-  readonly background: boolean;
-  readonly keepAliveHidden: boolean;
-}) {
-  return (
-    <SplitWorkbenchHost primaryTarget={target} suspended={false} background={background}>
-      <ThreadRouteView target={target} background={background} keepAliveHidden={keepAliveHidden} />
-    </SplitWorkbenchHost>
-  );
-});
 
 const KeepAliveUtilitySlot = memo(function KeepAliveUtilitySlot({
   pageKey,
@@ -298,11 +285,12 @@ function ChatRouteLayout() {
                 : "pointer-events-none invisible absolute inset-0 -z-10 flex min-h-0 min-w-0 overflow-hidden"
             }
           >
-            <KeepAliveWorkbench
-              target={workbenchTarget}
-              background={effectiveWorkbenchKeepAliveHidden}
-              keepAliveHidden={effectiveWorkbenchKeepAliveHidden}
-            />
+            <Suspense fallback={null}>
+              <KeepAliveWorkbench
+                target={workbenchTarget}
+                background={effectiveWorkbenchKeepAliveHidden}
+              />
+            </Suspense>
           </div>
         ) : null}
         {KEEP_ALIVE_UTILITY_PAGES.map((pageKey) =>

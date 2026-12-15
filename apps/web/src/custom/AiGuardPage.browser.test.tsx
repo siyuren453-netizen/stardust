@@ -77,19 +77,24 @@ vi.mock("./customHttpClient", () => ({
           browserGrants: i === 1 ? ["geolocation"] : [],
         })),
       })),
-      accounts: ["claude", "codex", "devin", "codex", "codex", "codex", "codex"].map(
-        (provider, i) => ({
+      accounts: Array.from({ length: 12 }, (_, i) => {
+        const provider = i === 0 ? "claude" : i === 2 ? "devin" : "codex";
+        return {
           provider,
           id: String(i),
           ref: String(i),
-          name: "sample" + i + "@example.org",
+          name: i === 11 ? `sample11.${"long".repeat(12)}@example.org` : `sample${i}@example.org`,
           plan: "Pro",
           ready: true,
           state: i === 6 ? "守卫未就绪" : "运行中",
           week: { used: 20, resetsAt: i === 6 ? "2099-01-02T03:00:00Z" : undefined },
-          five: { used: 30, stale: provider === "claude" },
-        }),
-      ),
+          five: {
+            used: 30,
+            stale: provider === "claude",
+            resetsAt: i === 6 ? "2099-01-01T03:00:00Z" : undefined,
+          },
+        };
+      }),
       notes: {},
       codes: fixture.saved
         ? [
@@ -173,19 +178,22 @@ it("reads provider quotas only when the user refreshes the account overview", as
   await using screen = await render(<AiGuardPage />);
   await expect.element(page.getByText("sample0@example.org")).toBeVisible();
   expect(fixture.requests).toHaveBeenCalledExactlyOnceWith("/api/custom/ai-guard/status");
+  const account = page.getByRole("button", { name: /sample0@example.org/ });
+  await account.click();
   await page.getByRole("button", { name: "刷新额度" }).click();
   await expect.element(page.getByText("Devin 额度未完全更新")).toBeVisible();
+  await expect.element(account).toHaveAttribute("aria-expanded", "true");
   expect(fixture.requests).toHaveBeenLastCalledWith("/api/custom/ai-guard/refreshQuotas");
   await page.getByText("密码库", { exact: true }).click();
   expect(screen.container.textContent).not.toContain("未完全更新");
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   expect(fixture.requests).toHaveBeenLastCalledWith("/api/custom/ai-guard/status");
+  await page.getByText("账号", { exact: true }).click();
+  await expect.element(account).toHaveAttribute("aria-expanded", "false");
 });
-it("renders a native overview with real provider marks, expandable actions and no iframe", async () => {
+it("shows every account with its provider mark and opens just one set of details", async () => {
   using _locale = testUiLocale("zh-CN");
   fixture.saved = false;
-  fixture.save.mockReset();
-  fixture.requests.mockClear();
   await page.viewport(1120, 812);
   await using screen = await render(<AiGuardPage />);
   await expect.element(page.getByText("sample1@example.org")).toBeVisible();
@@ -194,35 +202,60 @@ it("renders a native overview with real provider marks, expandable actions and n
   for (const element of screen.container.querySelectorAll("section h2")) {
     const logo = element.querySelector("svg");
     expect(logo?.getAttribute("viewBox")).not.toBe("0 0 24 24");
-    expect(
-      element
-        .closest("section")
-        ?.querySelector("div > div > button[aria-expanded] svg")
-        ?.isEqualNode(logo),
-    ).toBe(true);
+    const rows = element.closest("section")!.querySelectorAll("div > div > button[aria-expanded]");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.querySelector("svg")?.isEqualNode(logo)).toBe(true);
+      expect(row.getAttribute("aria-expanded")).toBe("false");
+    }
   }
   const saveActions = page.getByRole("button", { name: "保存登录信息" });
-  expect(saveActions.elements()).toHaveLength(7);
+  expect(page.getByRole("button", { name: /@example.org/ }).elements()).toHaveLength(12);
+  expect(saveActions.elements()).toHaveLength(0);
+  expect(screen.container.textContent).not.toContain("运行中");
   const codex = page.getByRole("button", { name: /^Codex/ });
-  const fifth = page.getByRole("button", { name: /sample6@example.org/ });
-  await expect.element(fifth).toHaveAttribute("aria-expanded", "true");
-  await expect.element(fifth.getByText("守卫未就绪")).toBeVisible();
-  await expect.element(page.getByText("7 天重置")).toBeVisible();
+  const issue = page.getByRole("button", { name: /sample6@example.org/ });
+  await expect.element(issue.getByText("守卫未就绪")).toBeVisible();
+  expect(issue.element().textContent).toMatch(/5 小时\s*70%/);
+  expect(issue.element().textContent).toMatch(/7 天\s*80%/);
+  await expect.element(page.getByText("7 天重置")).not.toBeInTheDocument();
   await page.viewport(320, 720);
   const viewport = screen.container.querySelector('[data-slot="scroll-area-viewport"]')!;
   expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth + 1);
-  await fifth.click();
+  await issue.getByText("70%").click();
+  await expect.element(issue).toHaveAttribute("aria-expanded", "true");
+  await expect.element(page.getByText("5 小时重置")).toBeVisible();
+  await expect.element(page.getByText("7 天重置")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "编辑备注" })).toBeVisible();
+  const longAccount = page.getByRole("button", { name: /sample11\./ });
+  const longName = longAccount.getByText(/sample11\./).element();
+  expect(longName.scrollWidth).toBeGreaterThan(longName.clientWidth);
+  longAccount.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(longAccount).toHaveAttribute("aria-expanded", "true");
+  await expect.element(issue).toHaveAttribute("aria-expanded", "false");
   await expect.element(page.getByText("7 天重置")).not.toBeInTheDocument();
-  expect(saveActions.elements()).toHaveLength(6);
+  expect(saveActions.elements()).toHaveLength(1);
+  expect(longName.scrollWidth).toBeLessThanOrEqual(longName.clientWidth + 1);
+  expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth + 1);
+  await userEvent.keyboard(" ");
+  await expect.element(longAccount).toHaveAttribute("aria-expanded", "false");
   await codex.click();
-  await expect.element(fifth).not.toBeInTheDocument();
-  expect(saveActions.elements()).toHaveLength(2);
+  await expect.element(issue).not.toBeInTheDocument();
   await codex.click();
-  await expect.element(fifth).toHaveAttribute("aria-expanded", "false");
-  expect(saveActions.elements()).toHaveLength(6);
+  await expect.element(issue).toHaveAttribute("aria-expanded", "false");
+});
+it("saves the selected account and keeps vault actions independent of the account list", async () => {
+  using _locale = testUiLocale("zh-CN");
+  fixture.saved = false;
+  fixture.save.mockReset();
+  fixture.requests.mockClear();
   await page.viewport(1120, 812);
+  await using screen = await render(<AiGuardPage />);
+  await page.getByRole("button", { name: /sample0@example.org/ }).click();
+  await page.getByRole("button", { name: /sample1@example.org/ }).click();
   expect(screen.container.textContent?.match(/sample1@example.org/g)).toHaveLength(1);
-  await saveActions.first().click();
+  await page.getByRole("button", { name: "保存登录信息" }).click();
   await expect.element(page.getByRole("dialog")).toBeVisible();
   await expect.element(page.getByLabelText("登录账号")).toHaveValue("sample1@example.org");
   await expect.element(page.getByLabelText("登录账号")).toHaveAttribute("autocomplete", "username");
@@ -252,6 +285,7 @@ it("renders a native overview with real provider marks, expandable actions and n
   await expect.element(page.getByText("工作账号")).toBeVisible();
   expect(screen.container.textContent).not.toContain("@example.org");
   await page.viewport(320, 720);
+  const viewport = screen.container.querySelector('[data-slot="scroll-area-viewport"]')!;
   expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth + 1);
   const saved = page.getByRole("button", { name: /工作账号/ });
   await expect.element(saved).toHaveAttribute("aria-expanded", "true");

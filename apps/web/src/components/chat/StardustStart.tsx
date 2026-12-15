@@ -87,12 +87,12 @@ function ResumeTile({
     <button
       type="button"
       onClick={onOpen}
-      className="stardust-resume-tile min-w-0 rounded-xl bg-card p-3 text-left shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="stardust-resume-tile min-w-0 cursor-pointer rounded-xl bg-muted/45 px-3 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      <strong className="block truncate text-xs font-semibold">
+      <strong className="block truncate text-stardust-body font-medium">
         {stardustDisplayText(board?.title ?? thread.title)}
       </strong>
-      <small className="mt-1 block text-2xs text-muted-foreground">
+      <small className="mt-0.5 block truncate text-xs text-muted-foreground">
         {startRelativeTime(thread.updatedAt, now, uiText)}
         {total > 0
           ? ` · ${uiText("Step {done}/{total}", { done: Math.min(total, done + 1), total })}`
@@ -100,11 +100,11 @@ function ResumeTile({
       </small>
       <span className="mt-2 flex items-center gap-2">
         <span
-          className={`rounded-full px-2 py-0.5 text-3xs font-medium ${
+          className={`min-w-0 truncate rounded-md px-1.5 py-0.5 text-2xs font-medium ${
             tone === "destructive"
               ? "bg-destructive/10 text-destructive"
               : tone === "warning"
-                ? "bg-warning/10 text-warning"
+                ? "bg-warning/10 text-warning-foreground"
                 : "bg-muted text-muted-foreground"
           }`}
         >
@@ -225,7 +225,7 @@ export function StardustStart({
           <h2 className="mb-2 text-xs font-medium text-muted-foreground">
             {uiText("Continue working")}
           </h2>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
             {candidates.map(({ thread, status, board }, index) => (
               <ResumeTile
                 key={thread.id}
@@ -250,7 +250,7 @@ export function StardustStart({
           >
             {uiText("Frequent starters")}
           </h2>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
             {frequent.map(([name, count]) => {
               const skill = skills.find((s) => s.name === name);
               return (
@@ -258,7 +258,7 @@ export function StardustStart({
                   key={name}
                   type="button"
                   aria-description={uiText("Used {count} times", { count })}
-                  className="stardust-resume-tile flex min-w-0 items-center gap-2 rounded-xl bg-card p-3 text-left shadow-sm"
+                  className="stardust-resume-tile flex min-w-0 cursor-pointer items-center gap-2 rounded-xl p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   onClick={() => {
                     const store = useComposerDraftStore.getState();
                     const existing = store.getComposerDraft(target)?.prompt ?? "";
@@ -268,15 +268,15 @@ export function StardustStart({
                 >
                   <span
                     aria-hidden
-                    className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
                   >
                     <BotIcon className="size-4" strokeWidth={1.7} />
                   </span>
                   <span className="min-w-0">
-                    <strong className="block truncate text-xs font-semibold">
+                    <strong className="block truncate text-stardust-body font-medium">
                       {skill?.displayName ?? uiText("Use skill")}
                     </strong>
-                    <small className="block truncate font-mono text-3xs text-muted-foreground">
+                    <small className="block truncate font-mono text-2xs text-muted-foreground">
                       ${name}
                     </small>
                   </span>
@@ -297,17 +297,6 @@ export function StardustSky() {
       className="pointer-events-none absolute inset-0 overflow-hidden"
     >
       <div className="stardust-nebula absolute inset-0" />
-      {Array.from({ length: 28 }, (_, i) => (
-        <span
-          key={i}
-          className="stardust-star absolute size-0.5 rounded-full bg-primary"
-          style={{
-            left: `${12 + ((i * 31) % 77)}%`,
-            top: `${15 + ((i * 17) % 65)}%`,
-            animationDelay: `${(i % 6) * 0.04}s`,
-          }}
-        />
-      ))}
     </div>
   );
 }

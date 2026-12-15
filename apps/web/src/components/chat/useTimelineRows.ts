@@ -1,5 +1,6 @@
 import { useLocale, useMessages } from "gt-react";
 import { useState } from "react";
+import { createTimelineProjectionCache } from "../../hooks/timelineProjectionCache";
 import {
   computeStableMessagesTimelineRows,
   handoffRunsSignature,
@@ -14,31 +15,10 @@ import { type HandoffTimelineRun } from "./V2LifecycleRow";
 type MessagesTimelineRowsProjection = ReturnType<typeof deriveMessagesTimelineRowsWithState>;
 
 const EMPTY_TIMELINE_RUNS: ReadonlyArray<HandoffTimelineRun> = [];
-const MAX_CACHED_ROW_PROJECTIONS = 16;
-const cachedRowProjections = new Map<string, MessagesTimelineRowsProjection>();
-
-function readCachedRowProjection(
-  cacheKey: string,
-  input: MessagesTimelineRowsInput,
-): MessagesTimelineRowsProjection | null {
-  const cached = cachedRowProjections.get(cacheKey);
-  if (!cached || !sameRowsInput(cached.input, input)) return null;
-  cachedRowProjections.delete(cacheKey);
-  cachedRowProjections.set(cacheKey, cached);
-  return cached;
-}
-
-function writeCachedRowProjection(
-  cacheKey: string,
-  projection: MessagesTimelineRowsProjection,
-): void {
-  cachedRowProjections.delete(cacheKey);
-  cachedRowProjections.set(cacheKey, projection);
-  if (cachedRowProjections.size > MAX_CACHED_ROW_PROJECTIONS) {
-    const oldest = cachedRowProjections.keys().next().value;
-    if (oldest !== undefined) cachedRowProjections.delete(oldest);
-  }
-}
+const cachedRowProjections = createTimelineProjectionCache<
+  MessagesTimelineRowsInput,
+  MessagesTimelineRowsProjection
+>(sameRowsInput);
 
 export function useStableHandoffRuns(
   runs: ReadonlyArray<HandoffTimelineRun>,
@@ -79,21 +59,21 @@ export function useIncrementalTimelineRows(
   const resolve = useMessages();
   const cacheKey = `${identity}\u0000${locale}`;
   const [state, setState] = useState(() => {
-    const reused = readCachedRowProjection(cacheKey, input);
+    const reused = cachedRowProjections.read(cacheKey, input);
     const projection = reused ?? deriveMessagesTimelineRowsWithState(input, null, resolve);
-    if (reused === null) writeCachedRowProjection(cacheKey, projection);
+    if (reused === null) cachedRowProjections.write(cacheKey, projection);
     return { identity, input, locale, projection };
   });
   const reusable = state.identity === identity && state.locale === locale;
   if (reusable && sameRowsInput(state.input, input)) {
     return state.projection.rows;
   }
-  const shared = readCachedRowProjection(cacheKey, input);
+  const shared = cachedRowProjections.read(cacheKey, input);
   const projection =
     shared ??
     deriveMessagesTimelineRowsWithState(input, reusable ? state.projection : null, resolve);
   if (shared === null) {
-    writeCachedRowProjection(cacheKey, projection);
+    cachedRowProjections.write(cacheKey, projection);
   }
   setState({ identity, input, locale, projection });
   return projection.rows;

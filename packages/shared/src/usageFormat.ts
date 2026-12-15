@@ -65,6 +65,14 @@ export function usageSourceMessages(
     ) {
       continue;
     }
+    if (
+      source.fingerprint.provider === "cursor" &&
+      source.status === "missing" &&
+      source.malformedRecords === 0 &&
+      source.message === "Cursor account usage is off on this environment."
+    ) {
+      continue;
+    }
     let message = source.message;
     if (source.malformedRecords > 0) {
       const key = sourceKey(source.fingerprint);
@@ -215,16 +223,9 @@ export function enumerateHourStarts(sinceTime: string, untilTime: string): reado
 }
 
 function hourOptions(hour12: boolean): Intl.DateTimeFormatOptions {
-  return hour12 ? { hour: "numeric", hour12: true } : { hour: "2-digit", hourCycle: "h23" };
-}
-
-function formatHour(formatter: Intl.DateTimeFormat, date: Date, hour12: boolean): string {
-  if (hour12) return formatter.format(date);
-  // Rolling buckets can start between whole hours, but their labels always name the hour.
-  return formatter
-    .formatToParts(date)
-    .map((part) => (part.type === "hour" ? `${part.value}:00` : part.value))
-    .join("");
+  return hour12
+    ? { hour: "numeric", minute: "2-digit", hour12: true }
+    : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
 }
 
 /**
@@ -258,13 +259,13 @@ export function formatHourShort(
     (offset) => wallHourFormat.format(new Date(instant.getTime() + offset)) === wallHour,
   );
 
-  if (!isRepeatedHour) return formatHour(hourFormat, instant, hour12);
+  if (!isRepeatedHour) return hourFormat.format(instant);
   const zonedHourFormat = dateTimeFormatter(intlLocale, {
     ...options,
     ...hourOptions(hour12),
     timeZoneName: "short",
   });
-  return formatHour(zonedHourFormat, instant, hour12);
+  return zonedHourFormat.format(instant);
 }
 
 export function formatDateTimeShort(
@@ -281,7 +282,7 @@ export function formatDateTimeShort(
     day: "numeric",
     ...hourOptions(hour12),
   });
-  return formatHour(dateHourFormat, date, hour12);
+  return dateHourFormat.format(date);
 }
 
 export function formatRelativeHourShort(

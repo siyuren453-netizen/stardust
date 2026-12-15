@@ -26,7 +26,7 @@ function Shell({
 }
 
 const outlineClasses =
-  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-input";
+  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-input after:transition-colors focus-within:after:border-ring/60 motion-reduce:after:transition-none";
 
 function Host({ className, ...props }: ComponentProps<"div">) {
   return (

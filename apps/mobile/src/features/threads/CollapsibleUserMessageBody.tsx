@@ -8,6 +8,7 @@ import {
   type ViewInstance,
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 
 const FOLDED_HEIGHT = 176;
@@ -64,11 +65,16 @@ export function CollapsibleUserMessageBody(props: {
           accessibilityRole="button"
           accessibilityState={{ expanded: props.expanded }}
           onPress={props.onToggle}
-          className="mt-1.5 min-h-11 items-end justify-center active:opacity-70"
+          className="min-h-[44px] flex-row items-center justify-end gap-1.5 active:opacity-70"
         >
-          <Text className="font-t3-medium text-xs text-user-bubble-foreground-muted">
+          <Text className="shrink font-t3-medium text-xs text-user-bubble-foreground-muted">
             {props.expanded ? <T>Show less</T> : <T>Show full message</T>}
           </Text>
+          <SymbolView
+            name={props.expanded ? "chevron.up" : "chevron.down"}
+            size={11}
+            tintColorClassName="accent-user-bubble-foreground-muted"
+          />
         </Pressable>
       ) : null}
     </View>

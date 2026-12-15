@@ -29,7 +29,7 @@ import * as Order from "effect/Order";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
-import { scopedProjectKey } from "../../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import type { ThreadListV2ListItem } from "../threads/threadListV2";
 
@@ -238,6 +238,40 @@ export function filterHomeThreadsByScope(
     return threads.filter((thread) => isAssistantOwnedThread(thread));
   }
   return threads.filter((thread) => !isAssistantOwnedThread(thread));
+}
+
+export function hasHomeListActivity(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly pendingTasks: readonly Pick<PendingNewTask, "environmentId" | "projectId">[];
+  readonly environmentId: EnvironmentId | null;
+  readonly projectRefs: readonly ScopedProjectRef[] | null;
+  readonly now: string;
+  readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly queuedThreadKeys: ReadonlySet<string>;
+}): boolean {
+  const projectKeys = input.projectRefs
+    ? new Set(input.projectRefs.map((ref) => scopedProjectKey(ref.environmentId, ref.projectId)))
+    : null;
+  const matches = (entry: Pick<PendingNewTask, "environmentId" | "projectId">) =>
+    (input.environmentId === null || entry.environmentId === input.environmentId) &&
+    (projectKeys === null ||
+      projectKeys.has(scopedProjectKey(entry.environmentId, entry.projectId)));
+  if (input.pendingTasks.some(matches)) return true;
+  return input.threads.some((thread) => {
+    if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage) || !matches(thread))
+      return false;
+    if (
+      input.snoozeEnvironmentIds.has(thread.environmentId) &&
+      effectiveSnoozed(thread, { now: input.now })
+    )
+      return false;
+    return (
+      !input.settlementEnvironmentIds.has(thread.environmentId) ||
+      thread.settledOverride !== "settled" ||
+      input.queuedThreadKeys.has(scopedThreadKey(thread.environmentId, thread.id))
+    );
+  });
 }
 
 export interface HomeGlimmerHeroSessionPartition {

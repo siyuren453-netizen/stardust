@@ -18,25 +18,22 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { CustomApiBalancePanel } from "../../custom/CustomApiBalancePanel";
+import {
+  CustomApiBalancePanel,
+  computeHeadlineBalance,
+  balanceToneColor,
+} from "../../custom/CustomApiBalancePanel";
 import {
   getCustomApiBalanceSnapshotVersion,
   getLatestGroupCachedCustomApiBalance,
   subscribeCustomApiBalanceStore,
   useRefreshCustomApiBalanceGroups,
 } from "../../custom/customApiBalanceStore";
-import {
-  formatCustomApiBalanceAmount,
-  resolveMobileCustomApiConnection,
-} from "../../custom/customApiClient";
-import {
-  GLIMMER_TABULAR_NUM_STYLE,
-  getGlimmerDepthTokens,
-  type GlimmerDepthTokens,
-} from "../../lib/glimmerDepthSurface";
+import { resolveMobileCustomApiConnection } from "../../custom/customApiClient";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { environmentPresentations } from "../../state/presentation";
 import { usePreparedConnection } from "../../state/session";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { isLocalUsageAddress } from "./usageSourceLabels";
 import { QuotaChevron } from "./UsageV3LimitsCard";
 
@@ -93,22 +90,16 @@ function UsageCustomApiBalanceRow(props: {
   );
   const entry = getLatestGroupCachedCustomApiBalance(primary.environmentId, memberInstanceIds);
   const balance = entry?.data;
-  const remaining =
-    balance?.remaining ??
-    (balance?.total !== undefined && balance.used !== undefined
-      ? Math.max(0, balance.total - balance.used)
-      : undefined);
-  const value = balance?.unlimited
-    ? gt("Unlimited")
-    : remaining !== undefined && balance
-      ? formatCustomApiBalanceAmount(remaining, balance.currency)
-      : entry?.loading
-        ? gt("Checking balance…")
-        : entry?.error
-          ? gt("Retry")
-          : connection
-            ? gt("Check balance")
-            : "–";
+  const headline = balance ? computeHeadlineBalance(balance, gt) : null;
+  const value = headline
+    ? headline.primary
+    : entry?.loading
+      ? gt("Checking balance…")
+      : entry?.error
+        ? gt("Retry")
+        : connection
+          ? gt("Check balance")
+          : "–";
   const label = subtitleParts.join(" · ") || balance?.planName || gt("Service balance");
 
   return (
@@ -136,25 +127,33 @@ function UsageCustomApiBalanceRow(props: {
         })}
       >
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: "600", color: tokens.t1 }}>
+          <Text
+            numberOfLines={expanded ? 0 : 2}
+            style={{ fontSize: 15, fontWeight: "600", color: tokens.t1 }}
+          >
             {siteName}
           </Text>
-          <Text numberOfLines={1} style={{ fontSize: 12, color: tokens.t3 }}>
+          <Text numberOfLines={expanded ? 0 : 1} style={{ fontSize: 12, color: tokens.t3 }}>
             {label}
           </Text>
         </View>
-        <Text
-          style={[
-            GLIMMER_TABULAR_NUM_STYLE,
-            {
-              fontSize: 14,
-              fontWeight: "600",
-              color: balance?.unlimited || remaining !== undefined ? tokens.ok : tokens.t2,
-            },
-          ]}
-        >
-          {value}
-        </Text>
+        {!expanded ? (
+          <Text
+            adjustsFontSizeToFit
+            numberOfLines={1}
+            style={[
+              GLIMMER_TABULAR_NUM_STYLE,
+              {
+                maxWidth: "54%",
+                fontSize: headline ? 16 : 14,
+                fontWeight: "600",
+                color: headline ? balanceToneColor(headline.tone, tokens) : tokens.accentText,
+              },
+            ]}
+          >
+            {value}
+          </Text>
+        ) : null}
         <View style={{ transform: [{ rotate: expanded ? "90deg" : "0deg" }] }}>
           <QuotaChevron color={tokens.t3} />
         </View>
@@ -167,7 +166,6 @@ function UsageCustomApiBalanceRow(props: {
             queryInput={{ instanceId: primary.instanceId }}
             memberInstanceIds={memberInstanceIds}
             providerLabel={siteName}
-            flatRainySurface
           />
         </View>
       ) : null}
@@ -181,8 +179,7 @@ export function UsageCustomApiBalancesSection(props: {
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const gt = useGT();
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const tokens = useGlimmerDepthTokens();
 
   const selected =
     props.selectedEnvironmentIds === null
@@ -241,9 +238,7 @@ export function UsageCustomApiBalancesSection(props: {
       <View
         style={{
           backgroundColor: tokens.surfaceCard,
-          borderRadius: 18,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: tokens.line,
+          borderRadius: 16,
         }}
       >
         {rows}

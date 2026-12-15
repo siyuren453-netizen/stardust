@@ -110,20 +110,18 @@ export function ThreadHeader(
     <>
       <AppText
         className="font-t3-semibold text-foreground"
-        style={{ fontSize: 15, lineHeight: 16 }}
-        numberOfLines={2}
-        adjustsFontSizeToFit
-        minimumFontScale={0.75}
+        style={{ fontSize: 16, lineHeight: 20 }}
+        numberOfLines={localizedSubtitle ? 1 : 2}
+        maxFontSizeMultiplier={1.1}
       >
         {props.title}
       </AppText>
       {localizedSubtitle ? (
         <AppText
           className="text-foreground-muted"
-          style={{ fontSize: 11, lineHeight: 12 }}
+          style={{ fontSize: 12, lineHeight: 16 }}
           numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.75}
+          maxFontSizeMultiplier={1.2}
         >
           {localizedSubtitle}
         </AppText>

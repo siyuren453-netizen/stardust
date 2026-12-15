@@ -322,7 +322,11 @@ function resolveRate(table: RateTable, model: string): ModelRate | null {
   const key = stripVariantSuffix(normalizeRateKey(model));
   const bareName = bareModelName(key);
   if (bareName.length === 0 || UNPRICEABLE_MODELS.has(bareName)) return null;
-  return table.get(key) ?? null;
+  const exact = table.get(key);
+  if (exact !== undefined) return exact;
+  // Codex usage records used both provider-qualified and bare OpenAI IDs over time.
+  // Keep that historical prefix compatible without making arbitrary reseller IDs priceable.
+  return /^(?:codex|openai)\/[^/]+$/.test(key) ? (table.get(bareName) ?? null) : null;
 }
 
 export type PricedRecord = Pick<

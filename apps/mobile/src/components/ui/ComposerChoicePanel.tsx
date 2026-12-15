@@ -79,21 +79,25 @@ export function ComposerChoicePanel(props: {
       />
       {position ? (
         <View
-          className="absolute rounded-3xl px-2 pb-2"
+          className="absolute rounded-[22px] px-2 pb-2"
           style={{
             ...position,
             backgroundColor: tokens.surfaceCardSolid,
+            ...tokens.cardShadow,
+            borderCurve: "continuous",
+            borderColor: tokens.hairline,
             borderWidth: StyleSheet.hairlineWidth,
-            borderColor: tokens.hairlineStrong,
-            boxShadow: tokens.isDark
-              ? "0 10px 36px rgba(0,0,0,0.34)"
-              : "0 10px 36px rgba(15,23,36,0.14)",
+            shadowRadius: 18,
+            shadowOffset: { width: 0, height: 6 },
+            shadowOpacity: tokens.isDark ? 0.3 : 0.12,
+            elevation: 6,
           }}
         >
-          <View className="min-h-12 flex-row items-center pl-2.5">
+          <View className="min-h-[50px] flex-row items-center pl-3">
             <AppText
               accessibilityRole="header"
-              numberOfLines={1}
+              numberOfLines={2}
+              maxFontSizeMultiplier={1.4}
               className="flex-1 font-t3-semibold text-base"
             >
               {props.title}
@@ -102,7 +106,7 @@ export function ComposerChoicePanel(props: {
               accessibilityRole="button"
               accessibilityLabel={gt("Close")}
               onPress={props.onClose}
-              className="size-11 items-center justify-center active:opacity-60"
+              className="size-[44px] items-center justify-center active:opacity-60"
             >
               <View className="size-7 items-center justify-center rounded-full bg-subtle">
                 <SymbolView name="xmark" size={12} tintColorClassName="accent-icon-muted" />
@@ -118,7 +122,13 @@ export function ComposerChoicePanel(props: {
           >
             {props.children}
           </ScrollView>
-          {props.footer}
+          {props.footer ? (
+            <View
+              style={{ borderTopColor: tokens.hairline, borderTopWidth: StyleSheet.hairlineWidth }}
+            >
+              {props.footer}
+            </View>
+          ) : null}
         </View>
       ) : null}
     </View>

@@ -23,13 +23,11 @@ export function FilePreviewLoading(props: {
 
 export function FilePreviewNotice(props: { readonly title?: string; readonly children: string }) {
   return (
-    <View className="border-b border-warning-border bg-warning px-4 py-2">
+    <View className="gap-0.5 bg-warning px-4 py-2.5">
       {props.title ? (
-        <Text className="text-2xs font-t3-bold uppercase text-warning-foreground">
-          {props.title}
-        </Text>
+        <Text className="text-sm font-t3-semibold text-warning-foreground">{props.title}</Text>
       ) : null}
-      <Text className="text-xs leading-snug text-warning-foreground">{props.children}</Text>
+      <Text className="text-sm leading-normal text-warning-foreground">{props.children}</Text>
     </View>
   );
 }

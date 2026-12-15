@@ -1,3 +1,4 @@
+import { formatModelChoiceLabel } from "@t3tools/shared/model";
 import { formatProviderPlanName } from "@t3tools/shared/usageFormatCopy";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -419,7 +420,9 @@ function EnvironmentQuotaPoolContent(props: {
     }
   }
   const formatFallbackModelLabel = (slug: string) =>
-    formatMobileModelDisplayName(slug, providerModelBySlug.get(slug)) ?? slug;
+    formatModelChoiceLabel(
+      formatMobileModelDisplayName(slug, providerModelBySlug.get(slug)) ?? slug,
+    );
   const modelCatalog = collectFallbackModelCatalogOptions(providers, configuredModelChains);
   const modelLabelBySlug = new Map(
     modelCatalog.map((option) => [option.slug, formatFallbackModelLabel(option.slug)]),

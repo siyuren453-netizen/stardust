@@ -25,6 +25,7 @@ import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { Menu } from "../../components/ui/Menu";
 import { Notice } from "../../components/ui/Notice";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -395,27 +396,30 @@ function CustomApiInstanceRow({
       : gt("No models configured");
 
   return (
-    <View className={cn("gap-2.5 px-4 py-3.5", divider && "border-t border-border-subtle")}>
+    <View className={cn("gap-2 px-4 py-2.5", divider && "border-t border-border-subtle")}>
       <View className="flex-row items-center gap-2.5">
         <View className="min-w-0 flex-1 gap-1">
           <View className="flex-row flex-wrap items-center gap-1.5">
             <AppText
               textRole="body"
-              numberOfLines={1}
+              numberOfLines={2}
               className={cn(
-                "min-w-0 shrink font-t3-semibold",
+                "min-w-0 shrink font-t3-medium",
                 summary.enabled ? "text-foreground" : "text-foreground-muted",
               )}
             >
               {summary.displayName}
             </AppText>
-            <View className="rounded-md bg-subtle px-2 py-0.5">
-              <AppText textRole="micro" className="font-t3-medium text-primary-text">
-                {summary.protocolLabel}
-              </AppText>
-            </View>
+            <AppText textRole="caption" className="shrink text-foreground-muted">
+              {summary.protocolLabel}
+            </AppText>
           </View>
-          <AppText textRole="caption" numberOfLines={1} className="font-mono text-foreground-muted">
+          <AppText
+            textRole="caption"
+            numberOfLines={1}
+            ellipsizeMode="middle"
+            className="font-mono text-foreground-muted"
+          >
             {summary.normalizedBaseUrl || gt("Base URL not set")}
           </AppText>
           <AppText textRole="footnote" className="text-foreground-muted">
@@ -451,58 +455,54 @@ function CustomApiInstanceRow({
             />
           )}
         </View>
-      </View>
-
-      <View className="flex-row flex-wrap items-center justify-end gap-2">
-        <Button
-          label={gt("Connect to Claude")}
-          tone="secondary"
-          size="compact"
-          disabled={disabled || !canBridge}
-          onPress={() => onBridge("claudeAgent")}
-        />
-        <Button
-          label={gt("Connect to Codex")}
-          tone="secondary"
-          size="compact"
-          disabled={disabled || !canBridge}
-          onPress={() => onBridge("codex")}
-        />
-        <Pressable
+        <Menu
+          accessible
           accessibilityRole="button"
-          accessibilityLabel={gt("Edit {name}", { name: summary.displayName })}
-          disabled={disabled}
-          onPress={onEdit}
-          hitSlop={4}
-          className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70"
-          style={{ borderWidth: StyleSheet.hairlineWidth }}
+          accessibilityLabel={gt("{account} options", { account: summary.displayName })}
+          title={summary.displayName}
+          actions={[
+            {
+              id: "edit",
+              title: gt("Edit", { $context: "verb, edits an item" }),
+              image: "pencil",
+              attributes: { disabled },
+            },
+            {
+              id: "claudeAgent",
+              title: gt("Connect to Claude"),
+              attributes: { disabled: disabled || !canBridge },
+            },
+            {
+              id: "codex",
+              title: gt("Connect to Codex"),
+              attributes: { disabled: disabled || !canBridge },
+            },
+            ...(summary.managedLocked
+              ? []
+              : [
+                  {
+                    id: "delete",
+                    title: gt("Delete", { $context: "verb, deletes an item" }),
+                    image: "trash",
+                    attributes: { disabled, destructive: true },
+                  },
+                ]),
+          ]}
+          onPressAction={({ nativeEvent: { event } }) => {
+            if (disabled) return;
+            if (event === "edit") onEdit();
+            else if (event === "delete" && !summary.managedLocked) onDelete();
+            else if (canBridge && (event === "claudeAgent" || event === "codex")) onBridge(event);
+          }}
         >
-          <SymbolView name="pencil" size={12} tintColorClassName="accent-icon" />
-          <AppText textRole="micro" className="font-t3-medium text-foreground">
-            {gt("Edit", { $context: "verb, edits an item" })}
-          </AppText>
-        </Pressable>
-
-        {!summary.managedLocked ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Delete {name}", { name: summary.displayName })}
-            disabled={disabled}
-            onPress={onDelete}
-            hitSlop={4}
-            className="flex-row items-center gap-1 rounded-full border border-border-subtle bg-subtle px-3 py-1.5 active:opacity-70"
-            style={{ borderWidth: StyleSheet.hairlineWidth }}
-          >
-            <SymbolView name="trash" size={12} tintColorClassName="accent-danger-foreground" />
-            <AppText textRole="micro" className="font-t3-medium text-danger-foreground">
-              {gt("Delete", { $context: "verb, deletes an item" })}
-            </AppText>
-          </Pressable>
-        ) : null}
+          <View className="size-11 items-center justify-center">
+            <SymbolView name="ellipsis" size={20} tintColorClassName="accent-icon" />
+          </View>
+        </Menu>
       </View>
 
       <View
-        className="border-t border-border-subtle pt-2.5"
+        className="border-t border-border-subtle pt-2"
         style={{ borderTopWidth: StyleSheet.hairlineWidth }}
       >
         <CustomApiBalancePanel

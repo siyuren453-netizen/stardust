@@ -6,10 +6,10 @@ import {
 import type { ServerProviderModel } from "@t3tools/contracts";
 
 import { getDisplayModelName } from "../components/chat/providerIconUtils";
-import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
+import { threadModelName } from "~/lib/humanizeModelSlug";
 
 export function shortModelName(raw: string | null | undefined): string | null {
-  return humanizeModelSlug(raw);
+  return raw?.trim() ? threadModelName(raw) : null;
 }
 
 export function extractModelEffort(

@@ -26,8 +26,8 @@ export type PetSessionActivity = "idle" | "running" | "approval" | "error";
 export const PET_PREFERENCES_STORAGE_KEY = "stardust:custom:pixel-pet:v1";
 
 export const DEFAULT_PET_PREFERENCES: PetPreferences = Object.freeze({
-  mode: "vivid",
-  lastActiveMode: "vivid",
+  mode: sharedDefaults.mode,
+  lastActiveMode: sharedDefaults.lastActiveMode,
   enabledPets: sharedDefaults.enabledPets,
 });
 

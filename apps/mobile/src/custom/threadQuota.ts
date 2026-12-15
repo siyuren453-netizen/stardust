@@ -1,4 +1,10 @@
-import { collectLimitPools, type LimitAccount } from "@t3tools/shared/usageLimits";
+import {
+  collectLimitPools,
+  magpieQuotaSummary,
+  quotaReadingStale,
+  remainingPercent,
+  type LimitAccount,
+} from "@t3tools/shared/usageLimits";
 import { isLocalUsageAddress } from "../features/usage/usageSourceLabels";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -48,6 +54,8 @@ export interface ThreadQuotaProviderCard {
   readonly statusText: string | null;
   readonly primaryWindows: ReadonlyArray<UnifiedQuotaWindowItem>;
   readonly secondaryWindows: ReadonlyArray<UnifiedQuotaWindowItem>;
+  readonly magpieSummary?: string | undefined;
+  readonly staleCheckedAt?: string | undefined;
   readonly codexPoolSummary?: CodexQuotaPoolSummary | undefined;
 }
 
@@ -358,7 +366,7 @@ export function buildThreadQuotaOverview(input: {
 
   const httpCoveredInstanceIds = new Set<ProviderInstanceId>();
   for (const source of input.usageLimitSources ?? []) {
-    if (source.kind !== "http" || source.error !== undefined) continue;
+    if (source.kind !== "http") continue;
     for (const account of source.quotaAccounts ?? []) {
       if (account.providerInstanceId) {
         httpCoveredInstanceIds.add(account.providerInstanceId);
@@ -532,13 +540,17 @@ export function buildThreadQuotaOverview(input: {
       string,
       { label: string; percents: number[]; soonestResetMs: number | null }
     >();
+    let resetPassed = false;
     for (const account of accounts) {
       for (const window of account.windows) {
+        if (!Number.isFinite(window.usedPercent)) continue;
         const reading = readCodexQuotaWindow(window, input.now);
+        const measured = remainingPercent(window);
+        if (window.resetsAt && Date.parse(window.resetsAt) <= input.now) resetPassed = true;
         const key = `${reading.kind}:${reading.id}`;
         const existing = grouped.get(key);
         if (existing) {
-          existing.percents.push(reading.remainingPercent);
+          existing.percents.push(measured);
           if (
             reading.resetsInMs !== null &&
             (existing.soonestResetMs === null || reading.resetsInMs < existing.soonestResetMs)
@@ -548,7 +560,7 @@ export function buildThreadQuotaOverview(input: {
         } else {
           grouped.set(key, {
             label: formatUnifiedQuotaWindowLabel(reading, inferredDriver ?? "http", t),
-            percents: [reading.remainingPercent],
+            percents: [measured],
             soonestResetMs: reading.resetsInMs,
           });
         }
@@ -563,8 +575,20 @@ export function buildThreadQuotaOverview(input: {
       resetsInMs: group.soonestResetMs,
     }));
     const { headlinePercent, soonestResetMs } = computeHeadlineAndReset(primaryWindows);
-    const sourceName = isLocalUsageAddress(source.label) ? t("External source") : source.label;
-    const shortLabel = inferredDriver ? shortProviderLabel(inferredDriver, sourceName) : sourceName;
+    const magpie = magpieQuotaSummary(source);
+    const sourceName =
+      magpie?.name ?? (isLocalUsageAddress(source.label) ? t("External source") : source.label);
+    const shortLabel =
+      magpie?.name ??
+      (inferredDriver ? shortProviderLabel(inferredDriver, sourceName) : sourceName);
+    const stale =
+      resetPassed ||
+      quotaReadingStale(
+        { checkedAt: source.checkedAt, windows: [] },
+        input.now,
+        input.connected,
+        !!source.error,
+      );
     const httpCard: ThreadQuotaProviderCard = {
       id: `http:${source.id}`,
       providerKey: `http:${source.id}`,
@@ -572,6 +596,8 @@ export function buildThreadQuotaOverview(input: {
       instanceIds: coveredInstanceIds,
       title: sourceName,
       shortLabel,
+      magpieSummary: magpie?.summary,
+      staleCheckedAt: stale ? source.checkedAt : undefined,
       accountCount: accounts.length,
       usableCount: accounts.length,
       isPooled: accounts.length >= 2,

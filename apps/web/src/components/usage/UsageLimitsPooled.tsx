@@ -70,6 +70,7 @@ import { readUiLocale } from "~/i18n";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
+  magpieQuotaSummary,
   collectLimitAccounts,
   collectExternalUsageLinks,
   collectLimitPools,
@@ -112,7 +113,7 @@ import {
 import { ensureLocalApi } from "../../localApi";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { formatDateTimeTimestamp, formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
@@ -1776,8 +1777,10 @@ function HttpQuotaSourceCard({
   const uiText = useUiText();
   const messages = useMessages();
   const { locale, t } = useQuotaPanelText();
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const [expanded, setExpanded] = useState(false);
   const quotaAccounts = source.quotaAccounts ?? [];
+  const magpie = magpieQuotaSummary(source);
   const multiAccount = quotaAccounts.length >= 2;
 
   const summaryWindows = (() => {
@@ -1838,12 +1841,23 @@ function HttpQuotaSourceCard({
           <GlobeIcon className="size-3.5" aria-hidden />
         </span>
         <span className="min-w-0 truncate">{source.label}</span>
+        {magpie?.summary ? (
+          <span className="shrink-0 text-2xs font-medium text-muted-foreground tabular-nums">
+            {magpie.summary}
+          </span>
+        ) : null}
         <span className="ml-auto shrink-0 rounded-full bg-muted/65 px-2 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
           {multiAccount
             ? uiText("{count} accounts", { count: quotaAccounts.length })
             : qtSourceLabel(t)}
         </span>
       </h2>
+      <time
+        dateTime={source.checkedAt}
+        className="-mt-1 text-2xs text-muted-foreground tabular-nums"
+      >
+        {uiText("Last checked")} · {formatDateTimeTimestamp(source.checkedAt, timestampFormat)}
+      </time>
 
       {summaryWindows.length > 0 ? (
         <div className="flex flex-col gap-2.5 rounded-lg bg-muted/30 p-3">
@@ -2199,6 +2213,8 @@ export function UsageLimitsPooled({
         (p.serverConfig?.providers ?? [])
           .filter(
             (provider) =>
+              provider.enabled &&
+              provider.installed &&
               provider.usageLimits?.coveredByHttpPool !== true &&
               ((provider.driver === "codex"
                 ? isCodexQuotaPoolEligibleProvider(provider)
@@ -2262,6 +2278,8 @@ export function UsageLimitsPooled({
                   {headline.lead}
                   {headline.figure ? <em>{headline.figure}</em> : null}
                 </>
+              ) : pools.length === 0 && quotaSources.length > 0 ? (
+                copy("Quota from official sources")
               ) : pools.length === 0 ? (
                 uiText("Quota is not available yet")
               ) : (

@@ -24,17 +24,23 @@ import { useNavigation } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, SectionList, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path, Rect } from "react-native-svg";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
-import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import {
+  GLIMMER_TABULAR_NUM_STYLE,
+  getGlimmerDepthTokens,
+  type GlimmerDepthTokens,
+} from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -138,18 +144,39 @@ function WorkflowGlyph(props: { readonly color: string; readonly size?: number }
   );
 }
 
+function RunSubject(props: {
+  readonly environmentId: EnvironmentId;
+  readonly subject: NonNullable<WorkflowRunNode["run"]["subject"]>;
+}) {
+  const openSubject = useWorkflowSubjectOpener(props.environmentId)(props.subject);
+  const label = workflowSubjectLine(props.subject);
+  if (!openSubject) return <Text className="pb-3 text-sm text-foreground-muted">{label}</Text>;
+  return (
+    <Pressable
+      accessibilityRole="link"
+      onPress={openSubject}
+      className="min-h-11 justify-center self-start active:opacity-65"
+    >
+      <Text className="text-sm text-primary-text" numberOfLines={2}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 function RunRow(props: {
   readonly node: WorkflowRunNode;
   readonly appearance: MobileThemeAppearance;
-  readonly separated: boolean;
-  readonly onOpen: () => void;
-  /** Null when the run has no subject, or one this device cannot open. */
-  readonly onOpenSubject: (() => void) | null;
+  readonly tokens: GlimmerDepthTokens;
+  readonly first: boolean;
+  readonly last: boolean;
+  readonly environmentId: EnvironmentId;
 }) {
   const { run } = props.node;
   const m = useMessages();
+  const navigation = useNavigation();
   const state = workflowRunState(props.node, m);
-  const tokens = getGlimmerDepthTokens(props.appearance);
+  const { tokens } = props;
   const statusKind =
     state.tone === "input" || state.tone === "failed"
       ? "approval"
@@ -158,150 +185,62 @@ function RunRow(props: {
         : "done";
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${run.title}, ${state.word}`}
-      onPress={props.onOpen}
-      style={({ pressed }) => ({
-        paddingVertical: 12,
-        gap: 6,
-        opacity: pressed ? 0.72 : 1,
-        ...(props.separated
+    <View
+      style={{
+        paddingHorizontal: 16,
+        backgroundColor: tokens.surfaceCard,
+        borderTopLeftRadius: props.first ? 16 : 0,
+        borderTopRightRadius: props.first ? 16 : 0,
+        borderBottomLeftRadius: props.last ? 16 : 0,
+        borderBottomRightRadius: props.last ? 16 : 0,
+        ...(!props.first
           ? {
               borderTopWidth: StyleSheet.hairlineWidth,
               borderTopColor: tokens.hairline,
             }
           : {}),
-      })}
+      }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <NeutralStatusMark kind={statusKind} appearance={props.appearance} size={13} />
-        <Text numberOfLines={1} style={{ flex: 1, fontSize: 12.5, color: tokens.t3 }}>
-          {run.workflow}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${run.title}, ${state.word}`}
+        onPress={() =>
+          navigation.navigate("WorkflowRun", {
+            environmentId: props.environmentId,
+            runId: run.runId,
+          })
+        }
+        className="min-h-11 gap-1.5 py-3 active:opacity-65"
+      >
+        <Text numberOfLines={2} style={{ fontSize: 16, fontWeight: "500", color: tokens.t1 }}>
+          {run.title}
         </Text>
-        <Text
-          style={{
-            fontSize: 12,
-            fontWeight: state.tone === "failed" || state.tone === "input" ? "500" : "400",
-            color: state.tone === "failed" ? tokens.paceOverText : tokens.t2,
-          }}
-        >
-          {state.word}
-        </Text>
-      </View>
-      <Text numberOfLines={1} style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
-        {run.title}
-      </Text>
-      {run.subject === undefined ? null : (
-        <Pressable
-          accessibilityRole="link"
-          disabled={props.onOpenSubject === null}
-          onPress={props.onOpenSubject ?? undefined}
-          hitSlop={6}
-          style={{ alignSelf: "flex-start" }}
-        >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <NeutralStatusMark kind={statusKind} appearance={props.appearance} size={13} />
+          <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, color: tokens.t3 }}>
+            {run.workflow}
+          </Text>
           <Text
-            numberOfLines={1}
             style={{
-              fontSize: 12.5,
-              color: props.onOpenSubject === null ? tokens.t2 : tokens.accent,
+              fontSize: 12,
+              fontWeight: state.tone === "failed" || state.tone === "input" ? "500" : "400",
+              color: state.tone === "failed" ? tokens.paceOverText : tokens.t2,
             }}
           >
-            {workflowSubjectLine(run.subject)}
+            {state.word}
           </Text>
-        </Pressable>
-      )}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text numberOfLines={1} style={{ flex: 1, fontSize: 12.5, color: tokens.t3 }}>
-          {workflowRunNow(props.node, m)}
-        </Text>
-        <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}>
-          <RelativeTime timestamp={run.updatedAt} />
-        </Text>
-      </View>
-    </Pressable>
-  );
-}
-
-/** One environment's runs in the picked list. */
-function EnvironmentRuns(props: {
-  readonly environmentId: EnvironmentId;
-  readonly label: string | null;
-  readonly snapshot: WorkflowRunsSnapshot;
-  readonly tab: WorkflowListTab;
-  readonly appearance: MobileThemeAppearance;
-  /** The kind of question to narrow Needs you to; null for every run in it. */
-  readonly kind: string | null;
-}) {
-  const navigation = useNavigation();
-  const gt = useGT();
-  const m = useMessages();
-  const tokens = getGlimmerDepthTokens(props.appearance);
-  const subjectOpener = useWorkflowSubjectOpener(props.environmentId);
-  const [showSkipped, setShowSkipped] = useState(false);
-  const { snapshot, tab } = props;
-  const visible = listedWorkflowRuns(snapshot.runs, showSkipped);
-  const inTab = workflowRunLists(
-    groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions),
-  )[tab];
-  const kind = tab === "needs-you" ? props.kind : null;
-  const listed =
-    kind === null
-      ? inTab
-      : inTab.filter((node) => workflowRunAsksKind(snapshot.workflows, node, kind));
-  return (
-    <View style={{ gap: 7 }}>
-      {props.label === null ? null : (
-        <Text style={{ paddingHorizontal: 2, fontSize: 12.5, color: tokens.t3 }}>
-          {props.label}
-        </Text>
-      )}
-      <View
-        style={{
-          backgroundColor: tokens.surfaceCard,
-          borderRadius: 18,
-          paddingHorizontal: 14,
-          paddingVertical: 2,
-        }}
-      >
-        {listed.length === 0 ? (
-          <Text
-            style={{ paddingVertical: 18, textAlign: "center", fontSize: 13.5, color: tokens.t3 }}
-          >
-            {kind === null ? m(NOTHING[tab]) : gt("No questions of this kind wait on you.")}
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text numberOfLines={1} style={{ flex: 1, fontSize: 12, color: tokens.t3 }}>
+            {workflowRunNow(props.node, m)}
           </Text>
-        ) : (
-          listed.map((node, index) => (
-            <RunRow
-              key={node.run.runId}
-              node={node}
-              appearance={props.appearance}
-              separated={index > 0}
-              onOpenSubject={
-                node.run.subject === undefined ? null : subjectOpener(node.run.subject)
-              }
-              onOpen={() =>
-                navigation.navigate("WorkflowRun", {
-                  environmentId: props.environmentId,
-                  runId: node.run.runId,
-                })
-              }
-            />
-          ))
-        )}
-      </View>
-      {tab === "all" && visible.skipped > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          style={{ alignItems: "center", paddingVertical: 8 }}
-          onPress={() => setShowSkipped(!showSkipped)}
-        >
-          <Text style={{ fontSize: 12.5, color: tokens.t3 }}>
-            {showSkipped
-              ? gt("Hide skipped")
-              : gt("Show {count} skipped", { count: visible.skipped })}
+          <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: tokens.t3 }]}>
+            <RelativeTime timestamp={run.updatedAt} />
           </Text>
-        </Pressable>
+        </View>
+      </Pressable>
+      {run.subject ? (
+        <RunSubject environmentId={props.environmentId} subject={run.subject} />
       ) : null}
     </View>
   );
@@ -331,13 +270,8 @@ export function WorkflowsDisabledCard(props: {
   readonly onOpenLabs: () => void;
 }) {
   const gt = useGT();
-  const tokens = getGlimmerDepthTokens(props.appearance);
-  const bullets = [
-    gt("Automatically split multi-file reviews and multi-module edits into parallel tasks"),
-    gt("Hand off previous stage results automatically"),
-    gt("Turn off anytime in Settings → Labs"),
-  ];
-
+  const { themeVariables } = useAppearancePreferences();
+  const tokens = getGlimmerDepthTokens(props.appearance, themeVariables);
   return (
     <View
       style={{
@@ -349,7 +283,7 @@ export function WorkflowsDisabledCard(props: {
       <View
         style={{
           backgroundColor: tokens.surfaceCard,
-          borderRadius: 24,
+          borderRadius: 16,
           paddingTop: 24,
           paddingHorizontal: 20,
           paddingBottom: 20,
@@ -373,16 +307,16 @@ export function WorkflowsDisabledCard(props: {
           <Text
             style={{
               flex: 1,
-              fontSize: 19,
+              fontSize: 16,
               fontWeight: "600",
               color: tokens.t1,
             }}
           >
-            {props.enabled ? gt("Workflows are on") : gt("Workflows are off")}
+            {props.enabled ? gt("No runs yet") : gt("Workflows are off")}
           </Text>
         </View>
 
-        <Text style={{ fontSize: 14.5, lineHeight: 22.6, color: tokens.t2 }}>
+        <Text style={{ fontSize: 14, lineHeight: 21, color: tokens.t2 }}>
           {props.enabled
             ? gt(
                 "No workflow runs yet on this computer. Start one from a thread or desktop Workflows view to chain agents across stages.",
@@ -391,25 +325,6 @@ export function WorkflowsDisabledCard(props: {
                 "Once turned on, chain multiple agents in stages on this computer to process split subtasks in parallel and merge results.",
               )}
         </Text>
-
-        <View
-          style={{
-            paddingVertical: 12,
-            borderTopWidth: StyleSheet.hairlineWidth,
-            borderBottomWidth: StyleSheet.hairlineWidth,
-            borderColor: tokens.hairline,
-            gap: 9,
-          }}
-        >
-          {bullets.map((line) => (
-            <View key={line} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <NeutralStatusMark kind="done" appearance={props.appearance} size={13} />
-              <Text style={{ flex: 1, fontSize: 14, lineHeight: 20, color: tokens.t2 }}>
-                {line}
-              </Text>
-            </View>
-          ))}
-        </View>
 
         <View style={{ gap: 8 }}>
           {!props.enabled ? (
@@ -462,7 +377,7 @@ export function WorkflowsScreen() {
   const serverConfigs = useServerConfigs();
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
-  const isDark = themeAppearance === "dark";
+  const [showSkipped, setShowSkipped] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const navigation = useNavigation();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const [enabling, setEnabling] = useState(false);
@@ -533,16 +448,12 @@ export function WorkflowsScreen() {
     snapshot !== null && snapshot.runs.length > 0 ? [{ environment, snapshot }] : [],
   );
   const settled = sections.every(({ snapshot, error }) => snapshot !== null || error !== null);
-  const opening =
-    TAB_ORDER.find((candidate) =>
-      withRuns.some(
-        ({ snapshot }) =>
-          defaultWorkflowListTab(
-            groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions),
-          ) === candidate,
-      ),
-    ) ?? "all";
-  const shown = tab ?? opening;
+  const defaultTabs = withRuns.map(({ snapshot }) =>
+    defaultWorkflowListTab(
+      groupWorkflowRuns(snapshot.workflows, snapshot.runs, snapshot.questions),
+    ),
+  );
+  const shown = tab ?? TAB_ORDER.find((candidate) => defaultTabs.includes(candidate)) ?? "all";
   const kind =
     shown === "needs-you" && AsyncResult.isSuccess(preferences)
       ? (preferences.value.workflowQuestionKind ?? null)
@@ -556,25 +467,28 @@ export function WorkflowsScreen() {
     void savePreferences({ workflowQuestionKind: next });
   };
 
-  const activePillStyle = isDark
-    ? {
-        backgroundColor: "#232C3B",
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: "rgba(255, 255, 255, 0.08)",
-      }
-    : {
-        backgroundColor: tokens.surfaceCardSolid,
-        shadowColor: "#0F1724",
-        shadowOpacity: 0.08,
-        shadowRadius: 4,
-        shadowOffset: { width: 0, height: 1 },
-        elevation: 1,
-      };
-
+  const runSections = withRuns.map(({ environment, snapshot }) => {
+    const visible = listedWorkflowRuns(snapshot.runs, showSkipped.has(environment.environmentId));
+    const runs = workflowRunLists(
+      groupWorkflowRuns(snapshot.workflows, visible.runs, snapshot.questions),
+    )[shown];
+    return {
+      key: environment.environmentId,
+      label: environment.label,
+      skipped: visible.skipped,
+      data:
+        kind === null
+          ? runs
+          : runs.filter((node) => workflowRunAsksKind(snapshot.workflows, node, kind)),
+    };
+  });
+  const hasError = sections.some(({ snapshot, error }) => snapshot === null && error !== null);
+  const loading = !isReady || connectedEnvironments.length > 0;
   const showOnboardingCard =
-    (isReady && environments.length === 0) ||
-    (connectedEnvironments.length > 0 && !anyWorkflowsEnabled && withRuns.length === 0) ||
-    (anyWorkflowsEnabled && withRuns.length === 0 && settled);
+    !hasError &&
+    withRuns.length === 0 &&
+    connectedEnvironments.length > 0 &&
+    (!anyWorkflowsEnabled || settled);
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
@@ -596,119 +510,171 @@ export function WorkflowsScreen() {
           />
         </ScreenScrollView>
       ) : (
-        <ScreenScrollView
+        <SectionList
+          sections={runSections}
+          renderScrollComponent={(scrollProps) => <ScreenScrollView {...scrollProps} />}
+          stickySectionHeadersEnabled={false}
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{
             paddingHorizontal: 16,
             paddingTop: 4,
-            gap: 14,
             paddingBottom: insets.bottom + 32,
           }}
-        >
-          {sections.flatMap(({ environment, snapshot, error }) =>
-            snapshot === null && error !== null
-              ? [
-                  <Text
-                    key={`error:${environment.environmentId}`}
-                    style={{ fontSize: 13, color: tokens.paceOverText }}
-                  >
-                    {environments.length > 1 ? `${environment.label}: ${error}` : error}
-                  </Text>,
-                ]
-              : [],
+          keyExtractor={(node) => node.run.runId}
+          renderItem={({ item, index, section }) => (
+            <RunRow
+              node={item}
+              environmentId={section.key}
+              appearance={themeAppearance}
+              tokens={tokens}
+              first={index === 0}
+              last={index === section.data.length - 1}
+            />
           )}
-
-          {withRuns.length > 0 ? (
-            <>
-              <View
-                accessibilityRole="tablist"
-                style={{
-                  flexDirection: "row",
-                  gap: 4,
-                  padding: 4,
-                  borderRadius: 15,
-                  backgroundColor: tokens.surfaceSubtle,
-                }}
+          renderSectionHeader={({ section }) => (
+            <View style={{ paddingTop: 12, gap: 6 }}>
+              {environments.length > 1 ? (
+                <Text className="text-xs text-foreground-muted">{section.label}</Text>
+              ) : null}
+              {section.data.length === 0 ? (
+                <Text className="rounded-2xl bg-grouped-card px-4 py-6 text-center text-sm text-foreground-muted">
+                  {kind === null ? m(NOTHING[shown]) : gt("No questions of this kind wait on you.")}
+                </Text>
+              ) : null}
+            </View>
+          )}
+          renderSectionFooter={({ section }) =>
+            shown === "all" && section.skipped > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                className="min-h-11 items-center justify-center"
+                onPress={() =>
+                  setShowSkipped((current) => {
+                    const next = new Set(current);
+                    if (next.has(section.key)) next.delete(section.key);
+                    else next.add(section.key);
+                    return next;
+                  })
+                }
               >
-                {TABS.map((option) => {
-                  const active = shown === option.value;
-                  return (
-                    <Pressable
-                      key={option.value}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: active }}
-                      hitSlop={{ top: 4, bottom: 4 }}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        setTab(option.value);
-                      }}
-                      style={({ pressed }) => ({
-                        flex: 1,
-                        minHeight: 40,
-                        paddingVertical: 7,
-                        borderRadius: 11,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        paddingHorizontal: 6,
-                        opacity: pressed ? 0.78 : 1,
-                        ...(active ? activePillStyle : {}),
-                      })}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        maxFontSizeMultiplier={1.25}
-                        style={{
-                          fontSize: 13,
-                          fontWeight: active ? "500" : "400",
-                          color: active ? tokens.t1 : tokens.t2,
-                        }}
-                      >
-                        {m(option.label)}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+                <Text className="text-sm text-primary-text">
+                  {showSkipped.has(section.key)
+                    ? gt("Hide skipped")
+                    : gt("Show {count} skipped", { count: section.skipped })}
+                </Text>
+              </Pressable>
+            ) : null
+          }
+          ListEmptyComponent={
+            hasError ? undefined : (
+              <View className="items-center gap-3 px-4 py-10">
+                {loading ? <AppActivityIndicator size="small" /> : null}
+                <Text className="text-center text-sm text-foreground-muted">
+                  {loading ? gt("Loading…") : gt("No computer connected")}
+                </Text>
+                {!loading ? (
+                  <Button label={gt("Labs settings")} tone="secondary" onPress={handleOpenLabs} />
+                ) : null}
               </View>
-
-              {kinds.length === 0 ? null : (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 8 }}
-                >
-                  <Chip
-                    label={gt("All kinds", { $context: "filter, every kind of workflow question" })}
-                    selected={kind === null}
-                    onPress={() => pickKind(undefined)}
-                  />
-                  {kinds.map((candidate) => (
-                    <Chip
-                      key={candidate.kind}
-                      label={`${
-                        candidate.label ??
-                        gt("Other", { $context: "workflow questions that have no kind" })
-                      } ${candidate.count}`}
-                      selected={kind === candidate.kind}
-                      onPress={() => pickKind(candidate.kind)}
-                    />
-                  ))}
-                </ScrollView>
+            )
+          }
+          ListHeaderComponent={
+            <View style={{ gap: 12 }}>
+              {sections.flatMap(({ environment, snapshot, error }) =>
+                snapshot === null && error !== null
+                  ? [
+                      <Text
+                        key={`error:${environment.environmentId}`}
+                        style={{ fontSize: 14, color: tokens.paceOverText }}
+                      >
+                        {environments.length > 1 ? `${environment.label}: ${error}` : error}
+                      </Text>,
+                    ]
+                  : [],
               )}
 
-              {withRuns.map(({ environment, snapshot }) => (
-                <EnvironmentRuns
-                  key={environment.environmentId}
-                  environmentId={environment.environmentId}
-                  label={environments.length > 1 ? environment.label : null}
-                  snapshot={snapshot}
-                  tab={shown}
-                  appearance={themeAppearance}
-                  kind={kind}
-                />
-              ))}
-            </>
-          ) : null}
-        </ScreenScrollView>
+              {withRuns.length > 0 ? (
+                <>
+                  <View
+                    accessibilityRole="tablist"
+                    style={{
+                      flexDirection: "row",
+                      gap: 4,
+                      padding: 4,
+                      borderRadius: 15,
+                      backgroundColor: tokens.surfaceSubtle,
+                    }}
+                  >
+                    {TABS.map((option) => {
+                      const active = shown === option.value;
+                      return (
+                        <Pressable
+                          key={option.value}
+                          accessibilityRole="tab"
+                          accessibilityState={{ selected: active }}
+                          hitSlop={{ top: 4, bottom: 4 }}
+                          onPress={() => {
+                            void Haptics.selectionAsync();
+                            setTab(option.value);
+                          }}
+                          style={({ pressed }) => ({
+                            flex: 1,
+                            minHeight: 44,
+                            paddingVertical: 7,
+                            borderRadius: 11,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            paddingHorizontal: 6,
+                            opacity: pressed ? 0.78 : 1,
+                            backgroundColor: active ? tokens.segOn : "transparent",
+                          })}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 14,
+                              textAlign: "center",
+                              fontWeight: active ? "500" : "400",
+                              color: active ? tokens.t1 : tokens.t2,
+                            }}
+                          >
+                            {m(option.label)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {kinds.length === 0 ? null : (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 8 }}
+                    >
+                      <Chip
+                        label={gt("All kinds", {
+                          $context: "filter, every kind of workflow question",
+                        })}
+                        selected={kind === null}
+                        onPress={() => pickKind(undefined)}
+                      />
+                      {kinds.map((candidate) => (
+                        <Chip
+                          key={candidate.kind}
+                          label={`${
+                            candidate.label ??
+                            gt("Other", { $context: "workflow questions that have no kind" })
+                          } ${candidate.count}`}
+                          selected={kind === candidate.kind}
+                          onPress={() => pickKind(candidate.kind)}
+                        />
+                      ))}
+                    </ScrollView>
+                  )}
+                </>
+              ) : null}
+            </View>
+          }
+        />
       )}
     </View>
   );

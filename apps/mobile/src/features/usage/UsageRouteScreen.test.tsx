@@ -165,3 +165,66 @@ it.each(["tokens", "cost"])(
     expect(html).not.toContain("No activity in this window.");
   },
 );
+
+it.each(["tokens", "cost"])("distinguishes empty, unpriced and free usage on %s", (tab) => {
+  const environment = {
+    environmentId: EnvironmentId.make("mac"),
+    label: "Mac",
+    isConnected: true,
+    canReadDiagnostics: true,
+    error: null,
+    summary: { contractVersion: USAGE_CONTRACT_VERSION, sources: [] },
+    isPending: false,
+  };
+  state.width = 320;
+  state.params = { tab, environmentId: environment.environmentId };
+  state.limits.mockReturnValue({ failedLabels: [] });
+  const empty = mergeUsage([], USAGE_CONTRACT_VERSION);
+  const render = (records: number, unpricedRecords: number) => {
+    state.load.mockReturnValue({
+      environments: [environment],
+      selectedEnvironments: [environment],
+      merged: {
+        ...empty,
+        records,
+        totalTokens: records * 500,
+        costQuality: { ...empty.costQuality, unpricedShare: unpricedRecords },
+        providers: records
+          ? [
+              {
+                provider: "codex",
+                records,
+                totalTokens: 500,
+                tokenShare: 1,
+                costUsd: 0,
+                costShare: 0,
+              },
+            ]
+          : [],
+        models: records
+          ? [
+              {
+                provider: "codex",
+                model: "model-a",
+                records,
+                unpricedRecords,
+                totalTokens: 500,
+                tokenShare: 1,
+                costUsd: 0,
+                costShare: 0,
+              },
+            ]
+          : [],
+      },
+    });
+    return renderToStaticMarkup(<UsageRouteScreen workspace />);
+  };
+  const blank = render(0, 0);
+  expect(blank).toContain("No activity in this window.");
+  expect(blank).not.toContain("$0.00");
+  const unpriced = render(1, 1);
+  expect(unpriced).toContain("model-a");
+  expect(unpriced).toContain("500");
+  expect(unpriced).not.toContain("$0.00");
+  expect(render(1, 0)).toContain("$0.00");
+});

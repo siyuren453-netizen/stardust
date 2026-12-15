@@ -8,15 +8,11 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
-import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { useNowMinuteMs } from "../lib/clock";
 import { cn } from "../lib/cn";
-import {
-  GLIMMER_TABULAR_NUM_STYLE,
-  getGlimmerDepthTokens,
-  type GlimmerDepthTokens,
-} from "../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import {
   useCodexQuotaPoolText,
   formatCodexResetDuration,
@@ -38,20 +34,6 @@ import {
   type QueryCustomApiBalanceInput,
 } from "./customApiClient";
 import type { CustomServerConnection } from "./customHttp";
-
-const STANDARD_BAR_TONE_CLASS: Record<QuotaRemainingTone, string> = {
-  healthy: "bg-primary",
-  warning: "bg-warning-foreground",
-  critical: "bg-danger-foreground",
-  unavailable: "bg-foreground-muted/35",
-};
-
-const STANDARD_TEXT_TONE_CLASS: Record<QuotaRemainingTone, string> = {
-  healthy: "text-primary-text",
-  warning: "text-warning-foreground",
-  critical: "text-danger-foreground",
-  unavailable: "text-foreground-muted",
-};
 
 function formatBalanceWindowLabel(label: string, gt: ReturnType<typeof useGT>): string {
   const trimmed = label.trim();
@@ -85,20 +67,20 @@ function formatWindowResetText(
   return t("Resets in {duration}", { duration: formatCodexResetDuration(diffMs, t) });
 }
 
-function resolveRainyToneColor(tone: QuotaRemainingTone, tokens: GlimmerDepthTokens): string {
+export function balanceToneColor(tone: QuotaRemainingTone, tokens: GlimmerDepthTokens): string {
   switch (tone) {
     case "critical":
       return tokens.bad;
     case "warning":
-      return tokens.statusWarnColor;
+      return tokens.warn;
     case "healthy":
-      return tokens.lampText;
+      return tokens.accentText;
     default:
       return tokens.t3;
   }
 }
 
-function computeHeadlineBalance(
+export function computeHeadlineBalance(
   balance: CustomApiBalanceData,
   gt: ReturnType<typeof useGT>,
 ): {
@@ -143,131 +125,67 @@ function computeHeadlineBalance(
       tone: "unavailable",
     };
   }
-  return { primary: gt("Connected"), secondary: null, tone: "healthy" };
+  return { primary: "–", secondary: gt("Connected"), tone: "unavailable" };
 }
 
 function BalanceWindowBarRow(props: {
   readonly window: CustomApiBalanceWindow;
   readonly currency: string;
   readonly nowMs: number;
-  readonly rainyTokens: GlimmerDepthTokens | null;
+  readonly tokens: GlimmerDepthTokens;
 }) {
-  const { window, currency, nowMs, rainyTokens } = props;
+  const { window, currency, nowMs, tokens } = props;
   const gt = useGT();
   const t = useCodexQuotaPoolText();
   const label = formatBalanceWindowLabel(window.label, gt);
-  const safeLimit = Number.isFinite(window.limit) && window.limit > 0 ? window.limit : 0;
   const remainingPct =
-    safeLimit > 0
-      ? Math.max(0, Math.min(100, Math.round((window.remaining / safeLimit) * 100)))
-      : window.remaining > 0
-        ? 100
-        : 0;
+    window.limit > 0 && Number.isFinite(window.limit) && Number.isFinite(window.remaining)
+      ? Math.max(0, Math.min(100, Math.round((window.remaining / window.limit) * 100)))
+      : null;
   const tone = quotaRemainingTone(remainingPct);
   const resetText = formatWindowResetText(window.resetAt, nowMs, t);
   const valueText =
-    safeLimit > 0
+    remainingPct !== null
       ? gt("{remaining} of {limit} left", {
           remaining: formatCustomApiBalanceAmount(window.remaining, currency),
           limit: formatCustomApiBalanceAmount(window.limit, currency),
         })
       : gt("Used {amount}", { amount: formatCustomApiBalanceAmount(window.used, currency) });
 
-  if (rainyTokens) {
-    const barColor =
-      tone === "critical"
-        ? rainyTokens.bad
-        : tone === "warning"
-          ? rainyTokens.statusWarnColor
-          : rainyTokens.lampText;
-    return (
-      <View style={{ gap: 4 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <AppText
-            textRole="micro"
-            numberOfLines={1}
-            style={{ fontWeight: "600", color: rainyTokens.t2 }}
-          >
-            {label}
-          </AppText>
+  return (
+    <View className="gap-1.5">
+      <View className="flex-row flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+        <View className="max-w-full flex-row flex-wrap items-baseline gap-x-1.5">
+          <AppText className="shrink text-[13px] font-t3-medium text-foreground">{label}</AppText>
           {resetText ? (
-            <AppText
-              textRole="micro"
-              numberOfLines={1}
-              style={{ flexShrink: 1, color: rainyTokens.t3 }}
-            >
-              · {resetText}
+            <AppText className="shrink text-xs tabular-nums text-foreground-muted">
+              {resetText}
             </AppText>
           ) : null}
-          <View style={{ flex: 1 }} />
-          <AppText
-            textRole="micro"
-            numberOfLines={1}
-            style={[
-              GLIMMER_TABULAR_NUM_STYLE,
-              {
-                fontWeight: "600",
-                color: tone === "critical" ? rainyTokens.bad : rainyTokens.t1,
-              },
-            ]}
-          >
-            {valueText}
-          </AppText>
         </View>
-        <View
-          style={{
-            height: 5,
-            borderRadius: 2.5,
-            backgroundColor: rainyTokens.line,
-            overflow: "hidden",
-            flexDirection: "row",
-          }}
-        >
-          <View
-            style={{
-              flex: remainingPct,
-              height: 5,
-              borderRadius: 2.5,
-              backgroundColor: barColor,
-              opacity: tone === "healthy" ? 0.9 : 1,
-            }}
-          />
-          <View style={{ flex: 100 - remainingPct }} />
-        </View>
-      </View>
-    );
-  }
-
-  return (
-    <View className="gap-1">
-      <View className="flex-row items-center gap-1.5">
-        <AppText textRole="micro" numberOfLines={1} className="font-t3-semibold text-foreground">
-          {label}
-        </AppText>
-        {resetText ? (
-          <AppText textRole="micro" numberOfLines={1} className="shrink text-foreground-muted">
-            · {resetText}
-          </AppText>
-        ) : null}
-        <View className="flex-1" />
         <AppText
-          textRole="micro"
-          numberOfLines={1}
-          className={cn(
-            "shrink-0 font-t3-semibold tabular-nums",
-            tone === "critical" ? "text-danger-foreground" : "text-foreground",
-          )}
+          className="ml-auto max-w-full text-right text-sm font-t3-semibold tabular-nums"
+          style={{
+            color:
+              tone === "critical" || tone === "warning"
+                ? balanceToneColor(tone, tokens)
+                : tokens.t1,
+          }}
         >
           {valueText}
         </AppText>
       </View>
-      <View className="h-1.5 flex-row overflow-hidden rounded-full bg-subtle">
+      {remainingPct !== null ? (
         <View
-          className={cn("h-full rounded-full", STANDARD_BAR_TONE_CLASS[tone])}
-          style={{ flex: remainingPct }}
-        />
-        <View style={{ flex: 100 - remainingPct }} />
-      </View>
+          className="h-1.5 overflow-hidden rounded-full"
+          style={{ backgroundColor: tokens.trackBg }}
+        >
+          <View
+            className="h-full rounded-full"
+            style={{ width: `${remainingPct}%`, backgroundColor: balanceToneColor(tone, tokens) }}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -282,19 +200,13 @@ export interface CustomApiBalancePanelProps {
   readonly disabled?: boolean | undefined;
   /** Optional left-side header content (e.g. provider title row on Usage screen). */
   readonly header?: ReactNode;
-  /** Enables flat rainy-window Cobalt styling when rendered inside rainy-window screens. */
-  readonly flatRainySurface?: boolean | undefined;
 }
 
 export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
   const formattingLocale = useFormattingLocale();
   const gt = useGT();
   const nowMs = useNowMinuteMs();
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const rainyTokens =
-    props.flatRainySurface && themeId === "rainy-window"
-      ? getGlimmerDepthTokens(themeAppearance, themeVariables)
-      : null;
+  const tokens = useGlimmerDepthTokens();
 
   useSyncExternalStore(
     subscribeCustomApiBalanceStore,
@@ -394,42 +306,21 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
       onPress={() => void handleQuery()}
       hitSlop={4}
       className={cn(
-        "flex-row items-center gap-1 rounded-full px-2.5 py-1 active:opacity-70",
-        !rainyTokens && "border border-border-subtle bg-subtle",
+        "min-h-10 max-w-full flex-row items-center gap-1.5 active:opacity-70",
         (!canQuery || loading) && "opacity-55",
       )}
-      style={
-        rainyTokens
-          ? {
-              backgroundColor: rainyTokens.seg,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: rainyTokens.line,
-            }
-          : { borderWidth: StyleSheet.hairlineWidth }
-      }
     >
       {loading ? (
-        <AppActivityIndicator
-          size="small"
-          color={rainyTokens?.lampText}
-          colorClassName={rainyTokens ? undefined : "accent-primary"}
-        />
+        <AppActivityIndicator size="small" color={tokens.accentText} />
       ) : (
         <SymbolView
           name="arrow.clockwise"
-          size={11}
-          tintColor={rainyTokens?.lampText}
-          tintColorClassName={rainyTokens ? undefined : "accent-primary"}
+          size={14}
+          tintColor={tokens.accentText}
           type="monochrome"
         />
       )}
-      <AppText
-        textRole="micro"
-        className={cn("font-t3-medium", !rainyTokens && "text-primary-text")}
-        style={rainyTokens ? { color: rainyTokens.lampText } : undefined}
-      >
-        {buttonLabel}
-      </AppText>
+      <AppText className="shrink text-sm font-t3-medium text-primary-text">{buttonLabel}</AppText>
     </Pressable>
   );
 
@@ -495,231 +386,92 @@ export function CustomApiBalancePanel(props: CustomApiBalancePanelProps) {
           ? gt("Expires in {days} days", { days: Math.ceil(daysUntilExpiry) })
           : null;
 
-  const hasResult = balance !== null || error !== null;
-
+  const expiryColor = expiryExpired ? tokens.bad : expirySoon ? tokens.warn : tokens.t3;
   return (
     <View className="gap-2">
-      <View className="flex-row items-center justify-between gap-2">
+      <View className="flex-row flex-wrap items-center justify-between gap-x-2">
         {props.header ? (
           <View className="min-w-0 flex-1">{props.header}</View>
         ) : (
-          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
+          <AppText className="shrink text-sm font-t3-medium text-foreground-muted">
+            {props.connection === null ? gt("Computer is disconnected") : gt("Service balance")}
+          </AppText>
+        )}
+        <View className="ml-auto max-w-full">{actionButton}</View>
+      </View>
+      {error ? (
+        <View className="flex-row items-start gap-2" accessibilityRole="alert">
+          <SymbolView
+            name="exclamationmark.triangle"
+            size={15}
+            tintColor={tokens.bad}
+            type="monochrome"
+          />
+          <AppText className="min-w-0 flex-1 text-sm text-danger-foreground">{error}</AppText>
+        </View>
+      ) : null}
+      {balance && headline ? (
+        <>
+          <View className="flex-row flex-wrap items-baseline gap-x-1.5 gap-y-1">
             <AppText
-              textRole="micro"
-              className={cn("font-t3-medium", !rainyTokens && "text-foreground-muted")}
-              style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              className="max-w-full text-[22px] leading-7 font-t3-semibold tabular-nums"
+              style={{ color: balanceToneColor(headline.tone, tokens) }}
             >
-              {props.connection === null ? gt("Computer is disconnected") : gt("Service balance")}
+              {headline.primary}
             </AppText>
-            {balance?.planName ? (
-              <View
-                className={cn("rounded-md px-1.5 py-0.5", !rainyTokens && "bg-subtle")}
-                style={rainyTokens ? { backgroundColor: rainyTokens.seg } : undefined}
-              >
-                <AppText
-                  textRole="micro"
-                  numberOfLines={1}
-                  className={cn("font-t3-medium", !rainyTokens && "text-foreground-muted")}
-                  style={rainyTokens ? { color: rainyTokens.t2 } : undefined}
-                >
-                  {balance.planName}
-                </AppText>
-              </View>
+            {headline.secondary ? (
+              <AppText className="max-w-full text-sm tabular-nums text-foreground-muted">
+                {headline.secondary}
+              </AppText>
+            ) : null}
+            {balance.planName ? (
+              <AppText className="ml-auto max-w-full text-[13px] font-t3-medium text-foreground-muted">
+                {balance.planName}
+              </AppText>
             ) : null}
           </View>
-        )}
-        <View className="shrink-0">{actionButton}</View>
-      </View>
-
-      {hasResult ? (
-        <View
-          className={cn(
-            "gap-2 rounded-xl px-3 py-2.5",
-            !rainyTokens && "border border-border-subtle bg-subtle/45",
-          )}
-          style={
-            rainyTokens
-              ? {
-                  backgroundColor: rainyTokens.raise,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: rainyTokens.line,
-                }
-              : { borderWidth: StyleSheet.hairlineWidth }
-          }
-        >
-          {error ? (
-            <View className="flex-row items-start gap-2">
-              <View className="pt-0.5">
-                <SymbolView
-                  name="exclamationmark.triangle"
-                  size={13}
-                  tintColor={rainyTokens?.bad}
-                  tintColorClassName={rainyTokens ? undefined : "accent-danger-foreground"}
-                  type="monochrome"
+          {costParts.length > 0 ? (
+            <View className="flex-row flex-wrap gap-x-4 gap-y-1">
+              {costParts.map((part) => (
+                <AppText
+                  key={part}
+                  className="max-w-full text-[13px] tabular-nums text-foreground-muted"
+                >
+                  {part}
+                </AppText>
+              ))}
+            </View>
+          ) : null}
+          {balance.windows?.length ? (
+            <View
+              className="gap-3 border-border-subtle pt-2"
+              style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+            >
+              {balance.windows.map((window) => (
+                <BalanceWindowBarRow
+                  key={`${window.label}:${window.limit}:${window.resetAt ?? ""}`}
+                  window={window}
+                  currency={balance.currency}
+                  nowMs={nowMs}
+                  tokens={tokens}
                 />
-              </View>
+              ))}
+            </View>
+          ) : null}
+          {expiryText ? (
+            <View className="flex-row items-center gap-1.5">
+              <SymbolView name="clock" size={13} tintColor={expiryColor} type="monochrome" />
               <AppText
-                textRole="micro"
-                className={cn("min-w-0 flex-1", !rainyTokens && "text-danger-foreground")}
-                style={rainyTokens ? { color: rainyTokens.bad } : undefined}
+                className="shrink text-[13px]"
+                style={[GLIMMER_TABULAR_NUM_STYLE, { color: expiryColor }]}
               >
-                {error}
+                {expiryText}
               </AppText>
             </View>
           ) : null}
-
-          {balance && headline ? (
-            <>
-              <View className="flex-row flex-wrap items-baseline justify-between gap-2">
-                <View className="flex-row flex-wrap items-baseline gap-1.5">
-                  <AppText
-                    textRole="body"
-                    className={cn(
-                      "font-t3-bold tabular-nums",
-                      !rainyTokens && STANDARD_TEXT_TONE_CLASS[headline.tone],
-                    )}
-                    style={
-                      rainyTokens
-                        ? [
-                            GLIMMER_TABULAR_NUM_STYLE,
-                            {
-                              fontSize: 17,
-                              lineHeight: 22,
-                              fontWeight: "700",
-                              color: resolveRainyToneColor(headline.tone, rainyTokens),
-                            },
-                          ]
-                        : undefined
-                    }
-                  >
-                    {headline.primary}
-                  </AppText>
-                  {headline.secondary ? (
-                    <AppText
-                      textRole="micro"
-                      className={cn("tabular-nums", !rainyTokens && "text-foreground-muted")}
-                      style={
-                        rainyTokens
-                          ? [GLIMMER_TABULAR_NUM_STYLE, { color: rainyTokens.t3 }]
-                          : undefined
-                      }
-                    >
-                      {headline.secondary}
-                    </AppText>
-                  ) : null}
-                </View>
-
-                {props.header && balance.planName ? (
-                  <View
-                    className={cn("rounded-md px-1.5 py-0.5", !rainyTokens && "bg-subtle")}
-                    style={rainyTokens ? { backgroundColor: rainyTokens.seg } : undefined}
-                  >
-                    <AppText
-                      textRole="micro"
-                      numberOfLines={1}
-                      className={cn("font-t3-medium", !rainyTokens && "text-foreground-muted")}
-                      style={rainyTokens ? { color: rainyTokens.t2 } : undefined}
-                    >
-                      {balance.planName}
-                    </AppText>
-                  </View>
-                ) : null}
-              </View>
-
-              {costParts.length > 0 ? (
-                <AppText
-                  textRole="micro"
-                  className={cn("tabular-nums", !rainyTokens && "text-foreground-muted")}
-                  style={
-                    rainyTokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: rainyTokens.t2 }] : undefined
-                  }
-                >
-                  {costParts.join(" · ")}
-                </AppText>
-              ) : null}
-
-              {balance.windows && balance.windows.length > 0 ? (
-                <View
-                  className={cn("gap-2 pt-1.5", !rainyTokens && "border-t border-border-subtle")}
-                  style={
-                    rainyTokens
-                      ? {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: rainyTokens.line,
-                        }
-                      : undefined
-                  }
-                >
-                  {balance.windows.map((window) => (
-                    <BalanceWindowBarRow
-                      key={`${window.label}:${window.limit}:${window.resetAt ?? ""}`}
-                      window={window}
-                      currency={balance.currency}
-                      nowMs={nowMs}
-                      rainyTokens={rainyTokens}
-                    />
-                  ))}
-                </View>
-              ) : null}
-
-              {expiryText ? (
-                <View className="flex-row items-center gap-1.5">
-                  <SymbolView
-                    name="clock"
-                    size={11}
-                    tintColor={
-                      rainyTokens
-                        ? expiryExpired
-                          ? rainyTokens.bad
-                          : expirySoon
-                            ? rainyTokens.statusWarnColor
-                            : rainyTokens.t3
-                        : undefined
-                    }
-                    tintColorClassName={
-                      rainyTokens
-                        ? undefined
-                        : expiryExpired
-                          ? "accent-danger-foreground"
-                          : expirySoon
-                            ? "accent-warning-foreground"
-                            : "accent-icon-muted"
-                    }
-                    type="monochrome"
-                  />
-                  <AppText
-                    textRole="micro"
-                    className={cn(
-                      "tabular-nums",
-                      !rainyTokens &&
-                        (expiryExpired
-                          ? "font-t3-medium text-danger-foreground"
-                          : expirySoon
-                            ? "font-t3-medium text-warning-foreground"
-                            : "text-foreground-muted"),
-                    )}
-                    style={
-                      rainyTokens
-                        ? [
-                            GLIMMER_TABULAR_NUM_STYLE,
-                            {
-                              color: expiryExpired
-                                ? rainyTokens.bad
-                                : expirySoon
-                                  ? rainyTokens.statusWarnColor
-                                  : rainyTokens.t3,
-                            },
-                          ]
-                        : undefined
-                    }
-                  >
-                    {expiryText}
-                  </AppText>
-                </View>
-              ) : null}
-            </>
-          ) : null}
-        </View>
+        </>
       ) : null}
     </View>
   );

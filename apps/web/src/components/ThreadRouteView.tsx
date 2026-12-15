@@ -7,9 +7,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { useEffect, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
 
-import ChatView from "./ChatView";
 import {
   BackgroundThreadContext,
   HiddenThreadContext,
@@ -35,6 +34,9 @@ import {
   resolveThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
+
+// The thread list also imports useOpenThreadFamily without displaying a conversation.
+const ChatView = lazy(() => import("./ChatView"));
 
 /**
  * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell
@@ -253,7 +255,8 @@ export function ThreadRouteView({
     );
   }
 
-  if (assistantConversation !== undefined) return view;
+  const content = <Suspense fallback={null}>{view}</Suspense>;
+  if (assistantConversation !== undefined) return content;
 
   const effectiveBackground = background || keepAliveHidden;
   const botThread =
@@ -270,7 +273,7 @@ export function ThreadRouteView({
         <BackgroundThreadContext value={effectiveBackground}>
           <HiddenThreadContext value={effectiveBackground}>
             <BotThreadWorkspace active={botThread} hidden={effectiveBackground}>
-              {view}
+              {content}
             </BotThreadWorkspace>
           </HiddenThreadContext>
         </BackgroundThreadContext>

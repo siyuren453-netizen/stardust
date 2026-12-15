@@ -12,6 +12,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CODEX_QUOTA_POOL_ID,
   DEFAULT_QUOTA_PREFERENCES,
+  buildSidebarHttpQuotaCards,
   buildSidebarQuotaCards,
   buildSidebarQuotaSummaryRows,
   codexPoolAuthSummary,
@@ -1260,6 +1261,68 @@ describe("sidebar quota popover model", () => {
       now,
     });
     expect(sidebarQuotaIndicatorTone(criticalCards)).toBe("critical");
+  });
+
+  it("shows Magpie in Codex position, retaining both readings with their own age and machine", () => {
+    const checkedAt = new Date(now).toISOString();
+    const label = "Magpie 智能换号 · 1/3 个账号有额度 · 1 个未更新";
+    const source = {
+      id: UsageLimitSourceId.make("codex"),
+      kind: "http" as const,
+      checkedAt,
+      label: "Local gateway",
+      accounts: [],
+      quotaAccounts: [
+        {
+          id: "magpie-codex",
+          label,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          windows: provider().usageLimits!.windows,
+        },
+      ],
+    };
+    const claude = provider({
+      driver: ProviderDriverKind.make("claudeAgent"),
+      instanceId: ProviderInstanceId.make("claude"),
+    });
+    const presentations = present([claude], "connected", "mac", undefined, [source]);
+    const rows = buildSidebarQuotaSummaryRows({
+      accounts: quotaAccounts(presentations),
+      codexPool: null,
+      presentations,
+      now,
+    });
+    expect(rows.map((row) => row.shortLabel)).toEqual(["Magpie 智能", "Claude"]);
+    expect(rows[0]?.tooltip).toContain("1/3 个账号有额度 · 1 个未更新");
+    const [card] = buildSidebarHttpQuotaCards(presentations, now);
+    expect(card).toMatchObject({
+      stale: false,
+      checkedAt,
+      windows: [{ usedPercent: 28 }, { usedPercent: 38 }],
+    });
+    for (const [phase, error, time] of [
+      ["disconnected", undefined, now],
+      ["connected", "offline", now],
+      ["connected", undefined, now + 31 * 60_000],
+    ] as const) {
+      const failed = present([], phase, "mac", undefined, [{ ...source, error }]);
+      const other = present([], "connected", "pc", undefined, [{ ...source, quotaAccounts: [] }]);
+      const both = new Map([...failed, ...other]);
+      const cards = buildSidebarHttpQuotaCards(both, time);
+      expect(cards).toMatchObject([
+        { id: "custom:mac:codex", stale: true, checkedAt, minRemaining: 62 },
+        { id: "custom:pc:codex", minRemaining: null },
+      ]);
+      const staleRows = buildSidebarQuotaSummaryRows({
+        accounts: [],
+        codexPool: null,
+        presentations: both,
+        now: time,
+      });
+      expect(staleRows[0]).toMatchObject({ remainingPercent: 62, health: "unknown" });
+      expect(staleRows[1]?.remainingPercent).toBeNull();
+      expect(staleRows[1]?.tooltip).not.toContain("1/3");
+    }
   });
 
   it("summarizes multi-provider rows with stable order, Codex pool count, Gemini short label, and custom HTTP sources", () => {

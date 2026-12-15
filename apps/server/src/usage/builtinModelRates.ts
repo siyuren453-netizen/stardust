@@ -17,6 +17,7 @@ interface BuiltinLiteLlmRateEntry {
   readonly cache_read_input_token_cost_above_100k_tokens?: number;
   readonly cache_creation_input_token_cost_above_100k_tokens?: number;
   readonly cache_creation_input_token_cost_above_1hr_above_100k_tokens?: number;
+  readonly cache_creation_input_token_cost_above_1hr_above_272k_tokens?: number;
   readonly input_cost_per_token_above_272k_tokens?: number;
   readonly output_cost_per_token_above_272k_tokens?: number;
   readonly cache_read_input_token_cost_above_272k_tokens?: number;
@@ -116,6 +117,20 @@ export const BUILTIN_FALLBACK_RATE_DOCUMENT: Readonly<Record<string, BuiltinLite
     output_cost_per_token_above_272k_tokens_ultrafast: 1.8e-4,
     cache_read_input_token_cost_above_272k_tokens_ultrafast: 2.4e-6,
     cache_creation_input_token_cost_above_272k_tokens_ultrafast: 6e-5,
+  },
+  // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  "gpt-6.3-astra": {
+    input_cost_per_token: 8e-6,
+    output_cost_per_token: 4e-5,
+    cache_read_input_token_cost: 4e-7,
+    cache_creation_input_token_cost: 1e-5,
+    cache_creation_input_token_cost_above_1hr: 2e-5,
+    provider_specific_entry: { fast: 2 },
+    input_cost_per_token_above_272k_tokens: 1.6e-5,
+    output_cost_per_token_above_272k_tokens: 6e-5,
+    cache_read_input_token_cost_above_272k_tokens: 8e-7,
+    cache_creation_input_token_cost_above_272k_tokens: 2e-5,
+    cache_creation_input_token_cost_above_1hr_above_272k_tokens: 4e-5,
   },
   "gpt-6.2-sol": {
     input_cost_per_token: 2e-6,

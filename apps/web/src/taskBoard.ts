@@ -125,7 +125,7 @@ export function startTaskBoardPolling() {
       controller?.abort();
       return;
     }
-    if (document.hasFocus()) void refreshTaskBoard();
+    if (document.hasFocus() && !useTaskBoard.getState().error) void refreshTaskBoard();
     timer = setInterval(
       () => {
         if (!useTaskBoard.getState().error) void refreshTaskBoard();

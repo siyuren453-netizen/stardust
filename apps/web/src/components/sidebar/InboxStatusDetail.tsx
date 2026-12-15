@@ -1,4 +1,5 @@
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
+import { threadModelName } from "../../lib/humanizeModelSlug";
 import { inboxLabel } from "~/i18n/inboxLabel";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { approvalPresentation } from "../../approvalPresentation";
@@ -70,8 +71,9 @@ export function InboxStatusDetail({
   const projectDisplay = projectName?.trim() ? stardustDisplayText(projectName.trim()) : null;
   return (
     <span data-sidebar-status-line className="block truncate text-xs text-sidebar-muted-foreground">
-      {projectDisplay ? `${projectDisplay} · ` : ""}
+      {!hasResult && !failed && !board ? `${threadModelName(thread.modelSelection.model)} · ` : ""}
       {inboxLabel(reason)}
+      {projectDisplay ? ` · ${projectDisplay}` : ""}
       {description ? ` · ${stardustDisplayText(description)}` : ""}
     </span>
   );

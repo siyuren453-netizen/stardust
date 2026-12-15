@@ -117,6 +117,7 @@ function AssistantSettingsForm(props: {
   const [avatar, setAvatar] = useState(assistantAvatarPreset(props.profile) ?? "development");
   const client = useMobileBotClient(props.environmentId);
   const { home, error: botError } = useBotHome(client, props.threadId);
+  const [choosingMascot, setChoosingMascot] = useState(false);
   const [mascot, setMascot] = useState<BotMascotAvatar | null>(null);
   const [soul, setSoul] = useState<string | null>(null);
   const [name, setName] = useState(props.initialName);
@@ -207,20 +208,18 @@ function AssistantSettingsForm(props: {
     label: string,
     value: string,
     change: (value: string) => void,
-    multiline = false,
     maxLength = 4000,
   ) => (
     <View className="gap-1 px-3.5 py-2.5">
-      <Text className="text-xs text-foreground-muted">{label}</Text>
       <AppTextInput
         accessibilityLabel={label}
         value={value}
         onChangeText={change}
-        multiline={multiline}
-        textAlignVertical={multiline ? "top" : undefined}
+        multiline
+        textAlignVertical="top"
         editable={permitted && !busy}
         maxLength={maxLength}
-        className="text-base text-foreground"
+        className="min-h-20 max-h-48 rounded-lg border-0 bg-subtle px-2 py-2 text-sm text-foreground"
       />
     </View>
   );
@@ -235,16 +234,16 @@ function AssistantSettingsForm(props: {
       <Pressable
         accessibilityRole="button"
         disabled={!permitted || busy}
-        className="min-h-14 flex-row items-center gap-3.5 px-4 py-2"
+        className="min-h-12 flex-row items-center gap-3 px-4 py-2"
       >
-        {icon}
-        <View className="flex-1 gap-0.5">
-          <Text className="text-foreground">{label}</Text>
-          <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+        <View className="size-5 items-center justify-center">{icon}</View>
+        <View className="min-w-0 flex-1 flex-row flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+          <Text className="shrink text-base text-foreground">{label}</Text>
+          <Text className="shrink text-sm text-foreground-secondary" numberOfLines={2}>
             {value}
           </Text>
         </View>
-        <Text className="text-foreground-muted">›</Text>
+        <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
       </Pressable>
     </Menu>
   );
@@ -264,16 +263,24 @@ function AssistantSettingsForm(props: {
         contentContainerClassName="gap-4 px-4 py-4"
       >
         <SettingsSection>
-          <View className="flex-row items-center gap-3 px-3.5 py-3">
+          <View className="flex-row items-center gap-3 px-3.5 py-2">
             {home ? (
-              <AssistantAvatarSvg
-                preset={avatar}
-                avatar={mascot ?? undefined}
-                bot={home}
-                botClient={client}
-                size={38}
-                hideStatusDot
-              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt("Change appearance")}
+                accessibilityState={{ expanded: choosingMascot }}
+                onPress={() => setChoosingMascot(!choosingMascot)}
+                className="size-11 items-center justify-center active:opacity-70"
+              >
+                <AssistantAvatarSvg
+                  preset={avatar}
+                  avatar={mascot ?? undefined}
+                  bot={home}
+                  botClient={client}
+                  size={38}
+                  hideStatusDot
+                />
+              </Pressable>
             ) : (
               <Menu
                 actions={ALL_ASSISTANT_PRESETS.map((id) => ({
@@ -302,66 +309,73 @@ function AssistantSettingsForm(props: {
                 </Pressable>
               </Menu>
             )}
-            <View className="min-w-0 flex-1 gap-2.5">
-              <View className="gap-1">
-                <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Name")}</Text>
-                <AppTextInput
-                  accessibilityLabel={gt("Name")}
-                  placeholder={gt("Assistant name")}
-                  value={name}
-                  onChangeText={setName}
-                  maxLength={100}
-                  editable={permitted && !busy}
-                  className="min-h-11 rounded-xl px-3 py-2 font-t3-semibold text-base text-foreground"
-                />
-              </View>
-              <View className="gap-1">
-                <Text className="text-xs font-t3-medium text-foreground-muted">{gt("Role")}</Text>
-                <AppTextInput
-                  accessibilityLabel={gt("Role")}
-                  placeholder={gt("Role or specialty")}
-                  value={role}
-                  onChangeText={setRole}
-                  maxLength={100}
-                  editable={permitted && !busy}
-                  className="min-h-11 rounded-xl px-3 py-2 text-sm text-foreground"
-                />
-              </View>
+            <View className="min-w-0 flex-1">
+              <AppTextInput
+                accessibilityLabel={gt("Name")}
+                placeholder={gt("Assistant name")}
+                value={name}
+                onChangeText={setName}
+                maxLength={100}
+                editable={permitted && !busy}
+                className="min-h-11 rounded-none border-0 bg-transparent px-0 py-2 font-t3-semibold text-base text-foreground"
+              />
+              <View className="h-px bg-border-subtle" />
+              <AppTextInput
+                accessibilityLabel={gt("Role")}
+                placeholder={gt("Role or specialty")}
+                value={role}
+                onChangeText={setRole}
+                maxLength={100}
+                editable={permitted && !busy}
+                className="min-h-11 rounded-none border-0 bg-transparent px-0 py-2 text-sm text-foreground-secondary"
+              />
             </View>
           </View>
-        </SettingsSection>
-        <SettingsSection title={gt("Bot mascot")}>
+          {home ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: choosingMascot }}
+              onPress={() => setChoosingMascot(!choosingMascot)}
+              className="min-h-11 flex-row items-center gap-2 border-t border-border-subtle px-4 active:opacity-70"
+            >
+              <Text className="min-w-0 flex-1 text-sm text-foreground-secondary">
+                {gt("Bot mascot")}
+              </Text>
+              <SymbolView
+                name={choosingMascot ? "chevron.down" : "chevron.right"}
+                size={12}
+                tintColorClassName="accent-icon-muted"
+              />
+            </Pressable>
+          ) : null}
           <BotError error={botError} />
-          <View className="flex-row flex-wrap gap-2 p-3">
-            {BOT_MASCOT_IDS.map((id) => {
-              const value = mascotAvatar(id);
-              const selected = (mascot ?? home?.avatar) === value;
-              return (
-                <Pressable
-                  key={id}
-                  accessibilityRole="button"
-                  accessibilityLabel={gt("Mascot {id}", { id })}
-                  accessibilityState={{ selected }}
-                  disabled={!home || !permitted || busy}
-                  className={
-                    selected
-                      ? "rounded-xl border-2 border-primary p-1"
-                      : "rounded-xl border-2 border-transparent p-1"
-                  }
-                  onPress={() => setMascot(value)}
-                >
-                  <AssistantAvatarSvg avatar={value} size={38} hideStatusDot />
-                </Pressable>
-              );
-            })}
-          </View>
+          {home && choosingMascot ? (
+            <View className="flex-row flex-wrap gap-2 px-3 pb-3">
+              {BOT_MASCOT_IDS.map((id) => {
+                const value = mascotAvatar(id);
+                const selected = (mascot ?? home?.avatar) === value;
+                return (
+                  <Pressable
+                    key={id}
+                    accessibilityRole="button"
+                    accessibilityLabel={gt("Mascot {id}", { id })}
+                    accessibilityState={{ selected }}
+                    disabled={!home || !permitted || busy}
+                    className={
+                      selected
+                        ? "rounded-xl border-2 border-primary p-1"
+                        : "rounded-xl border-2 border-transparent p-1"
+                    }
+                    onPress={() => setMascot(value)}
+                  >
+                    <AssistantAvatarSvg avatar={value} size={38} hideStatusDot />
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
         </SettingsSection>
-        {home ? (
-          <SettingsSection title={gt("SOUL.md")}>
-            {field(gt("SOUL.md"), soul ?? home.soul, setSoul, true, 1024 * 1024)}
-          </SettingsSection>
-        ) : null}
-        <SettingsSection title={gt("Agent and model")} showDividers dividerInsetLeft={14}>
+        <SettingsSection title={gt("Agent and model")} showDividers dividerInsetLeft={48}>
           {picker(
             <ProviderIcon
               provider={provider?.driver ?? model.instanceId}
@@ -418,9 +432,9 @@ function AssistantSettingsForm(props: {
                 },
               )
             : null}
-          <View className="min-h-12 flex-row items-center gap-3.5 px-4">
-            <SymbolView name="person.2" size={16} tintColorClassName="accent-icon-muted" />
-            <Text className="flex-1 text-foreground">
+          <View className="min-h-12 flex-row items-center gap-3 px-4 py-2">
+            <SymbolView name="person.2" size={20} tintColorClassName="accent-icon-muted" />
+            <Text className="flex-1 text-base text-foreground">
               {gt("Accept delegated work and group chats")}
             </Text>
             <ThemedSwitch
@@ -441,35 +455,15 @@ function AssistantSettingsForm(props: {
             textAlignVertical="top"
             maxLength={4000}
             editable={permitted && !busy}
-            className="min-h-24 px-3.5 py-3 text-base text-foreground"
+            className="min-h-24 max-h-48 rounded-none border-0 bg-transparent px-3.5 py-3 text-sm text-foreground"
           />
         </SettingsSection>
-        <SettingsSection
-          title={gt("Knowledge and skills")}
-          showDividers
-          dividerInsetLeft={46}
-          trailing={
-            permitted ? (
-              <Menu
-                actions={[
-                  { id: "files", title: gt("Reference materials") },
-                  { id: "skills", title: gt("Skills") },
-                ]}
-                onPressAction={({ nativeEvent }) =>
-                  setMaterialEditor(nativeEvent.event === "skills" ? "skills" : "files")
-                }
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt("Add")}
-                  className="px-2 py-1"
-                >
-                  <Text className="text-sm text-primary-text">{gt("Add")}</Text>
-                </Pressable>
-              </Menu>
-            ) : undefined
-          }
-        >
+        {home ? (
+          <SettingsSection title={gt("SOUL.md")}>
+            {field(gt("SOUL.md"), soul ?? home.soul, setSoul, 1024 * 1024)}
+          </SettingsSection>
+        ) : null}
+        <SettingsSection title={gt("Knowledge and skills")} showDividers dividerInsetLeft={42}>
           {(["files", "skills"] as const).map((kind) => {
             const title = kind === "files" ? gt("Reference materials") : gt("Skills");
             const values = kind === "files" ? files : selectedSkills.map((skill) => skill.name);
@@ -487,15 +481,14 @@ function AssistantSettingsForm(props: {
                   tintColorClassName="accent-icon-muted"
                 />
                 <View className="flex-1">
-                  <Text className="text-foreground">
-                    {title} {values.length}
-                  </Text>
+                  <Text className="text-base text-foreground">{title}</Text>
                   {values.length ? (
                     <Text className="text-xs text-foreground-muted" numberOfLines={1}>
                       {values.join(" · ")}
                     </Text>
                   ) : null}
                 </View>
+                <Text className="text-sm text-foreground-muted">{values.length}</Text>
                 <SymbolView
                   name={materialEditor === kind ? "chevron.down" : "chevron.right"}
                   size={12}
@@ -507,7 +500,7 @@ function AssistantSettingsForm(props: {
           })}
           {materialEditor === "files" ? (
             <>
-              {field(gt("Reference materials"), references, setReferences, true)}
+              {field(gt("Reference materials"), references, setReferences)}
               {props.cwd && permitted && !busy ? (
                 <ReferenceFileSearch
                   environmentId={props.environmentId}
@@ -516,7 +509,8 @@ function AssistantSettingsForm(props: {
                   onSelect={toggleReference}
                 />
               ) : null}
-              {field(gt("Rules"), rules, setRules, true)}
+              <Text className="px-3.5 pt-1 text-sm text-foreground-muted">{gt("Rules")}</Text>
+              {field(gt("Rules"), rules, setRules)}
             </>
           ) : null}
           {materialEditor === "skills" ? (

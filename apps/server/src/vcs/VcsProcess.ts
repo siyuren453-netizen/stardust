@@ -557,6 +557,7 @@ export const make = Effect.gen(function* () {
       if (
         failureKind === "authentication" &&
         isGhCommand(input.command) &&
+        input.operation !== "GitHubCredentials.get" &&
         !isGhAuthControlOrMetaCommand(input.args)
       ) {
         const nowMs = yield* Clock.currentTimeMillis;
@@ -614,6 +615,7 @@ export const make = Effect.gen(function* () {
     if (
       isGhCommand(input.command) &&
       !input.allowNonZeroExit &&
+      input.operation !== "GitHubCredentials.get" &&
       !isGhAuthControlOrMetaCommand(input.args) &&
       !(yield* BypassAuthNegativeCache)
     ) {

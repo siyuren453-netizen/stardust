@@ -80,7 +80,7 @@ export function ComposerModelControl(props: {
     <ComposerInlineControl
       accessibilityLabel={[
         effort ? gt("Switch model") : gt("Model and reasoning settings"),
-        modelLabel,
+        fullLabel,
         isPooledCodex
           ? tPool("Codex Smart Quota Pool")
           : badge?.showBadge
@@ -92,6 +92,7 @@ export function ComposerModelControl(props: {
       size={props.size}
       compact={props.compact}
       disabled={props.disabled}
+      expanded={open}
       emphasized
       renderIcon={(size) => (
         <ProviderIcon
@@ -101,14 +102,14 @@ export function ComposerModelControl(props: {
         />
       )}
       label={modelLabel}
-      showChevron
+      showChevron={!props.compact || !effort}
       maxWidth="100%"
       onPress={() => setOpen(true)}
     />
   );
   return (
     <View className="min-w-0 flex-1 flex-row items-center gap-1" style={{ maxWidth: "100%" }}>
-      <View ref={anchor} collapsable={false} className="min-w-0 shrink">
+      <View ref={anchor} collapsable={false} className="min-w-[44px] shrink">
         {model}
       </View>
       {open && !props.disabled ? (
@@ -141,7 +142,7 @@ export function ComposerModelControl(props: {
           menu={effort}
           disabled={props.disabled}
           compact={props.compact}
-          modelLabel={modelLabel}
+          modelLabel={fullLabel}
           onChange={(change) => {
             if (props.disabled) return;
             void Haptics.selectionAsync();

@@ -4,6 +4,8 @@ import { useCreateBotThread } from "./botConversations";
 import type { BotHomeSummary } from "@t3tools/shared/custom/orca-bot-types";
 import { useBotAvatarUrl, useBotHomes } from "./botHomeClient";
 import { displayThreadTitle } from "../i18n";
+import { useUiText } from "../i18n/useUiText";
+import { isCompositionKey } from "../lib/keyboardComposition";
 import { RegistryContext } from "@effect/atom-react";
 import {
   parseScopedThreadKey,
@@ -56,7 +58,11 @@ import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useUiStateStore } from "../uiStateStore";
 import { Button } from "../components/ui/button";
 import { AgentStatusRing } from "../components/shell/AgentStatusMark";
-import { SecondaryFilter } from "../components/shell/secondary/SecondaryFilter";
+import {
+  ASSISTANT_FILTER_BAR,
+  ASSISTANT_FILTER_ITEM,
+  SecondaryFilter,
+} from "../components/shell/secondary/SecondaryFilter";
 import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
 import { AssistantConversation } from "./AssistantConversation";
 import {
@@ -89,10 +95,10 @@ import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
 const EMPTY_TASK_ROOTS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 
-const GLIMMER_INV_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-inv)";
+const ATTENTION_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-warning";
 
-const GLIMMER_INV_PILL_CLASS =
-  "inline-flex h-5 shrink-0 items-center rounded-full bg-(--glimmer-inv) px-2.5 text-xs leading-5 font-semibold whitespace-nowrap text-(--glimmer-inv-ink)";
+const ATTENTION_PILL_CLASS =
+  "inline-flex h-5 shrink-0 items-center rounded-md bg-warning/15 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-warning-foreground";
 
 function formatElapsedSeconds(totalSec: number): string {
   const safe = Math.max(0, Math.floor(totalSec));
@@ -319,100 +325,9 @@ function avatarStatus(mood: AssistantGroupStatusSummary["mood"]) {
   return mood === "working" ? "running" : mood;
 }
 
-function PinnedButlerRow({
-  group,
-  machineName,
-  statusSummary,
-  selected,
-  canOperate,
-  onOpen,
-  onDeleted,
-  bot,
-}: {
-  group: AssistantGroup;
-  machineName: string | null;
-  statusSummary: AssistantGroupStatusSummary;
-  selected: boolean;
-  canOperate: boolean;
-  onOpen: () => void;
-  onDeleted?: (() => void) | undefined;
-  bot?: BotHomeSummary | undefined;
-}) {
-  const rowRef = useRef<HTMLButtonElement | null>(null);
-  const t = useAssistantText();
-  const locale = useAssistantLocale();
-  const { assistant, history, latestActivityAt } = group;
-  const avatarUrl = useBotAvatarUrl(assistant.environmentId, bot);
-  const format = useEnvironmentSettings(
-    assistant.environmentId,
-    (settings) => settings.timestampFormat,
-  );
-  const subtitle = t("Butler purpose");
-
-  return (
-    <div className="flex min-w-0 items-center gap-0.5">
-      <button
-        ref={rowRef}
-        type="button"
-        onClick={onOpen}
-        onPointerMove={(event) =>
-          updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY)
-        }
-        onPointerLeave={() => clearBotGaze(rowRef.current)}
-        aria-current={selected ? "true" : undefined}
-        className={cn(
-          "group/assistant-card relative flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.75 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          selected ? "bg-card" : "bg-transparent hover:bg-(--glimmer-hover)",
-        )}
-      >
-        <AssistantAvatar
-          preset={assistant.assistantProfile?.avatarPreset ?? "butler"}
-          seed={assistant.id}
-          botAvatar={bot?.avatar}
-          avatarUrl={avatarUrl}
-          size="sm"
-          mood={statusSummary.mood}
-          statusRing={avatarStatus(statusSummary.mood)}
-          className="size-5.5"
-        />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className="min-w-0 truncate text-sm leading-5 font-semibold text-foreground">
-              {assistant.title}
-            </span>
-            <span className="ml-auto flex shrink-0 items-center">
-              <time className="text-xs text-muted-foreground">
-                {formatCompactContactDate(latestActivityAt, locale, format)}
-              </time>
-            </span>
-          </span>
-          {machineName ? (
-            <span className="block wrap-anywhere text-xs font-semibold text-foreground">
-              {" "}
-              {machineName}
-            </span>
-          ) : null}
-          {subtitle ? (
-            <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
-              {subtitle}
-            </span>
-          ) : null}
-        </span>
-      </button>
-      <AssistantRowActions
-        assistant={assistant}
-        history={history}
-        thread={history[0] ?? assistant}
-        botHomeId={bot?.id}
-        canOperate={canOperate}
-        onDeleted={onDeleted}
-      />
-    </div>
-  );
-}
-
 function AssistantRow({
   group,
+  pinned = false,
   machineName,
   statusSummary,
   selected,
@@ -422,6 +337,7 @@ function AssistantRow({
   bot,
 }: {
   group: AssistantGroup;
+  pinned?: boolean;
   machineName: string | null;
   statusSummary: AssistantGroupStatusSummary;
   selected: boolean;
@@ -440,12 +356,18 @@ function AssistantRow({
     (settings) => settings.timestampFormat,
   );
   const butler = assistant.assistantProfile?.kind === "butler";
-  const latestReply = latestAssistantReplyPreview(history);
-  const subtitle = latestReply ?? assistant.assistantProfile?.role ?? null;
+  const subtitle = pinned
+    ? t("Butler purpose")
+    : (latestAssistantReplyPreview(history) ?? assistant.assistantProfile?.role);
   const dateLabel = formatCompactContactDate(latestActivityAt, locale, timestampFormat);
 
   return (
-    <div className="flex min-w-0 items-center gap-0.5">
+    <div
+      className={cn(
+        "group/assistant-row flex min-w-0 items-center rounded-lg pe-1 transition-colors",
+        selected ? "bg-(--shell-selected-row)" : "hover:bg-sidebar-row-hover",
+      )}
+    >
       <button
         ref={rowRef}
         type="button"
@@ -455,10 +377,7 @@ function AssistantRow({
         }
         onPointerLeave={() => clearBotGaze(rowRef.current)}
         aria-current={selected ? "true" : undefined}
-        className={cn(
-          "group/assistant-card relative grid min-w-0 flex-1 cursor-pointer grid-cols-[22px_minmax(0,1fr)] items-center gap-x-2.5 rounded-lg px-2 py-1.25 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          selected ? "bg-card text-foreground" : "bg-transparent hover:bg-(--glimmer-hover)",
-        )}
+        className="group/assistant-card relative grid min-w-0 flex-1 cursor-pointer grid-cols-[22px_minmax(0,1fr)] items-center gap-x-2 rounded-lg py-1.5 ps-2 pe-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <AssistantAvatar
           preset={
@@ -473,29 +392,37 @@ function AssistantRow({
           statusRing={avatarStatus(statusSummary.mood)}
           className="size-5.5"
         />
-        <span className="min-w-0">
-          <span className="flex items-center gap-1.5">
-            <span className="min-w-0 truncate text-stardust-body leading-snug font-medium text-foreground">
+        <span className="grid min-w-0 gap-0.5">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span
+              className={cn(
+                "min-w-0 truncate text-stardust-body leading-snug text-foreground",
+                pinned || selected ? "font-semibold" : "font-medium",
+              )}
+            >
               {assistant.title}
             </span>
-            {dateLabel ? (
-              <time
-                dateTime={latestActivityAt}
-                className="ml-auto shrink-0 text-xs text-muted-foreground"
+            {machineName ? (
+              <SharedTooltipTrigger
+                label={machineName}
+                render={
+                  <span className="max-w-[42%] shrink-0 truncate text-2xs text-muted-foreground" />
+                }
               >
+                {machineName}
+              </SharedTooltipTrigger>
+            ) : null}
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate">
+              {statusSummary.mood === "working" ? t("Running") + " · " : ""}
+              {subtitle ?? "\u00A0"}
+            </span>
+            {dateLabel ? (
+              <time dateTime={latestActivityAt} className="shrink-0 tabular-nums">
                 {dateLabel}
               </time>
             ) : null}
-          </span>
-          {machineName ? (
-            <span className="block wrap-anywhere text-xs font-semibold text-foreground">
-              {" "}
-              {machineName}
-            </span>
-          ) : null}
-          <span className="block truncate text-xs leading-4 text-muted-foreground">
-            {statusSummary.mood === "working" ? t("Running") + " · " : ""}
-            {subtitle ?? "\u00A0"}
           </span>
         </span>
       </button>
@@ -542,7 +469,7 @@ function SidebarDelegatedTaskRow({
         {status.column === "running" ? (
           <span className="glimmer-lamp-sm" />
         ) : status.column === "needs_you" ? (
-          <span className={GLIMMER_INV_DOT_CLASS} />
+          <span className={ATTENTION_DOT_CLASS} />
         ) : status.column === "error" ? (
           <span className="size-[7px] rounded-full bg-(--glimmer-bad)" />
         ) : (
@@ -572,7 +499,7 @@ function SidebarDelegatedTaskRow({
         {status.column === "running" ? (
           <LiveTaskTimer startedAt={startedAt} fallbackLabel={t(status.labelKey)} />
         ) : status.column === "needs_you" ? (
-          <span className={GLIMMER_INV_PILL_CLASS}>{t(status.labelKey)}</span>
+          <span className={ATTENTION_PILL_CLASS}>{t(status.labelKey)}</span>
         ) : status.column === "error" ? (
           <span className="text-xs font-medium whitespace-nowrap text-(--glimmer-bad)">
             {t(status.labelKey)}
@@ -618,13 +545,13 @@ function DelegatedTaskFeedRow({
           .getState()
           .markThreadVisited(assistantThreadKey(thread), new Date().toISOString());
       }}
-      className="grid grid-cols-[14px_minmax(0,1fr)_auto] items-start gap-x-2.5 border-t border-(--glimmer-line) py-3 text-start outline-none transition-colors duration-(--motion-hover) first:border-t-0 hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="grid grid-cols-[14px_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-lg px-3 py-2.5 text-start outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <span aria-hidden className="inline-grid h-5 w-3.5 place-items-center">
         {status.column === "running" ? (
           <span className="glimmer-lamp" />
         ) : status.column === "needs_you" ? (
-          <span className={GLIMMER_INV_DOT_CLASS} />
+          <span className={ATTENTION_DOT_CLASS} />
         ) : status.column === "error" ? (
           <span className="size-[7px] rounded-full bg-(--glimmer-bad)" />
         ) : (
@@ -654,7 +581,7 @@ function DelegatedTaskFeedRow({
         {status.column === "running" ? (
           <LiveTaskTimer startedAt={startedAt} fallbackLabel={t(status.labelKey)} />
         ) : status.column === "needs_you" ? (
-          <span className={GLIMMER_INV_PILL_CLASS}>{t(status.labelKey)}</span>
+          <span className={ATTENTION_PILL_CLASS}>{t(status.labelKey)}</span>
         ) : status.column === "error" ? (
           <span className="text-xs font-medium whitespace-nowrap text-(--glimmer-bad)">
             {t(status.labelKey)}
@@ -775,7 +702,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
   const [query, setQuery] = useState("");
   const showDelegated = search.delegated === true;
   const assistantOnly = search.assistantOnly === true;
-  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const uiText = useUiText();
   const selectFilter = (filter: "all" | "assistant" | "tasks") =>
     void navigate({
       to: "/bots",
@@ -800,7 +728,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
     ? groups.find(({ assistant }) => assistant.id === search.assistant)
     : (butler ?? groups[0]);
   const selectedAssistant = selected?.assistant;
-  const activeFilter = showDelegated && !query.trim() ? "Delegated tasks" : "All";
+  const activeFilter = showDelegated ? "Delegated tasks" : assistantOnly ? "Assistant" : "All";
   const results = filterAssistantHub({ threads, groups, filter: activeFilter, query });
   const allDelegatedTasks = filterAssistantHub({
     threads,
@@ -907,51 +835,45 @@ const AssistantHubContent = memo(function AssistantHubContent({
     });
   };
 
-  const firstAssistant = results.assistants[0];
-  const pinned =
-    !hasQuery && !showDelegated && firstAssistant?.assistant.assistantProfile?.kind === "butler"
-      ? firstAssistant
-      : undefined;
-  const rows = pinned ? results.assistants.slice(1) : results.assistants;
-  const showDesktopDelegatedMain = showDelegated;
+  const pinned = !hasQuery && activeFilter === "All" ? butler : undefined;
+  const rows =
+    (pinned || assistantOnly) && butler
+      ? results.assistants.filter((group) => group !== butler)
+      : results.assistants;
 
   if (secondary)
     return (
-      <aside className={cn("flex min-h-0 w-full flex-1 flex-col")}>
+      <aside className="flex min-h-0 w-full flex-1 flex-col">
         {environments.length > 1 ? (
           <div
             data-assistant-sidebar-header=""
-            className={cn(
-              "relative z-20 flex h-8 shrink-0 items-center justify-between gap-2 px-3",
-            )}
+            className="relative z-20 flex h-8 shrink-0 items-center gap-2 px-2"
           >
             <div className="flex h-full min-w-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-              {environments.length > 1 ? (
-                <div className="min-w-0 max-w-44 [&_[data-slot=select-trigger]]:max-w-full">
-                  <Select
-                    value={environmentId}
-                    onValueChange={(host) =>
-                      void navigate({ to: "/bots", search: { host: host ?? undefined } })
-                    }
-                  >
-                    <SelectTrigger size="compact" variant="ghost" aria-label={t("Environment")}>
-                      <SelectValue>{machineName ?? environment?.label}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {environments.map((entry) => (
-                        <SelectItem key={entry.environmentId} value={entry.environmentId}>
-                          {resolveEnvironmentMachineName(entry)}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </div>
-              ) : null}
+              <div className="min-w-0 max-w-44 [&_[data-slot=select-trigger]]:max-w-full">
+                <Select
+                  value={environmentId}
+                  onValueChange={(host) =>
+                    void navigate({ to: "/bots", search: { host: host ?? undefined } })
+                  }
+                >
+                  <SelectTrigger size="compact" variant="ghost" aria-label={t("Environment")}>
+                    <SelectValue>{machineName ?? environment?.label}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    {environments.map((entry) => (
+                      <SelectItem key={entry.environmentId} value={entry.environmentId}>
+                        {resolveEnvironmentMachineName(entry)}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
             </div>
           </div>
         ) : null}
 
-        <div className="flex flex-wrap gap-1 px-1 pb-2 text-xs">
+        <div className={ASSISTANT_FILTER_BAR}>
           <SecondaryFilter
             selected={!assistantOnly && !showDelegated}
             onClick={() => selectFilter("all")}
@@ -964,11 +886,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
           >
             {t("Assistant")}
           </SecondaryFilter>
-          <Link
-            to="/rooms"
-            aria-label={t("Group chat rooms")}
-            className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
-          >
+          <Link to="/rooms" aria-label={t("Group chat rooms")} className={ASSISTANT_FILTER_ITEM}>
             <span>{t("Rooms filter")}</span>
             {rooms.length > 0 ? (
               <span className="glimmer-num text-2xs tabular-nums">{rooms.length}</span>
@@ -998,7 +916,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
                     className={cn(
                       "shrink-0",
                       delegatedAlertTone === "warning"
-                        ? GLIMMER_INV_DOT_CLASS
+                        ? ATTENTION_DOT_CLASS
                         : delegatedAlertTone === "error"
                           ? "size-1.5 rounded-full bg-(--glimmer-bad)"
                           : "size-1.5 rounded-full bg-foreground",
@@ -1009,60 +927,63 @@ const AssistantHubContent = memo(function AssistantHubContent({
             </span>
           </SecondaryFilter>
         </div>
-        <div
-          className={cn(
-            "flex shrink-0 items-center gap-1.5 px-2.5 pb-1 [-webkit-app-region:no-drag]",
-            !searchOpen && "hidden",
-          )}
-        >
+        <div className="flex shrink-0 items-center gap-1 px-2 pb-2 [-webkit-app-region:no-drag]">
           <InputGroup className="min-w-0 flex-1">
             <InputGroupAddon align="inline-start">
               <SearchIcon aria-hidden className="size-3.5 text-muted-foreground" />
             </InputGroupAddon>
             <InputGroupInput
-              type="search"
+              ref={searchRef}
+              type="text"
+              role="searchbox"
               size="compact"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  setQuery("");
-                }
+                if (event.key !== "Escape" || isCompositionKey(event)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (query) setQuery("");
+                else event.currentTarget.blur();
               }}
               placeholder={t("Search assistants and tasks")}
               aria-label={t("Search assistants and tasks")}
             />
             {query.length > 0 ? (
               <InputGroupAddon align="inline-end">
-                <button
-                  type="button"
-                  aria-label={t("Close search")}
-                  onClick={() => setQuery("")}
-                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+                <Button
+                  size="icon-micro"
+                  variant="ghost-muted"
+                  aria-label={uiText("Clear search")}
+                  onClick={() => {
+                    setQuery("");
+                    searchRef.current?.focus();
+                  }}
                 >
-                  <XIcon className="size-3" />
-                </button>
+                  <XIcon />
+                </Button>
               </InputGroupAddon>
             ) : null}
           </InputGroup>
-
-          <SharedTooltipTrigger
-            label={createBlockedReason ?? t("New assistant")}
-            render={
-              <button
-                type="button"
+          {!showDelegated ? (
+            <SharedTooltipTrigger
+              label={createBlockedReason ?? t("New assistant")}
+              render={<span className="inline-flex shrink-0" />}
+            >
+              <Button
+                size="icon-sm"
+                variant="ghost"
                 disabled={!canCreate}
                 aria-label={t("New assistant")}
                 onClick={() => void navigate({ to: "/bots", search: { ...search, create: true } })}
-                className="inline-grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg bg-(--glimmer-seg) text-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-seg-on) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45"
               >
-                <PlusIcon className="size-4" aria-hidden />
-              </button>
-            }
-          />
+                <PlusIcon />
+              </Button>
+            </SharedTooltipTrigger>
+          ) : null}
         </div>
 
-        {createBlockedReason && (searchOpen || groups.length === 0) ? (
+        {createBlockedReason && groups.length === 0 && !showDelegated ? (
           <p className="px-3 py-1 text-xs text-pretty text-muted-foreground">
             {createBlockedReason}
           </p>
@@ -1085,8 +1006,9 @@ const AssistantHubContent = memo(function AssistantHubContent({
         ) : null}
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-          {pinned && !assistantOnly ? (
-            <PinnedButlerRow
+          {pinned ? (
+            <AssistantRow
+              pinned
               group={pinned}
               machineName={machineName}
               bot={botHomesByThread.get(pinned.assistant.id)}
@@ -1094,7 +1016,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
                 hubStatus.byAssistantKey.get(assistantThreadKey(pinned.assistant)) ??
                 EMPTY_GROUP_STATUS
               }
-              selected={!showDesktopDelegatedMain && pinned.assistant.id === selectedAssistant?.id}
+              selected={pinned.assistant.id === selectedAssistant?.id}
               canOperate={canEdit}
               onOpen={() => openGroup(pinned)}
               onDeleted={() => {
@@ -1107,34 +1029,11 @@ const AssistantHubContent = memo(function AssistantHubContent({
 
           {/* Specialist assistants section */}
           {!showDelegated ? (
-            <div className="mt-3">
-              {!hasQuery && !showDelegated ? (
-                <div className="flex h-6 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
-                  <span>{t("Specialist presets")}</span>
+            <div className={cn(pinned && "mt-2")}>
+              {!hasQuery && rows.length > 0 ? (
+                <div className="flex min-h-7 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
+                  <span className="truncate">{t("Specialist presets")}</span>
                   <span className="glimmer-num">{rows.length}</span>
-                  <span className="flex-1" />
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={t("Search assistants and tasks")}
-                    onClick={() => {
-                      setSearchOpen(!searchOpen);
-                      if (searchOpen) setQuery("");
-                    }}
-                  >
-                    <SearchIcon />
-                  </Button>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={t("New assistant")}
-                    disabled={!canCreate}
-                    onClick={() =>
-                      void navigate({ to: "/bots", search: { ...search, create: true } })
-                    }
-                  >
-                    <PlusIcon />
-                  </Button>
                 </div>
               ) : null}
               <div className="space-y-0.5">
@@ -1148,9 +1047,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
                       hubStatus.byAssistantKey.get(assistantThreadKey(group.assistant)) ??
                       EMPTY_GROUP_STATUS
                     }
-                    selected={
-                      !showDesktopDelegatedMain && group.assistant.id === selectedAssistant?.id
-                    }
+                    selected={group.assistant.id === selectedAssistant?.id}
                     canOperate={canEdit}
                     onOpen={() => openGroup(group)}
                     onDeleted={() => {
@@ -1169,7 +1066,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
 
           {/* Delegated task rows when searching or on narrow mobile delegated view */}
           {(hasQuery || showDelegated) && results.tasks.length > 0 ? (
-            <div className="mt-3">
+            <div className={cn(!showDelegated && rows.length > 0 && "mt-3")}>
               {hasQuery ? (
                 <div className="flex h-6 items-center gap-1.5 px-2 text-xs font-medium text-muted-foreground">
                   <span>{t("Delegated tasks")}</span>
@@ -1192,19 +1089,19 @@ const AssistantHubContent = memo(function AssistantHubContent({
           <TaskFamilyState
             roots={taskRoots}
             hidden={hidden}
-            showStatus={!hidden && (showDelegated || hasQuery)}
+            showStatus={!hidden && (showDelegated || (hasQuery && !assistantOnly))}
             empty={showDelegated && !hasQuery && results.tasks.length === 0}
           />
 
-          {hasQuery && results.assistants.length === 0 && results.tasks.length === 0 ? (
+          {hasQuery && rows.length === 0 && results.tasks.length === 0 ? (
             <p className="px-3 py-6 text-center text-xs text-muted-foreground">
               {t("No matching assistants or tasks")}
             </p>
-          ) : !showDelegated && !hasQuery && groups.length === 0 ? (
+          ) : !showDelegated && !hasQuery && !pinned && rows.length === 0 ? (
             <div className="px-3 py-8 text-center">
               <p className="text-xs font-medium text-foreground/80">{t("No assistants yet")}</p>
-              {canCreate ? (
-                <p className="mt-1 text-2xs text-pretty text-muted-foreground">
+              {canCreate && !assistantOnly ? (
+                <p className="mt-1 text-xs text-pretty text-muted-foreground">
                   {t("Choose a preset assistant to get started.")}
                 </p>
               ) : null}
@@ -1216,7 +1113,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
           <div
             data-slot="assistant-shortcuts"
             className={cn(
-              "mt-auto grid shrink-0 gap-0.5 border-t border-border px-2 py-2",
+              "mt-auto grid shrink-0 gap-0.5 border-t border-border/60 p-2",
               (assistantOnly || showDelegated) && "hidden",
             )}
           >
@@ -1246,8 +1143,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
   return (
     <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-dvh">
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-card">
-        <div className={cn("min-h-0 min-w-0 flex-1 flex-col bg-transparent", "flex")}>
-          {showDesktopDelegatedMain ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {showDelegated ? (
             <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
               <header
                 data-assistant-delegated-header=""
@@ -1258,7 +1155,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
                 )}
               >
                 <div className="flex h-full min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
-                  <h2 className="truncate text-sm leading-5 font-semibold text-foreground">
+                  <h2 className="truncate text-stardust-card font-semibold text-foreground">
                     {t("Delegated tasks")}
                   </h2>
                   <span className="glimmer-num text-xs text-muted-foreground">
@@ -1266,7 +1163,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
                   </span>
                 </div>
               </header>
-              <div className="min-h-0 flex-1 overflow-y-auto px-7 py-5 scrollbar-gutter-both">
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 scrollbar-gutter-both sm:px-6">
                 <div className="mx-auto w-full max-w-[736px]">
                   {allDelegatedTasks.length > 0 ? (
                     allDelegatedTasks.map(({ thread, assistant }) => (

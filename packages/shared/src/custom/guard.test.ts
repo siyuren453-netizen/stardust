@@ -28,6 +28,7 @@ it("invalidates old state on wake even if the polling clock stopped", async () =
   const stop = view.subscribe(() => {});
   try {
     await vi.advanceTimersByTimeAsync(0);
+    await Promise.resolve();
     expect(view.snapshot().statusStale).toBe(false);
     vi.setSystemTime(1_700_000_600_000);
     await vi.advanceTimersByTimeAsync(1000);

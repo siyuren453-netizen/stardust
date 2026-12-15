@@ -51,7 +51,7 @@ export function ThreadCommandOutput(props: {
           ? null
           : gt("No output.");
     return message === null ? null : (
-      <Text className="pt-1.5 font-mono text-xs leading-[18px] text-foreground-secondary">
+      <Text className="pt-1.5 font-mono text-xs leading-normal text-foreground-secondary">
         {message}
       </Text>
     );
@@ -60,7 +60,7 @@ export function ThreadCommandOutput(props: {
   const outputText = (
     <Text
       selectable
-      className="font-mono text-xs leading-[18px] text-foreground-secondary"
+      className="font-mono text-xs leading-normal text-foreground-secondary"
       style={!wrapped ? { flexShrink: 0 } : undefined}
     >
       {spans.map((span, index) =>
@@ -79,9 +79,9 @@ export function ThreadCommandOutput(props: {
 
   return (
     <View className="pt-1.5">
-      <View className="mb-1 flex-row items-center justify-between gap-2">
+      <View className="mb-1 flex-row flex-wrap items-center justify-between gap-x-2">
         {data?.output.truncated ? (
-          <Text className="text-2xs text-foreground-muted">
+          <Text className="shrink text-2xs text-foreground-muted">
             <T>Earlier output not shown</T>
           </Text>
         ) : (
@@ -96,7 +96,7 @@ export function ThreadCommandOutput(props: {
             void Haptics.selectionAsync();
             setWrapped((current) => !current);
           }}
-          className="flex-row items-center gap-1 rounded-md px-2 py-0.5 active:opacity-65"
+          className="min-h-[36px] shrink flex-row items-center gap-1.5 rounded-md px-2 py-0.5 active:opacity-65"
         >
           <SymbolView
             name="text.alignleft"
@@ -104,8 +104,10 @@ export function ThreadCommandOutput(props: {
             tintColorClassName={wrapped ? "accent-primary" : "accent-icon-muted"}
           />
           <Text
-            textRole="micro"
-            className={wrapped ? "font-t3-medium text-primary-text" : "text-foreground-muted"}
+            textRole="caption"
+            className={
+              wrapped ? "shrink font-t3-medium text-primary-text" : "shrink text-foreground-muted"
+            }
           >
             {wrapped ? gt("Disable line wrap") : gt("Wrap lines")}
           </Text>

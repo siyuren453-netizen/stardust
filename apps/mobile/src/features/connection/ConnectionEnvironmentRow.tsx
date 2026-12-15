@@ -121,9 +121,10 @@ export function ConnectionEnvironmentRow(props: {
     <Animated.View layout={LinearTransition.duration(250)} className="bg-grouped-card">
       <View className="flex-row items-center gap-3 px-4 py-3.5">
         <Pressable
-          className="min-w-0 flex-1 gap-0.5 active:opacity-70"
+          className="min-h-11 min-w-0 flex-1 justify-center gap-1 active:opacity-70"
           accessibilityRole="button"
           accessibilityLabel={toggleLabel}
+          accessibilityState={props.opensDetails ? undefined : { expanded: props.expanded }}
           onPress={props.onToggle}
         >
           <View className="flex-row items-center gap-1.5">
@@ -138,20 +139,24 @@ export function ConnectionEnvironmentRow(props: {
               tintColorClassName="accent-foreground-muted"
             />
             <Text
-              className="min-w-0 flex-shrink text-base font-t3-bold leading-snug text-foreground"
-              numberOfLines={1}
+              className="min-w-0 flex-shrink text-base font-t3-semibold leading-snug text-foreground"
+              numberOfLines={2}
             >
               {props.environment.environmentLabel}
             </Text>
           </View>
           {!props.environment.isRelayManaged && props.environment.displayUrl.trim() ? (
-            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            <Text
+              className="text-xs text-foreground-muted"
+              ellipsizeMode="middle"
+              numberOfLines={1}
+            >
               {props.environment.displayUrl}
             </Text>
           ) : null}
           {diagnosis ? (
             <>
-              <Text className="text-xs text-danger-foreground">{diagnosis.headline}</Text>
+              <Text className="text-sm text-danger-foreground">{diagnosis.headline}</Text>
               {connectionState.attempt > 0 ? (
                 <Text className="text-xs text-foreground-muted">
                   {gt("Retrying · attempt {attempt}", { attempt: connectionState.attempt })}
@@ -161,7 +166,7 @@ export function ConnectionEnvironmentRow(props: {
           ) : statusLabel ? (
             <Text
               className={cn(
-                "text-xs",
+                "text-sm",
                 hasConnectionFailure ? "text-danger-foreground" : "text-foreground-muted",
               )}
               numberOfLines={props.expanded ? undefined : 1}
@@ -179,7 +184,7 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
           {freeze ? (
             <Text
-              className="text-xs text-warning-foreground"
+              className="text-sm text-warning-foreground"
               numberOfLines={props.expanded ? undefined : 1}
             >
               {`${freeze.title}. ${freeze.description}`}
@@ -291,7 +296,8 @@ export function ConnectionEnvironmentRow(props: {
             <View className="flex-row justify-end gap-2">
               {props.environment.isRelayManaged ? null : (
                 <Pressable
-                  className="min-h-[42px] flex-1 flex-row items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3.5 py-2.5 active:opacity-70"
+                  accessibilityRole="button"
+                  className="min-h-11 flex-1 flex-row items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3.5 py-2.5 active:opacity-70"
                   onPress={handleSave}
                 >
                   <SymbolView
@@ -300,7 +306,7 @@ export function ConnectionEnvironmentRow(props: {
                     tintColorClassName="accent-primary-foreground"
                     type="monochrome"
                   />
-                  <Text className="text-xs font-t3-bold tracking-[0.8px] uppercase text-primary-foreground">
+                  <Text className="text-sm font-t3-semibold text-primary-foreground">
                     <T>Save</T>
                   </Text>
                 </Pressable>
@@ -310,7 +316,7 @@ export function ConnectionEnvironmentRow(props: {
                 accessibilityRole="button"
                 accessibilityLabel={gt("Reconnect environment")}
                 accessibilityState={{ disabled: !enabled }}
-                className="h-[42px] w-[42px] items-center justify-center rounded-[14px] border border-input-border bg-input active:opacity-70 disabled:opacity-40"
+                className="h-11 w-11 items-center justify-center rounded-[14px] border border-input-border bg-input active:opacity-70 disabled:opacity-40"
                 disabled={!enabled}
                 onPress={() => props.onReconnect(props.environment.environmentId)}
               >
@@ -325,7 +331,7 @@ export function ConnectionEnvironmentRow(props: {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt("Remove environment")}
-                className="h-[42px] w-[42px] items-center justify-center rounded-[14px] border border-danger-border bg-danger active:opacity-70"
+                className="h-11 w-11 items-center justify-center rounded-[14px] border border-danger-border bg-danger active:opacity-70"
                 onPress={() => props.onRemove(props.environment.environmentId)}
               >
                 <SymbolView

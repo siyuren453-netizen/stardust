@@ -22,6 +22,7 @@ import { m } from "../../i18n/messages";
 import type { MenuAction } from "@react-native-menu/menu";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
@@ -71,7 +72,7 @@ export function SettingsProviderAccountsRouteScreen() {
                 CUSTOM_API_DRIVER_KIND,
               );
             return (
-              <View key={environment.environmentId} className="gap-6">
+              <View key={environment.environmentId} className="gap-4">
                 <SettingsSection title={environment.label}>
                   {!permitted ? (
                     <View className="gap-1 p-4">
@@ -451,10 +452,24 @@ function ProviderAccount({
         className={
           stacked
             ? "min-h-16 items-start gap-3 px-4 py-3"
-            : "min-h-16 flex-row items-center gap-3 px-4 py-3"
+            : "min-h-16 flex-row items-center gap-3 px-4 py-2.5"
         }
       >
-        <ProviderAccountSummary key={email} name={name} status={status} email={email} />
+        <View
+          className={
+            stacked
+              ? "w-full flex-row items-center gap-3"
+              : "min-w-0 flex-1 flex-row items-center gap-3"
+          }
+        >
+          <ProviderIcon
+            provider={provider.driver}
+            iconUrl={provider.iconUrl}
+            displayName={name}
+            size={24}
+          />
+          <ProviderAccountSummary key={email} name={name} status={status} email={email} />
+        </View>
         {trailing}
       </View>
       {interaction?.type === "deviceCode" ||
@@ -572,12 +587,20 @@ function ProviderAccountSummary({
   const [revealed, setRevealed] = useState(false);
   const content = (
     <>
-      <Text textRole="body" className="text-foreground" numberOfLines={1}>
+      <Text textRole="body" className="font-t3-medium text-foreground" numberOfLines={2}>
         {name}
       </Text>
-      <Text accessibilityLiveRegion="polite" textRole="footnote" className="text-foreground-muted">
-        {email ? `${status} · ${revealed ? email : "••••••@••••••"}` : status}
-      </Text>
+      {status || email ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          textRole="footnote"
+          className="text-foreground-secondary"
+        >
+          {[status, email ? (revealed ? email : "••••••@••••••") : null]
+            .filter(Boolean)
+            .join(" · ")}
+        </Text>
+      ) : null}
     </>
   );
   if (!email) {

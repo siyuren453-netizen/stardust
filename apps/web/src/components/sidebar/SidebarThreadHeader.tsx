@@ -99,7 +99,7 @@ export function SidebarThreadHeader({
           render={
             <Button
               size="icon-sm"
-              variant="secondary"
+              variant="ghost"
               aria-label={gt("New thread")}
               data-slot="sidebar-new-thread-button"
               disabled={newThreadDisabled}

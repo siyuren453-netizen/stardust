@@ -1827,7 +1827,7 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
 
 html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
   background-color: var(--code-background);
-  color: color-mix(in srgb, var(--code-foreground) 72%, transparent);
+  color: var(--code-foreground);
 }
 
 /* T3 Chat renders inline code with its translucent
@@ -3301,24 +3301,6 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
     radial-gradient(ellipse at 35% 40%, rgba(91, 140, 255, 0.1), transparent 48%),
     radial-gradient(ellipse at 65% 45%, rgba(155, 123, 255, 0.09), transparent 48%);
 }
-.stardust-star {
-  opacity: 0.3;
-  animation: stardust-arrival 1.3s cubic-bezier(0.3, 0.7, 0.2, 1) both;
-}
-@keyframes stardust-arrival {
-  0% {
-    opacity: 0;
-    transform: scale(0.2);
-  }
-  40% {
-    opacity: 0.9;
-    transform: scale(1.5);
-  }
-  100% {
-    opacity: 0.3;
-    transform: scale(1);
-  }
-}
 .stardust-project-name {
   color: var(--foreground);
 }
@@ -3342,9 +3324,6 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   box-shadow: var(--apple-card-shadow);
 }
 @media (prefers-reduced-motion: reduce) {
-  .stardust-star {
-    animation: none;
-  }
   .stardust-resume-tile {
     transition: none;
   }

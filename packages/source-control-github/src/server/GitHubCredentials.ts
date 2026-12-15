@@ -6,6 +6,9 @@ import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
+// @effect-diagnostics nodeBuiltinImport:off -- path resolution must follow the host platform.
+import * as NodePath from "node:path";
+import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -64,6 +67,8 @@ export class GitHubNotSignedInError extends Schema.TaggedError<GitHubNotSignedIn
       : `No GitHub credential for ${this.account} on ${this.host}: run \`gh auth login --hostname ${this.host}\` for that account or pick another in Settings → Source control & issues.`;
   }
 }
+
+const isGitHubNotSignedInError = Schema.is(GitHubNotSignedInError);
 
 export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabledError>()(
   "GitHubHostDisabledError",
@@ -132,7 +137,8 @@ class GhCredentialKey extends Data.Class<{
   readonly host: string;
   readonly account: string | undefined;
   readonly path: string | undefined;
-  readonly configEnvironment: string;
+  readonly hostsFile: string;
+  readonly hostsRevision: string | null;
 }> {}
 
 /** API URLs are built from the host text, so anything but a bare hostname could redirect a token. */
@@ -168,6 +174,9 @@ export const make = Effect.gen(function* () {
   const process = yield* makeGhProcess;
   const crypto = yield* Digest.Digest;
   const environment = yield* HostProcess.Environment;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const platform = yield* HostProcess.Platform;
+  const home = yield* HostProcess.HomeDirectory;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
 
   const fingerprintOf = (host: string, token: string) =>
@@ -207,7 +216,7 @@ export const make = Effect.gen(function* () {
           error.cause.reason._tag === "NotFound"
             ? new GitHubCliMissingError({ host })
             : // gh exits non-zero with "no oauth token" when it has no login for the host.
-              error._tag === "VcsProcessExitError"
+              error._tag === "VcsProcessExitError" && error.failureKind === "authentication"
               ? new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) })
               : error._tag === "VcsProcessTimeoutError"
                 ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
@@ -245,17 +254,27 @@ export const make = Effect.gen(function* () {
       Effect.map((token) => token.trim() || null),
     );
 
-  const cacheKey = (host: string, account: string | undefined) =>
-    new GhCredentialKey({
-      host,
-      account,
-      path: environment.PATH,
-      configEnvironment: JSON.stringify([
-        environment.GH_CONFIG_DIR,
-        environment.XDG_CONFIG_HOME,
-        environment.HOME,
-      ]),
-    });
+  const cacheKey = Effect.fnUntraced(function* (host: string, account: string | undefined) {
+    const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
+    const dir =
+      environment.GH_CONFIG_DIR ||
+      (environment.XDG_CONFIG_HOME
+        ? path.join(environment.XDG_CONFIG_HOME, "gh")
+        : platform === "win32" && environment.APPDATA
+          ? path.join(environment.APPDATA, "GitHub CLI")
+          : path.join(
+              (platform === "win32" ? environment.USERPROFILE : environment.HOME) || home,
+              ".config",
+              "gh",
+            ));
+    const hostsFile = path.resolve(workingDirectory, dir, "hosts.yml");
+    // gh writes its host/account selection here even when the token lives in the OS keychain.
+    const hostsRevision = yield* fileSystem.stat(hostsFile).pipe(
+      Effect.map((info) => (Option.isSome(info.mtime) ? String(info.mtime.value.getTime()) : null)),
+      Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound" ? "absent" : null)),
+    );
+    return new GhCredentialKey({ host, account, path: environment.PATH, hostsFile, hostsRevision });
+  });
 
   const lookup = Effect.fn("GitHubCredentials.lookup")(function* ({
     host,
@@ -285,8 +304,10 @@ export const make = Effect.gen(function* () {
       ),
     {
       capacity: 32,
-      timeToLive: (exit) => {
+      timeToLive: (exit, key) => {
         if (Exit.isFailure(exit)) return Duration.zero;
+        if (isGitHubNotSignedInError(exit.value) && key.hostsRevision !== null)
+          return Duration.infinity;
         return isMissingGitHubCredential(exit.value) ? MISSING_CREDENTIAL_TTL : TOKEN_TTL;
       },
     },
@@ -322,7 +343,8 @@ export const make = Effect.gen(function* () {
           fingerprint: yield* fingerprintOf(host, fromEnv),
         };
       }
-      const cached = yield* Cache.get(cache, cacheKey(host, (yield* hostChoice(host))?.account));
+      const key = yield* cacheKey(host, (yield* hostChoice(host))?.account);
+      const cached = yield* Cache.get(cache, key);
       if (isMissingGitHubCredential(cached)) return yield* cached;
       return cached;
     }),
@@ -342,7 +364,7 @@ export const make = Effect.gen(function* () {
       } else if (host === undefined) {
         yield* Cache.invalidateAll(cache);
       } else {
-        yield* Cache.invalidate(cache, cacheKey(host, (yield* hostChoice(host))?.account));
+        yield* Cache.invalidate(cache, yield* cacheKey(host, (yield* hostChoice(host))?.account));
       }
     }),
   });

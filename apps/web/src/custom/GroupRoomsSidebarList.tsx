@@ -21,6 +21,10 @@ import { CheckIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react
 import { useState } from "react";
 import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 
+import {
+  ASSISTANT_FILTER_BAR,
+  ASSISTANT_FILTER_ITEM,
+} from "../components/shell/secondary/SecondaryFilter";
 import { AgentStatusRing } from "../components/shell/AgentStatusMark";
 import {
   AlertDialog,
@@ -370,25 +374,17 @@ export function GroupRoomsSidebarList() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap gap-1 px-1 pb-2 text-xs">
-        <Link to="/bots" className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted">
+      <div className={ASSISTANT_FILTER_BAR}>
+        <Link to="/bots" className={ASSISTANT_FILTER_ITEM}>
           {assistantText("All")}
         </Link>
-        <Link
-          to="/bots"
-          search={{ assistantOnly: true }}
-          className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
-        >
+        <Link to="/bots" search={{ assistantOnly: true }} className={ASSISTANT_FILTER_ITEM}>
           {assistantText("Assistant")}
         </Link>
-        <span aria-current="page" className="rounded-full bg-muted px-2 py-1 font-medium">
+        <span aria-current="page" className={ASSISTANT_FILTER_ITEM}>
           {assistantText("Rooms filter")}
         </span>
-        <Link
-          to="/bots"
-          search={{ delegated: true }}
-          className="rounded-full px-2 py-1 text-muted-foreground hover:bg-muted"
-        >
+        <Link to="/bots" search={{ delegated: true }} className={ASSISTANT_FILTER_ITEM}>
           {assistantText("Tasks filter")}
         </Link>
       </div>
@@ -397,7 +393,7 @@ export function GroupRoomsSidebarList() {
         aria-label={t("Rooms sidebar title")}
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
       >
-        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2 md:py-2.5">
+        <div className="flex items-center justify-between gap-2 px-4 py-1.5">
           <span className="text-xs font-semibold text-foreground">
             {t("Rooms sidebar title")}{" "}
             <span className="font-normal text-muted-foreground">{roomsState.rooms.length}</span>
@@ -424,10 +420,10 @@ export function GroupRoomsSidebarList() {
                 <li
                   key={room.id}
                   className={cn(
-                    "group flex min-w-0 items-center gap-1 rounded-lg border px-2 py-1.25 transition-colors",
+                    "group flex min-w-0 items-center gap-1 rounded-lg px-2 py-1.5 transition-colors",
                     selected
-                      ? "border-border bg-accent/70 text-foreground"
-                      : "border-transparent text-muted-foreground hover:bg-accent/40 hover:text-foreground",
+                      ? "bg-(--shell-selected-row) text-foreground"
+                      : "text-muted-foreground hover:bg-sidebar-row-hover hover:text-foreground",
                   )}
                 >
                   {isRenaming ? (
@@ -474,10 +470,10 @@ export function GroupRoomsSidebarList() {
                         onClick={() => setActiveGroupRoom(room.id)}
                         className="min-w-0 flex-1 cursor-pointer text-left outline-none focus-visible:underline"
                       >
-                        <span className="block truncate text-xs font-semibold text-foreground">
+                        <span className="block truncate text-stardust-body font-medium text-foreground">
                           {room.name}
                         </span>
-                        <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
+                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
                           {roomProject?.title
                             ? stardustDisplayText(roomProject.title)
                             : t("Select project")}
@@ -485,7 +481,7 @@ export function GroupRoomsSidebarList() {
                         </span>
                       </button>
 
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                      <div className="flex shrink-0 items-center gap-0.5 transition-opacity pointer-fine:opacity-0 pointer-fine:focus-within:opacity-100 pointer-fine:group-hover:opacity-100">
                         <SharedTooltipTrigger
                           label={t("Rename room")}
                           render={

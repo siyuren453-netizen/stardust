@@ -905,8 +905,8 @@ export interface PetPreferences {
 }
 
 export const DEFAULT_PET_PREFERENCES: PetPreferences = Object.freeze({
-  enabled: true,
-  mode: "vivid",
+  enabled: false,
+  mode: "off",
   lastActiveMode: "vivid",
   enabledPets: Object.freeze([...ALL_PET_IDS]),
 });

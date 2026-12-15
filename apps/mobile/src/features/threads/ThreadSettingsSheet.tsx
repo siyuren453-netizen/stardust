@@ -2206,7 +2206,7 @@ function ThreadSettingsModelsScreen() {
     placeholder: gt("Find a model"),
     clearAccessibilityLabel: gt("Clear model search"),
     mode: "inline",
-    compactToolbar: true,
+    compactToolbar: false,
   };
   const searchToolbarInset = useSearchToolbarInset(search);
   return (

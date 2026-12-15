@@ -7,6 +7,7 @@ import { FolderIcon, GitForkIcon } from "lucide-react";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useNowSecond } from "../../hooks/useNowSecond";
+import { threadModelName } from "../../lib/humanizeModelSlug";
 import { readUiLocale } from "../../i18n";
 import { translateSessionError } from "../../i18n/sessionErrorTranslation";
 import { useUiText } from "../../i18n/useUiText";
@@ -388,7 +389,25 @@ export function ThreadStatusLine({
             ? text("New result")
             : text("Idle");
   }
-  return <span className="shell-thread-status">{label}</span>;
+  const showModel =
+    status === "working" ||
+    status === "preparing" ||
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "waiting" ||
+    hasPendingSubagents;
+  const model = showModel ? threadModelName(thread.modelSelection.model) : "";
+  return (
+    <>
+      {model ? (
+        <span data-active-thread-model="" className="shell-thread-model">
+          {model}
+        </span>
+      ) : null}
+      <span className="shell-thread-status">{label}</span>
+    </>
+  );
 }
 
 export function ProjectFolderMark({

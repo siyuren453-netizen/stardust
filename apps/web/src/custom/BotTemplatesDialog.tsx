@@ -12,18 +12,10 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
-import { cn } from "../lib/utils";
 import { AssistantAvatar } from "./AssistantAvatar";
+import { BOT_TEMPLATE_CATEGORIES, BotTemplateFilters, BotTemplateList } from "./BotTemplateList";
 import { BotSetupForm, saveTemplateBot } from "./BotSetupForm";
 import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
-
-const categories = [
-  ["Coding", ["coding"]],
-  ["Ops and personal", ["ops", "personal"]],
-  ["Planning", ["planning"]],
-  ["Releases", ["releases"]],
-  ["Support", ["support"]],
-] as const;
 
 export function BotTemplatesDialog({
   environmentId,
@@ -48,7 +40,7 @@ export function BotTemplatesDialog({
       );
     if (!matchesQuery) return false;
     if (activeCategory === "all") return true;
-    const group = categories.find(([label]) => label === activeCategory);
+    const group = BOT_TEMPLATE_CATEGORIES.find(([label]) => label === activeCategory);
     return group ? group[1].some((cat) => cat === template.category) : true;
   });
 
@@ -78,7 +70,7 @@ export function BotTemplatesDialog({
         ) : selected ? (
           <DialogPanel>
             <div className="grid gap-4 text-sm">
-              <div className="flex items-start gap-3.5 rounded-xl border border-border/60 bg-muted/25 p-3.5">
+              <div className="flex items-start gap-3.5 rounded-xl bg-muted/45 p-3.5">
                 <AssistantAvatar
                   botAvatar={mascotAvatar(selected.mascot)}
                   size="lg"
@@ -94,8 +86,8 @@ export function BotTemplatesDialog({
                 </div>
               </div>
 
-              <section className="grid gap-2 rounded-xl border border-border/60 bg-background/60 p-3.5">
-                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+              <section className="grid gap-2">
+                <h3 className="flex items-center gap-1.5 text-stardust-body font-semibold text-foreground">
                   <LayoutGridIcon className="size-3.5" aria-hidden />
                   <span>{t("Example conversation")}</span>
                 </h3>
@@ -113,14 +105,14 @@ export function BotTemplatesDialog({
 
               {selected.skills.length > 0 && (
                 <section className="grid gap-1.5">
-                  <h3 className="text-xs font-semibold text-muted-foreground">
+                  <h3 className="text-stardust-body font-semibold text-foreground">
                     {t("Included skills")}
                   </h3>
                   <div className="flex flex-wrap gap-1.5">
                     {selected.skills.map((skill) => (
                       <span
                         key={skill}
-                        className="inline-flex items-center rounded-full border border-border/60 bg-muted/45 px-2.5 py-0.5 font-mono text-2xs text-foreground"
+                        className="inline-flex items-center rounded-md bg-muted/60 px-2.5 py-0.5 font-mono text-2xs text-foreground"
                       >
                         {skill}
                       </span>
@@ -131,7 +123,7 @@ export function BotTemplatesDialog({
 
               {selected.schedules.length > 0 && (
                 <section className="grid gap-1.5">
-                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                  <h3 className="flex items-center gap-1.5 text-stardust-body font-semibold text-foreground">
                     <CalendarClockIcon className="size-3.5" aria-hidden />
                     <span>{t("Paused schedule drafts")}</span>
                   </h3>
@@ -139,7 +131,7 @@ export function BotTemplatesDialog({
                     {selected.schedules.map((entry) => (
                       <li
                         key={entry.id}
-                        className="rounded-lg border border-border/55 bg-muted/25 px-3 py-2 text-xs text-foreground"
+                        className="rounded-lg bg-muted/45 px-3 py-2 text-xs text-foreground"
                       >
                         {entry.when} · {entry.what}
                       </li>
@@ -148,7 +140,7 @@ export function BotTemplatesDialog({
                 </section>
               )}
 
-              <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
                 <Button variant="ghost-muted" size="sm" onClick={() => setSelected(undefined)}>
                   <ArrowLeftIcon />
                   {t("Back to templates")}
@@ -174,77 +166,26 @@ export function BotTemplatesDialog({
                 />
               </InputGroup>
 
-              <div className="flex flex-wrap gap-1">
-                <button
-                  type="button"
-                  onClick={() => setActiveCategory("all")}
-                  className={cn(
-                    "cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
-                    activeCategory === "all"
-                      ? "bg-foreground text-background"
-                      : "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  {t("All")}
-                </button>
-                {categories.map(([label]) => (
-                  <button
-                    key={label}
-                    type="button"
-                    onClick={() => setActiveCategory(label)}
-                    className={cn(
-                      "cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
-                      activeCategory === label
-                        ? "bg-foreground text-background"
-                        : "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground",
-                    )}
-                  >
-                    {t(label)}
-                  </button>
-                ))}
-              </div>
+              <BotTemplateFilters category={activeCategory} onSelect={setActiveCategory} />
 
               {templates.length === 0 && (
-                <p className="rounded-xl border border-dashed border-border/70 px-4 py-8 text-center text-sm text-muted-foreground">
+                <p className="px-4 py-8 text-center text-sm text-muted-foreground">
                   {t("No matching templates")}
                 </p>
               )}
 
               <div className="grid gap-4">
-                {categories.map(([label, cats]) => {
+                {BOT_TEMPLATE_CATEGORIES.map(([label, cats]) => {
                   const entries = templates.filter((entry) =>
                     cats.some((cat) => cat === entry.category),
                   );
                   return (
                     entries.length > 0 && (
                       <section key={label} className="grid gap-2">
-                        <h3 className="px-0.5 text-xs font-semibold text-muted-foreground">
+                        <h3 className="px-0.5 text-stardust-body font-semibold text-foreground">
                           {t(label)}
                         </h3>
-                        <div className="grid gap-2 sm:grid-cols-2">
-                          {entries.map((entry) => (
-                            <button
-                              type="button"
-                              key={entry.id}
-                              onClick={() => setSelected(entry)}
-                              className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/60 bg-background/60 p-2.5 text-start transition-colors hover:border-border hover:bg-(--glimmer-hover) focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                            >
-                              <AssistantAvatar
-                                botAvatar={mascotAvatar(entry.mascot)}
-                                size="sm"
-                                hideStatusDot
-                              />
-                              <span className="grid min-w-0 flex-1 gap-0.5">
-                                <span className="truncate text-xs font-semibold text-foreground">
-                                  {zh ? entry.nameZh : entry.name}
-                                </span>
-                                <span className="line-clamp-2 text-2xs leading-relaxed text-muted-foreground">
-                                  {zh ? entry.descriptionZh : entry.line}
-                                </span>
-                              </span>
-                            </button>
-                          ))}
-                        </div>
+                        <BotTemplateList entries={entries} onSelect={setSelected} />
                       </section>
                     )
                   );

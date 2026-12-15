@@ -98,16 +98,6 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
     setManualRefreshing(false);
   };
 
-  const hasGpuHistory =
-    snapshot?.gpu !== null || history.some((point) => point.gpuPercent !== null);
-  const hasCpuTemp =
-    (snapshot !== null && snapshot.cpu.temperatureC !== null) ||
-    history.some((point) => point.cpuTempC !== null);
-  const hasGpuTemp =
-    (snapshot?.gpu !== null && snapshot?.gpu !== undefined && snapshot.gpu.temperatureC !== null) ||
-    history.some((point) => point.gpuTempC !== null);
-  const hasTemperatureData = hasCpuTemp || hasGpuTemp;
-
   return (
     <RainySystemMetricsView
       props={props}
@@ -123,10 +113,6 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
       initialLoading={initialLoading}
       handleTogglePause={handleTogglePause}
       handleManualRefresh={handleManualRefresh}
-      hasGpuHistory={hasGpuHistory}
-      hasTemperatureData={hasTemperatureData}
-      hasCpuTemp={hasCpuTemp}
-      hasGpuTemp={hasGpuTemp}
       connection={connection}
     />
   );

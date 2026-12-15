@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { useNavigationState, useRoute } from "@react-navigation/native";
+import { useNavigation, useNavigationState, useRoute } from "@react-navigation/native";
 import { preferredMac, type EnvironmentId } from "@t3tools/contracts";
 import { View } from "react-native";
 import { AppText } from "../../../components/ui/AppText";
@@ -53,6 +53,7 @@ export function useToolHostSelection(initial: EnvironmentId | null) {
 
 function HostSelection(props: ToolHostProps & { initial: EnvironmentId | null }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const { choices, selected, select } = useToolHostSelection(props.initial);
   if (selected && selected.connection.phase === "connected") {
     return (
@@ -84,6 +85,14 @@ function HostSelection(props: ToolHostProps & { initial: EnvironmentId | null })
             onPress={() => select(host.environmentId)}
           />
         ))}
+        <ListRow
+          label={choices.length ? gt("Manage host connections") : gt("Add environment")}
+          onPress={() =>
+            choices.length
+              ? navigation.navigate("Connections")
+              : navigation.navigate("ConnectionsNew")
+          }
+        />
       </ScreenScrollView>
     </View>
   );

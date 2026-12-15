@@ -100,9 +100,9 @@ function RunFoldLiveText(props: {
       key={props.rowSizing.textSizeKey}
       numberOfLines={1}
       ellipsizeMode="tail"
-      className="min-w-0 flex-1 text-[13px] tabular-nums text-foreground-muted"
+      className="min-w-0 flex-1 text-sm tabular-nums text-foreground-muted"
     >
-      <Text className="font-t3-medium text-[13px] text-foreground-secondary">
+      <Text className="font-t3-medium text-sm text-foreground-secondary">
         {gt("Thinking", { $context: "live fold header prefix" })}
       </Text>
       {` · ${detail}`}
@@ -114,16 +114,24 @@ function RunFoldIcon(props: {
   readonly isLive: boolean;
   readonly themeAppearance: "light" | "dark";
 }) {
-  if (props.isLive) {
-    return (
-      <View className="h-[18px] w-[18px] shrink-0 items-center justify-center">
-        <RunningStatusRing appearance={props.themeAppearance} size={13} strokeWidth={1.6} />
-      </View>
-    );
-  }
+  const tokens = useGlimmerDepthTokens(props.themeAppearance);
   return (
     <View className="h-[18px] w-[18px] shrink-0 items-center justify-center">
-      <NeutralStatusMark kind="done" appearance={props.themeAppearance} size={13} />
+      {props.isLive ? (
+        <RunningStatusRing
+          appearance={props.themeAppearance}
+          color={tokens.accentText}
+          size={14}
+          strokeWidth={1.6}
+        />
+      ) : (
+        <NeutralStatusMark
+          kind="done"
+          appearance={props.themeAppearance}
+          color={tokens.t3}
+          size={15}
+        />
+      )}
     </View>
   );
 }
@@ -169,16 +177,16 @@ function RunFoldButton({
   useEffect(() => {
     if (entry.expanded && anchorsKey && environmentId && threadId) loadOnExpand();
   }, [entry.expanded, anchorsKey, environmentId, threadId]);
-  const error = anchorsKey && failed ? gt("Couldn't load work. Tap to retry.") : null;
+  const error =
+    entry.expanded && anchorsKey && failed ? gt("Couldn't load work. Tap to retry.") : null;
   const loading = entry.expanded && anchorsKey !== "" && !failed;
   const toggle = () => {
     setFailed(false);
-    if (error && entry.expanded) load();
+    if (error) load();
     else onToggle(entry.runId);
   };
   const isLive = Boolean(entry.workingSince);
-  const settledSummary =
-    error ?? completedSummary ?? entry.preview ?? entry.durationLabel ?? entry.label;
+  const settledSummary = completedSummary ?? entry.preview ?? entry.durationLabel ?? entry.label;
   const rowMinHeight = Math.max(TURN_FOLD_ROW_MIN_HEIGHT, rowSizing.estimatedRowHeight);
 
   return (
@@ -192,8 +200,14 @@ function RunFoldButton({
         style={{ minHeight: rowMinHeight }}
       >
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
-          <RunFoldIcon isLive={isLive} themeAppearance={themeAppearance} />
-          {entry.workingSince ? (
+          {error ? (
+            <SymbolView name="exclamationmark.circle" size={16} tintColor={tokens.bad} />
+          ) : (
+            <RunFoldIcon isLive={isLive} themeAppearance={themeAppearance} />
+          )}
+          {error ? (
+            <Text className="min-w-0 flex-1 text-sm text-danger-foreground">{error}</Text>
+          ) : entry.workingSince ? (
             <RunFoldLiveText
               environmentId={environmentId}
               startedAt={entry.workingSince}
@@ -205,7 +219,7 @@ function RunFoldButton({
               key={rowSizing.textSizeKey}
               numberOfLines={1}
               ellipsizeMode="tail"
-              style={{ flex: 1, minWidth: 0, fontSize: 13, color: tokens.t2 }}
+              className="min-w-0 flex-1 text-xs text-foreground-muted"
             >
               {settledSummary
                 ? gt("Done: {summary}", { summary: settledSummary })
@@ -264,7 +278,7 @@ function renderAssistantMessageEntry(
     !assistantTurnStillInProgress &&
     !message.streaming;
 
-  const enterAnimated = isFreshTimestamp(message.createdAt);
+  const enterAnimated = !props.reduceMotion && isFreshTimestamp(message.createdAt);
   const identity =
     message.runId && props.firstAssistantMessageIds.has(message.id)
       ? props.runLabels?.get(message.runId)
@@ -293,6 +307,7 @@ function renderAssistantMessageEntry(
       props.onToggleTurnFold(runMetric.foldRunId);
     }
   };
+  const actionSize = Math.max(44, props.replyActionSize.button);
   const showRetryButton =
     props.lastCompletedAssistantMessageId === message.id &&
     props.onRetryAssistantReply !== undefined;
@@ -336,8 +351,8 @@ function renderAssistantMessageEntry(
     <Animated.View
       className={cn(
         showAssistantMeta && !(message.runId && props.failedRunIds.has(message.runId))
-          ? "mb-5 px-1"
-          : "mb-1 px-1",
+          ? "mb-5 px-1 pt-1"
+          : "mb-2 px-1 pt-1",
         hasWideBlock && "w-full",
       )}
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
@@ -356,38 +371,49 @@ function renderAssistantMessageEntry(
         </View>
       ) : null}
       {identity ? (
-        <View className="mb-1.5 flex-row items-center gap-1.5 opacity-75">
-          <ProviderIcon provider={identity.provider} iconUrl={identity.iconUrl} size={12} />
-          <Text numberOfLines={1} className="shrink font-t3-medium text-xs text-foreground-muted">
-            {identity.account ? `${identity.label} · ${identity.account}` : identity.label}
+        <View className="mb-2 flex-row items-center gap-2">
+          <ProviderIcon provider={identity.provider} iconUrl={identity.iconUrl} size={15} />
+          <Text
+            numberOfLines={1}
+            className={cn(
+              "font-t3-medium text-xs text-foreground-secondary",
+              identity.account ? "max-w-[68%]" : "shrink",
+            )}
+          >
+            {identity.label}
           </Text>
+          {identity.account ? (
+            <Text numberOfLines={1} className="min-w-0 shrink text-2xs text-foreground-muted">
+              {identity.account}
+            </Text>
+          ) : null}
         </View>
       ) : null}
       {assistantContent}
       {showAssistantMeta ? (
         <View
           onTouchStart={props.onInteractiveTouch}
-          className="mt-2 flex-row items-center justify-between gap-2"
+          className="mt-1 flex-row flex-wrap items-center justify-between gap-x-2"
         >
-          <View className="flex-row items-center gap-1.5">
+          <View className="flex-row flex-wrap items-center">
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
               text={renderedText}
               tintColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
+              buttonSize={actionSize}
               iconSize={props.replyActionSize.icon}
             />
             <AssistantShareButton
               text={renderedText}
               iconColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
+              buttonSize={actionSize}
               iconSize={props.replyActionSize.icon}
             />
             {message.projectedItem ? (
               <AssistantForkButton
                 environmentId={props.environmentId}
                 iconColor={iconSubtleColor}
-                buttonSize={props.replyActionSize.button}
+                buttonSize={actionSize}
                 iconSize={props.replyActionSize.icon}
                 projectedItem={message.projectedItem}
                 sourceTitle={props.threadTitle}
@@ -397,7 +423,7 @@ function renderAssistantMessageEntry(
               <AssistantRetryButton
                 busy={props.retryingAssistantReply}
                 iconColor={iconSubtleColor}
-                buttonSize={props.replyActionSize.button}
+                buttonSize={actionSize}
                 iconSize={props.replyActionSize.icon}
                 onRetry={props.onRetryAssistantReply}
               />
@@ -408,9 +434,8 @@ function renderAssistantMessageEntry(
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={runMetaText}
-                hitSlop={6}
                 onPress={handlePressRunMeta}
-                className="shrink flex-row items-center gap-1 py-0.5 active:opacity-60"
+                className="min-h-[44px] shrink flex-row items-center gap-1 active:opacity-60"
               >
                 <Text
                   numberOfLines={1}
@@ -479,7 +504,7 @@ export function renderFeedEntry(
           <Text
             key={props.workRowSizing.textSizeKey}
             numberOfLines={1}
-            className="min-w-0 flex-1 font-t3-medium text-[13px] text-foreground-muted"
+            className="min-w-0 flex-1 font-t3-medium text-sm text-foreground-muted"
           >
             {m(msg("Pending", { $context: "message not yet sent" }))}
           </Text>

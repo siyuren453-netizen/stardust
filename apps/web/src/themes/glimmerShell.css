@@ -1,4 +1,5 @@
 :root {
+  --shell-selected-row: color-mix(in oklab, var(--glimmer-accent) 9%, var(--sidebar-row-selected));
   --glimmer-mark-top: color-mix(in oklab, var(--primary) 76%, white);
   --glimmer-mark-mid: var(--primary);
   --glimmer-mark-bottom: color-mix(in oklab, var(--primary) 78%, black);
@@ -259,6 +260,7 @@ html[data-platform="mac"]
   border-radius: 8px;
   cursor: pointer;
   color: var(--glimmer-t2);
+  flex: none;
   outline: none;
 }
 .shell-primary-utilities :is(a, button) {
@@ -276,7 +278,6 @@ html[data-platform="mac"]
 .shell-primary-utilities :is(a, button)[aria-current="page"] {
   background: var(--glimmer-seg-on);
   color: var(--glimmer-t1);
-  box-shadow: inset 0 0 0 1px var(--glimmer-line-strong);
 }
 .shell-primary-nav :is(a, button)[aria-current="page"]::before,
 .shell-primary-utilities :is(a, button)[aria-current="page"]::before {
@@ -386,20 +387,21 @@ html[data-platform="mac"]
 }
 .shell-secondary-heading,
 .shell-list-heading {
-  height: 30px;
+  min-height: 34px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 0 2px 0 8px;
   font-weight: 600;
-  font-size: 14px;
-  letter-spacing: -0.005em;
+  font-size: calc(var(--font-size-sidebar, 1rem) * 0.9375);
+  letter-spacing: -0.01em;
 }
 html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: normal;
   color: var(--glimmer-t2);
 }
 [data-app-sidebar] [data-project-item] [data-sidebar="menu-button"] {
@@ -408,15 +410,15 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   gap: 6px;
 }
 [data-app-sidebar] [data-project-name] {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: calc(var(--font-size-sidebar, 1rem) * 0.8125);
+  line-height: 1.4;
   font-weight: 600;
   color: var(--glimmer-t1);
 }
-.shell-list-heading [data-slot="sidebar-new-thread-pill"] {
-  background: var(--glimmer-hover);
-  color: var(--glimmer-t1);
-  box-shadow: none;
+.shell-list-heading > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 [data-slot="sidebar-group"]:has(.shell-list-heading) {
   padding-top: 0;
@@ -429,15 +431,16 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   flex: none;
   white-space: nowrap;
   color: var(--glimmer-t3);
-  margin-left: 6px;
+  margin-inline-start: 4px;
   font-weight: 400;
-  font-size: 12px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 .shell-list-heading .shell-folder-count {
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 .shell-folder-count.shell-folder-members {
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 .shell-folder-count.shell-folder-members::before {
   content: "· ";
@@ -476,6 +479,15 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   min-height: 24px;
   padding: 0 6px;
 }
+.shell-status-bar > [data-sidebar-quota-summary] {
+  flex: 1;
+  container: shell-quotas / inline-size;
+}
+.shell-host-cpu [data-slot="sidebar-host-metrics"] {
+  max-width: 20vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .shell-quota {
   height: 24px;
   min-height: 24px;
@@ -488,6 +500,19 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
 .shell-quota-service {
   flex: none;
   gap: 6px;
+}
+.shell-quota-service-name,
+.shell-quota-window > span {
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shell-quota-service-name {
+  font-weight: 500;
+  color: var(--glimmer-t2);
+}
+.shell-quota-service[data-stale] .shell-quota-window b {
+  color: var(--glimmer-t2);
 }
 .shell-quota-window b {
   font-weight: 600;
@@ -528,6 +553,9 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
 .shell-folder-mark[data-color="3"] {
   --folder-ink: #f08a3c;
 }
+html[data-sidebar-font-size] [data-app-sidebar] .text-stardust-body {
+  font-size: calc(var(--font-size-sidebar) * 0.8125);
+}
 [data-app-sidebar] {
   --shell-thread-inset-x: 8px;
   --shell-thread-mark-width: 22px;
@@ -557,7 +585,7 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   border: 0 !important;
   overflow: hidden;
   pointer-events: none;
-  background: var(--glimmer-line-strong);
+  background: var(--glimmer-line);
 }
 [data-thread-item]:has([data-sidebar-parent^="folder:"]) {
   position: relative;
@@ -573,30 +601,40 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   display: grid;
   grid-template-columns: var(--shell-thread-mark-width) minmax(0, 1fr);
   column-gap: var(--shell-thread-column-gap);
-  row-gap: 0;
+  row-gap: 2px;
   align-content: center;
   align-items: start;
   height: auto;
   min-height: 48px;
   padding: 6px var(--shell-thread-inset-x);
   border-radius: 8px;
-  font-size: 13px;
+  font-size: calc(var(--font-size-sidebar, 1rem) * 0.8125);
   color: var(--glimmer-t1);
-  line-height: 18px;
+  line-height: 1.4;
+}
+[data-app-sidebar] [data-shell-thread][data-compact-row] {
+  min-height: 34px;
+  padding-block: 4px;
+  align-items: center;
+  row-gap: 0;
+}
+[data-compact-row] .shell-thread-mark {
+  grid-row: 1;
+  align-self: center;
 }
 [data-shell-thread]:hover {
   --row-background: var(--sidebar-row-hover, var(--glimmer-hover));
 }
 [data-app-sidebar] [data-shell-thread][data-selected] {
-  --row-background: var(--glimmer-desk);
+  --row-background: var(--shell-selected-row);
   background: var(--row-background);
-  box-shadow: inset 0 0 0 1px var(--glimmer-line-strong);
 }
-[data-app-sidebar] [data-shell-thread="waiting"],
-[data-app-sidebar] [data-shell-thread="waiting"][data-selected] {
-  --row-background: color-mix(in srgb, var(--glimmer-warn) 9%, var(--glimmer-bg));
+[data-app-sidebar] [data-shell-thread="waiting"]:not([data-selected]) {
+  --row-background: color-mix(in srgb, var(--glimmer-warn) 8%, var(--glimmer-bg));
   background: var(--row-background);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--glimmer-warn) 26%, transparent);
+}
+[data-app-sidebar] [data-shell-thread="waiting"]:not([data-selected]):hover {
+  --row-background: color-mix(in srgb, var(--glimmer-warn) 13%, var(--glimmer-bg));
 }
 [data-shell-thread]::before {
   display: none;
@@ -607,6 +645,15 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   margin-top: 0;
   background: var(--row-background);
   box-shadow: 0 0 0 2px var(--row-background);
+}
+[data-compact-row] .shell-thread-mark-stack {
+  position: relative;
+}
+[data-compact-row] .shell-thread-mark-previous {
+  position: absolute;
+  z-index: 1;
+  inset-inline-start: -5px;
+  bottom: -3px;
 }
 .shell-thread-mark-stack {
   display: inline-flex;
@@ -659,16 +706,16 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
 }
 .shell-thread-title-line {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   min-width: 0;
   gap: 6px;
   grid-column: 2/-1;
 }
 .shell-thread-status,
 .shell-thread-time {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--glimmer-t3);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--sidebar-preset-secondary, var(--glimmer-t3));
   font-weight: 400;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -681,6 +728,24 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* The model yields space before the status, then hides so status keeps its collapse order. */
+.shell-thread-model {
+  min-width: 0;
+  max-width: 60%;
+  flex: 0 1000 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--sidebar-foreground);
+}
+@container thread-detail-main (max-width: 180px) {
+  .shell-thread-model {
+    display: none;
+  }
 }
 .shell-thread-detail {
   grid-column: 2/-1;
@@ -748,33 +813,67 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
     box-shadow: inset 0 0 0 1.5px var(--glimmer-t2);
   }
 }
-@media (width < 1240px) {
-  .shell-quota-window ~ .shell-quota-window {
+@media (width < 1100px) {
+  .shell-host-cpu [data-slot="sidebar-host-metrics"] {
     display: none;
   }
 }
-/* Narrow windows keep every quota readable: the label drops first, then the bar shrinks. */
-@media (width < 980px) {
+@media (width < 680px) {
+  .shell-host-cpu > span:not([aria-hidden]) {
+    display: none;
+  }
+}
+@container shell-quotas (width < 940px) {
+  .shell-quota {
+    gap: 10px;
+  }
+  .shell-quota:has(.shell-quota-service) .shell-quota-heading,
+  .shell-quota-window > i {
+    display: none;
+  }
+  .shell-quota-service-name {
+    max-width: 6rem;
+  }
+  .shell-quota-window > span {
+    max-width: 4rem;
+  }
+}
+@container shell-quotas (width < 730px) {
+  .shell-quota-service,
+  .shell-quota-window {
+    gap: 4px;
+  }
+  .shell-quota-service:not([data-magpie]) .shell-quota-window ~ .shell-quota-window {
+    display: none;
+  }
+}
+@container shell-quotas (width < 565px) {
   .shell-quota {
     gap: 8px;
+    padding-inline: 0;
   }
-  .shell-quota:has(.shell-quota-service) .shell-quota-heading-label {
+  .shell-quota-service:not([data-magpie]) .shell-quota-window > span {
     display: none;
   }
-  .shell-quota-window > i {
-    width: 16px;
+  .shell-quota-service:not([data-magpie]) .shell-quota-service-name {
+    max-width: 4rem;
   }
 }
-@media (width < 780px) {
-  .shell-quota-window > span {
+@container shell-quotas (width < 440px) {
+  .shell-quota-service:not([data-magpie]) .shell-quota-service-name {
     display: none;
   }
+  .shell-quota {
+    font-size: 11px;
+  }
+  .shell-quota-service,
+  .shell-quota-window {
+    gap: 2px;
+  }
 }
-@media (width < 640px) {
-  .shell-quota-service-name {
-    max-width: 7rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
+@container shell-quotas (width < 350px) {
+  .shell-quota-service[data-magpie] .shell-quota-icon {
+    display: none;
   }
 }
 
@@ -782,7 +881,7 @@ html:root[data-theme-id="stardust"]:not(.dark) {
   --glimmer-sub: var(--app-theme-chrome);
 }
 
-/* Chat top bar: every action is the mockup's quiet 28px icon button; the split pair reads as one group. */
+/* Keep the split pair together as the header narrows. */
 [data-glimmer-shell] [data-page-top-bar-actions] {
   gap: 2px;
 }
@@ -843,11 +942,10 @@ html:root[data-theme-id="stardust"]:not(.dark) {
   background: var(--glimmer-line);
 }
 
-/* A finished plan reads like the mockup's tool rows: one thin bordered 30px line. */
 [data-glimmer-shell] .plan-summary {
   border-radius: 8px;
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--glimmer-line);
+  background: var(--glimmer-hover);
+  box-shadow: none;
 }
 [data-glimmer-shell] .plan-summary-bar {
   height: 30px;
@@ -855,7 +953,7 @@ html:root[data-theme-id="stardust"]:not(.dark) {
   padding: 0 12px;
 }
 [data-glimmer-shell] .plan-summary-bar:hover {
-  background: var(--glimmer-hover);
+  background: var(--glimmer-seg-on);
 }
 [data-glimmer-shell] .plan-summary-check {
   width: 16px;
@@ -884,23 +982,12 @@ html:root[data-theme-id="stardust"]:not(.dark) {
   border-radius: 10px;
 }
 
-/* Composer footer: the model and the history-compaction toggle read as quiet controls like the mockup. */
 [data-glimmer-shell] [data-chat-composer-footer] [data-chat-provider-model-picker="true"] {
-  font-weight: 400;
+  font-weight: 500;
   color: var(--glimmer-t2);
 }
-[data-glimmer-shell] [data-chat-composer-footer] [data-chat-provider-model-picker="true"]:hover {
-  color: var(--glimmer-t1);
-}
-[data-glimmer-shell] [data-chat-composer-compact-send] button[aria-pressed] {
-  font-weight: 400;
-  color: var(--glimmer-t2);
-  background: transparent;
-}
-[data-glimmer-shell] [data-chat-composer-compact-send] button[aria-pressed]:hover {
-  background: var(--glimmer-hover);
-  color: var(--glimmer-t1);
-}
-[data-glimmer-shell] [data-chat-composer-compact-send] button[aria-pressed="true"] {
+[data-glimmer-shell]
+  [data-chat-composer-footer]
+  [data-chat-provider-model-picker="true"]:is(:hover, [data-popup-open]) {
   color: var(--glimmer-t1);
 }

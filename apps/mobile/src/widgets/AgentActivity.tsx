@@ -233,6 +233,11 @@ function AgentActivity(
       >
         {row.threadTitle}
       </Text>
+      {row.modelTitle ? (
+        <Text modifiers={[font({ size: 10 }), foregroundStyle(secondaryForeground), lineLimit(1)]}>
+          {row.modelTitle}
+        </Text>
+      ) : null}
       {/* Bare texts share shrinkage proportionally; project frames or layoutPriority would prevent balanced truncation. */}
       <Text modifiers={[font({ size: 11 }), foregroundStyle(secondaryForeground), lineLimit(1)]}>
         {row.projectTitle}
@@ -340,6 +345,13 @@ function AgentActivity(
             >
               {row0.threadTitle}
             </Text>
+            {row0.modelTitle ? (
+              <Text
+                modifiers={[font({ size: 10 }), foregroundStyle(secondaryForeground), lineLimit(1)]}
+              >
+                {row0.modelTitle}
+              </Text>
+            ) : null}
             <Spacer minLength={6} />
             <Text modifiers={[font({ size: 11 }), foregroundStyle(phaseTint(row0.phase))]}>
               {row0.status}

@@ -8,10 +8,8 @@ import { SymbolView } from "../../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../../components/ui/AppText";
 import { GlimmerPixelFox } from "../../../../components/ui/GlimmerPixelFox";
 import { ThemedSwitch } from "../../../../components/ui/ThemedSwitch";
-import {
-  getGlimmerDepthTokens,
-  GLIMMER_TABULAR_NUM_STYLE,
-} from "../../../../lib/glimmerDepthSurface";
+import { getGlimmerDepthTokens } from "../../../../lib/glimmerDepthSurface";
+import { SettingsSection } from "../../components/SettingsSection";
 import {
   getMobileThemeSwatchColors,
   MOBILE_THEME_OPTIONS,
@@ -80,11 +78,6 @@ export function ThemeAppearanceSection() {
 
   const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const themes = MOBILE_THEME_OPTIONS;
-  const swatchBorderColor =
-    themeAppearance === "dark" ? "rgba(255, 255, 255, 0.18)" : "rgba(15, 23, 36, 0.14)";
-  const swatchDividerColor =
-    themeAppearance === "dark" ? "rgba(255, 255, 255, 0.10)" : "rgba(15, 23, 36, 0.08)";
-
   const cycleReduceMotion = () => {
     void Haptics.selectionAsync();
     const next =
@@ -101,7 +94,6 @@ export function ThemeAppearanceSection() {
 
   return (
     <View style={{ gap: 14 }}>
-      {/* 手机-06: 明暗模式分段条（浅色 / 深色 / 跟随系统） */}
       <View
         accessibilityRole="radiogroup"
         testID="appearance-mode-segment"
@@ -109,7 +101,7 @@ export function ThemeAppearanceSection() {
           flexDirection: "row",
           gap: 4,
           padding: 4,
-          borderRadius: 16,
+          borderRadius: 12,
           backgroundColor: tokens.surfaceSubtle,
         }}
       >
@@ -129,34 +121,32 @@ export function ThemeAppearanceSection() {
               style={({ pressed }) => ({
                 flex: 1,
                 minHeight: 44,
-                borderRadius: 12,
+                borderRadius: 8,
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "center",
                 gap: 6,
-                backgroundColor: selected
-                  ? themeAppearance === "dark"
-                    ? "#232C3B"
-                    : tokens.sheet
-                  : "transparent",
+                backgroundColor: selected ? tokens.segOn : "transparent",
+                paddingHorizontal: 4,
+                paddingVertical: 4,
                 opacity: pressed ? 0.78 : 1,
-                ...(selected && themeAppearance === "light" ? tokens.cardShadow : {}),
               })}
             >
               {mode.icon ? (
                 <SymbolView
                   name={mode.icon}
                   size={14}
-                  tintColor={selected ? tokens.t1 : tokens.t2}
+                  tintColor={selected ? tokens.accentText : tokens.t2}
                 />
               ) : null}
               <Text
-                numberOfLines={1}
                 style={{
+                  flexShrink: 1,
+                  textAlign: "center",
                   fontSize: 14,
                   lineHeight: 18,
                   fontWeight: "500",
-                  color: selected ? tokens.t1 : tokens.t2,
+                  color: selected ? tokens.accentText : tokens.t2,
                 }}
               >
                 {m(mode.label)}
@@ -166,36 +156,53 @@ export function ThemeAppearanceSection() {
         })}
       </View>
 
-      {/* 手机-06: 13 套主题两列三段色卡网格 */}
-      <View style={{ gap: 6 }}>
+      <SettingsSection title={gt("Display & companion")} showDividers dividerInsetLeft={16}>
         <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingHorizontal: 2,
-          }}
+          testID="appearance-display-card"
+          className="min-h-12 flex-row items-center gap-3 px-4 py-2"
         >
-          <Text style={{ fontSize: 13, lineHeight: 18, fontWeight: "500", color: tokens.t3 }}>
-            {gt("Themes")}
-          </Text>
-          <Text
-            style={[
-              GLIMMER_TABULAR_NUM_STYLE,
-              { fontSize: 13, lineHeight: 18, fontWeight: "500", color: tokens.t3 },
-            ]}
-          >
-            {gt("{count} themes", { count: themes.length })}
-          </Text>
+          <Text className="min-w-0 flex-1 text-base">{gt("Keep screen awake")}</Text>
+          <ThemedSwitch
+            accessibilityLabel={gt("Keep screen awake")}
+            value={keepScreenAwake}
+            onValueChange={(next) => {
+              void Haptics.selectionAsync();
+              setKeepScreenAwake(next);
+            }}
+          />
         </View>
+        <View className="min-h-12 flex-row items-center gap-3 px-4 py-2">
+          <Text className="min-w-0 flex-1 text-base">{gt("Status fox")}</Text>
+          <GlimmerPixelFox pose="idle" scale={2} />
+          <ThemedSwitch
+            accessibilityLabel={gt("Status fox")}
+            value={statusFoxEnabled}
+            onValueChange={(next) => {
+              void Haptics.selectionAsync();
+              setStatusFoxEnabled(next);
+            }}
+          />
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt("Reduce motion")}
+          accessibilityValue={{ text: reduceMotionLabel }}
+          onPress={cycleReduceMotion}
+          className="min-h-12 flex-row items-center gap-2 px-4 py-2 active:opacity-70"
+        >
+          <Text className="min-w-0 flex-1 text-base">{gt("Reduce motion")}</Text>
+          <Text className="max-w-[44%] text-right text-sm text-foreground-secondary">
+            {reduceMotionLabel}
+          </Text>
+          <SymbolView name="chevron.right" size={14} tintColor={tokens.t3} />
+        </Pressable>
+      </SettingsSection>
 
+      <SettingsSection title={gt("Themes")}>
         <View
           testID="appearance-theme-grid"
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            gap: 7,
-          }}
+          accessibilityLabel={gt("{count} themes", { count: themes.length })}
+          className="flex-row flex-wrap gap-1 p-2"
         >
           {themes.map((theme) => {
             const selected = theme.id === themeId;
@@ -212,172 +219,29 @@ export function ThemeAppearanceSection() {
                   void Haptics.selectionAsync();
                   setThemeIdForBothAppearances(theme.id);
                 }}
-                style={({ pressed }) => ({
-                  flexGrow: 1,
-                  flexBasis: "47%",
-                  minHeight: 46,
-                  paddingVertical: 5,
-                  paddingLeft: 6,
-                  paddingRight: 8,
-                  borderRadius: 14,
-                  backgroundColor: selected ? tokens.accentSoft : tokens.sheet,
-                  borderWidth: 1.5,
-                  borderColor: selected ? tokens.accent : "transparent",
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 9,
-                  opacity: pressed ? 0.76 : 1,
-                })}
+                className="min-h-11 min-w-[124px] grow basis-[47%] flex-row items-center gap-2 rounded-lg px-2 py-1.5 active:opacity-75"
+                style={{ backgroundColor: selected ? tokens.accentSoft : "transparent" }}
               >
-                <View
-                  style={{
-                    width: 52,
-                    height: 30,
-                    borderRadius: 8,
-                    overflow: "hidden",
-                    flexDirection: "row",
-                    borderWidth: 1,
-                    borderColor: swatchBorderColor,
-                    flexShrink: 0,
-                  }}
-                >
-                  <View style={{ flex: 1.5, height: "100%", backgroundColor: swatch[0] }} />
-                  <View
-                    style={{
-                      flex: 1.25,
-                      height: "100%",
-                      backgroundColor: swatch[1],
-                      borderLeftWidth: 1,
-                      borderLeftColor: swatchDividerColor,
-                    }}
-                  />
-                  <View style={{ flex: 0.85, height: "100%", backgroundColor: swatch[2] }} />
+                <View className="h-5 w-8 flex-row overflow-hidden rounded-md border border-border-subtle">
+                  <View style={{ flex: 1, backgroundColor: swatch[0] }} />
+                  <View style={{ flex: 1, backgroundColor: swatch[1] }} />
+                  <View style={{ flex: 1, backgroundColor: swatch[2] }} />
                 </View>
-
                 <Text
-                  numberOfLines={1}
-                  style={{
-                    flex: 1,
-                    fontSize: 14,
-                    lineHeight: 18,
-                    fontWeight: "500",
-                    color: selected ? tokens.accentText : tokens.t1,
-                  }}
+                  className="min-w-0 flex-1 text-sm"
+                  style={{ color: selected ? tokens.accentText : tokens.t1 }}
                 >
                   {label}
                 </Text>
-
                 {selected ? (
                   <SymbolView name="checkmark" size={14} tintColor={tokens.accentText} />
                 ) : null}
               </Pressable>
             );
           })}
-          {themes.length % 2 === 1 ? <View style={{ flexGrow: 1, flexBasis: "47%" }} /> : null}
+          {themes.length % 2 === 1 ? <View className="grow basis-[47%]" /> : null}
         </View>
-      </View>
-
-      {/* 手机-06: 显示与陪伴单层分组卡（无解释性小字，微光蓝开关） */}
-      <View style={{ gap: 6 }}>
-        <Text
-          style={{
-            paddingHorizontal: 2,
-            fontSize: 13,
-            lineHeight: 18,
-            fontWeight: "500",
-            color: tokens.t3,
-          }}
-        >
-          {gt("Display & companion")}
-        </Text>
-        <View
-          testID="appearance-display-card"
-          style={{
-            backgroundColor: tokens.sheet,
-            borderRadius: 20,
-            paddingHorizontal: 14,
-            paddingVertical: 2,
-          }}
-        >
-          <View
-            style={{
-              minHeight: 46,
-              paddingVertical: 6,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-            }}
-          >
-            <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "500", color: tokens.t1 }}>
-              {gt("Keep screen awake")}
-            </Text>
-            <ThemedSwitch
-              accessibilityLabel={gt("Keep screen awake")}
-              value={keepScreenAwake}
-              onValueChange={(next) => {
-                void Haptics.selectionAsync();
-                setKeepScreenAwake(next);
-              }}
-            />
-          </View>
-
-          <View
-            style={{
-              minHeight: 46,
-              paddingVertical: 6,
-              borderTopWidth: 1,
-              borderTopColor: tokens.line,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-            }}
-          >
-            <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "500", color: tokens.t1 }}>
-              {gt("Status fox")}
-            </Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <GlimmerPixelFox pose="idle" scale={2} />
-              <ThemedSwitch
-                accessibilityLabel={gt("Status fox")}
-                value={statusFoxEnabled}
-                onValueChange={(next) => {
-                  void Haptics.selectionAsync();
-                  setStatusFoxEnabled(next);
-                }}
-              />
-            </View>
-          </View>
-
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Reduce motion")}
-            onPress={cycleReduceMotion}
-            style={({ pressed }) => ({
-              minHeight: 46,
-              paddingVertical: 6,
-              borderTopWidth: 1,
-              borderTopColor: tokens.line,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-              opacity: pressed ? 0.72 : 1,
-            })}
-          >
-            <Text style={{ fontSize: 15, lineHeight: 20, fontWeight: "500", color: tokens.t1 }}>
-              {gt("Reduce motion")}
-            </Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Text style={{ fontSize: 13.5, lineHeight: 18, color: tokens.t2 }}>
-                {reduceMotionLabel}
-              </Text>
-              <SymbolView name="chevron.right" size={14} tintColor={tokens.t3} />
-            </View>
-          </Pressable>
-        </View>
-      </View>
+      </SettingsSection>
     </View>
   );
 }

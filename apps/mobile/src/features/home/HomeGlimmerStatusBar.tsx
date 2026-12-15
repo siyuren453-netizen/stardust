@@ -4,6 +4,7 @@ import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { GlimmerLampDot } from "../../components/ui/GlimmerLampDot";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
@@ -41,7 +42,7 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
     })),
   );
   const allOffline = context.connectedComputerEnvironments.length === 0;
-  const cellStyle = { flexGrow: 1, minWidth: 88 };
+  const cellStyle = { flexGrow: 1, minWidth: 84 };
   const runningByEnvironment = new Map<EnvironmentId, number>();
   for (const thread of props.runningThreads) {
     runningByEnvironment.set(
@@ -65,7 +66,7 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
       nestedScrollEnabled
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
-      className="m-1.5"
+      className="mx-1.5 my-1"
       contentContainerClassName="grow gap-1"
     >
       {context.computerEnvironments.map((environment) => {
@@ -118,7 +119,7 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
                 props.onEnvironmentChange(selected ? null : environmentId);
               }
             }}
-            className={`min-h-[48px] justify-center gap-0.5 rounded-[14px] px-2 py-1.5 active:opacity-70 ${selected ? "bg-primary/10" : ""}`}
+            className={`min-h-[44px] justify-center rounded-xl px-2 py-1 active:opacity-70 ${selected ? "bg-primary/10" : ""}`}
             style={cellStyle}
           >
             <View className="flex-row items-center gap-1.5">
@@ -126,19 +127,25 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
                 <GlimmerLampDot
                   appearance={props.appearance}
                   size="sm"
-                  tone={attention ? "warn" : count > 0 ? "ok" : "accent"}
+                  tone={attention ? "warn" : "ok"}
                 />
               ) : (
                 <View className="size-[7px] shrink-0 rounded-full bg-foreground-muted" />
               )}
               <AppText
                 numberOfLines={1}
-                className={`min-w-0 max-w-44 shrink text-sm font-t3-semibold ${selected ? "text-primary-text" : "text-foreground"}`}
+                className={`min-w-0 max-w-44 shrink text-sm font-t3-medium ${selected ? "text-primary-text" : "text-foreground"}`}
               >
                 {title}
               </AppText>
+              {selected ? (
+                <SymbolView name="xmark" size={10} tintColorClassName="accent-primary" />
+              ) : null}
             </View>
-            <AppText numberOfLines={1} className="ps-3 text-2xs text-foreground-muted">
+            <AppText
+              numberOfLines={1}
+              className={`ps-[13px] text-2xs ${online && attention ? "text-warning-foreground" : "text-foreground-muted"}`}
+            >
               {subtitle}
             </AppText>
           </Pressable>

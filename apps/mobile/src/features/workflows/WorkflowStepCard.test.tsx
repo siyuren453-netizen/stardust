@@ -8,7 +8,13 @@ import { BeatCard } from "./WorkflowStepCard";
 
 vi.mock("react-native", () => {
   const Container = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
-  return { Platform: { OS: "ios" }, Pressable: Container, Text: Container, View: Container };
+  return {
+    Platform: { OS: "ios" },
+    StyleSheet: { hairlineWidth: 0.5 },
+    Pressable: Container,
+    Text: Container,
+    View: Container,
+  };
 });
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,

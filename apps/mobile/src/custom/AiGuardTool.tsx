@@ -284,6 +284,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
   const t = useGlimmerDepthTokens();
   const { saved, available } = guardLogins(data);
   const [expanded, setExpanded] = useState(true);
+  const [hiddenActions, setHiddenActions] = useState<string[]>([]);
   return (
     <>
       <View>
@@ -321,7 +322,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
       {saved.length ? (
         <Card>
           {saved.map(({ entry, provider, title, hint }, index) => {
-            const open = !state.collapsedAccounts.has(entry.id);
+            const open = !hiddenActions.includes(entry.id);
             return (
               <View
                 key={entry.id}
@@ -338,7 +339,11 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
                     style={{ ...row, minHeight: 44, flex: 1 }}
                     accessibilityRole="button"
                     accessibilityState={{ expanded: open }}
-                    onPress={() => c.toggleAccount(entry.id)}
+                    onPress={() =>
+                      setHiddenActions((ids) =>
+                        open ? [...ids, entry.id] : ids.filter((id) => id !== entry.id),
+                      )
+                    }
                   >
                     <GuardAccountIcon provider={provider} />
                     <View style={{ flex: 1, gap: 2 }}>
@@ -645,7 +650,7 @@ function GuardClient({
               busy={state.busy}
               onRefresh={c.manualRefresh}
               updatedAt={state.updatedAt}
-              collapsedAccounts={state.collapsedAccounts}
+              expandedAccount={state.expandedAccount}
               onToggleAccount={c.toggleAccount}
               onGuards={() => c.tab("guards")}
               renderDetails={(a, visible) => (

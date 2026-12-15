@@ -18,32 +18,9 @@ import {
   subscribeLocalProviders,
 } from "../../custom/phoneLocal/phoneLocalDb";
 import { cn } from "../../lib/cn";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-import type { MobileThemeAppearance } from "../../lib/mobileTheme";
-
-function quickBarSurfaceStyle(
-  appearance: MobileThemeAppearance,
-  lineColor?: string | undefined,
-): ViewStyle {
-  const isDark = appearance === "dark";
-  return {
-    borderWidth: 0.5,
-    borderColor: lineColor ?? (isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(17, 19, 24, 0.06)"),
-    ...(Platform.OS === "ios"
-      ? {
-          shadowColor: isDark ? "#000000" : "#0F172A",
-          shadowOffset: { width: 0, height: 3 },
-          shadowOpacity: isDark ? 0.24 : 0.05,
-          shadowRadius: 10,
-        }
-      : { elevation: 1 }),
-  };
-}
 
 export function HomePhoneLocalQuickBar(props: {
   readonly chipStyle?: ViewStyle | undefined;
-  readonly appearance?: MobileThemeAppearance | undefined;
-  readonly isRainyWindow?: boolean | undefined;
   readonly compactMargin?: boolean | undefined;
   readonly onOpenSetup: () => void;
   readonly onStartLocalChat?: (() => void) | undefined;
@@ -89,11 +66,8 @@ export function HomePhoneLocalQuickBar(props: {
     ? "bg-danger-foreground"
     : localReady || remoteConnected
       ? "bg-adaptive-emerald-600-400"
-      : "bg-primary";
+      : "bg-foreground-muted";
 
-  const appearance = props.appearance ?? "light";
-  const tokens = props.isRainyWindow ? getGlimmerDepthTokens(appearance) : null;
-  const surfaceStyle = quickBarSurfaceStyle(appearance, tokens?.line);
   const startChat = hasConfiguredModels ? props.onStartLocalChat : undefined;
   const canStartLocalChat = startChat !== undefined;
 
@@ -117,32 +91,23 @@ export function HomePhoneLocalQuickBar(props: {
           (startChat ?? props.onOpenSetup)();
         }}
         onLongPress={props.onOpenSetup}
-        className="min-h-[48px] justify-center gap-0.5 rounded-[14px] px-2 py-1.5 active:opacity-70"
+        className="min-h-[44px] justify-center rounded-xl px-2 py-1 active:opacity-70"
         style={props.chipStyle}
       >
         <View className="flex-row items-center gap-1.5">
-          <View
-            className={cn(
-              "size-[7px] shrink-0 rounded-full",
-              localReady || remoteConnected
-                ? "bg-adaptive-emerald-600-400"
-                : startChat
-                  ? "bg-primary"
-                  : "bg-foreground-muted",
-            )}
-          />
+          <View className={cn("size-[7px] shrink-0 rounded-full", dotClass)} />
           <AppText
             numberOfLines={1}
-            className="min-w-0 shrink text-sm font-t3-semibold text-foreground"
+            className="min-w-0 shrink text-sm font-t3-medium text-foreground"
           >
             {device}
           </AppText>
         </View>
-        <View className="flex-row items-center gap-1 ps-3">
-          <AppText numberOfLines={1} className="shrink text-2xs text-primary-text">
+        <View className="flex-row items-center gap-1 ps-[13px]">
+          <AppText numberOfLines={1} className="shrink text-2xs text-foreground-muted">
             {action}
           </AppText>
-          <SymbolView name="chevron.right" size={8} tintColorClassName="accent-primary" />
+          <SymbolView name="chevron.right" size={9} tintColorClassName="accent-icon-muted" />
         </View>
       </Pressable>
     );
@@ -154,7 +119,6 @@ export function HomePhoneLocalQuickBar(props: {
         "rounded-[16px] bg-card px-3.5 py-2.5",
         props.compactMargin ? "mt-3" : "mx-4 mt-2.5",
       )}
-      style={surfaceStyle}
     >
       <View className="flex-row flex-wrap items-center gap-2.5">
         <Pressable
@@ -168,12 +132,12 @@ export function HomePhoneLocalQuickBar(props: {
           className="min-h-[48px] basis-48 grow shrink flex-row items-center gap-2.5 active:opacity-75"
         >
           <View className="size-8 shrink-0 items-center justify-center rounded-[10px] bg-subtle">
-            <SymbolView name="iphone" size={16} tintColorClassName="accent-primary" />
+            <SymbolView name="iphone" size={18} tintColorClassName="accent-icon-muted" />
           </View>
           <View className="min-w-0 flex-1 gap-0.5">
             <View className="flex-row items-center gap-1.5">
               <View className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
-              <AppText className="min-w-0 shrink text-sm font-t3-semibold text-foreground">
+              <AppText className="min-w-0 shrink text-sm font-t3-medium text-foreground">
                 {gt("On-Device & Phone Control")}
               </AppText>
             </View>
@@ -182,7 +146,7 @@ export function HomePhoneLocalQuickBar(props: {
             </AppText>
           </View>
           {!canStartLocalChat ? (
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
+            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
           ) : null}
         </Pressable>
 
@@ -196,7 +160,7 @@ export function HomePhoneLocalQuickBar(props: {
             }}
             className="min-h-[44px] max-w-full items-center justify-center rounded-[12px] bg-primary/10 px-3 py-1.5 active:opacity-80"
           >
-            <AppText className="text-center text-xs font-t3-semibold text-primary-text">
+            <AppText className="text-center text-sm font-t3-medium text-primary-text">
               {gt("Chat locally")}
             </AppText>
           </Pressable>

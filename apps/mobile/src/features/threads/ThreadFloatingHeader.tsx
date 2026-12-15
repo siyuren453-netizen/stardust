@@ -1,15 +1,15 @@
 import type { AssistantPreset } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg, useGT } from "gt-react-native";
-import { Pressable, StyleSheet, View } from "react-native";
-import Svg, { Path } from "react-native-svg";
+import { Pressable, View } from "react-native";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlimmerPixelFox, type GlimmerFoxPose } from "../../components/ui/GlimmerPixelFox";
 import { AssistantAvatarSvg } from "../../custom/AssistantHubPanel";
 import { m } from "../../i18n/messages";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { DrawerMenuButton } from "../layout/workspace/WorkspaceDrawerContext";
 import { useOptionalAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -80,56 +80,25 @@ export interface ThreadFloatingHeaderProps {
   readonly onPressNewThread: () => void;
 }
 
-/**
- * Floating 44px thread header matching 手机-01 / 手机-02 / 手机-03:
- * [Drawer] [Fox + Title / Host · Status] [Agent Icon + Model·Effort] [New Thread]
- */
 export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
   const gt = useGT();
-  const tokens = getGlimmerDepthTokens(props.appearance);
+  const tokens = useGlimmerDepthTokens(props.appearance);
   const appearancePrefs = useOptionalAppearancePreferences();
   const showFox = appearancePrefs?.statusFoxEnabled !== false;
 
   return (
-    <View
-      testID="thread-floating-header"
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-      }}
-    >
+    <View testID="thread-floating-header" className="flex-row items-center gap-1">
       <DrawerMenuButton />
-
       <Pressable
         testID="thread-header-title-pill"
-        accessibilityRole="button"
-        accessibilityLabel={`${props.title}，${props.subtitle}`}
-        onPress={
-          props.onPressTitle
-            ? () => {
-                void Haptics.selectionAsync().catch(() => undefined);
-                props.onPressTitle?.();
-              }
-            : undefined
-        }
-        style={({ pressed }) => ({
-          flex: 1,
-          minWidth: 0,
-          minHeight: 44,
-          paddingVertical: 4,
-          borderRadius: 9999,
-          backgroundColor: tokens.pillBg,
-          borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-          borderColor: tokens.line,
-          paddingLeft: 8,
-          paddingRight: 10,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 7,
-          opacity: pressed && props.onPressTitle ? 0.8 : 1,
-          ...tokens.cardShadow,
-        })}
+        accessibilityRole={props.onPressTitle ? "button" : "header"}
+        accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
+        disabled={!props.onPressTitle}
+        onPress={() => {
+          void Haptics.selectionAsync().catch(() => undefined);
+          props.onPressTitle?.();
+        }}
+        className="min-h-[44px] min-w-0 flex-1 flex-row items-center gap-1.5 active:opacity-60"
       >
         {props.assistantAvatar ? (
           <AssistantAvatarSvg
@@ -143,96 +112,48 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
         ) : showFox ? (
           <GlimmerPixelFox pose={props.foxPose} scale={2} />
         ) : null}
-        <View style={{ flex: 1, minWidth: 0, justifyContent: "center" }}>
-          <Text
-            numberOfLines={1}
-            maxFontSizeMultiplier={1.3}
-            style={{
-              fontSize: 14,
-              fontWeight: "600",
-              lineHeight: 17,
-              color: tokens.t1,
-            }}
-          >
-            {props.title}
-          </Text>
-          <Text
-            numberOfLines={1}
-            maxFontSizeMultiplier={1.25}
-            style={{
-              fontSize: 11.5,
-              lineHeight: 14,
-              color: tokens.t3,
-              marginTop: 1,
-            }}
-          >
-            {props.subtitle}
-          </Text>
+        <View className="min-w-0 flex-1 justify-center gap-0.5">
+          <View className="min-w-0 flex-row items-center gap-1">
+            <Text numberOfLines={1} className="shrink font-t3-semibold text-base">
+              {props.title}
+            </Text>
+            {props.showTitleChevron ? (
+              <SymbolView name="chevron.down" size={10} tintColor={tokens.t3} />
+            ) : null}
+          </View>
+          {props.subtitle ? (
+            <Text numberOfLines={1} ellipsizeMode="head" className="text-2xs text-foreground-muted">
+              {props.subtitle}
+            </Text>
+          ) : null}
         </View>
-        {props.showTitleChevron ? (
-          <Svg width={12} height={12} viewBox="0 0 12 12" fill="none">
-            <Path
-              d="M3 4.5 6 7.5l3-3"
-              stroke={tokens.t3}
-              strokeWidth={1.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-        ) : null}
       </Pressable>
 
       <Pressable
         testID="thread-header-model-pill"
         accessibilityRole="button"
-        accessibilityLabel={gt("Switch model: {model}", { model: props.modelShortLabel })}
+        accessibilityLabel={gt("Switch model: {model}", {
+          model: [props.modelShortLabel, props.effortShortLabel].filter(Boolean).join(", "),
+        })}
+        accessibilityState={{ disabled: !props.canOperateThread }}
         disabled={!props.canOperateThread}
         onPress={() => {
           void Haptics.selectionAsync().catch(() => undefined);
           props.onPressModel();
         }}
-        style={({ pressed }) => ({
-          minHeight: 44,
-          paddingVertical: 4,
-          borderRadius: 9999,
-          backgroundColor: tokens.pillBg,
-          borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-          borderColor: tokens.line,
-          paddingHorizontal: 10,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 4,
-          opacity: !props.canOperateThread ? 0.55 : pressed ? 0.78 : 1,
-          ...tokens.cardShadow,
-        })}
+        className="min-h-[44px] min-w-[44px] max-w-[28%] flex-row items-center justify-center gap-1.5 rounded-xl px-1 active:bg-subtle disabled:opacity-50"
       >
-        <ProviderIcon provider={props.providerDriver} iconUrl={props.providerIconUrl} size={15} />
-        <Text
-          numberOfLines={1}
-          maxFontSizeMultiplier={1.25}
-          style={{
-            fontSize: 13,
-            fontWeight: "500",
-            color: tokens.t1,
-            maxWidth: 86,
-          }}
-        >
-          {props.modelShortLabel}
+        <ProviderIcon provider={props.providerDriver} iconUrl={props.providerIconUrl} size={16} />
+        <View className="min-w-0 shrink">
+          <Text numberOfLines={1} className="font-t3-medium text-xs">
+            {props.modelShortLabel}
+          </Text>
           {props.effortShortLabel ? (
-            <Text style={{ fontWeight: "400", color: tokens.t2 }}>
-              {`·${props.effortShortLabel}`}
+            <Text numberOfLines={1} className="text-2xs text-foreground-muted">
+              {props.effortShortLabel}
             </Text>
           ) : null}
-        </Text>
-        <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
-          <Path
-            d="M3 4.5 6 7.5l3-3"
-            stroke={tokens.t3}
-            strokeWidth={1.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </Svg>
+        </View>
       </Pressable>
 
       <Pressable
@@ -243,35 +164,9 @@ export function ThreadFloatingHeader(props: ThreadFloatingHeaderProps) {
           void Haptics.selectionAsync().catch(() => undefined);
           props.onPressNewThread();
         }}
-        style={({ pressed }) => ({
-          width: 44,
-          height: 44,
-          borderRadius: 9999,
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: tokens.pillBg,
-          borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-          borderColor: tokens.line,
-          opacity: pressed ? 0.78 : 1,
-          ...tokens.cardShadow,
-        })}
+        className="size-[44px] items-center justify-center rounded-full active:bg-subtle"
       >
-        <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
-          <Path
-            d="M11 3.5H5.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9"
-            stroke={tokens.t1}
-            strokeWidth={1.55}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <Path
-            d="M15.4 2.8a1.6 1.6 0 0 1 2.2 2.2L10.3 12.3 7.5 13l.7-2.8 7.2-7.4Z"
-            stroke={tokens.t1}
-            strokeWidth={1.55}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </Svg>
+        <SymbolView name="square.and.pencil" size={20} tintColor={tokens.t1} />
       </Pressable>
     </View>
   );

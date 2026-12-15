@@ -5924,6 +5924,7 @@
   "844f6c8d82ecce5d": "Mises à jour récemment",
   "f77af0fd4c6acea1": "Plus récents",
   "fc18975e50af8dca": "Le chargement de la page suivante a échoué.",
+  "6c9ddaddd15094b9": "Could not load issues",
   "283ada62d3847554": "{count, plural, one {{count} projet} other {{count} projets}}",
   "7cae1b414ae74c6b": "Ce gestionnaire de tickets ne peut pas être lu pour le moment.",
   "beea95f3311c84c0": "Fil d’Ariane des tickets",
@@ -5944,6 +5945,15 @@
       "v": "v"
     },
     " Affichage des tickets chargés."
+  ],
+  "98517e71817c06d8": "Sign in to GitHub in settings, then retry to load issues.",
+  "a2d93b0c24141513": [
+    "Open settings for ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
   ],
   "952ef13679903db1": "Rien ne correspond.",
   "50d0eefcbc70f840": "Aucun ticket avec ces filtres.",

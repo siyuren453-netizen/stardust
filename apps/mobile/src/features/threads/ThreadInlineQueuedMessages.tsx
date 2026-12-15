@@ -8,12 +8,12 @@ import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
-import Svg, { Path } from "react-native-svg";
+import { Pressable, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -32,13 +32,9 @@ export interface ThreadInlineQueuedBubbleListProps {
   readonly onSendNow?: (runId: RunId) => void;
 }
 
-/**
- * Pure presentation for the inline queued message bubble matching 手机-01-会话进行中.html:
- * right-aligned muted bubble with "这轮做完后发送" footer and "现在发" action pill.
- */
 export function ThreadInlineQueuedBubbleList(props: ThreadInlineQueuedBubbleListProps) {
   const gt = useGT();
-  const tokens = getGlimmerDepthTokens(props.appearance);
+  const tokens = useGlimmerDepthTokens(props.appearance);
 
   if (props.items.length === 0) return null;
 
@@ -52,40 +48,14 @@ export function ThreadInlineQueuedBubbleList(props: ThreadInlineQueuedBubbleList
           <View
             key={item.runId}
             testID={`thread-inline-queued-bubble-${item.runId}`}
-            style={{
-              alignSelf: "flex-end",
-              maxWidth: "84%",
-              borderRadius: 18,
-              borderBottomRightRadius: 6,
-              backgroundColor: tokens.isDark ? "#1C2432" : "#EAECEF",
-              borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-              borderColor: tokens.line,
-              paddingHorizontal: 13,
-              paddingTop: 10,
-              paddingBottom: 8,
-              gap: 8,
-            }}
+            className="max-w-[84%] self-end rounded-[20px] rounded-br-lg px-3.5 pb-1 pt-2.5"
+            style={{ backgroundColor: tokens.sheet2, borderCurve: "continuous" }}
           >
-            <Text style={{ fontSize: 14.5, lineHeight: 20, color: tokens.t1 }}>{displayText}</Text>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-              }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}>
-                <Svg width={12} height={12} viewBox="0 0 14 14" fill="none">
-                  <Path
-                    d="M7 2.2v4.8l3 1.8M12.2 7a5.2 5.2 0 1 1-10.4 0 5.2 5.2 0 0 1 10.4 0Z"
-                    stroke={tokens.t3}
-                    strokeWidth={1.35}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </Svg>
-                <Text numberOfLines={1} style={{ fontSize: 12, color: tokens.t3 }}>
+            <Text className="text-base">{displayText}</Text>
+            <View className="min-h-[44px] flex-row flex-wrap items-center justify-between gap-x-3">
+              <View className="min-w-0 shrink flex-row items-center gap-1.5">
+                <SymbolView name="clock" size={13} tintColor={tokens.t3} />
+                <Text className="shrink text-2xs text-foreground-muted">
                   {gt("Send after this turn")}
                 </Text>
               </View>
@@ -100,20 +70,10 @@ export function ThreadInlineQueuedBubbleList(props: ThreadInlineQueuedBubbleList
                     void Haptics.selectionAsync().catch(() => undefined);
                     props.onSendNow?.(item.runId);
                   }}
-                  style={({ pressed }) => ({
-                    minHeight: 24,
-                    paddingHorizontal: 10,
-                    paddingVertical: 3,
-                    borderRadius: 9999,
-                    backgroundColor: tokens.sheet,
-                    borderWidth: StyleSheet.hairlineWidth > 0 ? 1 : 1,
-                    borderColor: tokens.line,
-                    justifyContent: "center",
-                    alignItems: "center",
-                    opacity: !props.canSendNow || isBusy ? 0.5 : pressed ? 0.72 : 1,
-                  })}
+                  accessibilityState={{ busy: isBusy, disabled: !props.canSendNow || isBusy }}
+                  className="min-h-[44px] min-w-[44px] shrink items-center justify-center active:opacity-60 disabled:opacity-50"
                 >
-                  <Text style={{ fontSize: 12, fontWeight: "600", color: tokens.t1 }}>
+                  <Text className="font-t3-semibold text-xs" style={{ color: tokens.accentText }}>
                     {gt("Send now")}
                   </Text>
                 </Pressable>

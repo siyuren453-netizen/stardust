@@ -56,40 +56,60 @@ describe("buildMetricsChartSeries", () => {
   it("maps 0–100 percentages cleanly into the 60s core load SVG coordinate box", () => {
     const series = buildMetricsChartSeries({
       values: [0, 50, 100],
+      timestamps: [0, 30_000, 60_000],
       xStart: 36,
       xEnd: 317,
       yTop: 12,
       yBottom: 122,
       maxValue: 100,
     });
-    expect(series.polylinePoints).toBe("36,122 176.5,67 317,12");
-    expect(series.lastPoint).toEqual({ x: 317, y: 12 });
+    expect(series.linePath).toBe("M36 122 L176.5 67 L317 12");
+    expect(series.dots.at(-1)).toEqual({ x: 317, y: 12 });
     expect(series.areaPath).toContain("L317 122 L36 122 Z");
   });
 
   it("handles single-sample and empty histories without NaN", () => {
     const single = buildMetricsChartSeries({
       values: [64.6],
+      timestamps: [1000],
       xStart: 36,
       xEnd: 317,
       yTop: 12,
       yBottom: 122,
       maxValue: 100,
     });
-    expect(single.polylinePoints).toContain("36,");
-    expect(single.polylinePoints).toContain("317,");
-    expect(single.lastPoint?.x).toBe(317);
+    expect(single.linePath).toBe("");
+    expect(single.areaPath).toBe("");
+    expect(single.dots.at(-1)?.x).toBe(317);
 
     const empty = buildMetricsChartSeries({
       values: [null, null],
+      timestamps: [0, 2000],
       xStart: 36,
       xEnd: 317,
       yTop: 12,
       yBottom: 122,
       maxValue: 100,
     });
-    expect(empty.polylinePoints).toBe("");
-    expect(empty.lastPoint).toBeNull();
+    expect(empty.linePath).toBe("");
+    expect(empty.dots).toEqual([]);
+  });
+
+  it("keeps gaps and positions partial histories by the actual sampling times", () => {
+    const partial = buildMetricsChartSeries({
+      values: [100, 20, 0, null, 50],
+      timestamps: [0, 65_000, 67_000, 69_000, 70_000],
+      xStart: 0,
+      xEnd: 60,
+      yTop: 0,
+      yBottom: 100,
+      maxValue: 100,
+    });
+    expect(partial.linePath).toBe("M55 80 L57 100");
+    expect(partial.dots).toEqual([
+      { x: 57, y: 100 },
+      { x: 60, y: 50 },
+    ]);
   });
 });
 
@@ -117,10 +137,6 @@ it.each([
         initialLoading: false,
         handleTogglePause,
         handleManualRefresh: async () => {},
-        hasGpuHistory: false,
-        hasTemperatureData: false,
-        hasCpuTemp: false,
-        hasGpuTemp: false,
         connection: null,
       }),
     );

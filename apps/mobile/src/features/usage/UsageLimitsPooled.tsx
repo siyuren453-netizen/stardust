@@ -7,6 +7,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   collectHttpQuotaSources,
+  magpieQuotaSummary,
   collectLimitAccounts,
   collectLimitPools,
   paceRemainingPercent,
@@ -21,7 +22,7 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { useRef, useState, type ComponentRef } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -48,14 +49,9 @@ import {
   type UnifiedQuotaDetailTarget,
 } from "../../custom/codexQuotaPool";
 import { normalizeEffectiveQuotaWindows } from "../../custom/threadQuota";
-import { cn } from "../../lib/cn";
-import {
-  GLIMMER_TABULAR_NUM_STYLE,
-  getGlimmerDepthTokens,
-  type GlimmerDepthTokens,
-} from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
+import { type GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
@@ -63,7 +59,7 @@ import { UsageV3LimitsCard } from "./UsageV3LimitsCard";
 import { UsageStatusCard } from "./UsageStatusCard";
 import { UsageDualRingSummaryCard } from "./UsageDualRingSummaryCard";
 
-function formatRainyQuotaLabel(label: string, driver: string | null, zh: boolean): string {
+function formatQuotaLabel(label: string, driver: string | null, zh: boolean): string {
   let next = label.trim();
   if (driver === "antigravity") {
     next = next.replace(/^Gemini\s*·\s*/i, "");
@@ -79,10 +75,10 @@ function clampRemainingPercent(remainingPercentValue: number | null): number | n
   return Math.max(0, Math.min(100, Math.round(remainingPercentValue)));
 }
 
-function resolveRainyQuotaToneColor(tone: QuotaRemainingTone, tokens: GlimmerDepthTokens): string {
+function resolveQuotaToneColor(tone: QuotaRemainingTone, tokens: GlimmerDepthTokens): string {
   switch (tone) {
     case "healthy":
-      return tokens.ok;
+      return tokens.isDark ? tokens.accentText : tokens.accent;
     case "warning":
       return tokens.warn;
     case "critical":
@@ -92,7 +88,7 @@ function resolveRainyQuotaToneColor(tone: QuotaRemainingTone, tokens: GlimmerDep
   }
 }
 
-function formatRainyMeterResetCopy(input: {
+function formatMeterResetCopy(input: {
   readonly remainingPercent: number | null;
   readonly resetsInMs: number | null;
   readonly description?: string | undefined;
@@ -126,32 +122,6 @@ function formatRainyMeterResetCopy(input: {
   return resetCopy ?? description ?? null;
 }
 
-function rainyGlimmerCardSurface(tokens: GlimmerDepthTokens) {
-  return {
-    marginHorizontal: 16,
-    borderRadius: 16,
-    backgroundColor: tokens.sheet,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: tokens.line,
-    ...(!tokens.isDark
-      ? {
-          shadowColor: "#0F1724",
-          shadowOffset: { width: 0, height: 1 },
-          shadowOpacity: 0.04,
-          shadowRadius: 6,
-          elevation: 1,
-        }
-      : null),
-  } as const;
-}
-
-const QUOTA_BAR_TONE_CLASS: Record<QuotaRemainingTone, string> = {
-  healthy: "bg-emerald-500",
-  warning: "bg-amber-500",
-  critical: "bg-red-500",
-  unavailable: "bg-foreground-muted/35",
-};
-
 const PROVIDER_DISPLAY_ORDER = ["codex", "claudeAgent", "antigravity", "cursor", "grok"] as const;
 
 function providerOrderRank(driver: string | null): number {
@@ -160,7 +130,7 @@ function providerOrderRank(driver: string | null): number {
   return index < 0 ? PROVIDER_DISPLAY_ORDER.length : index;
 }
 
-function RainyQuotaMeterRow(props: {
+function QuotaMeterRow(props: {
   readonly label: string;
   readonly driver: string | null;
   readonly remainingPercent: number | null;
@@ -173,7 +143,7 @@ function RainyQuotaMeterRow(props: {
   const zh = isChineseLocale(locale);
   const remaining = clampRemainingPercent(props.remainingPercent);
   const tone = quotaRemainingTone(remaining);
-  const barColor = resolveRainyQuotaToneColor(tone, props.tokens);
+  const barColor = resolveQuotaToneColor(tone, props.tokens);
   const valueColor =
     tone === "critical"
       ? props.tokens.bad
@@ -182,8 +152,8 @@ function RainyQuotaMeterRow(props: {
         : tone === "unavailable"
           ? props.tokens.t3
           : props.tokens.t1;
-  const displayLabel = formatRainyQuotaLabel(props.label, props.driver, zh);
-  const resetCopy = formatRainyMeterResetCopy({
+  const displayLabel = formatQuotaLabel(props.label, props.driver, zh);
+  const resetCopy = formatMeterResetCopy({
     remainingPercent: remaining,
     resetsInMs: props.resetsInMs,
     description: props.description,
@@ -193,111 +163,33 @@ function RainyQuotaMeterRow(props: {
   });
 
   return (
-    <View style={{ marginTop: 11 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-        <Text
-          numberOfLines={1}
-          style={{
-            minWidth: 52,
-            maxWidth: 116,
-            fontSize: 13,
-            lineHeight: 18,
-            fontWeight: "500",
-            color: props.tokens.t2,
-          }}
-        >
-          {displayLabel}
-        </Text>
-        <View
-          style={{
-            flex: 1,
-            height: 7,
-            borderRadius: 3.5,
-            backgroundColor: props.tokens.line,
-            overflow: "hidden",
-          }}
-        >
-          <View
-            style={{
-              width: `${remaining ?? 0}%`,
-              height: 7,
-              borderRadius: 3.5,
-              backgroundColor: barColor,
-            }}
-          />
-        </View>
-        <Text
-          style={[
-            GLIMMER_TABULAR_NUM_STYLE,
-            {
-              width: 46,
-              textAlign: "right",
-              fontSize: 15,
-              lineHeight: 18,
-              fontWeight: "600",
-              color: valueColor,
-            },
-          ]}
-        >
-          {remaining === null ? "–" : `${remaining}%`}
-        </Text>
-      </View>
-      {resetCopy ? (
-        <Text
-          style={{
-            marginLeft: 62,
-            marginTop: 4,
-            fontSize: 12,
-            lineHeight: 16,
-            fontWeight: "400",
-            color: tone === "critical" ? props.tokens.bad : props.tokens.t3,
-          }}
-        >
-          {resetCopy}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-function QuotaSummaryWindowBar(props: {
-  readonly label: string;
-  readonly percent: number | null;
-  readonly resetsInMs: number | null;
-  readonly description?: string | undefined;
-}) {
-  const t = useCodexQuotaPoolText();
-  const tone = quotaRemainingTone(props.percent);
-  const clamped = props.percent === null ? 0 : Math.max(0, Math.min(100, props.percent));
-  return (
     <View className="gap-1.5">
-      <View className="flex-row items-center justify-between gap-2">
-        <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
-          <Text numberOfLines={1} className="shrink text-xs font-t3-medium text-foreground">
-            {props.label}
-          </Text>
-          {props.resetsInMs !== null ? (
-            <Text numberOfLines={1} className="shrink-0 text-xs tabular-nums text-foreground-muted">
-              ·{" "}
-              {t("Resets in {duration}", {
-                duration: formatCodexResetDuration(props.resetsInMs, t),
-              })}
+      <View className="flex-row items-center gap-2">
+        <View className="min-w-0 flex-1 flex-row flex-wrap items-baseline gap-x-2">
+          <Text className="shrink text-sm font-t3-medium text-foreground">{displayLabel}</Text>
+          {resetCopy ? (
+            <Text
+              className="shrink text-xs tabular-nums"
+              style={{ color: tone === "critical" ? props.tokens.bad : props.tokens.t3 }}
+            >
+              {resetCopy}
             </Text>
           ) : null}
         </View>
-        <Text className="shrink-0 text-sm font-t3-bold tabular-nums text-foreground">
-          {props.percent === null ? "–" : `${props.percent}%`}
+        <Text className="text-base font-t3-semibold tabular-nums" style={{ color: valueColor }}>
+          {remaining === null ? "–" : `${remaining}%`}
         </Text>
       </View>
-      <View className="h-2 flex-row overflow-hidden rounded-full bg-subtle">
+      {remaining !== null ? (
         <View
-          className={cn("h-full rounded-full", QUOTA_BAR_TONE_CLASS[tone])}
-          style={{ flex: clamped }}
-        />
-        <View style={{ flex: 100 - clamped }} />
-      </View>
-      {props.description ? (
-        <Text className="text-2xs text-foreground-muted">{props.description}</Text>
+          className="h-1.5 overflow-hidden rounded-full"
+          style={{ backgroundColor: props.tokens.trackBg }}
+        >
+          <View
+            className="h-full rounded-full"
+            style={{ width: `${remaining}%`, backgroundColor: barColor }}
+          />
+        </View>
       ) : null}
     </View>
   );
@@ -343,8 +235,7 @@ export function UsageLimitsSection({
     isLocalUsageAddress(label) ? gt("External limits source") : label;
   const rawNotices = collectLimitNotices(selected, m, showEnvironmentNames, sourceName);
   const externalLinks = collectExternalUsageLinks(selected, m, showEnvironmentNames);
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const tokens = useGlimmerDepthTokens();
 
   const codexPoolEntries: Array<{
     readonly environmentId: EnvironmentId;
@@ -413,7 +304,7 @@ export function UsageLimitsSection({
       .map((source) =>
         buildHttpQuotaSourceUnifiedCard({
           key: source.key,
-          label: sourceName(source.label),
+          label: magpieQuotaSummary(source)?.name ?? sourceName(source.label),
           quotaAccounts: source.quotaAccounts ?? [],
           now,
           t,
@@ -520,7 +411,7 @@ export function UsageLimitsSection({
           key={link.url}
           style={{
             backgroundColor: tokens.surfaceCard,
-            borderRadius: 18,
+            borderRadius: 16,
             paddingHorizontal: 15,
             paddingVertical: 13,
             gap: 6,
@@ -553,7 +444,7 @@ export function UsageLimitsSection({
             alignItems: "flex-start",
             gap: 10,
             backgroundColor: tokens.surfaceCard,
-            borderRadius: 18,
+            borderRadius: 16,
             paddingHorizontal: 14,
             paddingVertical: 12,
           }}
@@ -582,9 +473,7 @@ type AccountScreenProps = StaticScreenProps<{
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const locale = useFormattingLocale();
   const insets = useSafeAreaInsets();
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
-  const rainyTokens = isRainyWindow ? getGlimmerDepthTokens(themeAppearance, themeVariables) : null;
+  const tokens = useGlimmerDepthTokens();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const { accountKey, windowId, windowKind, environmentIds } = route.params;
   const t = useCodexQuotaPoolText();
@@ -638,9 +527,8 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     <SettingsScreen title={gt("Account", { $context: "screen title" })} actions={headerActions}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName={isRainyWindow ? undefined : "gap-5 px-4 pt-4"}
+        contentContainerClassName="gap-3 px-4 pt-3"
         contentContainerStyle={{
-          ...(isRainyWindow ? { paddingTop: 12 } : null),
           paddingBottom: Math.max(insets.bottom, 20) + 32,
         }}
         refreshControl={
@@ -653,24 +541,15 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
         }
       >
         {!account || !window ? (
-          <Text
-            className="px-5 text-base text-foreground-muted"
-            style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
-          >
+          <Text className="px-5 text-base text-foreground-muted">
             <T>This account is no longer reporting limits on the selected environments.</T>
           </Text>
         ) : (
           <>
-            <View
-              className="gap-1.5"
-              style={rainyTokens ? { paddingHorizontal: 16, paddingBottom: 14 } : undefined}
-            >
+            <View className="gap-1 px-1">
               <View className="flex-row items-center gap-2.5">
                 <ProviderIcon provider={account.driver} size={22} />
-                <Text
-                  className="flex-1 text-xl font-t3-bold text-foreground"
-                  style={rainyTokens ? { color: rainyTokens.t1 } : undefined}
-                >
+                <Text className="flex-1 text-xl font-t3-bold text-foreground">
                   {account.displayName ??
                     providerClients.get(account.driver)?.label ??
                     account.driver}
@@ -685,82 +564,37 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   onPress={() => setRevealed((value) => !value)}
                   className="min-h-[36px] justify-center"
                 >
-                  <Text
-                    className="text-sm text-foreground-muted"
-                    style={rainyTokens ? { color: rainyTokens.t2 } : undefined}
-                  >
+                  <Text className="text-sm text-foreground-muted">
                     {revealed ? account.email : "••••••@••••••"}
                   </Text>
                 </Pressable>
               ) : null}
               {account.plan ? (
-                <Text
-                  selectable
-                  className="text-sm text-foreground-muted"
-                  style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
-                >
+                <Text selectable className="text-sm text-foreground-muted">
                   {formatProviderPlanName(account.plan)}
                 </Text>
               ) : null}
             </View>
-            <View
-              className={cn(
-                !isRainyWindow && "gap-3 rounded-[20px] border-continuous bg-grouped-card p-4",
-              )}
-              style={
-                rainyTokens
-                  ? {
-                      ...rainyGlimmerCardSurface(rainyTokens),
-                      paddingHorizontal: 16,
-                      paddingTop: 12,
-                      paddingBottom: 16,
-                      gap: 8,
-                    }
-                  : undefined
-              }
-            >
+            <View className="gap-3 rounded-2xl bg-grouped-card p-3.5">
               {orderedWindows.length > 0 ? (
-                rainyTokens ? (
-                  <View>
-                    {orderedWindows.map((reading) => (
-                      <RainyQuotaMeterRow
-                        key={`${reading.kind}:${reading.id}`}
-                        label={formatUnifiedQuotaWindowLabel(reading, account.driver, t)}
-                        driver={account.driver}
-                        remainingPercent={reading.remainingPercent}
-                        resetsInMs={reading.resetsInMs}
-                        tokens={rainyTokens}
-                      />
-                    ))}
-                  </View>
-                ) : (
-                  <View className="gap-3 rounded-2xl bg-subtle/50 p-3.5">
-                    {orderedWindows.map((reading) => (
-                      <QuotaSummaryWindowBar
-                        key={`${reading.kind}:${reading.id}`}
-                        label={formatUnifiedQuotaWindowLabel(reading, account.driver, t)}
-                        percent={reading.remainingPercent}
-                        resetsInMs={reading.resetsInMs}
-                      />
-                    ))}
-                  </View>
-                )
+                <View className="gap-3">
+                  {orderedWindows.map((reading) => (
+                    <QuotaMeterRow
+                      key={`${reading.kind}:${reading.id}`}
+                      label={formatUnifiedQuotaWindowLabel(reading, account.driver, t)}
+                      driver={account.driver}
+                      remainingPercent={reading.remainingPercent}
+                      resetsInMs={reading.resetsInMs}
+                      tokens={tokens}
+                    />
+                  ))}
+                </View>
               ) : (
                 <>
-                  <Text
-                    className="text-sm font-t3-medium text-foreground"
-                    style={rainyTokens ? { color: rainyTokens.t2 } : undefined}
-                  >
+                  <Text className="text-sm font-t3-medium text-foreground">
                     {formatUnifiedQuotaWindowLabel(window, account.driver, t)}
                   </Text>
-                  <Text
-                    className="text-3xl font-t3-bold tabular-nums text-foreground"
-                    style={
-                      rainyTokens
-                        ? [GLIMMER_TABULAR_NUM_STYLE, { color: rainyTokens.t1 }]
-                        : undefined
-                    }
-                  >
+                  <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
                     <T>
                       <Var>{remainingPercent(window)}</Var>% left
                     </T>
@@ -768,13 +602,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </>
               )}
               {window.resetsAt ? (
-                <Text
-                  selectable
-                  className="text-sm text-foreground-muted"
-                  style={
-                    rainyTokens ? { marginTop: 6, fontSize: 13, color: rainyTokens.t3 } : undefined
-                  }
-                >
+                <Text selectable className="text-sm text-foreground-muted">
                   {gt("Resets at {time}", {
                     time: new Date(window.resetsAt).toLocaleString(locale, {
                       dateStyle: "medium",
@@ -784,18 +612,12 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </Text>
               ) : null}
               {evenPace !== null ? (
-                <Text
-                  className="text-sm text-foreground-muted"
-                  style={rainyTokens ? { fontSize: 13, color: rainyTokens.t3 } : undefined}
-                >
+                <Text className="text-sm text-foreground-muted">
                   {gt("At a steady pace, {percent}% would be left now", { percent: evenPace })}
                 </Text>
               ) : null}
               {reset && reset.restoresPercent > 0 ? (
-                <Text
-                  className="text-sm text-foreground-muted"
-                  style={rainyTokens ? { fontSize: 13, color: rainyTokens.t3 } : undefined}
-                >
+                <Text className="text-sm text-foreground-muted">
                   {gt("At reset, {percent}% of the total allowance becomes available again", {
                     percent: reset.restoresPercent,
                   })}
@@ -803,30 +625,8 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               ) : null}
             </View>
             {showSignedInComputers || account.sourceLabel ? (
-              <View
-                className={cn(
-                  !isRainyWindow && "gap-2 rounded-[20px] border-continuous bg-grouped-card p-4",
-                )}
-                style={
-                  rainyTokens
-                    ? {
-                        ...rainyGlimmerCardSurface(rainyTokens),
-                        marginTop: 12,
-                        paddingHorizontal: 16,
-                        paddingVertical: 14,
-                        gap: 6,
-                      }
-                    : undefined
-                }
-              >
-                <Text
-                  className="text-sm font-t3-medium text-foreground"
-                  style={
-                    rainyTokens
-                      ? { fontSize: 13, fontWeight: "600", color: rainyTokens.t2 }
-                      : undefined
-                  }
-                >
+              <View className="gap-2 rounded-2xl bg-grouped-card p-3.5">
+                <Text className="text-sm font-t3-medium text-foreground">
                   {showSignedInComputers
                     ? gt("Signed in", {
                         $context: "heading for environments signed in to the account",
@@ -835,19 +635,12 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </Text>
                 {showSignedInComputers ? (
                   account.environments.map((environment) => (
-                    <Text
-                      key={environment.environmentId}
-                      className="text-sm text-foreground-muted"
-                      style={rainyTokens ? { fontSize: 15, color: rainyTokens.t1 } : undefined}
-                    >
+                    <Text key={environment.environmentId} className="text-sm text-foreground-muted">
                       {environment.label}
                     </Text>
                   ))
                 ) : (
-                  <Text
-                    className="text-sm text-foreground-muted"
-                    style={rainyTokens ? { fontSize: 15, color: rainyTokens.t1 } : undefined}
-                  >
+                  <Text className="text-sm text-foreground-muted">
                     {isLocalUsageAddress(account.sourceLabel)
                       ? gt("External limits source")
                       : account.sourceLabel}
@@ -856,30 +649,8 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               </View>
             ) : null}
             {account.redeem && account.limits.resetCredits ? (
-              <View
-                className={cn(
-                  !isRainyWindow && "gap-3 rounded-[20px] border-continuous bg-grouped-card p-4",
-                )}
-                style={
-                  rainyTokens
-                    ? {
-                        ...rainyGlimmerCardSurface(rainyTokens),
-                        marginTop: 12,
-                        paddingHorizontal: 16,
-                        paddingVertical: 16,
-                        gap: 10,
-                      }
-                    : undefined
-                }
-              >
-                <Text
-                  className="text-sm font-t3-medium text-foreground"
-                  style={
-                    rainyTokens
-                      ? { fontSize: 13, fontWeight: "600", color: rainyTokens.t2 }
-                      : undefined
-                  }
-                >
+              <View className="gap-2 rounded-2xl bg-grouped-card p-3.5">
+                <Text className="text-sm font-t3-medium text-foreground">
                   <T>Reset credits</T>
                 </Text>
                 <ResetCredits

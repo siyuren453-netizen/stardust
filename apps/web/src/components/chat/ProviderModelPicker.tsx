@@ -144,6 +144,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const uiText = useUiText();
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
+  const [splitPage, setSplitPage] = useState<"model" | "agents">("model");
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
   const registry = useContext(RegistryContext);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
@@ -351,6 +352,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     "data-chat-provider-model-picker-label": "true",
   } as const;
 
+  const initialPage = props.splitComposerTrigger ? splitPage : "auto";
   const picker = (
     <ModelPickerContent
       searchInputRef={searchInputRef}
@@ -381,6 +383,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           : (props.getModelDisabledReason?.(instanceId, model) ?? null)
       }
       onInstanceModelChange={handleInstanceModelChange}
+      initialPage={initialPage}
       {...(docked
         ? {
             docked,
@@ -397,10 +400,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   return (
     <Popover
       open={isMenuOpen}
-      onOpenChange={(open) => {
+      onOpenChange={(open, details) => {
         if (props.disabled) {
           setIsMenuOpen(false);
           return;
+        }
+        if (open && props.splitComposerTrigger) {
+          setSplitPage(details.trigger === triggerRef.current ? "model" : "agents");
         }
         setIsMenuOpen(open);
       }}
@@ -592,6 +598,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         </span>
       </PopoverTrigger>
       <PopoverPopup
+        // Switching split triggers replaces the focused list and its keyboard listeners together.
+        key={initialPage}
         {...(props.isComposerOwned ? composerFloatingLayerProps : {})}
         ref={(popup) => {
           popupRef.current = popup;

@@ -5,6 +5,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as TestClock from "effect/testing/TestClock";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -88,6 +90,7 @@ const resolveTargets = (input: {
         Layer.provide(Layer.mergeAll(layerNet(input.sshd), layerSpawner(input.tailscale))),
       ),
     ),
+    Effect.provideService(SpawnExecutableResolution, (name) => name),
   );
 
   return input.username === undefined
@@ -110,6 +113,44 @@ const TAILSCALE_SSH = { status: STATUS_UP, prefs: prefsJson({ RunSSH: true, Want
 const TAILSCALE_DOWN = { status: { exitCode: 1, stdout: "" }, prefs: { exitCode: 1, stdout: "" } };
 
 describe("RemoteOpenTargets", () => {
+  it.effect(
+    "keeps local SSH available and discovers a later Tailscale install without failed spawns",
+    () =>
+      Effect.gen(function* () {
+        let installed = false;
+        let launches = 0;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner.pipe(
+          Effect.provide(layerSpawner(TAILSCALE_UP)),
+        );
+        const service = yield* RemoteOpenTargets.make.pipe(
+          Effect.provideService(SpawnExecutableResolution, (name) =>
+            installed ? name : undefined,
+          ),
+          Effect.provide(layerNet({ ipv4: true, ipv6: false })),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) => {
+              launches++;
+              return installed
+                ? spawner.spawn(command)
+                : Effect.die(Object.assign(new Error("missing executable"), { code: "ENOENT" }));
+            }),
+          ),
+        );
+        expect((yield* service.resolveTargets()).map((t) => t.kind)).toEqual(["mdns"]);
+        yield* TestClock.adjust("65 seconds");
+        yield* service.resolveTargets();
+        yield* TestClock.adjust(0);
+        expect(launches).toBe(0);
+        installed = true;
+        yield* TestClock.adjust("65 seconds");
+        yield* service.resolveTargets();
+        yield* TestClock.adjust(0);
+        expect((yield* service.resolveTargets()).map((t) => t.kind)).toEqual(["tailscale", "mdns"]);
+        expect(launches).toBe(1);
+      }),
+  );
+
   it.effect("advertises nothing when no sshd accepts and Tailscale SSH is off", () =>
     Effect.gen(function* () {
       const targets = yield* resolveTargets({

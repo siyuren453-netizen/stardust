@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  UsageLimitSourceId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -212,6 +213,68 @@ function fixturePresentations() {
     ],
   ]);
 }
+
+it("shows the available Magpie quota without an empty hero or a disabled login prompt", async () => {
+  using _theme = appleLightTheme();
+  using _locale = testUiLocale("zh-CN");
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      {
+        entry: { target: { label: "Mac" } },
+        serverConfig: {
+          providers: [
+            {
+              ...base,
+              driver: ProviderDriverKind.make("cursor"),
+              instanceId: ProviderInstanceId.make("cursor"),
+              enabled: false,
+              installed: false,
+            },
+          ],
+          usageLimitSources: [
+            {
+              id: UsageLimitSourceId.make("pool"),
+              label: "Local gateway",
+              kind: "http",
+              accounts: [],
+              checkedAt: at(0),
+              error: "timeout",
+              quotaAccounts: [
+                {
+                  id: "magpie-codex",
+                  providerInstanceId: ProviderInstanceId.make("codex"),
+                  label: "Magpie 智能换号 · 8/12 个账号有额度",
+                  windows: [
+                    {
+                      id: "primary",
+                      kind: "session",
+                      label: "5 hours",
+                      usedPercent: 60,
+                      windowDurationMins: 300,
+                      resetsAt: at(0, 2),
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  ]);
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations as never} now={now} />,
+  );
+  expect(screen.container.textContent).toContain("Magpie 智能");
+  expect(screen.container.textContent).toContain("8/12 个账号有额度");
+  expect(screen.container.textContent).toContain("40%");
+  expect(screen.container.textContent).not.toContain("暂时读不到额度");
+  expect(screen.container.querySelector("[data-usage-cursor-notice]")).toBeNull();
+  expect(screen.container.querySelector<HTMLTimeElement>("[data-usage-card] time")?.dateTime).toBe(
+    at(0),
+  );
+});
 
 it("renders V11 sorted cards, health hero chip flash, V13 pace meters, tray live preview + 2-step confirm, gantt trigger, and 3D orbit meter", async () => {
   using _locale = testUiLocale("zh-CN");

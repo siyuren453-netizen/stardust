@@ -13,8 +13,6 @@ import { AppText } from "../../components/ui/AppText";
 import { AssistantAvatarSvg, type CreateAssistantPayload } from "../../custom/AssistantHubPanel";
 import { buildMobileAssistantCards } from "../../custom/assistantProfiles";
 
-import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
-
 import type { GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { AssistantCardAction } from "./assistantHubWorkspaceLogic";
 
@@ -90,37 +88,15 @@ export function AssistantPresetPicker({
               alignItems: "center",
               justifyContent: "space-between",
               paddingHorizontal: 20,
-              paddingBottom: 12,
+              paddingBottom: 4,
             }}
           >
-            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-              <AppText
-                style={{
-                  fontSize: 22,
-                  lineHeight: 28,
-                  fontWeight: "700",
-                  color: depthTokens.t1,
-                  includeFontPadding: false,
-                }}
-              >
-                {gt("Add a specialist assistant")}
-              </AppText>
-              {presets.length > 0 ? (
-                <AppText
-                  style={[
-                    GLIMMER_TABULAR_NUM_STYLE,
-                    {
-                      fontSize: 13,
-                      lineHeight: 18,
-                      fontWeight: "500",
-                      color: depthTokens.t3,
-                    },
-                  ]}
-                >
-                  {presets.length}
-                </AppText>
-              ) : null}
-            </View>
+            <AppText
+              accessibilityRole="header"
+              className="min-w-0 flex-1 font-t3-semibold text-base text-foreground"
+            >
+              {gt("Add a specialist assistant")}
+            </AppText>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt("Close")}
@@ -155,8 +131,8 @@ export function AssistantPresetPicker({
                     {index > 0 ? (
                       <View
                         style={{
-                          marginLeft: 74,
-                          height: 1,
+                          marginLeft: 70,
+                          height: StyleSheet.hairlineWidth,
                           backgroundColor: depthTokens.line,
                         }}
                       />
@@ -176,8 +152,8 @@ export function AssistantPresetPicker({
                       style={({ pressed }) => ({
                         flexDirection: "row",
                         alignItems: "center",
-                        gap: 14,
-                        paddingVertical: 12,
+                        gap: 12,
+                        paddingVertical: 10,
                         paddingHorizontal: 20,
                         opacity: creatingPreset !== null && !isCreating ? 0.55 : pressed ? 0.6 : 1,
                       })}
@@ -187,14 +163,14 @@ export function AssistantPresetPicker({
                         slotIndex={index}
                         appearance={themeAppearance}
                         eyeColor={depthTokens.sheet}
-                        size={40}
+                        size={38}
                         hideStatusDot
                       />
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <AppText
-                          numberOfLines={1}
+                          numberOfLines={2}
                           style={{
-                            fontSize: 17,
+                            fontSize: 16,
                             lineHeight: 22,
                             fontWeight: "500",
                             color: depthTokens.t1,
@@ -204,10 +180,10 @@ export function AssistantPresetPicker({
                           {card.name}
                         </AppText>
                         <AppText
-                          numberOfLines={1}
+                          numberOfLines={2}
                           style={{
                             marginTop: 1,
-                            fontSize: 13,
+                            fontSize: 14,
                             lineHeight: 18,
                             fontWeight: "400",
                             color: depthTokens.t2,
@@ -217,24 +193,11 @@ export function AssistantPresetPicker({
                           {card.role}
                         </AppText>
                       </View>
-                      <View
-                        style={{
-                          width: 30,
-                          height: 30,
-                          borderRadius: 15,
-                          borderWidth: 1.5,
-                          borderColor: depthTokens.t4,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          flexShrink: 0,
-                        }}
-                      >
-                        {isCreating ? (
-                          <AppActivityIndicator color={depthTokens.t2} />
-                        ) : (
-                          <SymbolView name="plus" size={14} tintColor={depthTokens.t2} />
-                        )}
-                      </View>
+                      {isCreating ? (
+                        <AppActivityIndicator color={depthTokens.t2} />
+                      ) : (
+                        <SymbolView name="plus" size={18} tintColor={depthTokens.t2} />
+                      )}
                     </Pressable>
                   </View>
                 );
@@ -247,8 +210,8 @@ export function AssistantPresetPicker({
                 flexDirection: "row",
                 gap: 8,
                 paddingHorizontal: 20,
-                paddingTop: 12,
-                borderTopWidth: 1,
+                paddingTop: 6,
+                borderTopWidth: StyleSheet.hairlineWidth,
                 borderTopColor: depthTokens.line,
               }}
             >
@@ -261,18 +224,17 @@ export function AssistantPresetPicker({
                   }}
                   style={({ pressed }) => ({
                     flex: 1,
-                    minHeight: 40,
-                    borderRadius: 12,
-                    backgroundColor: depthTokens.surfaceSubtle,
+                    minHeight: 44,
                     alignItems: "center",
                     justifyContent: "center",
-                    paddingHorizontal: 12,
+                    paddingHorizontal: 4,
                     opacity: pressed ? 0.72 : 1,
                   })}
                 >
                   <AppText
                     style={{
-                      fontSize: 13.5,
+                      fontSize: 14,
+                      textAlign: "center",
                       fontWeight: "500",
                       color: depthTokens.t1,
                     }}
@@ -290,18 +252,17 @@ export function AssistantPresetPicker({
                   }}
                   style={({ pressed }) => ({
                     flex: 1,
-                    minHeight: 40,
-                    borderRadius: 12,
-                    backgroundColor: depthTokens.surfaceSubtle,
+                    minHeight: 44,
                     alignItems: "center",
                     justifyContent: "center",
-                    paddingHorizontal: 12,
+                    paddingHorizontal: 4,
                     opacity: pressed ? 0.72 : 1,
                   })}
                 >
                   <AppText
                     style={{
-                      fontSize: 13.5,
+                      fontSize: 14,
+                      textAlign: "center",
                       fontWeight: "500",
                       color: depthTokens.t1,
                     }}
@@ -346,6 +307,7 @@ export function AssistantActionsMenu({
             presetSheetStyle,
             {
               paddingTop: 10,
+              maxHeight: "88%",
               paddingBottom: Math.max(bottomInset + 16, 24),
             },
           ]}
@@ -361,11 +323,11 @@ export function AssistantActionsMenu({
             />
           </View>
           <AppText
-            numberOfLines={1}
+            numberOfLines={2}
             style={{
               paddingHorizontal: 20,
               paddingBottom: 10,
-              fontSize: 17,
+              fontSize: 16,
               lineHeight: 22,
               fontWeight: "600",
               color: depthTokens.t1,
@@ -374,53 +336,56 @@ export function AssistantActionsMenu({
           >
             {title}
           </AppText>
-          {options.map((option, index) => (
-            <View key={option.id}>
-              {index > 0 ? (
-                <View
-                  style={{
-                    marginHorizontal: 20,
-                    height: StyleSheet.hairlineWidth,
-                    backgroundColor: depthTokens.line,
+          <ScrollView>
+            {options.map((option, index) => (
+              <View key={option.id}>
+                {index > 0 ? (
+                  <View
+                    style={{
+                      marginHorizontal: 20,
+                      height: StyleSheet.hairlineWidth,
+                      backgroundColor: depthTokens.line,
+                    }}
+                  />
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={option.label}
+                  onPress={() => {
+                    onClose();
+                    option.onPress();
                   }}
-                />
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={option.label}
-                onPress={() => {
-                  onClose();
-                  option.onPress();
-                }}
-                style={({ pressed }) => ({
-                  minHeight: 50,
-                  paddingHorizontal: 20,
-                  paddingVertical: 12,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 12,
-                  opacity: pressed ? 0.65 : 1,
-                })}
-              >
-                <SymbolView
-                  name={option.icon}
-                  size={17}
-                  tintColor={option.destructive ? depthTokens.bad : depthTokens.t2}
-                />
-                <AppText
-                  style={{
-                    fontSize: 16,
-                    lineHeight: 21,
-                    fontWeight: "500",
-                    color: option.destructive ? depthTokens.bad : depthTokens.t1,
-                    includeFontPadding: false,
-                  }}
+                  style={({ pressed }) => ({
+                    minHeight: 50,
+                    paddingHorizontal: 20,
+                    paddingVertical: 12,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 12,
+                    opacity: pressed ? 0.65 : 1,
+                  })}
                 >
-                  {option.label}
-                </AppText>
-              </Pressable>
-            </View>
-          ))}
+                  <SymbolView
+                    name={option.icon}
+                    size={17}
+                    tintColor={option.destructive ? depthTokens.bad : depthTokens.t2}
+                  />
+                  <AppText
+                    style={{
+                      flexShrink: 1,
+                      fontSize: 16,
+                      lineHeight: 21,
+                      fontWeight: "500",
+                      color: option.destructive ? depthTokens.bad : depthTokens.t1,
+                      includeFontPadding: false,
+                    }}
+                  >
+                    {option.label}
+                  </AppText>
+                </Pressable>
+              </View>
+            ))}
+          </ScrollView>
           <View
             style={{
               marginTop: 6,

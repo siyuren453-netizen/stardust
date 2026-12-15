@@ -10,7 +10,6 @@ import { LayoutAnimation, Pressable, StyleSheet, TextInput, View } from "react-n
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
-import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 
 const SUBSCRIBE_NEVER = () => () => undefined;
@@ -43,7 +42,7 @@ function LiveActivityLabel(props: {
 
   return (
     <AppText
-      className="min-w-0 shrink text-xs font-t3-medium text-adaptive-emerald-700-300"
+      className="min-w-0 shrink text-2xs font-t3-medium text-foreground-secondary"
       style={GLIMMER_TABULAR_NUM_STYLE}
     >
       {hasStart ? gt("Thinking · {elapsed}", { elapsed }) : gt("Thinking")}
@@ -52,7 +51,6 @@ function LiveActivityLabel(props: {
 }
 
 export interface HomeGlimmerHeroSectionProps {
-  readonly appearance: MobileThemeAppearance;
   readonly visible: boolean;
   readonly attentionThreads: readonly EnvironmentThreadShell[];
   readonly runningThreads: readonly EnvironmentThreadShell[];
@@ -66,7 +64,6 @@ export interface HomeGlimmerHeroSectionProps {
 function ActivityRow(props: {
   readonly thread: EnvironmentThreadShell;
   readonly waiting: boolean;
-  readonly appearance: MobileThemeAppearance;
   readonly visible: boolean;
   readonly subtitle: string;
   readonly onSelectThread: HomeGlimmerHeroSectionProps["onSelectThread"];
@@ -90,7 +87,10 @@ function ActivityRow(props: {
   const title = displayThreadTitle(thread.title, m);
 
   return (
-    <View className="mx-3 border-b-border" style={{ borderBottomWidth: StyleSheet.hairlineWidth }}>
+    <View
+      className="mx-3.5 border-b-border"
+      style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
+    >
       <View className="flex-row items-center gap-2">
         <Pressable
           accessibilityRole="button"
@@ -102,14 +102,14 @@ function ActivityRow(props: {
               : undefined
           }
           onPress={openThread}
-          className="min-h-[48px] min-w-0 flex-1 flex-row items-center gap-2 py-3 active:opacity-70"
+          className="min-h-[48px] min-w-0 flex-1 flex-row items-center gap-2 py-2.5 active:opacity-70"
         >
-          <View className="min-w-0 flex-1 gap-1">
+          <View className="min-w-0 flex-1 gap-0.5">
             <AppText numberOfLines={2} className="text-base font-t3-semibold text-foreground">
               {title}
             </AppText>
-            <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-              <View className="max-w-full flex-row items-center gap-1.5">
+            <View className="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
+              <View className="max-w-full shrink flex-row items-center gap-1.5">
                 <View
                   className={
                     waiting
@@ -118,7 +118,7 @@ function ActivityRow(props: {
                   }
                 />
                 {waiting ? (
-                  <AppText className="shrink text-xs font-t3-medium text-warning-foreground">
+                  <AppText className="shrink text-2xs font-t3-medium text-warning-foreground">
                     {thread.hasPendingApprovals
                       ? gt("Waiting for approval")
                       : gt("Needs your input")}
@@ -128,14 +128,17 @@ function ActivityRow(props: {
                 )}
               </View>
               {props.subtitle ? (
-                <AppText numberOfLines={1} className="max-w-full text-xs text-foreground-muted">
+                <AppText
+                  numberOfLines={1}
+                  className="min-w-0 basis-16 grow shrink text-2xs text-foreground-muted"
+                >
                   {props.subtitle}
                 </AppText>
               ) : null}
             </View>
           </View>
           {waiting ? (
-            <SymbolView name="chevron.right" size={13} tintColorClassName="accent-primary" />
+            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
           ) : null}
         </Pressable>
         {!waiting && props.onQuickReplyThread ? (
@@ -149,13 +152,13 @@ function ActivityRow(props: {
               LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
               setReplyOpen(!replyOpen);
             }}
-            className="min-h-[48px] min-w-[48px] max-w-[38%] justify-center active:opacity-70"
+            className="size-11 items-center justify-center active:opacity-70"
           >
-            <View className="rounded-full bg-primary/10 px-3 py-1.5">
-              <AppText className="text-center text-[13px] font-t3-medium text-primary-text">
-                {gt("Add a note")}
-              </AppText>
-            </View>
+            <SymbolView
+              name={replyOpen ? "xmark" : "text.bubble"}
+              size={18}
+              tintColorClassName={replyOpen ? "accent-primary" : "accent-icon-muted"}
+            />
           </Pressable>
         ) : null}
       </View>
@@ -166,11 +169,11 @@ function ActivityRow(props: {
             value={draft}
             onChangeText={setDraft}
             placeholder={gt("Add a note")}
-            placeholderTextColor={props.appearance === "dark" ? "#AAB4C5" : "#5D6676"}
+            placeholderTextColorClassName="accent-placeholder"
             accessibilityLabel={gt("Add a note")}
             returnKeyType="send"
             onSubmitEditing={submit}
-            className="min-h-[44px] min-w-0 flex-1 text-[14px] text-foreground"
+            className="min-h-[44px] min-w-0 flex-1 text-base text-foreground"
           />
           <Pressable
             accessibilityRole="button"
@@ -221,7 +224,6 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
           key={`${scopedThreadKey(thread.environmentId, thread.id)}:${waiting}`}
           thread={thread}
           waiting={waiting}
-          appearance={props.appearance}
           visible={props.visible}
           subtitle={props.getThreadSubtitle(thread)}
           onSelectThread={props.onSelectThread}
@@ -243,23 +245,23 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
             LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
             setExpanded(!expanded);
           }}
-          className="mx-3 min-h-[44px] flex-row items-center justify-between gap-2 border-b-border py-1 active:opacity-70"
+          className="mx-3.5 min-h-[44px] flex-row items-center justify-between gap-2 border-b-border py-1 active:opacity-70"
           style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
         >
-          <View className="shrink flex-row flex-wrap gap-x-3 gap-y-1">
+          <View className="min-w-0 flex-1 flex-row flex-wrap gap-x-3 gap-y-1">
             {expanded ? (
-              <AppText className="text-[13px] font-t3-medium text-primary-text">
+              <AppText className="max-w-full text-sm font-t3-medium text-foreground-secondary">
                 {toggleLabel}
               </AppText>
             ) : (
               <>
                 {waitingSummary ? (
-                  <AppText className="text-[13px] font-t3-medium text-warning-foreground">
+                  <AppText className="max-w-full text-sm font-t3-medium text-warning-foreground">
                     {waitingSummary}
                   </AppText>
                 ) : null}
                 {runningSummary ? (
-                  <AppText className="text-[13px] font-t3-medium text-primary-text">
+                  <AppText className="max-w-full text-sm font-t3-medium text-foreground-secondary">
                     {runningSummary}
                   </AppText>
                 ) : null}
@@ -269,7 +271,7 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
           <SymbolView
             name={expanded ? "chevron.up" : "chevron.down"}
             size={12}
-            tintColorClassName="accent-primary"
+            tintColorClassName="accent-icon-muted"
           />
         </Pressable>
       ) : null}

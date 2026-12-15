@@ -60,7 +60,7 @@ export function QuestionAnswerHistory(props: {
             </Text>
           ) : null}
           {getQuestionAnswerText(props.answer.answers[questionId]) ? (
-            <Text className="ml-3 text-sm text-foreground-muted">
+            <Text className="font-t3-medium text-sm text-foreground">
               {getQuestionAnswerText(props.answer.answers[questionId])}
             </Text>
           ) : null}

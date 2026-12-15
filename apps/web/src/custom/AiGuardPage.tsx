@@ -112,23 +112,21 @@ function useRemaining(w: GuardWindow | undefined) {
 function Meter({ remaining: n, label }: { remaining: number | null; label: string }) {
   const text = guardText(useLocale());
   return (
-    <span className="grid min-w-0 gap-1">
-      <span className="flex flex-wrap items-baseline justify-between gap-x-1 text-xs">
+    <span className="grid min-w-0 gap-0.5">
+      <span className="flex min-h-5 flex-wrap items-center justify-between gap-x-1 text-xs">
         <span className="text-muted-foreground">{label}</span>
         {n === null ? (
           <span className="font-medium text-(--glimmer-warn)">{text("Refresh due")}</span>
         ) : (
           <strong
-            className={
-              n <= 10 ? "text-base tabular-nums text-destructive" : "text-base tabular-nums"
-            }
+            className={"text-sm font-semibold tabular-nums" + (n <= 10 ? " text-destructive" : "")}
           >
             {n}%
           </strong>
         )}
       </span>
       {n !== null ? (
-        <span className="h-1.5 overflow-hidden rounded-full bg-foreground/8">
+        <span className="h-1 overflow-hidden rounded-full bg-foreground/8">
           <span
             className={
               "block h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-(--glimmer-ok)")
@@ -179,11 +177,10 @@ function LoginActions({ entry, c, state }: { entry: GuardLogin } & Pick<Controls
 }
 function AccountRow({ account: a, c, data, state }: Controls & { account: GuardAccount }) {
   const text = guardText(useLocale());
-  const open = !state.collapsedAccounts.has(a.id);
+  const open = state.expandedAccount === a.id;
   const entry = data.codes.find((x) => x.account === a.ref);
   const name = data.notes[a.id]?.trim() || accountTitle(a);
   const issue = guardIssue(a);
-  const status = issue || a.state;
   const five = useRemaining(a.five);
   const week = useRemaining(a.week);
   const { five: shortWindow, week: longWindow, ...details } = a;
@@ -194,42 +191,47 @@ function AccountRow({ account: a, c, data, state }: Controls & { account: GuardA
           ...(shortWindow?.resetsAt && five !== null ? { five: shortWindow } : {}),
           ...(longWindow?.resetsAt && week !== null ? { week: longWindow } : {}),
         },
-        { title: name, plan: true, resets: false, status },
+        { title: name, plan: false, resets: false, status: issue },
       )
     : [];
   return (
     <div>
       <button
         type="button"
-        className="flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @lg/guard:px-4"
+        className="flex min-h-11 w-full cursor-pointer items-center gap-3 px-3 py-2 text-left hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-expanded:bg-muted/35 @lg/guard:px-4"
         aria-expanded={open}
         onClick={() => c.toggleAccount(a.id)}
       >
         <span className="grid min-w-0 flex-1 items-center gap-x-6 gap-y-1.5 @xl/guard:grid-cols-2">
           <span className="flex min-w-0 items-center gap-2">
             <Provider id={a.provider} />
-            <span className="grid min-w-0 gap-0.5 wrap-anywhere">
-              <span className="text-sm font-semibold">{name}</span>
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                {a.plan ? <span>{a.plan}</span> : null}
-                {status ? (
-                  <span
-                    className={
-                      guardIssueNeedsAttention(issue)
-                        ? "rounded-md bg-(--glimmer-warn-soft) px-1.5 py-0.5 font-medium text-(--glimmer-warn)"
-                        : undefined
-                    }
-                  >
-                    {status}
-                  </span>
-                ) : null}
-              </span>
+            <span
+              className={"min-w-0 text-sm font-medium " + (open ? "wrap-anywhere" : "truncate")}
+              aria-label={name}
+            >
+              {name}
             </span>
+            {issue ? (
+              <span
+                className={
+                  "max-w-1/2 shrink-0 wrap-anywhere text-xs " +
+                  (guardIssueNeedsAttention(issue)
+                    ? "rounded-md bg-(--glimmer-warn-soft) px-1.5 py-0.5 font-medium text-(--glimmer-warn)"
+                    : "text-muted-foreground")
+                }
+              >
+                {issue}
+              </span>
+            ) : null}
           </span>
           {a.five || a.week ? (
-            <span className="grid auto-cols-fr grid-flow-col items-start gap-4">
+            <span className="grid grid-cols-2 items-center gap-4 @xl/guard:gap-6">
               {a.five ? <Meter label={text("5 hours")} remaining={five} /> : null}
-              {a.week ? <Meter label={text("7 days")} remaining={week} /> : null}
+              {a.week ? (
+                <span className="col-start-2">
+                  <Meter label={text("7 days")} remaining={week} />
+                </span>
+              ) : null}
             </span>
           ) : (
             <span className="text-xs text-muted-foreground">{text("No quota information")}</span>
@@ -238,7 +240,7 @@ function AccountRow({ account: a, c, data, state }: Controls & { account: GuardA
         <DisclosureIcon open={open} />
       </button>
       {open ? (
-        <div className="space-y-2 px-3 pb-3 @lg/guard:px-4">
+        <div className="space-y-3 bg-muted/35 px-3 pt-1 pb-3 @lg/guard:px-4">
           {rows.length ? <Pairs rows={rows} /> : null}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 pointer-coarse:gap-y-4">
             {entry ? <LoginActions entry={entry} c={c} state={state} /> : null}
@@ -509,6 +511,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
   const text = guardText(useLocale());
   const { saved, available } = guardLogins(data);
   const [showAvailable, setShowAvailable] = useState(true);
+  const [hiddenActions, setHiddenActions] = useState<string[]>([]);
   return (
     <>
       <div className={line + " flex-wrap"}>
@@ -536,7 +539,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
       {saved.length ? (
         <Card>
           {saved.map(({ entry, provider, title, hint }) => {
-            const open = !state.collapsedAccounts.has(entry.id);
+            const open = !hiddenActions.includes(entry.id);
             return (
               <div
                 key={entry.id}
@@ -546,7 +549,13 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
                   type="button"
                   aria-expanded={open}
                   className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @3xl/guard:min-w-40"
-                  onClick={() => c.toggleAccount(entry.id)}
+                  onClick={() =>
+                    setHiddenActions(
+                      open
+                        ? [...hiddenActions, entry.id]
+                        : hiddenActions.filter((id) => id !== entry.id),
+                    )
+                  }
                 >
                   {provider ? (
                     <Provider id={provider} />

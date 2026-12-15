@@ -10,6 +10,8 @@ import {
 } from "@t3tools/shared/custom/orca-bot-types";
 import { parseBotMemoryFacts } from "@t3tools/shared/custom/orca-bot-soul";
 import { AppText } from "../../components/ui/AppText";
+import { SettingsSection } from "../settings/components/SettingsSection";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import type { BotHomeClient } from "../../custom/botHomeClient";
 import { botQueryError } from "../../custom/mobile-bot-query";
@@ -129,27 +131,40 @@ export function MobileBotHomeSheet(props: {
 
   return (
     <BotSheet title={gt("Bot Home")} onClose={props.onClose}>
-      <View className="flex-row flex-wrap gap-2">
-        <BotAction
-          label={gt("Work items")}
-          selected={tab === "items"}
-          onPress={() => setTab("items")}
-        />
-        <BotAction
-          label={gt("Scheduled tasks")}
-          selected={tab === "schedule"}
-          onPress={() => setTab("schedule")}
-        />
-        <BotAction
-          label={gt("Soul, memory and skills")}
-          selected={tab === "files"}
-          onPress={() => setTab("files")}
-        />
-        <BotAction
-          label={gt("Run history")}
-          selected={tab === "runs"}
-          onPress={() => setTab("runs")}
-        />
+      <View
+        accessibilityRole="tablist"
+        className="flex-row flex-wrap gap-1 rounded-xl bg-subtle p-1"
+      >
+        {(
+          [
+            ["items", gt("Work items")],
+            ["schedule", gt("Scheduled tasks")],
+            ["files", gt("Soul, memory and skills")],
+            ["runs", gt("Run history")],
+          ] as const
+        ).map(([id, label]) => (
+          <Pressable
+            key={id}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === id }}
+            onPress={() => setTab(id)}
+            className={
+              tab === id
+                ? "min-h-11 grow basis-[47%] items-center justify-center rounded-lg bg-grouped-card px-2 py-1"
+                : "min-h-11 grow basis-[47%] items-center justify-center px-2 py-1 active:opacity-60"
+            }
+          >
+            <AppText
+              className={
+                tab === id
+                  ? "text-center font-t3-medium text-sm text-primary-text"
+                  : "text-center text-sm text-foreground-secondary"
+              }
+            >
+              {label}
+            </AppText>
+          </Pressable>
+        ))}
       </View>
       <BotError error={error ?? loadError ?? (missing ? gt("Assistant unavailable") : null)} />
       {!home ? (
@@ -220,7 +235,7 @@ export function MobileBotWorkItems(props: {
   return (
     <View className="gap-4">
       {creating ? (
-        <View className="gap-2 rounded-xl bg-card p-3">
+        <View className="gap-2">
           <BotField
             label={gt("Work item title")}
             value={title}
@@ -264,8 +279,14 @@ export function MobileBotWorkItems(props: {
       )}
       {BOT_ITEM_STATUSES.map((status) => {
         const items = home.items.filter((item) => item.status === status);
+        if (items.length === 0) return null;
         return (
-          <BotSection key={status} title={`${labels[status]} · ${items.length}`}>
+          <SettingsSection
+            key={status}
+            title={`${labels[status]} · ${items.length}`}
+            showDividers
+            dividerInsetLeft={14}
+          >
             {items.map((item) => (
               <WorkItem
                 key={item.id}
@@ -277,7 +298,7 @@ export function MobileBotWorkItems(props: {
                 openThread={props.openThread}
               />
             ))}
-          </BotSection>
+          </SettingsSection>
         );
       })}
     </View>
@@ -306,17 +327,24 @@ function WorkItem(props: {
     });
   };
   return (
-    <View className="gap-2 rounded-xl bg-card px-3 py-2">
+    <View className="gap-2 px-3.5 py-2">
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         onPress={() => setExpanded(!expanded)}
-        className="min-h-11 justify-center"
+        className="min-h-11 flex-row items-center gap-2"
       >
-        <AppText className="font-t3-semibold text-foreground">{item.title}</AppText>
-        <AppText className="text-sm text-foreground-muted">
-          {people.find((person) => person.id === item.assignee)?.title ?? item.assignee}
-        </AppText>
+        <View className="min-w-0 flex-1">
+          <AppText className="font-t3-medium text-base text-foreground">{item.title}</AppText>
+          <AppText className="text-sm text-foreground-muted">
+            {people.find((person) => person.id === item.assignee)?.title ?? item.assignee}
+          </AppText>
+        </View>
+        <SymbolView
+          name={expanded ? "chevron.down" : "chevron.right"}
+          size={12}
+          tintColorClassName="accent-icon-muted"
+        />
       </Pressable>
       {!isBotItemTerminal(item.status) && item.options?.length ? (
         <View className="flex-row flex-wrap gap-2">

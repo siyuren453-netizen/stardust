@@ -6716,7 +6716,7 @@ export const zhCN: Record<string, string> = {
   "Open run": "打开运行",
   "Open workflows": "打开工作流",
   "Projects: {projects}": "项目：{projects}",
-  "Feedback for the T3 team": "给 上游团队的反馈",
+  "Feedback for the T3 team": "给上游团队的反馈",
   "Adds the text of your messages and the agent's replies in the last {textTurns, plural, one {turn} other {{textTurns} turns}}.":
     "添加你在最近 {textTurns} 轮中的消息和智能体回复的文本。",
   "The file is still loading. Try again in a moment.": "文件仍在加载中。请稍后重试。",
@@ -6866,7 +6866,7 @@ export const zhCN: Record<string, string> = {
   "Could not check Remote Connect.": "无法检查第三方远程连接。",
   "Could not update Remote Connect": "无法更新第三方远程连接",
   "Remote Connect": "第三方远程连接",
-  "Feedback for the upstream team": "给 上游团队的反馈",
+  "Feedback for the upstream team": "给上游团队的反馈",
   "Remote Connect settings": "第三方远程连接设置",
   "It's no longer on your Remote Connect account.": "它已不在你的第三方远程连接账号中。",
   "Remote Connect (third-party service operated by the upstream project)":
@@ -6886,22 +6886,22 @@ export const zhCN: Record<string, string> = {
   "Make this environment available to your other devices through Remote Connect.":
     "让其他设备可通过第三方远程连接访问此环境。",
   "Stardust is preparing this environment for secure access through Remote Connect.":
-    "星尘正在为此环境配置通过第三方远程连接的安全访问。",
+    "微光正在为此环境配置通过第三方远程连接的安全访问。",
   "Stardust needs the relay client to make this environment available through Remote Connect.":
-    "星尘需要安装中继客户端，才能通过第三方远程连接访问此环境。",
+    "微光需要安装中继客户端，才能通过第三方远程连接访问此环境。",
   "Check Remote Connect": "检查第三方远程连接",
   "Remote Connect is on, but the app cannot reach this computer.":
     "第三方远程连接已开启，但应用暂时连不上这台电脑。",
   "Set up Remote Connect": "设置第三方远程连接",
   "Devices connected over your local network will disconnect. Existing tunnels, such as Remote Connect or Tailscale HTTPS, keep working. Stardust will restart.":
-    "通过本地网络连接的设备将会断开。现有隧道（如第三方远程连接或 Tailscale HTTPS）会继续工作。星尘将会重启。",
+    "通过本地网络连接的设备将会断开。现有隧道（如第三方远程连接或 Tailscale HTTPS）会继续工作。微光将会重启。",
   "Run multi-step workflows from files in the workflows folder of this server's Stardust home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.":
-    "从此服务器星尘主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
-  "Agents send no feedback to the upstream team.": "智能体不会向 上游团队发送反馈。",
+    "从此服务器微光主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
+  "Agents send no feedback to the upstream team.": "智能体不会向上游团队发送反馈。",
   "When you ask, agents show you a short report about Stardust and send it to the upstream team if you approve.":
-    "当你要求时，智能体会向你展示一份关于星尘的简短报告，经你批准后发送给 上游团队。",
+    "当你要求时，智能体会向你展示一份关于微光的简短报告，经你批准后发送给上游团队。",
   "Agents also report Stardust problems they hit on their own, such as a Stardust tool that failed.":
-    "智能体还会主动报告自己遇到的星尘问题，例如星尘工具运行失败。",
+    "智能体还会主动报告自己遇到的微光问题，例如微光工具运行失败。",
   "Revoke the linked session in {label}''s Sharing & access to end the session there too.":
     "在 {label} 的“共享与访问”中撤销已关联的会话，即可结束对方的连接。",
   "Your session does not have permission to manage Remote Connect access.":
@@ -6926,10 +6926,10 @@ export const zhCN: Record<string, string> = {
   "Click “Add environment” to pair another environment, or connect one from Remote Connect.":
     "点击“添加环境”以配对其他环境，也可以从第三方远程连接连接环境。",
   "The Stardust GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.":
-    "星尘的 GNOME 扩展可以捕获其他窗口并带入草稿。安装后请退出登录一次。",
-  "Enable Stardust SnapShots to start capturing windows.": "启用星尘 SnapShots 以开始捕获窗口。",
+    "微光的 GNOME 扩展可以捕获其他窗口并带入草稿。安装后请退出登录一次。",
+  "Enable Stardust SnapShots to start capturing windows.": "启用微光 SnapShots 以开始捕获窗口。",
   "Check Stardust SnapShots in GNOME Extensions, then try again.":
-    "请在 GNOME Extensions 中检查星尘 SnapShots，然后重试。",
+    "请在 GNOME Extensions 中检查微光 SnapShots，然后重试。",
   "Show original source": "查看源码原文",
   "Activity details": "活动详情",
   "Provider error": "模型服务错误",

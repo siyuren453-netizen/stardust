@@ -1,10 +1,10 @@
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { ProviderIcon } from "../components/ProviderIcon";
-import { SymbolView } from "../components/ui/AppSymbol";
+import { ListSection } from "../components/ui/ListSection";
 import { AppText } from "../components/ui/AppText";
 import { NeutralStatusMark } from "../components/ui/NeutralStatusMark";
 import type { GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
@@ -38,6 +38,7 @@ export function AssistantHubDelegatedSection<
   T extends MobileAssistantThread = MobileAssistantThread,
 >(props: {
   readonly tasks: readonly DelegatedAssistantTaskItem<T>[];
+  readonly showTitle?: boolean;
   readonly appearance: MobileThemeAppearance;
   readonly tokens: GlimmerDepthTokens;
   readonly projectTitleByKey?: ReadonlyMap<string, string> | undefined;
@@ -48,146 +49,115 @@ export function AssistantHubDelegatedSection<
   const m = useMessages();
   const { tokens, appearance } = props;
 
-  return (
-    <View style={{ gap: 7 }}>
-      <AppText
-        style={{
-          paddingHorizontal: 2,
-          fontSize: 13,
-          lineHeight: 18,
-          fontWeight: "500",
-          color: tokens.t3,
-        }}
-      >
-        {gt("Delegated tasks · {count}", { count: props.tasks.length })}
+  if (props.tasks.length === 0) {
+    return (
+      <AppText className="py-5 text-center text-sm text-foreground-muted">
+        {gt("No delegated tasks yet")}
       </AppText>
-      {props.tasks.length > 0 ? (
-        <View
-          style={{
-            backgroundColor: tokens.sheet,
-            borderRadius: 20,
-            paddingHorizontal: 14,
-            paddingVertical: 2,
-          }}
-        >
-          {props.tasks.map((task, index) => {
-            const taskProjectId =
-              "projectId" in task.thread && typeof task.thread.projectId === "string"
-                ? task.thread.projectId
-                : null;
-            const projectTitle = taskProjectId
-              ? props.projectTitleByKey?.get(`${task.thread.environmentId}:${taskProjectId}`)
-              : undefined;
-            const environmentLabel =
-              props.environmentLabelById && props.environmentLabelById.size > 1
-                ? props.environmentLabelById.get(task.thread.environmentId)
-                : undefined;
-            const isApproval = task.status === "waiting" || task.status === "error";
-            const stateKind = isApproval
-              ? "approval"
-              : task.status === "running"
-                ? "running"
-                : "done";
-            const stateLabel = isApproval
-              ? gt("Awaiting approval")
-              : task.status === "running"
-                ? gt("In progress")
-                : gt("Completed");
-            const previewLine = formatDelegatedTaskPreview({
-              statusLabel: task.assistant.title,
-              projectTitle,
-              environmentLabel,
-              replyText: task.thread.assistantReply?.text,
-            });
-            return (
-              <Pressable
-                key={task.key}
-                accessibilityRole="button"
-                accessibilityLabel={displayThreadTitle(task.thread.title, m)}
-                onPress={() =>
-                  props.onOpenDelegatedTask?.({
-                    threadId: task.thread.id,
-                    environmentId: task.thread.environmentId,
-                    thread: task.thread,
-                    assistant: task.assistant,
-                  })
-                }
-                style={({ pressed }) => ({
-                  minHeight: 60,
-                  paddingVertical: 9,
-                  gap: 3,
-                  borderTopWidth: index > 0 ? 1 : 0,
-                  borderTopColor: tokens.line,
-                  opacity: pressed ? 0.74 : 1,
-                })}
-              >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                  }}
+    );
+  }
+
+  return (
+    <ListSection
+      title={
+        props.showTitle === false
+          ? undefined
+          : gt("Delegated tasks · {count}", { count: props.tasks.length })
+      }
+    >
+      {props.tasks.map((task, index) => {
+        const taskProjectId =
+          "projectId" in task.thread && typeof task.thread.projectId === "string"
+            ? task.thread.projectId
+            : null;
+        const projectTitle = taskProjectId
+          ? props.projectTitleByKey?.get(`${task.thread.environmentId}:${taskProjectId}`)
+          : undefined;
+        const environmentLabel =
+          props.environmentLabelById && props.environmentLabelById.size > 1
+            ? props.environmentLabelById.get(task.thread.environmentId)
+            : undefined;
+        const isApproval = task.status === "waiting" || task.status === "error";
+        const stateKind = isApproval ? "approval" : task.status === "running" ? "running" : "done";
+        const stateLabel = isApproval
+          ? gt("Awaiting approval")
+          : task.status === "running"
+            ? gt("In progress")
+            : gt("Completed");
+        const previewLine = formatDelegatedTaskPreview({
+          statusLabel: task.assistant.title,
+          projectTitle,
+          environmentLabel,
+          replyText: task.thread.assistantReply?.text,
+        });
+        return (
+          <Pressable
+            key={task.key}
+            accessibilityRole="button"
+            accessibilityLabel={displayThreadTitle(task.thread.title, m)}
+            onPress={() =>
+              props.onOpenDelegatedTask?.({
+                threadId: task.thread.id,
+                environmentId: task.thread.environmentId,
+                thread: task.thread,
+                assistant: task.assistant,
+              })
+            }
+            style={({ pressed }) => ({
+              minHeight: 64,
+              paddingHorizontal: 14,
+              paddingVertical: 10,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              opacity: pressed ? 0.68 : 1,
+            })}
+          >
+            {index > 0 ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  start: 50,
+                  end: 0,
+                  height: StyleSheet.hairlineWidth,
+                  backgroundColor: tokens.line,
+                }}
+              />
+            ) : null}
+            <ProviderIcon provider={task.thread.modelSelection?.provider} size={24} />
+            <View className="min-w-0 flex-1 gap-0.5">
+              <View className="flex-row items-center gap-2">
+                <AppText
+                  numberOfLines={2}
+                  className="min-w-0 flex-1 font-t3-medium text-base text-foreground"
                 >
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                      flex: 1,
-                      minWidth: 0,
-                    }}
-                  >
-                    <ProviderIcon provider={task.thread.modelSelection?.provider} size={16} />
-                    <AppText
-                      numberOfLines={1}
-                      style={{
-                        fontSize: 15,
-                        lineHeight: 20,
-                        fontWeight: "500",
-                        color: tokens.t1,
-                        flexShrink: 1,
-                      }}
-                    >
-                      {displayThreadTitle(task.thread.title, m)}
-                    </AppText>
-                  </View>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                    <NeutralStatusMark
-                      kind={stateKind}
-                      appearance={appearance}
-                      size={isApproval ? 13 : 12}
-                    />
-                    <AppText
-                      style={{
-                        fontSize: 12.5,
-                        lineHeight: 16,
-                        fontWeight: "500",
-                        color: isApproval ? tokens.t1 : tokens.t2,
-                      }}
-                    >
-                      {stateLabel}
-                    </AppText>
-                    <SymbolView name="chevron.right" size={12} tintColor={tokens.t3} />
-                  </View>
-                </View>
-                {previewLine ? (
+                  {displayThreadTitle(task.thread.title, m)}
+                </AppText>
+                <View className="max-w-[48%] flex-row items-center gap-1">
+                  <NeutralStatusMark
+                    kind={stateKind}
+                    appearance={appearance}
+                    size={isApproval ? 13 : 12}
+                  />
                   <AppText
-                    numberOfLines={1}
-                    style={{ fontSize: 13.5, lineHeight: 19, color: tokens.t2 }}
+                    className="shrink text-2xs"
+                    style={{ color: isApproval ? tokens.t1 : tokens.t2 }}
                   >
-                    {previewLine}
+                    {stateLabel}
                   </AppText>
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : (
-        <AppText style={{ paddingVertical: 18, fontSize: 13.5, color: tokens.t3 }}>
-          {gt("No delegated tasks yet")}
-        </AppText>
-      )}
-    </View>
+                </View>
+              </View>
+              {previewLine ? (
+                <AppText numberOfLines={1} className="text-sm text-foreground-secondary">
+                  {previewLine}
+                </AppText>
+              ) : null}
+            </View>
+          </Pressable>
+        );
+      })}
+    </ListSection>
   );
 }

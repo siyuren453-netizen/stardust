@@ -47,7 +47,7 @@ export function SettingsSection(
   }
 
   const dividedItems = props.showDividers ? Children.toArray(props.children) : null;
-  const insetLeft = props.dividerInsetLeft ?? 53;
+  const insetLeft = props.dividerInsetLeft ?? 52;
 
   return (
     <ListSection

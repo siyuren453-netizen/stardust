@@ -64,7 +64,7 @@ import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { useEnvironments } from "../../state/environments";
 
 const NAV_ITEM_CLASS =
-  "flex h-7.5 w-full min-w-0 items-center gap-2.25 rounded-composer-control px-2 text-stardust-body text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-card aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=page]:ring-1 aria-[current=page]:ring-inset aria-[current=page]:ring-border";
+  "group/section flex min-h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-stardust-body text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--shell-selected-row) aria-[current=page]:font-medium";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -279,7 +279,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         onFocus={() => preloadSection(to)}
         className={NAV_ITEM_CLASS}
       >
-        <Icon className="size-4 shrink-0" />
+        <Icon className="size-4 shrink-0 text-sidebar-muted-foreground group-aria-[current=page]/section:text-primary" />
         <span className="min-w-0 flex-1 truncate">{label}</span>
         {to === "/settings/memory" && pendingMemoryCount > 0 ? (
           <span
@@ -303,11 +303,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       aria-label={gt("Settings sections")}
       className="flex min-h-0 flex-1 flex-col text-foreground"
     >
-      <div className="flex shrink-0 flex-col gap-1.5 px-2 pb-2">
+      <div className="flex shrink-0 flex-col gap-1 px-2 pb-3">
         <div className="flex items-center">
           <h2 className="shell-secondary-heading mx-0! flex-1">{uiText("Settings")}</h2>
         </div>
-        <div className="flex h-7.5 shrink-0 items-center gap-2 rounded-composer-control bg-card px-2 ring-1 ring-inset ring-border focus-within:ring-ring">
+        <div className="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-card px-2 ring-1 ring-inset ring-border focus-within:ring-2 focus-within:ring-ring">
           <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
           {/* Native search inputs clear on Escape even during IME composition. */}
           <SidebarInput
@@ -375,11 +375,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                 onMouseMove={() => setActiveResultIndex(index)}
                 onPointerEnter={() => preloadSection(item.to)}
                 onClick={() => handleSearchResultClick(item)}
-                className="flex min-h-10 cursor-pointer items-start gap-2.25 rounded-composer-control px-2 py-1.5 text-muted-foreground aria-selected:bg-accent aria-selected:text-foreground"
+                className="flex min-h-10 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-muted-foreground aria-selected:bg-(--shell-selected-row) aria-selected:text-foreground"
               >
                 <SettingsSectionIcon to={item.to} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-stardust-body font-medium text-foreground">
+                  <span className="line-clamp-2 wrap-anywhere text-stardust-body font-medium text-foreground">
                     {uiText(m(item.title))}
                   </span>
                   <span className="block truncate text-2xs text-muted-foreground">
@@ -390,12 +390,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
             ))}
           </ul>
         ) : (
-          <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-2.5">
+          <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
             {navGroups.map((group, index) => (
               <div key={group.heading} className="flex flex-col gap-0.5">
                 <h3
                   id={`settings-nav-group-${index}`}
-                  className="px-2 text-xs font-medium text-muted-foreground"
+                  className="px-2 pb-0.5 text-xs font-medium text-sidebar-muted-foreground"
                 >
                   {uiText(m(group.heading))}
                 </h3>

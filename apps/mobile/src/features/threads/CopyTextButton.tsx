@@ -34,7 +34,7 @@ export const CopyTextButton = memo(function CopyTextButton(props: {
       accessibilityRole="button"
       accessibilityLabel={copied ? gt("Copied") : props.accessibilityLabel}
       disabled={props.text.length === 0}
-      hitSlop={8}
+      hitSlop={Math.max(0, (44 - (props.buttonSize ?? 30)) / 2)}
       onLongPress={props.onLongPress}
       onPress={async () => {
         try {

@@ -80,10 +80,10 @@ function ArtifactTemplateCard(props: {
   const direction = textDirection(props.template.displayName);
   return (
     <View
-      className="my-2 min-w-0 flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3 py-3"
+      className="my-2 min-w-0 flex-row items-center gap-3 rounded-2xl bg-card px-3 py-3"
       style={direction ? { direction } : undefined}
     >
-      <View className="h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-subtle">
+      <View className="h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-subtle">
         <SymbolView
           name={ARTIFACT_TEMPLATE_SYMBOL_BY_KIND[props.template.artifactKind]}
           size={20}
@@ -92,7 +92,7 @@ function ArtifactTemplateCard(props: {
         />
       </View>
       <View className="min-w-0 flex-1">
-        <Text className="font-t3-bold text-sm text-foreground" numberOfLines={1}>
+        <Text className="font-t3-semibold text-sm text-foreground" numberOfLines={2}>
           {props.template.displayName}
         </Text>
         <Text className="text-xs text-foreground-muted">
@@ -126,7 +126,13 @@ const AssistantMarkdownTextBlock = memo(function AssistantMarkdownTextBlock(prop
       markdown={props.markdown}
       skills={props.skills}
       models={props.models}
-      textStyle={props.textStyle}
+      textStyle={{
+        ...props.textStyle,
+        lineHeight: Math.max(
+          props.textStyle.lineHeight,
+          Math.round(props.textStyle.fontSize * 1.55),
+        ),
+      }}
       onCiteText={
         props.onCiteText ? (text) => props.onCiteText?.(text, props.citationPath) : undefined
       }
@@ -404,13 +410,13 @@ function MarkdownDetailsFold(props: {
 }) {
   const [expanded, setExpanded] = useState(props.initiallyOpen);
   return (
-    <View className="my-2 border-y border-border">
+    <View className="my-1">
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={props.summary}
         accessibilityState={{ expanded }}
         hitSlop={4}
-        className="min-h-10 flex-row items-center gap-2 py-2"
+        className="min-h-[44px] flex-row items-center gap-2 py-2 active:opacity-60"
         onPress={() => {
           void Haptics.selectionAsync();
           setExpanded((value) => !value);
@@ -426,7 +432,9 @@ function MarkdownDetailsFold(props: {
           {props.summary}
         </Text>
       </Pressable>
-      {expanded ? <View className="pb-3 pl-5">{props.children}</View> : null}
+      {expanded ? (
+        <View className="ml-1.5 border-l border-border pb-2 pl-3">{props.children}</View>
+      ) : null}
     </View>
   );
 }

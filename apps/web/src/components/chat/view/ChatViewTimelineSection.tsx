@@ -352,9 +352,9 @@ export function ChatViewTimelineSection({
           props.assistantConversation ? "bg-card" : "bg-background",
         )}
       >
-        {props.embedded || props.assistantConversation ? null : (
+        {props.isDraftHeroState && !props.embedded && !props.assistantConversation ? (
           <StardustParticles busy={props.isWorking || props.isHiddenThread} />
-        )}
+        ) : null}
         {props.timelineEmpty && !props.threadDetailLoading
           ? props.assistantConversation?.greeting
           : null}

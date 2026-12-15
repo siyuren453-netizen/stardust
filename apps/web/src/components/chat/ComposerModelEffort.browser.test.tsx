@@ -267,20 +267,26 @@ it("shows a saved effort as read-only while the catalog is empty and restores th
   await expect.element(slider).toHaveAttribute("aria-valuetext", "Low");
 });
 
-it("renders concise Access label in the permissions row instead of verbose footer jargon", async () => {
-  await using screen = await render(
+it("shows the concise Access row only when the picker owns permissions", async () => {
+  const footer = (showPermissions = true) => (
     <ComposerPickerFooter
       traits={null}
+      showPermissions={showPermissions}
       runtimeMode="auto"
       runtimeModeOptions={(["full-access", "auto", "approval-required"] as const).map((mode) =>
         resolveRuntimeModeOption(mode),
       )}
       onRuntimeModeChange={() => {}}
-    />,
-    { router: false },
+    />
   );
+  await using screen = await render(footer(), { router: false });
 
   const label = screen.container.querySelector<HTMLElement>("[data-v9-perm-label]")!;
   expect(label.textContent?.trim()).toBe("Access");
   expect(label.textContent).not.toContain("footer");
+  await screen.rerender(footer(false));
+  const permissions = screen.getByRole("radiogroup", { name: "Permissions" });
+  await expect.element(permissions).not.toBeInTheDocument();
+  await screen.rerender(footer(true));
+  await expect.element(permissions).toBeVisible();
 });

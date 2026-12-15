@@ -89,121 +89,84 @@ export function useFileTransferScreenHeaderContent({
   const sharedTopHeader = (
     <View style={{ gap: 12, paddingBottom: 10 }}>
       <View
+        testID="file-transfer-segment-control"
+        accessibilityRole="tablist"
         style={{
           flexDirection: "row",
           flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
+          width: "100%",
+          padding: 3,
+          gap: 3,
+          borderRadius: 13,
+          backgroundColor: depthTokens.surfaceSubtle,
         }}
       >
-        <View
-          testID="file-transfer-segment-control"
-          accessibilityRole="tablist"
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            maxWidth: "100%",
-            padding: 3,
-            gap: 3,
-            borderRadius: 13,
-            backgroundColor: depthTokens.surfaceSubtle,
-          }}
-        >
-          {(
-            [
-              {
-                id: "dropbox" as const,
-                label: m(msg("Inbox {count}", { count: items.length })),
-              },
-              {
-                id: "host-fs" as const,
-                label: m(msg("Computer files")),
-              },
-              {
-                id: "downloads" as const,
-                label: gt("Downloads"),
-              },
-            ] as const
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <Pressable
-                key={tab.id}
-                testID={`file-transfer-tab-${tab.id}`}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
-                onPress={() => {
-                  void Haptics.selectionAsync().catch(() => undefined);
-                  setActiveTab(tab.id);
-                  setFeedback(null);
-                }}
-                style={({ pressed }) => ({
-                  minHeight: 34,
-                  flexShrink: 1,
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderRadius: 10,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: pressed ? 0.78 : 1,
-                  backgroundColor: active
-                    ? depthTokens.isDark
-                      ? "#232C3B"
-                      : depthTokens.surfaceCardSolid
-                    : "transparent",
-                  ...(active && !depthTokens.isDark
-                    ? {
-                        shadowColor: "#0F1724",
-                        shadowOffset: { width: 0, height: 1 },
-                        shadowOpacity: 0.08,
-                        shadowRadius: 3,
-                        elevation: 1,
-                      }
-                    : null),
-                })}
+        {(
+          [
+            {
+              id: "dropbox" as const,
+              label: m(msg("Inbox {count}", { count: items.length })),
+            },
+            {
+              id: "host-fs" as const,
+              label: m(msg("Computer files")),
+            },
+            {
+              id: "downloads" as const,
+              label: gt("Downloads"),
+            },
+          ] as const
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <Pressable
+              key={tab.id}
+              testID={`file-transfer-tab-${tab.id}`}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                setActiveTab(tab.id);
+                setFeedback(null);
+              }}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                flex: 1,
+                paddingHorizontal: 4,
+                paddingVertical: 6,
+                borderRadius: 10,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.78 : 1,
+                backgroundColor: active ? depthTokens.segOn : "transparent",
+                ...(active && !depthTokens.isDark
+                  ? {
+                      shadowColor: "#0F1724",
+                      shadowOffset: { width: 0, height: 1 },
+                      shadowOpacity: 0.08,
+                      shadowRadius: 3,
+                      elevation: 1,
+                    }
+                  : null),
+              })}
+            >
+              <AppText
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  {
+                    fontSize: 14,
+                    textAlign: "center",
+                    fontWeight: active ? "600" : "400",
+                    color: active ? depthTokens.t1 : depthTokens.t2,
+                  },
+                ]}
               >
-                <AppText
-                  style={[
-                    GLIMMER_TABULAR_NUM_STYLE,
-                    {
-                      fontSize: 13,
-                      textAlign: "center",
-                      fontWeight: active ? "500" : "400",
-                      color: active ? depthTokens.t1 : depthTokens.t2,
-                    },
-                  ]}
-                >
-                  {tab.label}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {activeTab === "dropbox" && isConnected ? (
-          <Pressable
-            testID="file-transfer-clear-expired"
-            accessibilityRole="button"
-            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-            disabled={clearing}
-            onPress={() => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              handleClear("expired");
-            }}
-            style={({ pressed }) => ({
-              minHeight: 34,
-              paddingHorizontal: 6,
-              justifyContent: "center",
-              opacity: clearing ? 0.45 : pressed ? 0.65 : 1,
-            })}
-          >
-            <AppText maxFontSizeMultiplier={1.25} style={{ fontSize: 13, color: depthTokens.t2 }}>
-              {m(msg("Clear expired"))}
-            </AppText>
-          </Pressable>
-        ) : null}
+                {tab.label}
+              </AppText>
+            </Pressable>
+          );
+        })}
       </View>
 
       {isConnected ? computerSelector : null}
@@ -234,7 +197,7 @@ export function useFileTransferScreenHeaderContent({
               className="min-h-0 border-0 bg-transparent px-0 py-0"
               style={{
                 flex: 1,
-                minHeight: 34,
+                minHeight: 44,
                 maxHeight: 104,
                 fontSize: 14,
                 lineHeight: 18,
@@ -256,7 +219,7 @@ export function useFileTransferScreenHeaderContent({
                 void handleSendText();
               }}
               style={({ pressed }) => ({
-                minHeight: 34,
+                minHeight: 44,
                 paddingHorizontal: 12,
                 paddingVertical: 6,
                 borderRadius: 11,
@@ -267,9 +230,8 @@ export function useFileTransferScreenHeaderContent({
               })}
             >
               <AppText
-                maxFontSizeMultiplier={1.25}
                 style={{
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: "500",
                   color: canSendPaste ? depthTokens.accentFg : depthTokens.t1,
                 }}
@@ -290,12 +252,29 @@ export function useFileTransferScreenHeaderContent({
               paddingHorizontal: 2,
             }}
           >
-            <AppText style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: depthTokens.t3 }]}>
-              {m(msg("Recent files & snippets · {count}", { count: items.length }))}
-            </AppText>
-            <AppText style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: depthTokens.t3 }]}>
+            <AppText style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: depthTokens.t3 }]}>
               {m(msg("Max {size} per file", { size: maxSizeCopy }))}
             </AppText>
+            <Pressable
+              testID="file-transfer-clear-expired"
+              accessibilityRole="button"
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              disabled={clearing}
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                handleClear("expired");
+              }}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                paddingHorizontal: 6,
+                justifyContent: "center",
+                opacity: clearing ? 0.45 : pressed ? 0.65 : 1,
+              })}
+            >
+              <AppText style={{ fontSize: 14, color: depthTokens.t2 }}>
+                {m(msg("Clear expired"))}
+              </AppText>
+            </Pressable>
           </View>
         </>
       ) : null}
@@ -321,7 +300,12 @@ export function useFileTransferScreenHeaderContent({
                 gap: 6,
               }}
             >
-              <AppText textRole="body" numberOfLines={2} style={{ color: depthTokens.t1 }}>
+              <AppText
+                textRole="body"
+                numberOfLines={1}
+                ellipsizeMode="middle"
+                style={{ color: depthTokens.t1 }}
+              >
                 {failure.direction === "upload"
                   ? gt("Upload failed: {name}", { name: failure.fileName })
                   : gt("Download failed: {name}", { name: failure.fileName })}

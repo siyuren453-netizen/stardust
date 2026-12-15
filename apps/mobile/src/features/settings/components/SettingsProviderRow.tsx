@@ -30,39 +30,36 @@ export function SettingsProviderRow(props: {
 }) {
   const gt = useGT();
   const summary = (
-    <View className="min-w-0 flex-1 gap-0.5">
-      <View className="flex-row items-center gap-2 overflow-hidden">
-        <View className="size-5 items-center justify-center">
-          {props.icon}
-          <View className="absolute -top-1 -left-1">
-            <ConnectionStatusDot
-              state={props.ready ? "connected" : "available"}
-              pulse={false}
-              size={7}
-            />
-          </View>
+    <View className="min-h-11 min-w-0 flex-1 flex-row items-center gap-3">
+      <View className="size-6 items-center justify-center">
+        {props.icon}
+        <View className="absolute -right-0.5 -bottom-0.5">
+          <ConnectionStatusDot
+            state={props.ready ? "connected" : "available"}
+            pulse={false}
+            size={7}
+          />
         </View>
-        <Text className="shrink-0 text-base font-t3-bold leading-snug text-foreground">
-          {props.label}
-        </Text>
-        {props.detail ? (
-          <Text
-            className="min-w-0 shrink font-mono text-xs text-foreground-muted"
-            numberOfLines={1}
-          >
-            {props.detail}
-          </Text>
-        ) : null}
       </View>
-      <Text className="text-xs text-foreground-muted" numberOfLines={2}>
-        {props.description}
-      </Text>
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className="flex-row flex-wrap items-baseline gap-x-2">
+          <Text className="shrink font-t3-medium text-base text-foreground">{props.label}</Text>
+          {props.detail ? (
+            <Text className="shrink font-mono text-2xs text-foreground-muted" numberOfLines={1}>
+              {props.detail}
+            </Text>
+          ) : null}
+        </View>
+        <Text className="text-sm text-foreground-secondary" numberOfLines={2}>
+          {props.description}
+        </Text>
+      </View>
     </View>
   );
   return (
     <View
       className={cn(
-        "flex-row items-center gap-3 bg-grouped-card px-4 py-3.5",
+        "min-h-16 flex-row items-center gap-3 bg-grouped-card px-4 py-2.5",
         props.separated && "border-t border-border-subtle",
       )}
     >

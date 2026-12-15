@@ -140,7 +140,6 @@ export function AssistantForkButton(props: {
           })
           .finally(() => setBusy(false));
       }}
-      hitSlop={8}
       style={({ pressed }) => ({
         width: props.buttonSize,
         height: props.buttonSize,
@@ -175,7 +174,6 @@ export function AssistantShareButton(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={gt("Share")}
-      hitSlop={8}
       onPress={() => {
         void Haptics.selectionAsync();
         void Share.share({ message: props.text }).catch(() => undefined);
@@ -211,7 +209,7 @@ export function AssistantRetryButton(props: {
       accessibilityRole="button"
       accessibilityLabel={gt("Regenerate response")}
       disabled={props.busy}
-      hitSlop={8}
+      accessibilityState={{ busy: props.busy, disabled: props.busy }}
       onPress={() => {
         void Haptics.selectionAsync();
         props.onRetry();

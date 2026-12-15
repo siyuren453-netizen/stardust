@@ -16,7 +16,7 @@ import {
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { SymbolView } from "../components/ui/AppSymbol";
-import { AppText as Text } from "../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../components/ui/AppText";
 import { useNowMinuteMs } from "../lib/clock";
 import { CODEX_PLAN_WEIGHT } from "./codexPlanWeight";
 import { Card } from "./GuardLayout";
@@ -137,30 +137,47 @@ function summarize(
   return { left: Math.round(remaining / total), reset: resetAt(reset, now, reported > 1, text) };
 }
 
-function detailValue(
-  reading: WindowReading | undefined,
-  expired: boolean,
-  now: number,
-  text: Copy,
-): MeterValue | undefined {
-  if (!reading || expired) return undefined;
-  if (reading.left === null) return { left: text("Refresh due"), reset: "" };
-  return {
-    left: Math.round(reading.left),
-    reset:
-      reading.at > now ? countdown(reading.at - now, text) : resetAt(reading.at, now, false, text),
-  };
+function Balance({ label, reading }: { label: string; reading?: WindowReading | undefined }) {
+  const t = useGlimmerDepthTokens();
+  const text = guardText(useLocale());
+  if (!reading) return null;
+  const left = reading.left === null ? null : Math.round(reading.left);
+  return (
+    <View style={{ ...row, gap: 4 }}>
+      <Text style={{ fontSize: 13, color: t.t2 }}>{label}</Text>
+      <Text
+        className="tabular-nums"
+        style={{
+          fontSize: 13,
+          fontWeight: "600",
+          color: left === null ? t.statusWarnColor : left <= 10 ? t.paceOverText : t.t1,
+        }}
+      >
+        {left === null ? text("Refresh due") : `${left}%`}
+      </Text>
+    </View>
+  );
+}
+function Reset({
+  label,
+  reading,
+  now,
+}: {
+  label: string;
+  reading: WindowReading | undefined;
+  now: number;
+}) {
+  const t = useGlimmerDepthTokens();
+  const text = guardText(useLocale());
+  if (!reading || reading.left === null || !(reading.at > now)) return null;
+  return (
+    <Text style={{ fontSize: 13, color: t.t2 }}>
+      {label} · {countdown(reading.at - now, text)}
+    </Text>
+  );
 }
 
-function Meter({
-  title,
-  value,
-  compact = false,
-}: {
-  title: string;
-  value: MeterValue;
-  compact?: boolean;
-}) {
+function Meter({ title, value }: { title: string; value: MeterValue }) {
   const t = useGlimmerDepthTokens();
   const { left, reset } = value;
   const amount = typeof left === "number" ? left : null;
@@ -176,12 +193,12 @@ function Meter({
           justifyContent: "space-between",
         }}
       >
-        <Text style={{ color: t.t2, fontSize: compact ? 12 : 13 }}>{title}</Text>
+        <Text style={{ color: t.t2, fontSize: 13 }}>{title}</Text>
         <Text
           className="tabular-nums"
           style={{
             flexShrink: 1,
-            fontSize: amount === null ? 13 : compact ? 18 : 22,
+            fontSize: amount === null ? 13 : 20,
             fontWeight: amount === null ? "500" : "700",
             color,
           }}
@@ -209,12 +226,10 @@ function Meter({
 function Windows({
   five,
   week,
-  compact = false,
   empty,
 }: {
   five: MeterValue | undefined;
   week: MeterValue | undefined;
-  compact?: boolean;
   empty?: string;
 }) {
   const text = guardText(useLocale());
@@ -224,8 +239,8 @@ function Windows({
   }
   return (
     <View style={{ ...row, flexWrap: "wrap", columnGap: 14, alignItems: "flex-start" }}>
-      {five ? <Meter compact={compact} title={text("5 hours")} value={five} /> : null}
-      {week ? <Meter compact={compact} title={text("7 days")} value={week} /> : null}
+      {five ? <Meter title={text("5 hours")} value={five} /> : null}
+      {week ? <Meter title={text("7 days")} value={week} /> : null}
     </View>
   );
 }
@@ -236,7 +251,7 @@ type Props = {
   refreshing: boolean;
   busy: boolean;
   onRefresh: () => void;
-  collapsedAccounts: ReadonlySet<string>;
+  expandedAccount: string | null;
   onToggleAccount: (id: string) => void;
   onGuards: () => void;
   renderDetails: (
@@ -251,12 +266,14 @@ function ProviderCard({
   accounts,
   now,
   data,
-  collapsedAccounts,
+  expandedAccount,
   onToggleAccount,
   renderDetails,
-}: Pick<Props, "data" | "collapsedAccounts" | "onToggleAccount" | "renderDetails"> & {
+  matches,
+}: Pick<Props, "data" | "expandedAccount" | "onToggleAccount" | "renderDetails"> & {
   provider: GuardAccount["provider"];
   accounts: Account[];
+  matches: Account[];
   now: number;
 }) {
   const text = guardText(useLocale());
@@ -314,11 +331,11 @@ function ProviderCard({
         </View>
       </Pressable>
       {showAccounts
-        ? accounts.map(({ a, five, week, issue, rawIssue, expired, plan }) => {
-            const open = !collapsedAccounts.has(a.id);
+        ? matches.map(({ a, five, week, issue, rawIssue, expired, plan }) => {
+            const open = expandedAccount === a.id;
             const title = data.notes[a.id]?.trim() || accountTitle(a);
             const attention = guardIssueNeedsAttention(issue);
-            const status = issue || a.state;
+            const status = issue;
             return (
               <View key={a.id} style={divider}>
                 <Pressable
@@ -326,37 +343,52 @@ function ProviderCard({
                   accessibilityState={{ expanded: open }}
                   onPress={() => onToggleAccount(a.id)}
                   style={({ pressed }) => ({
-                    paddingVertical: 9,
-                    gap: 7,
-                    minHeight: 44,
+                    paddingVertical: 10,
+                    minHeight: 52,
                     justifyContent: "center",
-                    opacity: pressed ? 0.7 : 1,
+                    opacity: pressed ? 0.65 : 1,
                   })}
                 >
-                  <View style={{ ...row, gap: 8 }}>
-                    <GuardAccountIcon provider={a.provider} />
-                    <View style={{ flex: 1, gap: 2 }}>
+                  <View style={{ ...row, gap: 10 }}>
+                    <GuardAccountIcon provider={a.provider} size={19} />
+                    <View style={{ flex: 1, gap: 4 }}>
                       <Text
                         numberOfLines={open ? undefined : 1}
                         ellipsizeMode="middle"
-                        style={{ color: t.t1, fontSize: 15, fontWeight: "600" }}
+                        style={{ color: t.t1, fontSize: 15, fontWeight: "500" }}
                       >
                         {title}
                       </Text>
-                      <View style={{ ...row, flexWrap: "wrap", rowGap: 1 }}>
-                        {!single && plan ? (
-                          <Text style={{ color: t.t2, fontSize: 12 }}>{plan}</Text>
+                      <View style={{ ...row, flexWrap: "wrap", columnGap: 12, rowGap: 3 }}>
+                        {!single && !expired ? (
+                          <>
+                            <Balance label={text("5 hours")} reading={five} />
+                            <Balance label={text("7 days")} reading={week} />
+                            {!five && !week ? (
+                              <Text style={{ fontSize: 13, color: t.t2 }}>
+                                {text("No quota information")}
+                              </Text>
+                            ) : null}
+                          </>
                         ) : null}
                         {status ? (
                           <Text
                             style={{
                               flexShrink: 1,
                               fontSize: 12,
-                              fontWeight: attention ? "600" : "400",
+                              fontWeight: attention ? "500" : "400",
                               color: attention ? t.paceOverText : t.t2,
                             }}
                           >
                             {status}
+                          </Text>
+                        ) : null}
+                        {!single && plan && (open || !status) ? (
+                          <Text
+                            numberOfLines={1}
+                            style={{ color: t.t2, fontSize: 12, flexShrink: 1 }}
+                          >
+                            {plan}
                           </Text>
                         ) : null}
                       </View>
@@ -367,13 +399,11 @@ function ProviderCard({
                       tintColorClassName="accent-icon-muted"
                     />
                   </View>
-                  {!single ? (
-                    <Windows
-                      compact
-                      five={detailValue(five, expired, now, text)}
-                      week={detailValue(week, expired, now, text)}
-                      {...(!expired ? { empty: text("No quota information") } : {})}
-                    />
+                  {open && !expired ? (
+                    <View style={{ ...row, flexWrap: "wrap", marginTop: 6, columnGap: 14 }}>
+                      <Reset label={text("5 hours")} reading={five} now={now} />
+                      <Reset label={text("7 days")} reading={week} now={now} />
+                    </View>
                   ) : null}
                 </Pressable>
                 {open ? renderDetails(a, { title, plan: true, status: rawIssue || a.state }) : null}
@@ -391,7 +421,7 @@ export function GuardQuotaOverview({
   refreshing,
   busy,
   onRefresh,
-  collapsedAccounts,
+  expandedAccount,
   onToggleAccount,
   onGuards,
   renderDetails,
@@ -401,6 +431,15 @@ export function GuardQuotaOverview({
   const t = useGlimmerDepthTokens();
   const now = useQuotaTime(data.accounts);
   const summary = guardSummary(data, stale);
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const matchingAccounts = query
+    ? data.accounts.filter((a) =>
+        [a.name, data.notes[a.id], guardBrands[a.provider], a.plan].some((value) =>
+          value?.toLowerCase().includes(query),
+        ),
+      )
+    : data.accounts;
   return (
     <>
       <View style={{ paddingHorizontal: 3 }}>
@@ -451,24 +490,72 @@ export function GuardQuotaOverview({
             <SymbolView name="chevron.right" size={11} tintColor={t.accentText} />
           </Pressable>
           {updatedAt ? (
-            <Text style={{ fontSize: 12.5, color: t.t2 }}>
+            <Text style={{ fontSize: 13, color: t.t2 }}>
               {text("Synced {time}", { time: new Date(updatedAt).toTimeString().slice(0, 5) })}
             </Text>
           ) : null}
         </View>
       </View>
+      {data.accounts.length > 6 || search ? (
+        <View
+          style={{
+            ...row,
+            backgroundColor: t.surfaceCardSolid,
+            borderRadius: 12,
+            paddingHorizontal: 12,
+            minHeight: 44,
+          }}
+        >
+          <SymbolView name="magnifyingglass" size={16} tintColor={t.t2} />
+          <AppTextInput
+            className="min-h-11 rounded-none border-0 bg-transparent px-0 py-0"
+            accessibilityLabel={text("Find an account")}
+            placeholder={text("Find an account")}
+            style={{ flex: 1, minHeight: 44, color: t.t1, fontSize: 15 }}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="off"
+            returnKeyType="search"
+            value={search}
+            onChangeText={setSearch}
+          />
+          {search ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={text("Clear search")}
+              hitSlop={8}
+              onPress={() => setSearch("")}
+              style={{
+                minHeight: 44,
+                minWidth: 32,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <SymbolView name="xmark.circle.fill" size={18} tintColor={t.t2} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {query && !matchingAccounts.length ? (
+        <Text style={{ fontSize: 15, color: t.t2, textAlign: "center", paddingVertical: 24 }}>
+          {text("No matching accounts")}
+        </Text>
+      ) : null}
       {guardGroups.map((provider) => {
         const accounts = data.accounts
           .filter((a) => a.provider === provider)
           .map((a) => describeAccount(a, now, text));
-        return accounts.length ? (
+        const matches = query ? accounts.filter(({ a }) => matchingAccounts.includes(a)) : accounts;
+        return matches.length ? (
           <ProviderCard
-            key={provider}
+            key={provider + (query ? "-search" : "")}
+            matches={matches}
             provider={provider}
             accounts={accounts}
             now={now}
             data={data}
-            collapsedAccounts={collapsedAccounts}
+            expandedAccount={expandedAccount}
             onToggleAccount={onToggleAccount}
             renderDetails={renderDetails}
           />

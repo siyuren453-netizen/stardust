@@ -5,7 +5,6 @@ import {
   ProviderInstanceId,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
-import { collectHttpQuotaSources } from "@t3tools/shared/usageLimits";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -1200,6 +1199,89 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     },
   );
 
+  it("keeps both cached Magpie windows visible beside other providers and lets the user retry", async () => {
+    using _locale = testUiLocale("zh-CN");
+    const onRefresh = vi.fn();
+    const checkedAt = new Date(now - 60000).toISOString();
+    const presentations = new Map([
+      [
+        EnvironmentId.make("mac"),
+        {
+          entry: { target: { label: "Mac" } },
+          connection: { phase: "connected" },
+          serverConfig: {
+            providers: [],
+            usageLimitSources: [
+              {
+                id: UsageLimitSourceId.make("codex"),
+                kind: "http" as const,
+                label: "Long gateway name ".repeat(20),
+                checkedAt,
+                error: "offline",
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "magpie-codex",
+                    providerInstanceId: ProviderInstanceId.make("codex"),
+                    label: "Magpie 智能换号 · 4/8 个账号有额度 · 2 个未更新",
+                    windows: accounts[0]!.limits!.windows,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    ]);
+    const httpCards = buildSidebarHttpQuotaCards(presentations, now);
+    const input = { accounts: accounts.slice(1, 3), now, codexPool: null, httpCards };
+    const rows = buildSidebarQuotaSummaryRows(input);
+    const cards = buildSidebarQuotaCards(input);
+    function Footer() {
+      const [open, setOpen] = useState(false);
+      return (
+        <footer className="shell-status-bar">
+          <SidebarQuotaSummaryCardView
+            rows={rows}
+            cards={cards}
+            httpCards={httpCards}
+            now={now}
+            variant="shell"
+            side="top"
+            align="start"
+            open={open}
+            onOpenChange={setOpen}
+            onRefresh={onRefresh}
+            onOpenUsage={noop}
+          />
+          <span className="shell-host-cpu">
+            <span aria-hidden className="size-1.5" />
+            <span>Host</span>
+            <span data-slot="sidebar-host-metrics">CPU 24% · Memory 90%</span>
+          </span>
+        </footer>
+      );
+    }
+    await page.viewport(360, 700);
+    await using screen = await render(<Footer />);
+    const trigger = screen.container.querySelector<HTMLButtonElement>(
+      "[data-sidebar-quota-trigger]",
+    )!;
+    const first = trigger.querySelector<HTMLElement>("[data-shell-quota-service]")!;
+    expect(first.innerText).toContain("Magpie 智能");
+    expect(first.innerText).toContain("上次");
+    expect(first.innerText).toContain("72%");
+    expect(first.innerText).toContain("62%");
+    expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1);
+    trigger.click();
+    await expect.element(page.getByText("4/8 个账号有额度 · 2 个未更新")).toBeVisible();
+    expect(
+      document.querySelector("[data-sidebar-quota-popup] time")?.getAttribute("datetime"),
+    ).toBe(checkedAt);
+    await page.getByRole("button", { name: "重试" }).click();
+    expect(onRefresh).toHaveBeenLastCalledWith(false);
+  });
+
   it("renders HTTP quota pools as compact rows inside the topbar HUD popover", async () => {
     using _locale = testUiLocale("zh-CN");
     using _theme = quotaTheme("stardust");
@@ -1248,7 +1330,7 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
     await using screen = await render(
       <QuotaTopbarView
         accounts={[accounts[1]!]}
-        httpSources={collectHttpQuotaSources(presentations)}
+        httpCards={buildSidebarHttpQuotaCards(presentations, now)}
         now={now}
         preferences={DEFAULT_QUOTA_PREFERENCES}
         onPreferences={noop}

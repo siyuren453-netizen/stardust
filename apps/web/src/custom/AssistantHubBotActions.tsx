@@ -62,7 +62,7 @@ export function AssistantRowActions({
   const { deletingId, deleteBot } = useDeleteBot();
   const params = botThreadParams(thread);
   return (
-    <div className="flex shrink-0 items-center">
+    <div className="flex shrink-0 items-center transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover/assistant-row:opacity-100 pointer-fine:focus-within:opacity-100 pointer-fine:has-data-popup-open:opacity-100">
       <Menu>
         <MenuTrigger
           render={
@@ -166,8 +166,8 @@ export function QuickAddPresetRow({
     >
       <AssistantAvatar preset={preset} size="sm" hideStatusDot />
       <span className="min-w-0 flex-1 space-y-0.5">
-        <span className="block truncate text-xs leading-tight font-medium">{name}</span>
-        <span className="block truncate text-xs leading-tight text-muted-foreground">{role}</span>
+        <span className="block truncate text-stardust-body leading-snug font-medium">{name}</span>
+        <span className="block truncate text-xs leading-normal text-muted-foreground">{role}</span>
       </span>
       {added ? (
         <>

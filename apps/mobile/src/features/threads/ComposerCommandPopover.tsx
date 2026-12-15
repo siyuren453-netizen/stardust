@@ -23,9 +23,9 @@ import { GlassSurface } from "../../components/ui/GlassSurface";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
-import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
+
 export type ComposerCommandItem =
   | {
       readonly id: string;
@@ -96,14 +96,15 @@ interface ComposerCommandPopoverProps {
 
 function PopoverSurface(props: { readonly children: React.ReactNode; readonly style?: ViewStyle }) {
   const baseStyle: ViewStyle = {
-    borderRadius: 16,
+    borderRadius: 20,
+    borderCurve: "continuous",
     overflow: "hidden",
     ...props.style,
   };
 
   return (
     <GlassSurface
-      glassEffectStyle="clear"
+      glassEffectStyle="regular"
       tintColorClassName="accent-glass-surface"
       style={baseStyle}
     >
@@ -195,7 +196,7 @@ const CommandRow = memo(function CommandRow(props: {
     <Pressable
       accessibilityRole="button"
       onPress={props.onPress}
-      className="flex-row items-center gap-2.5 border-border px-3.5 py-2.5 active:opacity-60"
+      className="min-h-[48px] flex-row items-center gap-3 border-border-subtle px-4 py-2 active:bg-subtle"
       style={{ borderBottomWidth: props.isLast ? 0 : StyleSheet.hairlineWidth }}
     >
       {props.item.type === "path" ? (
@@ -218,27 +219,27 @@ const CommandRow = memo(function CommandRow(props: {
           type="monochrome"
         />
       ) : null}
-      <Text
-        className={cn(
-          "shrink-0 text-base font-t3-medium text-foreground",
-          props.item.type === "thread" && "max-w-[45%]",
-        )}
-        numberOfLines={1}
-      >
-        {props.isSlashSkill && props.item.type === "skill" ? (
-          <>
-            <Text className="text-foreground-muted">skill:</Text>
-            {formatProviderSkillDisplayName(props.item.skill)}
-          </>
-        ) : (
-          props.item.label
-        )}
-      </Text>
-      {props.item.description ? (
-        <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-          {props.item.description}
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text
+          className="font-t3-medium text-base text-foreground"
+          numberOfLines={1}
+          ellipsizeMode={props.item.type === "path" ? "middle" : "tail"}
+        >
+          {props.isSlashSkill && props.item.type === "skill" ? (
+            <>
+              <Text className="text-foreground-muted">skill:</Text>
+              {formatProviderSkillDisplayName(props.item.skill)}
+            </>
+          ) : (
+            props.item.label
+          )}
         </Text>
-      ) : null}
+        {props.item.description ? (
+          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+            {props.item.description}
+          </Text>
+        ) : null}
+      </View>
     </Pressable>
   );
 });
@@ -252,10 +253,8 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
   return (
     <PopoverSurface>
       {label ? (
-        <View className="px-3.5 pt-2.5 pb-1">
-          <Text className="text-3xs font-t3-bold tracking-[0.8px] uppercase text-foreground-muted">
-            {label}
-          </Text>
+        <View className="px-4 pt-3 pb-1">
+          <Text className="text-2xs font-t3-semibold text-foreground-muted">{label}</Text>
         </View>
       ) : null}
       {props.items.length > 0 ? (

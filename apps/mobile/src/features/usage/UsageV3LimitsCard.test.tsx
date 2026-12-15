@@ -234,3 +234,43 @@ it("shows the reported plan and opens the single account on the selected compute
   expect(pushAccount).toHaveBeenCalledWith(detailTarget, environmentIds);
   expect(fallback).not.toHaveBeenCalled();
 });
+
+it("keeps missing quota distinct from a reported zero in the overview", () => {
+  const render = (percent: number | null) =>
+    renderToStaticMarkup(
+      <UsageDualRingSummaryCard
+        cards={[
+          {
+            id: "codex",
+            driver: "codex",
+            title: "Codex",
+            accounts: [],
+            badges: [],
+            windows: [{ ...sessionWindow, percent }],
+          },
+        ]}
+        environmentIds={null}
+        onOpenDetail={vi.fn()}
+        onRevealCard={vi.fn()}
+      />,
+    );
+  expect(render(null)).not.toContain("<circle");
+  expect(render(null)).not.toContain("0%");
+  expect(render(0)).toContain("0%");
+  expect(render(0)).toContain("<circle");
+});
+
+it("keeps secondary windows visible for pooled accounts without a detail route", () => {
+  const markup = renderCard(
+    ["one", "two"].map((name, index) => ({
+      ...account(name, name, 30),
+      detailTarget: undefined,
+      windows: [
+        sessionWindow,
+        { key: "weekly", label: "Weekly", percent: 45 + index, resetsInMs: null },
+      ],
+    })),
+  );
+  expect(markup).toContain("45% left");
+  expect(markup).toContain("46% left");
+});

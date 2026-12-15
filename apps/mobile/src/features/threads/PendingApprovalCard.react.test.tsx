@@ -163,7 +163,7 @@ describe("PendingApprovalCard", () => {
     );
     const subagentsSlotIdx = detailSource.indexOf('testID="thread-subagents-above-composer"');
     const approvalSlotIdx = detailSource.indexOf('testID="thread-approval-above-composer"');
-    const composerIdx = detailSource.indexOf("<ThreadComposer");
+    const composerIdx = detailSource.search(/<ThreadComposer\b/);
     expect(subagentsSlotIdx).toBeGreaterThan(-1);
     expect(approvalSlotIdx).toBeGreaterThan(-1);
     expect(composerIdx).toBeGreaterThan(subagentsSlotIdx);

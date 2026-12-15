@@ -29,7 +29,7 @@ export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChart
       <Chart
         type="bar"
         data={data}
-        animate
+        animate={false}
         showGrid={false}
         barStyle={{ cornerRadius: 2 }}
         modifiers={[frame({ height })]}

@@ -5,6 +5,7 @@ import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -38,6 +39,7 @@ export interface ComposerAttachmentSheetProps {
 export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const tokens = useGlimmerDepthTokens();
   const [loading, setLoading] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [permission, setPermission] = useState<RecentPhotoPermissionState>("undetermined");
@@ -210,24 +212,29 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
       }}
       onDismiss={flushPendingAction}
     >
-      <View className="flex-1 justify-end">
+      <View className="flex-1 justify-end" style={{ paddingTop: insets.top }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Close attachment menu")}
-          style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0, 0, 0, 0.42)" }]}
+          style={[StyleSheet.absoluteFill, { backgroundColor: tokens.scrim }]}
           onPress={() => {
             if (!attaching) props.onClose();
           }}
         />
-        <View
-          className="rounded-t-[28px] border-t border-border/60 bg-sheet-solid pt-4"
-          style={{
-            borderCurve: "continuous",
+        <ScrollView
+          className="grow-0 overflow-hidden rounded-t-[28px] bg-sheet-solid"
+          style={{ borderCurve: "continuous" }}
+          contentContainerStyle={{
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+            paddingTop: 8,
             paddingBottom: Math.max(insets.bottom, 16) + 8,
           }}
+          directionalLockEnabled
+          alwaysBounceVertical={false}
         >
-          <View className="mb-3.5 flex-row items-center justify-between px-5">
-            <AppText className="text-[15px] font-t3-medium text-foreground-muted">
+          <View className="mb-2 min-h-[44px] flex-row flex-wrap items-center justify-between gap-x-2 px-5">
+            <AppText accessibilityRole="header" className="shrink font-t3-semibold text-base">
               {gt("Library")}
             </AppText>
             {selectedIds.length > 0 ? (
@@ -236,12 +243,10 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
                 accessibilityLabel={gt("Add ({count})", { count: selectedIds.length })}
                 disabled={attaching}
                 onPress={() => void handleConfirmSelected()}
-                className="min-h-[30px] flex-row items-center gap-1.5 rounded-full bg-primary px-3.5 py-1 active:opacity-80 disabled:opacity-60"
+                className="min-h-[44px] shrink flex-row items-center justify-center gap-1.5 active:opacity-70 disabled:opacity-60"
               >
-                {attaching ? (
-                  <AppActivityIndicator colorClassName="accent-primary-foreground" />
-                ) : null}
-                <AppText className="text-[14px] font-t3-semibold text-primary-foreground">
+                {attaching ? <AppActivityIndicator colorClassName="accent-primary" /> : null}
+                <AppText className="shrink font-t3-semibold text-base text-primary-text">
                   {attaching ? gt("Adding…") : gt("Add ({count})", { count: selectedIds.length })}
                 </AppText>
               </Pressable>
@@ -252,9 +257,9 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
                 disabled={attaching}
                 hitSlop={8}
                 onPress={() => runAfterClose(props.onPickMedia)}
-                className="py-0.5 active:opacity-65"
+                className="min-h-[44px] shrink justify-center active:opacity-65"
               >
-                <AppText className="text-[15px] font-t3-medium text-primary-text">
+                <AppText className="font-t3-medium text-base text-primary-text">
                   {gt("View all")}
                 </AppText>
               </Pressable>
@@ -364,7 +369,7 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
                       accessibilityLabel={gt("Select more photos")}
                       disabled={attaching}
                       onPress={() => void handleManageLimitedAccess()}
-                      className="items-center justify-center gap-1 rounded-[18px] border border-border/60 bg-subtle px-2 active:opacity-75"
+                      className="items-center justify-center gap-1 rounded-[18px] bg-subtle px-2 active:opacity-75"
                       style={{
                         width: TILE_SIZE,
                         height: TILE_SIZE,
@@ -401,20 +406,21 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
               <View
                 className="justify-center gap-1.5 rounded-[18px] bg-subtle px-4"
                 style={{
-                  height: TILE_SIZE,
+                  minHeight: TILE_SIZE,
+                  paddingVertical: 8,
                   minWidth: 220,
                   maxWidth: 280,
                   borderCurve: "continuous",
                 }}
               >
-                <AppText className="text-xs leading-4 text-foreground-muted" numberOfLines={2}>
+                <AppText className="text-xs text-foreground-muted">
                   {gt("Allow photo access to preview recent photos here.")}
                 </AppText>
                 {permission === "denied" && !canAskAgain ? (
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => void Linking.openSettings()}
-                    className="self-start active:opacity-70"
+                    className="min-h-[44px] justify-center self-start active:opacity-70"
                   >
                     <AppText className="text-xs font-t3-semibold text-primary-text">
                       {gt("Open Settings")}
@@ -424,7 +430,7 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
                   <Pressable
                     accessibilityRole="button"
                     onPress={() => void handleRequestPermission()}
-                    className="self-start active:opacity-70"
+                    className="min-h-[44px] justify-center self-start active:opacity-70"
                   >
                     <AppText className="text-xs font-t3-semibold text-primary-text">
                       {gt("Allow access")}
@@ -437,7 +443,7 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
 
           {showActionCard ? (
             <View
-              className="mx-4 mt-4 overflow-hidden rounded-[20px] bg-subtle"
+              className="mx-4 mt-4 overflow-hidden rounded-[18px] bg-subtle"
               style={{ borderCurve: "continuous" }}
             >
               {props.dictation ? (
@@ -456,7 +462,7 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
                     tintColorClassName="accent-foreground"
                     type="monochrome"
                   />
-                  <AppText className="text-[16px] font-t3-medium text-foreground">
+                  <AppText className="min-w-0 flex-1 text-base text-foreground">
                     {props.dictation.label}
                   </AppText>
                 </Pressable>
@@ -479,7 +485,7 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
                     tintColorClassName="accent-foreground"
                     type="monochrome"
                   />
-                  <AppText className="text-[16px] font-t3-medium text-foreground">
+                  <AppText className="min-w-0 flex-1 text-base text-foreground">
                     {gt("Add files")}
                   </AppText>
                 </Pressable>
@@ -502,14 +508,14 @@ export function ComposerAttachmentSheet(props: ComposerAttachmentSheetProps) {
                     tintColorClassName="accent-foreground"
                     type="monochrome"
                   />
-                  <AppText className="text-[16px] font-t3-medium text-foreground">
+                  <AppText className="min-w-0 flex-1 text-base text-foreground">
                     {gt("Add videos")}
                   </AppText>
                 </Pressable>
               ) : null}
             </View>
           ) : null}
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );

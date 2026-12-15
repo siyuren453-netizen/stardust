@@ -32,7 +32,6 @@ export function ComposerAttachmentButton(props: {
         accessibilityRole="button"
         accessibilityState={{ disabled: props.disabled, expanded: sheetOpen }}
         className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
-        hitSlop={4}
         disabled={props.disabled}
         onPress={() => {
           Keyboard.dismiss();

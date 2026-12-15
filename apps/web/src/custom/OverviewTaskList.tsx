@@ -55,6 +55,7 @@ import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { buildOverviewTaskGroups, type OverviewGroup } from "./overviewTaskList.logic";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 import { useOverviewText } from "./i18n/overviewText";
+import { shortModelName } from "./panoramicDashboard.logic";
 
 const ALL_VIEW_DONE_LIMIT = 8;
 const DONE_PAGE_SIZE = 20;
@@ -116,6 +117,10 @@ function OverviewTaskRow({
     navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   const detail =
     approval?.reason ?? approval?.detail ?? thread.runtime?.lastError ?? provider.modelDisplayName;
+  const modelLabel =
+    provider.modelDisplayName ??
+    shortModelName(thread.modelSelection.model) ??
+    provider.displayName;
 
   async function retry() {
     if (!canOperate || busy) return;
@@ -192,7 +197,10 @@ function OverviewTaskRow({
           >
             {t(status.labelKey)}
           </span>
-          {detail ? ` · ${detail}` : null}
+          <span className="ms-1.5 text-muted-foreground" data-task-model="">
+            · {modelLabel}
+          </span>
+          {detail && detail !== modelLabel ? ` · ${detail}` : null}
         </p>
       }
       actions={
@@ -433,7 +441,7 @@ export function OverviewTaskList({
               }}
             >
               <PlusIcon />
-              {text("New task")}
+              <span className="max-sm:sr-only">{text("New task")}</span>
             </Button>
           </>
         }
@@ -487,7 +495,7 @@ export function OverviewTaskList({
           ))}
         </div>
         {sections
-          .filter((section) => view === "all" || view === section.id)
+          .filter((section) => view === section.id || (view === "all" && section.rows.length > 0))
           .map((section) => (
             <WorkspaceList key={section.id} title={section.title} count={section.totalCount}>
               {section.rows.length ? (

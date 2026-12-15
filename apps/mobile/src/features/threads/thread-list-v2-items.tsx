@@ -1,3 +1,4 @@
+import { formatModelChoiceLabel } from "@t3tools/shared/model";
 import { assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { useAtomValue } from "@effect/atom-react";
 import * as Haptics from "expo-haptics";
@@ -60,6 +61,7 @@ import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import type { ThreadSubagentSummary } from "./threadSubagentSummary";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
@@ -1684,8 +1686,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : glimmerTokens.statusAccentColor;
 
   const workingStatusText = statusLabel?.label ?? gt("Working", { $context: "thread status" });
+  const showActiveModel =
+    isWorking ||
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "waiting";
+  const activeModelLabel = formatModelChoiceLabel(
+    formatMobileModelDisplayName(thread.modelSelection.model) ?? thread.modelSelection.model,
+  );
   const cardSubtitle = isAssistantRow
     ? [
+        showActiveModel ? activeModelLabel : null,
         assistantTagLabel,
         assistantRoleLabel ?? (isWorking ? workingStatusText : null),
         props.environmentLabel,
@@ -1693,6 +1705,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         .filter((part): part is string => Boolean(part))
         .join(" · ")
     : [
+        showActiveModel ? activeModelLabel : null,
         projectLabel,
         isWorking
           ? workingStatusText
