@@ -471,10 +471,13 @@ export function ContextHandoffNotice({
               {isStatusAlert ? (
                 <CircleAlertIcon aria-hidden="true" className="size-3.5 text-destructive" />
               ) : (
-                <span aria-hidden className="flex h-2 w-[22px] rounded-xs border border-input p-px">
+                <span
+                  aria-hidden
+                  className="flex! h-2 w-[22px] rounded-xs border border-input p-px"
+                >
                   <span
                     className={cn(
-                      "h-full w-(--apple-context-progress) rounded-xs",
+                      "block! h-full w-(--apple-context-progress) rounded-xs",
                       (percent ?? 0) >= 85
                         ? "bg-destructive"
                         : (percent ?? 0) >= 60

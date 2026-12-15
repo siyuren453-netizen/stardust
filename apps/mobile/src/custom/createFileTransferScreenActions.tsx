@@ -10,7 +10,6 @@ import * as Dialog from "../components/ui/Dialog";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { m } from "../i18n/messages";
 import {
-  listDownloadedMobileFiles,
   inferDownloadedFileMimeType,
   countDownloadedFilesByCategory,
   filterDownloadedMobileFiles,
@@ -37,6 +36,7 @@ import {
   startDropboxUploadBatch,
   startDropboxDownload,
   cancelActiveFileTransfer,
+  retryFailedFileTransfer,
 } from "./fileTransferManager";
 import {
   type StatusBanner,
@@ -77,11 +77,13 @@ export function createFileTransferScreenActions({
   setHostSort,
   loadHostDirectoryNow,
   refreshHostDirectory,
-  downloadsSeqRef,
-  setDownloadsLoading,
+  refreshDownloadedFilesNow,
+  pickingUpload,
+  setPickingUpload,
+  uploadPickerOpenRef,
+  openingDownloadRef,
   setDownloadedFiles,
   setDownloadedTotalBytes,
-  setDownloadsLoaded,
   activeTab,
   setManualRefreshing,
   activeEnvironmentId,
@@ -143,7 +145,7 @@ export function createFileTransferScreenActions({
       !hostDirectoryVisible ||
       !currentHost ||
       currentHost.listLoading ||
-      currentHost.loadingMore ||
+      hostLoadMoreControllerRef.current !== null ||
       currentHost.listError
     ) {
       return;
@@ -157,13 +159,12 @@ export function createFileTransferScreenActions({
     }
     const targetPath = currentHost.currentPath;
     const nextOffset = currentHost.entries.length;
-    hostLoadMoreControllerRef.current?.abort();
     const controller = new AbortController();
     hostLoadMoreControllerRef.current = controller;
 
     setHostState((prev) =>
       prev && prev.connectionKey === connectionKey && prev.currentPath === targetPath
-        ? { ...prev, loadingMore: true }
+        ? { ...prev, loadingMore: true, loadMoreError: null }
         : prev,
     );
 
@@ -177,6 +178,8 @@ export function createFileTransferScreenActions({
       cursor: currentHost.nextCursor,
       signal: controller.signal,
     }).then((listRes) => {
+      if (hostLoadMoreControllerRef.current !== controller) return;
+      hostLoadMoreControllerRef.current = null;
       if (!mountedRef.current || controller.signal.aborted) return;
       setNowMs(Date.now());
       if (listRes.ok) {
@@ -204,7 +207,7 @@ export function createFileTransferScreenActions({
       } else {
         setHostState((prev) =>
           prev && prev.connectionKey === connectionKey && prev.currentPath === targetPath
-            ? { ...prev, loadingMore: false, listError: listRes.error }
+            ? { ...prev, loadingMore: false, loadMoreError: listRes.error }
             : prev,
         );
       }
@@ -229,19 +232,6 @@ export function createFileTransferScreenActions({
     if (hostPathRef.current) {
       void loadHostDirectoryNow(hostPathRef.current, hostQueryRef.current, nextSort);
     }
-  };
-
-  const refreshDownloadedFilesNow = async () => {
-    const seq = downloadsSeqRef.current + 1;
-    downloadsSeqRef.current = seq;
-    setDownloadsLoading(true);
-    const snapshot = await listDownloadedMobileFiles();
-    if (downloadsSeqRef.current !== seq) return;
-    setNowMs(Date.now());
-    setDownloadedFiles(snapshot.files);
-    setDownloadedTotalBytes(snapshot.totalBytes);
-    setDownloadsLoaded(true);
-    setDownloadsLoading(false);
   };
 
   const refreshNow = async () => {
@@ -317,41 +307,49 @@ export function createFileTransferScreenActions({
   };
 
   const uploadDestination = resolveFileTransferUploadDestination(activeTab, currentHost);
-  const canUpload = connection !== null && !transferBusy && uploadDestination !== null;
+  const canUpload =
+    connection !== null && !transferBusy && !pickingUpload && uploadDestination !== null;
 
   const pickUpload = async (pick: typeof pickTransferDocumentsAsync) => {
-    if (!connection || transferBusy || !uploadDestination) return;
-    Keyboard.dismiss();
-    void Haptics.selectionAsync();
-    const { assets, error } = await pick();
-    if (error) {
-      showFeedback({ tone: "danger", message: error });
-      return;
-    }
-    if (assets.length === 0) return;
+    if (!connection || transferBusy || uploadPickerOpenRef.current || !uploadDestination) return;
+    uploadPickerOpenRef.current = true;
+    setPickingUpload(true);
+    try {
+      Keyboard.dismiss();
+      void Haptics.selectionAsync();
+      const { assets, error } = await pick();
+      if (error) {
+        showFeedback({ tone: "danger", message: error });
+        return;
+      }
+      if (assets.length === 0) return;
 
-    setFeedback(null);
-    if (uploadDestination.scope === "host-fs") {
-      startHostFsUploadBatch({
-        connection,
-        environmentId: activeEnvironmentId,
-        targetDir: uploadDestination.path,
-        entries: assets,
-        maxFileBytes: MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
-      });
-    } else {
-      startDropboxUploadBatch({
-        connection,
-        environmentId: activeEnvironmentId,
-        entries: assets,
-        maxFileBytes,
-        sourceClient,
-      });
+      setFeedback(null);
+      if (uploadDestination.scope === "host-fs") {
+        startHostFsUploadBatch({
+          connection,
+          environmentId: activeEnvironmentId,
+          targetDir: uploadDestination.path,
+          entries: assets,
+          maxFileBytes: MOBILE_HOST_FS_MAX_UPLOAD_BYTES,
+        });
+      } else {
+        startDropboxUploadBatch({
+          connection,
+          environmentId: activeEnvironmentId,
+          entries: assets,
+          maxFileBytes,
+          sourceClient,
+        });
+      }
+    } finally {
+      uploadPickerOpenRef.current = false;
+      if (mountedRef.current) setPickingUpload(false);
     }
   };
 
   const handleDownloadHostFileAndShare = (entry: HostFsEntry) => {
-    if (!connection || transferBusy || entry.kind !== "file") return;
+    if (!connection || transferBusy || uploadPickerOpenRef.current || entry.kind !== "file") return;
     void Haptics.selectionAsync();
     setFeedback(null);
     startHostFsDownload({
@@ -506,7 +504,7 @@ export function createFileTransferScreenActions({
   };
 
   const handleDownloadAndShare = (item: FileTransferItem) => {
-    if (!connection || transferBusy) return;
+    if (!connection || transferBusy || uploadPickerOpenRef.current) return;
     void Haptics.selectionAsync();
     setFeedback(null);
     startDropboxDownload({
@@ -514,6 +512,10 @@ export function createFileTransferScreenActions({
       environmentId: activeEnvironmentId,
       item,
     });
+  };
+
+  const handleRetryTransfer = (id: string) => {
+    if (!uploadPickerOpenRef.current) retryFailedFileTransfer(hostKey, id, connection);
   };
 
   const handleCancelActiveTransfer = () => {
@@ -622,7 +624,7 @@ export function createFileTransferScreenActions({
     handleShareDownloadedFile,
     handleDeleteDownloadedFile,
   } = createFileTransferDownloadActions({
-    openingDownloadId,
+    openingDownloadRef,
     clearingDownloads,
     setFeedback,
     setOpeningDownloadId,
@@ -654,8 +656,9 @@ export function createFileTransferScreenActions({
   const visibleHostEntries =
     hostEntries.length > hostVisibleLimit ? hostEntries.slice(0, hostVisibleLimit) : hostEntries;
   const hostHasMore =
-    hostVisibleLimit < hostEntries.length ||
-    (currentHost?.hasMore === true && hostEntries.length < hostTotalCount);
+    !currentHost?.listError &&
+    !hostListLoading &&
+    (hostVisibleLimit < hostEntries.length || currentHost?.hasMore === true);
 
   const visibleDropboxItems =
     items.length > dropboxVisibleLimit ? items.slice(0, dropboxVisibleLimit) : items;
@@ -723,6 +726,7 @@ export function createFileTransferScreenActions({
     tokens,
     refreshDownloadedFilesNow,
     handleCancelActiveTransfer,
+    handleRetryTransfer,
     handleClearAllDownloads,
     downloadCategoryCounts,
     downloadsFilterActive,

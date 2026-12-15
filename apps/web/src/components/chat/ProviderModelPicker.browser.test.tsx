@@ -16,6 +16,47 @@ import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
+it("shows the saved model as unavailable without offering to select it from an empty catalog", async () => {
+  const instanceId = ProviderInstanceId.make("acp-agent");
+  const slug = "saved-model";
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      displayName: "Agent",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const onInstanceModelChange = vi.fn();
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={instanceId}
+      model={slug}
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={new Map([[instanceId, [{ slug, name: slug, isUnavailable: true }]]])}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={onInstanceModelChange}
+    />,
+  );
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const search = page.getByRole("combobox");
+  await search.fill(slug);
+  const row = page.getByRole("option", { name: /saved-model.*Unavailable/ });
+  await expect.element(row).toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  expect(onInstanceModelChange).not.toHaveBeenCalled();
+});
+
 it("opens on the active agent and supports keyboard navigation and returning", async () => {
   const entries = deriveProviderInstanceEntries(
     Array.from({ length: 8 }, (_, index) => ({

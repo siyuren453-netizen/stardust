@@ -14,6 +14,7 @@ export function WorkspacePageBar(props: WorkspacePageBarProps) {
   return (
     <V3PageTopBar
       title={props.title}
+      titleContent={props.titleContent}
       subtitle={props.subtitle}
       onBack={handleBack}
       trailing={

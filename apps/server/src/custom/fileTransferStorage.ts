@@ -46,30 +46,33 @@ function isTransientUploadRenameError(error: unknown): boolean {
   return code === "EPERM" || code === "EACCES" || code === "EBUSY";
 }
 
-const renameUploadedPartWithRetry = Effect.fn("FileTransferService.renameUploadedPart")(function* (
-  partPath: string,
-  targetPath: string,
-  renameImpl: (oldPath: string, newPath: string) => Promise<void>,
-  retryDelaysMs: ReadonlyArray<number>,
-) {
-  let attempt = 0;
-  while (true) {
-    const outcome = yield* Effect.tryPromise({
-      try: () => renameImpl(partPath, targetPath),
-      catch: (cause) => new FileTransferStorageError({ operation: "upload.rename", cause }),
-    }).pipe(Effect.result);
-    if (outcome._tag === "Success") {
-      return;
+export const renameUploadedPartWithRetry = Effect.fn("FileTransferService.renameUploadedPart")(
+  function* (
+    partPath: string,
+    targetPath: string,
+    renameImpl: (oldPath: string, newPath: string) => Promise<void>,
+    retryDelaysMs: ReadonlyArray<number>,
+    operation = "upload.rename",
+  ) {
+    let attempt = 0;
+    while (true) {
+      const outcome = yield* Effect.tryPromise({
+        try: () => renameImpl(partPath, targetPath),
+        catch: (cause) => new FileTransferStorageError({ operation, cause }),
+      }).pipe(Effect.result);
+      if (outcome._tag === "Success") {
+        return;
+      }
+      const error = outcome.failure;
+      const delayMs = retryDelaysMs[attempt];
+      if (!isTransientUploadRenameError(error.cause) || delayMs === undefined) {
+        return yield* error;
+      }
+      attempt += 1;
+      yield* Effect.sleep(Duration.millis(delayMs));
     }
-    const error = outcome.failure;
-    const delayMs = retryDelaysMs[attempt];
-    if (!isTransientUploadRenameError(error.cause) || delayMs === undefined) {
-      return yield* error;
-    }
-    attempt += 1;
-    yield* Effect.sleep(Duration.millis(delayMs));
-  }
-});
+  },
+);
 
 export async function writeJsonAtomically(filePath: string, payload: unknown): Promise<void> {
   const directory = NodePath.dirname(filePath);
@@ -563,14 +566,13 @@ export function createFileTransferStreamUpload({
 
     let writtenBytes = 0;
     let promoted = false;
-    activePartFiles.add(partFileName);
 
     const mappedInputStream = Stream.mapError(
       input.stream,
       (cause) => new FileTransferStorageError({ operation: "upload.stream", cause }),
     );
 
-    const streamWrite = Effect.acquireUseRelease(
+    return yield* Effect.acquireUseRelease(
       Effect.try({
         try: () => {
           const stream = NodeFS.createWriteStream(partPath, {
@@ -579,6 +581,7 @@ export function createFileTransferStreamUpload({
           });
           // Attach an error listener immediately so async open errors never surface as uncaught events.
           stream.on("error", () => undefined);
+          activePartFiles.add(partFileName);
           return stream;
         },
         catch: (cause) => new FileTransferStorageError({ operation: "upload.openPart", cause }),
@@ -605,8 +608,25 @@ export function createFileTransferStreamUpload({
             },
           );
           yield* finishWriteStream(writeStream);
-          yield* renameUploadedPartWithRetry(partPath, targetPath, renameImpl, renameRetryDelaysMs);
-          promoted = true;
+          // Once the complete file is moved, a disconnect must not leave it unindexed.
+          return yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              yield* renameUploadedPartWithRetry(
+                partPath,
+                targetPath,
+                renameImpl,
+                renameRetryDelaysMs,
+              );
+              promoted = true;
+              return yield* stateLock
+                .withPermit(registerFile(id, storedFileName, sanitizedName, writtenBytes, input))
+                .pipe(
+                  Effect.tapError(() =>
+                    uploadIo("upload.rollback", () => NodeFSP.rm(targetPath, { force: true })),
+                  ),
+                );
+            }),
+          );
         }),
       (writeStream) =>
         Effect.promise(async () => {
@@ -620,15 +640,5 @@ export function createFileTransferStreamUpload({
           }
         }),
     );
-
-    yield* streamWrite;
-
-    return yield* stateLock
-      .withPermit(registerFile(id, storedFileName, sanitizedName, writtenBytes, input))
-      .pipe(
-        Effect.tapError(() =>
-          uploadIo("upload.rollback", () => NodeFSP.rm(targetPath, { force: true })),
-        ),
-      );
   });
 }

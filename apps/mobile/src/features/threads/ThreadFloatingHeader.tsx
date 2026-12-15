@@ -24,7 +24,7 @@ export function formatCompactModelShortName(
   }
   const gptMatch =
     displayName.match(/gpt[-\s]?\d+(?:\.\d+)?/i) ?? slug?.match(/gpt[-\s]?\d+(?:\.\d+)?/i);
-  if (gptMatch) return gptMatch[0].toUpperCase().replace(/\s+/g, "-");
+  if (gptMatch) return gptMatch[0].replace(/^gpt[-\s]?/i, "");
   if (raw.includes("codex")) return "Codex";
   const stripped = displayName
     .replace(/^(claude|openai|google|anthropic)\s+/i, "")
@@ -40,8 +40,10 @@ export function formatCompactEffortLabel(
   const trimmed = effortLabel?.trim();
   if (!trimmed) return null;
   const lower = trimmed.toLowerCase();
-  if (lower.includes("extra") || lower === "xhigh" || trimmed.includes("极高")) {
-    return zh ? "极高" : "XHigh";
+  if (lower === "persistent") return zh ? "持续" : trimmed;
+  if (lower === "ultra" || trimmed === "极高") return zh ? "极高" : trimmed;
+  if (lower.includes("extra") || lower === "xhigh" || trimmed === "超高") {
+    return zh ? "超高" : "XHigh";
   }
   if (lower.includes("max") || trimmed.includes("最大")) {
     return zh ? "最大" : m(msg("Max", { $context: "compact reasoning effort" }));

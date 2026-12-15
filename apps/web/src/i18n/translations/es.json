@@ -843,6 +843,7 @@
   "175a0d01f0995996": "Max",
   "dcc08f4d4e1a6a38": "Extreme",
   "43c88ac2b4695d4a": "Ultra",
+  "7c2e754dbf03a210": "Persistente",
   "b7adfcaf951deae0": "Default",
   "3ea72907ca6e81be": "Auto",
   "514e519d7e3792e2": "Adaptive",
@@ -2635,6 +2636,9 @@
   "55f4078f7fe8e597": "{term, select, mr {MR} cr {solicitud de cambios} other {PR}} #{number}, estado pendiente",
   "3260b22f72f7effb": "{tooltipLead}: {title}",
   "feac8e54b30c5a03": "Proceso de terminal en ejecución",
+  "f31a95961de19433": "Incidencia {key}: {title}, {state}",
+  "02d9667ff2c8e0b8": "Issue {key}: {title}",
+  "2dd9d295c882ef65": "{count, plural, one {{count} incidencia vinculada} other {{count} incidencias vinculadas}}",
   "fc2c9a91f498ad6b": "{count, plural, one {{count} proceso de terminal en ejecución. Abrir terminal} other {{count} procesos de terminal en ejecución. Abrir terminal}}",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
@@ -3371,6 +3375,8 @@
   "890c34762a621a66": "Abrir el hilo principal: {title}",
   "7514746d2bd43a1c": "Título del hilo",
   "ab42a6d2ab6073d9": "Acciones del hilo {title}",
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
   "1c983a010570cdbb": [
     "Iniciado por un agente en ",
     {
@@ -3388,8 +3394,6 @@
       "v": "v"
     }
   ],
-  "703b05c595a6ff1e": "Waiting for your approval",
-  "5d535e73a72f02ae": "Waiting for your answer",
   "601807baf4e25b94": "Vista previa de {name}",
   "922a18febd2c86d7": "Vista previa de la imagen",
   "932e6e0577492ff3": "Audio no disponible",
@@ -4175,7 +4179,6 @@
     },
     " más"
   ],
-  "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} comentario} other {{count} comentarios}}",
   "42f634397f3960aa": "Mostrar en los detalles del hilo",
   "e3738ef0423ddfe7": "Restablecer al valor predeterminado",

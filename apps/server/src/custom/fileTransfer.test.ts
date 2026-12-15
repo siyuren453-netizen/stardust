@@ -12,6 +12,7 @@ import {
   AuthSessionId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -265,6 +266,8 @@ it.effect(
         filesDirResolved,
         requireIndex: Effect.void,
         maxFileBytes: 1024,
+        renameImpl: NodeFSP.rename,
+        renameRetryDelaysMs: [],
         stateLock,
         getItems: () => [],
         getVersion: () => 0,
@@ -605,6 +608,21 @@ describe("FileTransferService streaming, limits, expiry, clear & notifications",
           .pipe(Effect.flip);
         expect(brokenStreamErr).toBeInstanceOf(FileTransferStorageError);
 
+        const waitingForBody = yield* Deferred.make<void>();
+        const disconnected = yield* Effect.forkChild(
+          service.uploadFileStream({
+            name: "disconnected.bin",
+            stream: Stream.concat(
+              Stream.make(new Uint8Array([1, 2, 3])),
+              Stream.fromEffect(
+                Deferred.succeed(waitingForBody, undefined).pipe(Effect.andThen(Effect.never)),
+              ),
+            ),
+          }),
+        );
+        yield* Deferred.await(waitingForBody);
+        yield* Fiber.interrupt(disconnected);
+
         const filesOnDisk = yield* Effect.promise(() => NodeFSP.readdir(filesDir));
         expect(filesOnDisk.filter((name) => name.endsWith(".part"))).toEqual([]);
         expect(filesOnDisk.length).toBe(1);
@@ -619,6 +637,44 @@ describe("FileTransferService streaming, limits, expiry, clear & notifications",
         expect(list.items.length).toBe(1);
         expect(list.items[0]?.id).toBe(uploaded.item.id);
       }),
+  );
+
+  it.effect(
+    "keeps a streamed upload indexed if the request disconnects during the final rename",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = yield* Effect.promise(makeTempStateDir);
+        const renameStarted = yield* Deferred.make<void>();
+        const finishRename = Promise.withResolvers<void>();
+        const options = { enableBackgroundCleanup: false };
+        const service = yield* makeFileTransferServiceForDir(stateDir, {
+          ...options,
+          renameImpl: async (partPath, targetPath) => {
+            await NodeFSP.rename(partPath, targetPath);
+            Deferred.doneUnsafe(renameStarted, Effect.void);
+            await finishRename.promise;
+          },
+        });
+        const chunk = Buffer.alloc(256 * 1024, 0x5a);
+        const chunks = Array.from({ length: 20 }, () => chunk);
+        const upload = yield* Effect.forkChild(
+          service.uploadFileStream({ name: "upload.bin", stream: Stream.fromIterable(chunks) }),
+        );
+        yield* Deferred.await(renameStarted);
+        upload.interruptUnsafe();
+        finishRename.resolve();
+        yield* Fiber.await(upload);
+
+        const restarted = yield* makeFileTransferServiceForDir(stateDir, options);
+        const { items } = yield* restarted.listItems;
+        expect(items).toMatchObject([{ name: "upload.bin", sizeBytes: 5 * 1024 * 1024 }]);
+        const file = yield* restarted.resolveDownloadFile(items[0]!.id);
+        expect(
+          yield* Effect.promise(() => NodeFSP.readdir(NodePath.dirname(file.filePath))),
+        ).toEqual([NodePath.basename(file.filePath)]);
+        const bytes = yield* Effect.promise(() => NodeFSP.readFile(file.filePath));
+        expect(bytes.equals(Buffer.concat(chunks))).toBe(true);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("enforces text validation, 1 MB UTF-8 cap, delete, clear, and reveal", () =>
@@ -793,6 +849,42 @@ describe("FileTransferService streaming, limits, expiry, clear & notifications",
       const timedOut = yield* Fiber.join(timeoutFiber);
       expect(timedOut).toEqual({ changed: false, version: created.version });
     }),
+  );
+
+  it.live("finishes a large resumable upload when a temporary file lock delays promotion", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* Effect.promise(makeTempStateDir);
+      let renameAttempts = 0;
+      const service = yield* makeFileTransferServiceForDir(stateDir, {
+        enableBackgroundCleanup: false,
+        renameRetryDelaysMs: [1],
+        renameImpl: async (oldPath, newPath) => {
+          renameAttempts += 1;
+          if (renameAttempts === 1) {
+            throw Object.assign(new Error("temporary file lock"), { code: "EBUSY" });
+          }
+          await NodeFSP.rename(oldPath, newPath);
+        },
+      });
+      const chunkSize = 4 * 1024 * 1024;
+      const chunks = [
+        Buffer.alloc(chunkSize, 1),
+        Buffer.alloc(chunkSize, 2),
+        Buffer.alloc(chunkSize, 3),
+      ];
+      const sizeBytes = chunkSize * chunks.length;
+      const { uploadId } = yield* service.initUpload({ name: "large.bin", sizeBytes, chunkSize });
+      for (const [index, chunk] of chunks.entries()) {
+        yield* service.writeChunk(uploadId, index * chunkSize, chunk);
+      }
+
+      const saved = yield* service.completeUpload(uploadId);
+      expect(renameAttempts).toBe(2);
+      expect(yield* service.completeUpload(uploadId)).toEqual(saved);
+      const file = yield* service.resolveDownloadFile(uploadId);
+      const bytes = yield* Effect.promise(() => NodeFSP.readFile(file.filePath));
+      expect(bytes.equals(Buffer.concat(chunks))).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live(

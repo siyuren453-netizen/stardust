@@ -495,6 +495,10 @@ function permissionSummary(s: GuardSlot) {
   return names.length ? "有允许记录：" + names.join("、") : "未发现位置、相机或麦克风的允许记录";
 }
 
+export function guardIssueNeedsAttention(issue: string) {
+  return Boolean(issue) && issue !== "冷号";
+}
+
 export function guardIssue(a: GuardAccount) {
   if (!["运行中", "刚点火"].includes(a.state)) return a.state;
   const s = a.stats;

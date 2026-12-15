@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { EnvironmentId, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import { EnvironmentId, DEFAULT_SERVER_SETTINGS, USAGE_CONTRACT_VERSION } from "@t3tools/contracts";
+import { mergeUsage } from "@t3tools/shared/usageMerge";
 import { expect, it, vi } from "vite-plus/test";
 import { makeMagpieQuotaFixture } from "../../test-fixtures";
 import { UsageRouteScreen } from "./UsageRouteScreen";
@@ -11,6 +12,7 @@ const state = vi.hoisted(() => ({
   load: vi.fn(),
   limits: vi.fn(),
   refresh: vi.fn(),
+  width: 390,
   press: undefined as (() => void) | undefined,
 }));
 function Box({ children, testID }: { children?: ReactNode; testID?: string }) {
@@ -40,7 +42,9 @@ vi.mock("../../components/ui/AppText", () => ({ AppText: Box }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/RefreshControl", () => ({ RefreshControl: () => null }));
 vi.mock("../../components/ui/Menu", () => ({ Menu: Box }));
-vi.mock("../../components/ui/SegmentedControl", () => ({ SegmentedControl: () => null }));
+vi.mock("../../components/ui/SegmentedControl", () => ({
+  SegmentedControl: () => <div data-testid="window-selector" />,
+}));
 vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 vi.mock("../../components/ProviderIcon", () => ({
   ProviderIcon: () => null,
@@ -66,7 +70,7 @@ vi.mock("../../state/workspace", () => ({
 vi.mock("../../state/presentation", () => ({ environmentPresentations: {} }));
 vi.mock("../../state/usage", () => ({ useUsage: state.load }));
 vi.mock("../layout/workspace-content-width", () => ({
-  useWorkspaceSettledContentWidth: () => 390,
+  useWorkspaceSettledContentWidth: () => state.width,
 }));
 vi.mock("../layout/workspace/WorkspaceTabsContext", () => ({ useWorkspaceTabs: () => null }));
 vi.mock("../layout/workspace/WorkspacePageBar", () => ({
@@ -91,6 +95,7 @@ vi.mock("./UsageLimitsSection", () => ({
 it.each(["workspace", "linked"])(
   "opens %s limits and refreshes only the displayed computer without loading bills",
   (mode) => {
+    state.width = 390;
     const mac = EnvironmentId.make("mac");
     const pc = EnvironmentId.make("pc");
     const selected = mode === "workspace" ? mac : pc;
@@ -109,7 +114,9 @@ it.each(["workspace", "linked"])(
     state.load.mockReturnValue({
       merged: { daily: [], hourly: [] },
       environments: [{ environmentId: mac }, { environmentId: pc }],
-      selectedEnvironments: [],
+      selectedEnvironments: [
+        { environmentId: selected, label: selected, summary: null, isPending: true, error: null },
+      ],
     });
     state.limits.mockReturnValue({
       now: fixture.now,
@@ -126,5 +133,35 @@ it.each(["workspace", "linked"])(
     expect(state.limits).toHaveBeenLastCalledWith(new Set([selected]), true);
     state.press!();
     expect(state.refresh).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(["tokens", "cost"])(
+  "keeps the time selector and shows a failed %s read instead of zero totals on wide screens",
+  (tab) => {
+    const environment = {
+      environmentId: EnvironmentId.make("mac"),
+      label: "Mac mini",
+      isConnected: true,
+      canReadDiagnostics: true,
+      error: "Unable to read usage",
+      summary: null,
+      isPending: false,
+    };
+    state.width = 768;
+    state.params = { tab, environmentId: environment.environmentId };
+    state.limits.mockReturnValue({ failedLabels: [] });
+    state.load.mockReturnValue({
+      environments: [environment],
+      selectedEnvironments: [environment],
+      merged: mergeUsage([], USAGE_CONTRACT_VERSION),
+      isPending: false,
+    });
+
+    const html = renderToStaticMarkup(<UsageRouteScreen workspace />);
+    expect(html).toContain("window-selector");
+    expect(html).toContain(environment.error);
+    expect(html).toContain("Retry");
+    expect(html).not.toContain("No activity in this window.");
   },
 );

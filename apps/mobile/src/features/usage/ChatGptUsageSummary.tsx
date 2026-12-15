@@ -26,10 +26,10 @@ export function ChatGptUsageSummary({
   if (!usage) return null;
   return (
     <View className="gap-1">
-      <View className="flex-row items-center justify-between gap-3">
-        <View className="flex-row items-center gap-2">
+      <View className="flex-row flex-wrap items-center justify-between gap-x-3">
+        <View className="max-w-full flex-row items-center gap-2">
           <ProviderIcon provider="codex" size={16} />
-          <Text className="text-sm text-foreground">
+          <Text className="shrink text-sm text-foreground">
             <T>ChatGPT shared usage</T>
           </Text>
         </View>
@@ -38,7 +38,7 @@ export function ChatGptUsageSummary({
           className="min-h-11 justify-center"
           onPress={() => void tryOpenExternalUrl(usage.url)}
         >
-          <Text className="text-sm font-t3-medium text-primary">
+          <Text className="text-sm font-t3-medium text-primary-text">
             <T>Manage usage</T>
           </Text>
         </Pressable>

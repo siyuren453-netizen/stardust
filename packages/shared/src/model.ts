@@ -365,6 +365,22 @@ export function buildProviderOptionSelectionsFromDescriptors(
   return nextSelections.length > 0 ? nextSelections : undefined;
 }
 
+/** A single control changes one option. Unrelated defaults belong to the provider. */
+export function keepExplicitTraitOptions(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  previous: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+  next: ReadonlyArray<ProviderOptionSelection> | undefined,
+  changedId: string,
+) {
+  const options = new Map(
+    withLegacyUltracodeEffort(descriptors, previous)?.map((option) => [option.id, option]),
+  );
+  const change = next?.find((option) => option.id === changedId);
+  if (change) options.set(changedId, change);
+  else options.delete(changedId);
+  return options.size === 0 ? undefined : [...options.values()];
+}
+
 export function buildExplicitProviderOptionSelectionsFromDescriptors(
   descriptors: ReadonlyArray<ProviderOptionDescriptor> | null | undefined,
   selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,

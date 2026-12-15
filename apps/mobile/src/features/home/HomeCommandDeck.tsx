@@ -22,9 +22,14 @@ export function HomeCommandDeck(props: HomeCommandDeckProps) {
 
   return (
     <View
-      className="mx-4 mt-3 overflow-hidden rounded-[24px] border-border bg-card"
+      className="mx-4 mt-2 overflow-hidden rounded-[20px] border-border bg-card"
       style={{ borderWidth: StyleSheet.hairlineWidth, ...(line ? { borderColor: line } : {}) }}
     >
+      <HomeGlimmerHeroSection
+        {...props.activity}
+        appearance={props.appearance}
+        visible={props.visible}
+      />
       <HomeGlimmerStatusBar
         {...props.devices}
         appearance={props.appearance}
@@ -36,11 +41,6 @@ export function HomeCommandDeck(props: HomeCommandDeckProps) {
         isRainyWindow={props.isRainyWindow}
         selectedEnvironmentId={props.selectedEnvironmentId}
         onOpenUsage={props.onOpenUsage}
-      />
-      <HomeGlimmerHeroSection
-        {...props.activity}
-        appearance={props.appearance}
-        visible={props.visible}
       />
     </View>
   );

@@ -1,4 +1,5 @@
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { CommandId, MessageId } from "@t3tools/contracts";
 
 import { makeQueuedMessageMetadata } from "../../lib/commandMetadata";
@@ -38,6 +39,10 @@ export async function resolveAssistantTurnAttempt(
   if (
     previous &&
     previous.input.threadId === threadId &&
+    previous.input.modelSelection !== undefined &&
+    modelSelectionsEqual(previous.input.modelSelection, settings.modelSelection) &&
+    previous.input.runtimeMode === settings.runtimeMode &&
+    previous.input.interactionMode === settings.interactionMode &&
     sameAssistantDraftContent(previous.draft, draft)
   ) {
     return previous;

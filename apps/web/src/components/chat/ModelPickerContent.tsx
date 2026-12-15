@@ -625,6 +625,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
     if (!resolvedModel) return null;
+    if (options.some((option) => option.slug === resolvedModel && option.isUnavailable)) {
+      return null;
+    }
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
@@ -1028,7 +1031,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   });
 
   const modelJumpModelKeys = visibleModels
-    .filter((model) => !getModelDisabledReason?.(model.instanceId, model.slug))
+    .filter(
+      (model) => !model.isUnavailable && !getModelDisabledReason?.(model.instanceId, model.slug),
+    )
     .slice(0, MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.length)
     .map((model) => modelPickerModelKey(model.instanceId, model.slug));
   const searchGroupLabels = new Map<string, string>();

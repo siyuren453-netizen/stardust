@@ -545,7 +545,12 @@ export function NewTaskFlowProvider(
     if (!selectedModel || !selectedProjectDraftKey) {
       return;
     }
-    rememberModelOptions(selectedModel.instanceId, selectedModel.model, options ?? []);
+    rememberModelOptions(
+      selectedModel.instanceId,
+      selectedModel.model,
+      options ?? [],
+      selectedModelOption?.providerDriver,
+    );
     const nextSelection: ModelSelection = options
       ? { ...selectedModel, options }
       : {

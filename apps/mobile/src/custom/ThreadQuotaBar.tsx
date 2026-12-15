@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT, useLocale } from "gt-react-native";
-import { use, useRef, useState } from "react";
+import { use, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
@@ -32,6 +32,7 @@ import {
 import { buildThreadQuotaOverview } from "./threadQuota";
 
 export interface ThreadQuotaBarProps {
+  readonly contextDetails?: ReactNode;
   readonly environmentId: EnvironmentId;
   readonly serverConfig: T3ServerConfig | null;
   readonly activeSelection: ModelSelection | null;
@@ -349,12 +350,16 @@ export function ThreadQuotaSheet(props: ThreadQuotaBarProps & { readonly onClose
   return (
     <PaneSheet
       isOpen={open}
-      detents={formSheetDetents(0.5)}
+      detents={formSheetDetents(props.contextDetails ? 0.72 : 0.5)}
       prefersHorizontalBars
       onDismiss={handleDismiss}
       onNativeDismiss={handleDismiss}
     >
-      <SheetHeader title={gt("Subscription quota")} presentation="inline" onClose={close} />
+      <SheetHeader
+        title={props.contextDetails ? gt("Quota and context") : gt("Subscription quota")}
+        presentation="inline"
+        onClose={close}
+      />
       <ScrollView
         testID="quota-detail-sheet"
         contentContainerStyle={{
@@ -404,6 +409,7 @@ export function ThreadQuotaSheet(props: ThreadQuotaBarProps & { readonly onClose
             </Text>
           </Pressable>
         ) : null}
+        {props.contextDetails}
       </ScrollView>
     </PaneSheet>
   );

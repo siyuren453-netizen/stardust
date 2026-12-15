@@ -58,6 +58,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     connectionKey,
     currentHost,
     activeTab,
+    pickingUpload,
     transferBusy,
     isConnected,
     loadingTextId,
@@ -144,9 +145,10 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const { hostFsHeaderElement, hostFsEmptyElement } = fileTransferHostSectionContent(content);
   const { dropboxHeaderElement, dropboxEmptyElement } = fileTransferDropboxSectionContent(content);
 
-  const hostListExtraData = `${activeDownloadHostPath ?? ""}:${transferBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleHostEntries.length}`;
+  const fileTransferControlsBusy = transferBusy || pickingUpload;
+  const hostListExtraData = `${activeDownloadHostPath ?? ""}:${fileTransferControlsBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleHostEntries.length}`;
 
-  const dropboxListExtraData = `${connectionKey ?? ""}:${copiedId ?? ""}:${loadingTextId ?? ""}:${activeDownloadItemId ?? ""}:${deletingId ?? ""}:${transferBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDropboxItems.length}`;
+  const dropboxListExtraData = `${connectionKey ?? ""}:${copiedId ?? ""}:${loadingTextId ?? ""}:${activeDownloadItemId ?? ""}:${deletingId ?? ""}:${fileTransferControlsBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDropboxItems.length}`;
 
   const downloadsListExtraData = `${openingDownloadId ?? ""}:${deletingDownloadId ?? ""}:${downloadsActionBusy ? 1 : 0}:${nowMs}:${isRainyWindow ? 1 : 0}:${props.appearance}:${visibleDownloadedFiles.length}`;
 
@@ -341,12 +343,13 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               totalCount={hostTotalCount}
               hasMore={hostHasMore}
               loadingMore={hostLoadingMore}
+              error={currentHost?.loadMoreError}
               isRainyWindow={isRainyWindow}
               surface={surface}
               onLoadMore={loadMoreHostFsEntries}
             />
           }
-          onEndReached={loadMoreHostFsEntries}
+          onEndReached={currentHost?.loadMoreError ? undefined : loadMoreHostFsEntries}
           onEndReachedThreshold={0.4}
           renderItem={({ item: entry, index }) => (
             <HostFsEntryRow
@@ -354,7 +357,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               isFirst={index === 0}
               isLast={index === visibleHostEntries.length - 1}
               downloading={activeDownloadHostPath === entry.path}
-              transferBusy={transferBusy}
+              transferBusy={fileTransferControlsBusy}
               nowMs={nowMs}
               isRainyWindow={isRainyWindow}
               surface={surface}
@@ -405,7 +408,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
               loadingText={loadingTextId === item.id}
               downloading={activeDownloadItemId === item.id}
               deleting={deletingId === item.id}
-              transferBusy={transferBusy}
+              transferBusy={fileTransferControlsBusy}
               nowMs={nowMs}
               isRainyWindow={isRainyWindow}
               surface={surface}

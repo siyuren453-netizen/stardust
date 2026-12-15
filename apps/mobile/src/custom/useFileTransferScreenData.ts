@@ -4,10 +4,12 @@ import { shouldApplyTransferList } from "@t3tools/client-runtime/file-transfer/s
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
+import { msg } from "gt-react-native";
 import { use, useState, useRef, useEffect, useEffectEvent } from "react";
 import { Platform, AppState } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenScrollViewBottomInset } from "../components/ui/ScreenScrollView";
+import { m } from "../i18n/messages";
 import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsContext";
 import {
   type DownloadedMobileFile,
@@ -105,6 +107,8 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
   const [downloadedTotalBytes, setDownloadedTotalBytes] = useState(0);
   const [downloadsLoaded, setDownloadsLoaded] = useState(false);
   const [downloadsLoading, setDownloadsLoading] = useState(false);
+  const [downloadsError, setDownloadsError] = useState<string | null>(null);
+  const [pickingUpload, setPickingUpload] = useState(false);
   const [downloadSearchDraft, setDownloadSearchDraft] = useState("");
   const [downloadCategory, setDownloadCategory] = useState<DownloadedFileCategory>("all");
   const [openingDownloadId, setOpeningDownloadId] = useState<string | null>(null);
@@ -123,6 +127,8 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
   const hostSortRef = useRef<HostFsSort>("mtime");
   const hostQueryRef = useRef("");
   const downloadsSeqRef = useRef(0);
+  const uploadPickerOpenRef = useRef(false);
+  const openingDownloadRef = useRef(false);
   const mountedRef = useRef(true);
   const isFocusedRef = useRef(false);
   const hostKeyRef = useRef<string | null>(null);
@@ -171,6 +177,7 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     if (!hostDirectoryVisible || !connection || !connectionKey || !targetPath) return;
     hostPathRef.current = targetPath;
     hostLoadMoreControllerRef.current?.abort();
+    hostLoadMoreControllerRef.current = null;
     const signal = startMobileHostFsRead(hostListControllerRef);
     setHostVisibleLimit(FILE_TRANSFER_LIST_PAGE_SIZE);
 
@@ -183,6 +190,7 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
               ? { entries: [], parentPath: null, breadcrumbs: [], totalCount: 0, skippedCount: 0 }
               : {}),
             loadingMore: false,
+            loadMoreError: null,
             listLoading: true,
             listError: null,
           }
@@ -250,6 +258,7 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
         skippedCount: 0,
         hasMore: false,
         loadingMore: false,
+        loadMoreError: null,
         listLoading: false,
         listError: null,
       });
@@ -269,6 +278,7 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
       skippedCount: prev?.connectionKey === targetConnectionKey ? prev.skippedCount : 0,
       hasMore: prev?.connectionKey === targetConnectionKey ? prev.hasMore : false,
       loadingMore: false,
+      loadMoreError: null,
       listLoading: targetPath.length > 0,
       listError: null,
     }));
@@ -421,33 +431,33 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     };
   }, [activeEnvironmentId, activeTab, appActive, connection, connectionKey, hostKey, isFocused]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads locally persisted downloaded files on focus and foreground resume so offline management and badge count stay accurate
-  useEffect(() => {
-    if (!isFocused || !appActive) {
-      return;
-    }
-    let cancelled = false;
-    const seq = downloadsSeqRef.current + 1;
-    downloadsSeqRef.current = seq;
-
-    void listDownloadedMobileFiles()
+  const readDownloadedFiles = () => {
+    const seq = ++downloadsSeqRef.current;
+    return listDownloadedMobileFiles()
+      .catch(() => null)
       .then((snapshot) => {
-        if (cancelled || downloadsSeqRef.current !== seq) return;
+        if (!mountedRef.current || downloadsSeqRef.current !== seq) return;
+        setDownloadsLoading(false);
+        if (snapshot === null) {
+          setDownloadsError(m(msg("Could not load downloads. Refresh to try again.")));
+          return;
+        }
         setNowMs(Date.now());
         setDownloadedFiles(snapshot.files);
         setDownloadedTotalBytes(snapshot.totalBytes);
         setDownloadsLoaded(true);
-        setDownloadsLoading(false);
-      })
-      .catch(() => {
-        if (cancelled || downloadsSeqRef.current !== seq) return;
-        setDownloadsLoaded(true);
-        setDownloadsLoading(false);
+        setDownloadsError(null);
       });
+  };
 
-    return () => {
-      cancelled = true;
-    };
+  const refreshDownloadedFilesNow = () => {
+    setDownloadsLoading(true);
+    return readDownloadedFiles();
+  };
+  const refreshDownloadsOnFocus = useEffectEvent(readDownloadedFiles);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads locally persisted downloads on focus and foreground resume
+  useEffect(() => {
+    if (isFocused && appActive) void refreshDownloadsOnFocus();
   }, [appActive, isFocused]);
 
   const currentSync = hostKey !== null ? (syncStateByHost[hostKey] ?? null) : null;
@@ -479,6 +489,8 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
       void loadHostDirectoryNow(path, hostQueryRef.current, hostSortRef.current);
     }
   });
+
+  const refreshDownloadsOnCompletion = useEffectEvent(refreshDownloadedFilesNow);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to module-level transfer completions so lists refresh and focused downloads open cleanly
   useEffect(() => {
@@ -515,25 +527,7 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
         refreshUploadedHostDirectory(event.refreshHostDir);
       }
 
-      if (event.refreshDownloads) {
-        const seq = downloadsSeqRef.current + 1;
-        downloadsSeqRef.current = seq;
-        setDownloadsLoading(true);
-        void listDownloadedMobileFiles()
-          .then((snapshot) => {
-            if (!mountedRef.current || downloadsSeqRef.current !== seq) return;
-            setNowMs(Date.now());
-            setDownloadedFiles(snapshot.files);
-            setDownloadedTotalBytes(snapshot.totalBytes);
-            setDownloadsLoaded(true);
-            setDownloadsLoading(false);
-          })
-          .catch(() => {
-            if (!mountedRef.current || downloadsSeqRef.current !== seq) return;
-            setDownloadsLoaded(true);
-            setDownloadsLoading(false);
-          });
-      }
+      if (event.refreshDownloads) void refreshDownloadsOnCompletion();
 
       if (event.downloadedFile) {
         if (isCurrentHost && isFocusedRef.current) {
@@ -585,11 +579,14 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     setHostSort,
     loadHostDirectoryNow,
     refreshHostDirectory,
-    downloadsSeqRef,
-    setDownloadsLoading,
+    refreshDownloadedFilesNow,
+    downloadsError,
+    pickingUpload,
+    setPickingUpload,
+    uploadPickerOpenRef,
+    openingDownloadRef,
     setDownloadedFiles,
     setDownloadedTotalBytes,
-    setDownloadsLoaded,
     activeTab,
     setManualRefreshing,
     activeEnvironmentId,

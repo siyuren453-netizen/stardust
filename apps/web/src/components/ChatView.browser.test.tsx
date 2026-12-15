@@ -18,6 +18,7 @@ import {
   compileResolvedKeybindingsConfig,
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
+import { createModelCapabilities } from "@t3tools/shared/model";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -167,6 +168,27 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
     providers: [
       {
         ...CODEX_PROVIDER,
+        models: [
+          {
+            ...CODEX_PROVIDER.models[0]!,
+            name: "GPT-5.4 Research",
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  role: "reasoning",
+                  type: "select",
+                  label: "Reasoning effort",
+                  currentValue: "high",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "high", label: "High" },
+                  ],
+                },
+              ],
+            }),
+          },
+        ],
         usageLimits: {
           checkedAt: CODEX_PROVIDER.checkedAt,
           windows: [{ id: "session", kind: "session", label: "5h", usedPercent: 15 }],
@@ -177,6 +199,7 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
   await using _settings = await installChatSettings({
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     persistComposerContextStrip: true,
+    effortDisplay: "label",
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -211,6 +234,37 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
   await expect
     .element(page.getByRole("button", { name: "Toggle code changes panel", exact: true }))
     .toBeVisible();
+
+  // Narrow the conversation pane without switching the desktop viewport to mobile.
+  const host = page
+    .getByTestId("composer-editor")
+    .element()
+    .closest<HTMLElement>('[data-slot="composer-host"]')!;
+  host.style.width = "320px";
+  await vi.waitFor(() => {
+    const name = host.querySelector<HTMLElement>("[data-model-chip-middot]")!;
+    expect(name).toHaveTextContent("5.4 Research");
+    expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
+    const effort = host.querySelector<HTMLElement>("[data-v9-cosmic-tier-pill]")!;
+    expect(effort).toHaveTextContent("High");
+    const trigger = name.closest("button")!;
+    for (const target of [name, effort]) {
+      const { x, y, width, height } = target.getBoundingClientRect();
+      expect(document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button")).toBe(
+        trigger,
+      );
+    }
+    const footer = host.querySelector<HTMLElement>("[data-chat-composer-footer]")!;
+    const send = footer.querySelector<HTMLElement>("[data-composer-send]")!.getBoundingClientRect();
+    expect(send.right).toBeLessThanOrEqual(footer.getBoundingClientRect().right);
+    expect(send.bottom).toBeLessThanOrEqual(footer.getBoundingClientRect().bottom);
+    expect(footer.scrollWidth).toBeLessThanOrEqual(footer.clientWidth);
+  });
+  const picker = host.querySelector<HTMLButtonElement>("[data-chat-provider-model-picker]")!;
+  picker.focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
 });
 
 it("opening Settings without a page event closes the composer model picker and permissions menu", async () => {
@@ -362,6 +416,9 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
     // AppRoot brings its own router.
     router: false,
   });
+  const project = page.getByRole("button", { name: "render 3", exact: true });
+  await expect.element(project).toBeVisible();
+  if (project.element().getAttribute("aria-expanded") !== "true") await project.click();
   const badge = page.getByRole("button", {
     name: `Issue ${issue.displayKey}: ${issue.title}, Open`,
   });
@@ -1713,7 +1770,7 @@ it("opens a side chat with the selected reply quoted and focuses the draft witho
     },
   });
 
-  const ask = page.getByRole("button", { name: /\/btw.*Alt\+B/ });
+  const ask = page.getByRole("button", { name: /\/btw.*(?:Alt\+|⌥)B/ });
   await vi.waitFor(
     () => {
       expect(

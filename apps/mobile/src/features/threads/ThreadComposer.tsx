@@ -1,7 +1,6 @@
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -58,7 +57,7 @@ import { useProject, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied } from "../../state/session";
-import { selectThreadModelOptions } from "../../state/thread-model-selection";
+import { selectThreadModel, selectThreadModelOptions } from "../../state/thread-model-selection";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -89,6 +88,7 @@ import {
 import type { RecentPhotoItem } from "../../lib/recentPhotos";
 import { composerAttachmentUploadKey } from "../../lib/composerAttachmentUploadQueue";
 import {
+  buildComposerModelOptions,
   buildModelOptions,
   isCodexQuotaPoolActiveForConfig,
   isModelSelectionUnavailable,
@@ -137,6 +137,9 @@ const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
+  readonly onSelectDraftModel?:
+    | ((key: string, options?: ReadonlyArray<ProviderOptionSelection>) => void)
+    | undefined;
   readonly onUpdateDraftModelOptions?:
     | ((options: ReadonlyArray<ProviderOptionSelection>) => void)
     | undefined;
@@ -271,8 +274,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const gt = useGT();
   const messages = useMessages();
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
-  const { themeVariables: materialTheme } = useAppearancePreferences();
-  const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
   const foregroundColor = useUniwindTheme()["--color-foreground"];
   const bodyText = useComposerTextRole();
@@ -611,18 +612,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined
     : currentModelSelection.instanceId;
-  const modelOptions = buildModelOptions(
+  const { modelOptions, currentModelOption } = buildComposerModelOptions(
     serverConfigForCwd(props.serverConfig, props.projectCwd),
     currentModelSelection,
     lockedProviderInstanceId,
     props.selectedThread.projectId,
   );
-  const currentModelOption =
-    modelOptions.find(
-      (option) =>
-        option.selection.instanceId === currentModelSelection.instanceId &&
-        option.selection.model === currentModelSelection.model,
-    ) ?? null;
   const openSettings = () => {
     settingsSheetPresentation.open();
   };
@@ -708,12 +703,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     <View className="min-w-0 flex-1 flex-row items-center">
       <ComposerModelControl
         size={usesLargeControls ? "large" : "regular"}
+        environmentId={props.environmentId}
+        modelOptions={modelOptions}
+        serverConfig={props.serverConfig}
+        onSelectModel={(option) => {
+          if (props.isDraft) {
+            props.onSelectDraftModel?.(option.key, option.selection.options);
+            return;
+          }
+          selectThreadModel(
+            {
+              environmentId: props.environmentId,
+              threadId: props.selectedThread.id,
+              draftKey: composerDraftKey,
+            },
+            option.selection,
+          );
+        }}
         modelOption={currentModelOption}
         selection={currentModelSelection}
         provider={selectedProviderStatus?.driver}
         reportedSelection={props.reportedModelSelection}
         prompt={draftMessage}
-        surfaceColor={composerPanel}
         codexQuotaPool={
           isCodexQuotaPooled && pooledCodexAccountCount >= 2
             ? { accountCount: pooledCodexAccountCount }

@@ -6,10 +6,7 @@ import { ThreadHeader, type ThreadHeaderProps } from "./ThreadHeader";
 import { ThreadBotActions, useThreadBotActions } from "../assistants/ThreadBotActions";
 import { assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
-import {
-  isReasoningEffortDescriptor,
-  localizeReasoningEffortLabel,
-} from "@t3tools/client-runtime/state/thread-execution";
+import { localizeReasoningEffortLabel } from "@t3tools/client-runtime/state/thread-execution";
 import { Sheet } from "../../components/ui/Sheet";
 import type { RecentPhotoItem } from "../../lib/recentPhotos";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -99,7 +96,11 @@ import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { resolveSelectableModel } from "@t3tools/shared/model";
+import {
+  findModelForOptions,
+  formatModelChoiceLabel,
+  resolveSelectableModel,
+} from "@t3tools/shared/model";
 import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import {
@@ -339,6 +340,7 @@ export interface ThreadDetailScreenProps {
     ) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
+    readonly setSelectedModelKey: NonNullable<ThreadComposerProps["onSelectDraftModel"]>;
     readonly setSelectedModelOptions: NonNullable<ThreadComposerProps["onUpdateDraftModelOptions"]>;
     readonly interactionLocked: boolean;
   };
@@ -1887,15 +1889,17 @@ function ThreadDetailBody(
     props.serverConfig?.providers.find(
       (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
     ) ?? null;
-  const activeThreadCatalogModel =
-    activeThreadProvider?.models.find(
-      (candidate) => candidate.slug === props.selectedThread.modelSelection.model,
-    ) ?? null;
-  const activeThreadModelLabel =
+  const activeThreadCatalogModel = findModelForOptions(
+    activeThreadProvider?.models ?? [],
+    props.selectedThread.modelSelection.model,
+    activeThreadProvider?.driver,
+  );
+  const activeThreadModelLabel = formatModelChoiceLabel(
     formatMobileModelDisplayName(
       props.selectedThread.modelSelection.model,
       activeThreadCatalogModel,
-    ) ?? props.selectedThread.modelSelection.model;
+    ) ?? props.selectedThread.modelSelection.model,
+  );
   const activeThreadEffortLabel = localizeReasoningEffortLabel(
     formatModelSelectionEffort(
       props.selectedThread.modelSelection,
@@ -2088,9 +2092,6 @@ function ThreadDetailBody(
     props.canOperateThread &&
     !props.activeThreadBusy &&
     retrySourceUserMessage !== null;
-  const effortTrait = activeThreadCatalogModel?.capabilities?.optionDescriptors?.find((d) =>
-    isReasoningEffortDescriptor(d),
-  );
   const handleOpenQuickModelPicker = (initialTrait?: { id: string; title: string }) => {
     if (!props.canOperateThread) return;
     void Haptics.selectionAsync().catch(() => undefined);
@@ -2188,6 +2189,30 @@ function ThreadDetailBody(
     />
   ) : null;
 
+  const hasUsageDetails =
+    !isPhoneLocalSession &&
+    (props.iosHeader !== undefined || (usesFloatingThreadHeader && topOverlayCoversTop));
+  const contextProps = {
+    state: contextLiquidState,
+    appearance: themeAppearance,
+    canCompact:
+      !props.draftMode &&
+      !props.activePendingApproval &&
+      !props.activePendingUserInput &&
+      props.connectionStateLabel === "connected" &&
+      props.canOperateThread &&
+      props.serverConfig?.providers.some(
+        (provider) =>
+          provider.instanceId === props.selectedThread.modelSelection.instanceId &&
+          provider.slashCommands.some((cmd) => cmd.name === "compact"),
+      ) === true &&
+      hasCompactableConversation &&
+      !props.isCompacting &&
+      !props.activeThreadBusy,
+    isCompacting: props.isCompacting,
+    onCompact: props.draftMode ? undefined : () => props.onSendCommand("/compact"),
+  };
+
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
       {props.iosHeader ? (
@@ -2199,6 +2224,7 @@ function ThreadDetailBody(
       ) : null}
       {quotaOpen ? (
         <ThreadQuotaSheet
+          contextDetails={<ContextUsagePill embedded {...contextProps} />}
           environmentId={props.environmentId}
           serverConfig={props.serverConfig}
           activeSelection={props.selectedThread.modelSelection}
@@ -2489,7 +2515,7 @@ function ThreadDetailBody(
                       numberOfLines={1}
                       className="shrink font-t3-medium text-foreground-muted"
                     >
-                      {effortTrait && activeThreadEffortLabel
+                      {activeThreadEffortLabel
                         ? `${activeThreadModelLabel} · ${activeThreadEffortLabel}`
                         : activeThreadModelLabel}
                     </AppText>
@@ -2529,6 +2555,7 @@ function ThreadDetailBody(
 
               {!isPhoneLocalSession ? (
                 <ThreadQuotaBar
+                  contextDetails={<ContextUsagePill embedded {...contextProps} />}
                   environmentId={props.environmentId}
                   serverConfig={props.serverConfig}
                   activeSelection={props.selectedThread.modelSelection}
@@ -2719,7 +2746,12 @@ function ThreadDetailBody(
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
                     />
-                    {props.draftMode ? null : (
+                    {props.draftMode ||
+                    props.activePendingApproval ||
+                    props.activePendingUserInput ||
+                    props.queuedRunEdit !== null ||
+                    usageLimitCardActive ||
+                    showFailureDiagnosticCard ? null : (
                       <>
                         <ModelFallbackBanner
                           runs={quietThreadStructure?.projection?.runs}
@@ -2988,32 +3020,13 @@ function ThreadDetailBody(
                   ) : (
                     <ThreadComposer
                       isDraft={Boolean(props.draftMode)}
+                      onSelectDraftModel={props.draftMode?.setSelectedModelKey}
                       onUpdateDraftModelOptions={props.draftMode?.setSelectedModelOptions}
                       inlineTrailingAccessory={
                         <ContextUsagePill
                           inlineComposer
-                          state={contextLiquidState}
-                          appearance={themeAppearance}
-                          canCompact={
-                            !props.draftMode &&
-                            !props.activePendingApproval &&
-                            !props.activePendingUserInput &&
-                            props.connectionStateLabel === "connected" &&
-                            props.canOperateThread &&
-                            props.serverConfig?.providers.some(
-                              (provider) =>
-                                provider.instanceId ===
-                                  props.selectedThread.modelSelection.instanceId &&
-                                provider.slashCommands.some((cmd) => cmd.name === "compact"),
-                            ) === true &&
-                            hasCompactableConversation &&
-                            !props.isCompacting &&
-                            !props.activeThreadBusy
-                          }
-                          isCompacting={props.isCompacting}
-                          onCompact={
-                            props.draftMode ? undefined : () => props.onSendCommand("/compact")
-                          }
+                          onlyWhenHigh={hasUsageDetails}
+                          {...contextProps}
                         />
                       }
                       canOperateThread={props.canOperateThread}

@@ -9,6 +9,8 @@ import Animated from "react-native-reanimated";
 
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { ComposerEditor } from "../../components/ComposerEditor";
+import { ComposerSurface, useComposerChrome } from "../../components/ComposerSurface";
+import { ComposerActionButton } from "../../components/ComposerToolbar";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
@@ -16,7 +18,7 @@ import { AppText } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 
 import { setComposerDraftText } from "../../state/use-composer-drafts";
-import { selectThreadModelOptions } from "../../state/thread-model-selection";
+import { selectThreadModel, selectThreadModelOptions } from "../../state/thread-model-selection";
 import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
 import { ComposerCommandPopover } from "../threads/ComposerCommandPopover";
 import { ContextUsagePill } from "../../custom/ContextUsagePill";
@@ -42,6 +44,7 @@ export function AssistantConversationComposer({
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const { borderRadius, controlSize, paddingVertical } = useComposerChrome();
   const {
     threadId,
     handleRemoveAttachment,
@@ -196,48 +199,54 @@ export function AssistantConversationComposer({
           />
         </View>
       ) : null}
-      <View
-        className={cn(
-          "rounded-3xl border px-3 py-1.5",
-          !props.inputStyle && "border-input-border bg-input",
-        )}
-        style={props.inputStyle}
+      <ComposerSurface
+        animateLayout={false}
+        style={{
+          ...props.inputStyle,
+          paddingVertical,
+          borderRadius,
+          borderCurve: "circular",
+          overflow: "hidden",
+        }}
       >
-        <ComposerEditor
-          ref={editorRef}
-          draftKey={draftKey}
-          environmentId={environmentId}
-          multiline
-          readOnly={sending || operateDenied}
-          value={draft.text}
-          onChangeText={(text) => setComposerDraftText(draftKey, text)}
-          onSelectionChange={composerMenu.onSelectionChange}
-          onOpenAttachment={(attachment) => {
-            Keyboard.dismiss();
-            navigation.navigate("ThreadAttachment", {
-              environmentId,
-              threadId,
-              attachmentId: attachment.attachmentId,
-              name: attachment.name,
-              mimeType: attachment.mimeType,
-              sizeBytes: String(attachment.sizeBytes),
-              draftKey,
-            });
-          }}
-          placeholder={
-            runtimeActive
-              ? gt("Steer {name}", { name: props.chat.name })
-              : gt("Tell {name} what to do next…", { name: props.chat.name })
-          }
-          {...autoGrowEditor.editorProps}
-          textStyle={{
-            ...bodyText,
-            color: themeVariables["--color-foreground"],
-          }}
-          style={{ height: autoGrowEditor.height }}
-        />
-        <View className="h-[44px] flex-row items-center gap-1.5">
+        <View className="px-4">
+          <ComposerEditor
+            ref={editorRef}
+            draftKey={draftKey}
+            environmentId={environmentId}
+            multiline
+            readOnly={sending || operateDenied}
+            value={draft.text}
+            onChangeText={(text) => setComposerDraftText(draftKey, text)}
+            onSelectionChange={composerMenu.onSelectionChange}
+            onOpenAttachment={(attachment) => {
+              Keyboard.dismiss();
+              navigation.navigate("ThreadAttachment", {
+                environmentId,
+                threadId,
+                attachmentId: attachment.attachmentId,
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+                sizeBytes: String(attachment.sizeBytes),
+                draftKey,
+              });
+            }}
+            placeholder={
+              runtimeActive
+                ? gt("Steer {name}", { name: props.chat.name })
+                : gt("Tell {name} what to do next…", { name: props.chat.name })
+            }
+            {...autoGrowEditor.editorProps}
+            textStyle={{
+              ...bodyText,
+              color: themeVariables["--color-foreground"],
+            }}
+            style={{ height: autoGrowEditor.height }}
+          />
+        </View>
+        <View className="h-[44px] flex-row items-center px-1">
           <ComposerAttachmentButton
+            size={controlSize}
             disabled={sending || operateDenied}
             supportsFiles={capabilities?.fileAttachments !== undefined}
             remainingSlots={Math.max(
@@ -250,53 +259,61 @@ export function AssistantConversationComposer({
             onTakePhoto={attachmentActions.onTakeDraftPhoto}
             onPickFiles={attachmentActions.onPickDraftFiles}
           />
-          <View className="min-w-0 flex-1 flex-row items-center">
-            <View className="min-w-0 flex-1 flex-row items-center">
-              <ComposerModelControl
-                modelOption={currentModelOption}
-                selection={currentModelSelection}
-                provider={selectedProviderStatus?.driver}
-                reportedSelection={reportedModelSelection}
-                prompt={draft.text}
-                surfaceColor={themeVariables["--color-composer-panel"]}
-                codexQuotaPool={codexQuotaPool}
-                disabled={operateDenied || sending}
-                iconOnly={false}
-                compact
-                onPromptChange={(text) => setComposerDraftText(draftKey, text)}
-                onUpdateOptionSelections={(options) => {
-                  if (!currentModelSelection) return;
-                  selectThreadModelOptions(
-                    { environmentId, threadId, draftKey },
-                    currentModelSelection,
-                    options,
-                    currentModelOption?.providerDriver,
-                  );
-                }}
-                onPress={onOpenModelSettings}
-              />
-            </View>
-          </View>
+          <ComposerModelControl
+            size={controlSize}
+            environmentId={environmentId}
+            modelOptions={conversation.modelOptions}
+            serverConfig={conversation.serverConfig}
+            onSelectModel={(option) =>
+              selectThreadModel({ environmentId, threadId, draftKey }, option.selection)
+            }
+            modelOption={currentModelOption}
+            selection={currentModelSelection}
+            provider={selectedProviderStatus?.driver}
+            reportedSelection={reportedModelSelection}
+            prompt={draft.text}
+            codexQuotaPool={codexQuotaPool}
+            disabled={operateDenied || sending}
+            compact
+            onPromptChange={(text) => setComposerDraftText(draftKey, text)}
+            onUpdateOptionSelections={(options) => {
+              if (!currentModelSelection) return;
+              selectThreadModelOptions(
+                { environmentId, threadId, draftKey },
+                currentModelSelection,
+                options,
+                currentModelOption?.providerDriver,
+              );
+            }}
+            onPress={onOpenModelSettings}
+          />
           <ContextUsagePill
             inlineComposer
+            onlyWhenHigh
             state={deriveMobileContextLiquidState(conversation.projection)}
             appearance={depthTokens.isDark ? "dark" : "light"}
             canCompact={conversation.canCompact}
             onCompact={conversation.compactContext}
           />
           {runtimeActive && activeRunId ? (
-            <Pressable
-              accessibilityRole="button"
+            <ComposerActionButton
+              size={controlSize}
               accessibilityLabel={gt("Stop reply")}
+              icon="stop.fill"
+              variant="primary"
               onPress={() => void handleStop()}
-              className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong active:opacity-75"
-            >
-              <SymbolView name="stop.fill" size={12} tintColorClassName="accent-foreground" />
-            </Pressable>
+            />
           ) : null}
-          {!runtimeActive || !activeRunId || hasDraft || sending ? (
-            <Pressable
-              accessibilityRole="button"
+          {sending ? (
+            <View
+              className="size-11 items-center justify-center"
+              accessibilityState={{ busy: true }}
+            >
+              <AppActivityIndicator colorClassName="accent-primary" />
+            </View>
+          ) : !runtimeActive || !activeRunId || hasDraft ? (
+            <ComposerActionButton
+              size={controlSize}
               accessibilityLabel={
                 runtimeActive
                   ? effectiveFollowUpMode === "steer"
@@ -304,32 +321,20 @@ export function AssistantConversationComposer({
                     : gt("Queue message")
                   : gt("Send message")
               }
-              disabled={sending || operateDenied || !hasDraft}
+              disabled={operateDenied || !hasDraft}
+              variant="primary"
               onPress={() => void handleSend()}
-              className={cn(
-                "h-8 w-8 items-center justify-center rounded-full active:opacity-75",
-                hasDraft && !sending ? "bg-primary" : "bg-subtle-strong opacity-60",
-              )}
-            >
-              {sending ? (
-                <AppActivityIndicator colorClassName="accent-primary-foreground" />
-              ) : (
-                <SymbolView
-                  name={
-                    runtimeActive
-                      ? effectiveFollowUpMode === "steer"
-                        ? "arrow.turn.left.up"
-                        : "list.number"
-                      : "arrow.up"
-                  }
-                  size={15}
-                  tintColorClassName={hasDraft ? "accent-primary-foreground" : "accent-icon-muted"}
-                />
-              )}
-            </Pressable>
+              icon={
+                runtimeActive
+                  ? effectiveFollowUpMode === "steer"
+                    ? "arrow.turn.left.up"
+                    : "list.number"
+                  : "arrow.up"
+              }
+            />
           ) : null}
         </View>
-      </View>
+      </ComposerSurface>
     </Animated.View>
   );
 }

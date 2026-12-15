@@ -280,9 +280,11 @@ export function TransferItemCard(props: {
   const baseMeta = baseMetaParts.filter(Boolean).join(" · ");
 
   const action = text
-    ? props.copied
-      ? gt("Copied")
-      : gt("Copy")
+    ? props.loadingText
+      ? gt("Loading…")
+      : props.copied
+        ? gt("Copied")
+        : gt("Copy")
     : props.downloading
       ? gt("Saving…")
       : isAndroidApkFile(item.name)
@@ -354,12 +356,20 @@ export function TransferItemCard(props: {
             )}
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
               <AppText
-                numberOfLines={1}
+                numberOfLines={text ? 2 : 1}
+                ellipsizeMode={text ? "tail" : "middle"}
                 style={{ fontSize: 13.5, fontWeight: "500", color: tokens.t1, lineHeight: 18 }}
               >
                 {titleText}
               </AppText>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  columnGap: 5,
+                }}
+              >
                 <AppText
                   numberOfLines={1}
                   style={[
@@ -370,18 +380,14 @@ export function TransferItemCard(props: {
                   {baseMeta}
                 </AppText>
                 {expiryText ? (
-                  <>
-                    <AppText style={{ fontSize: 12, color: tokens.t3 }}>·</AppText>
-                    <AppText
-                      numberOfLines={1}
-                      style={[
-                        GLIMMER_TABULAR_NUM_STYLE,
-                        { fontSize: 12, fontWeight: "500", color: tokens.paceOverText },
-                      ]}
-                    >
-                      {expiryText}
-                    </AppText>
-                  </>
+                  <AppText
+                    style={[
+                      GLIMMER_TABULAR_NUM_STYLE,
+                      { fontSize: 12, fontWeight: "500", color: tokens.paceOverText },
+                    ]}
+                  >
+                    {expiryText}
+                  </AppText>
                 ) : null}
               </View>
             </View>
@@ -391,6 +397,10 @@ export function TransferItemCard(props: {
         <Pressable
           accessibilityRole="button"
           disabled={props.deleting || busy}
+          accessibilityState={{
+            disabled: props.deleting || busy,
+            busy: props.loadingText || props.downloading,
+          }}
           onPress={() => (text ? props.onCopyText(item) : props.onDownloadFile(item))}
           hitSlop={4}
           style={({ pressed }) => ({
@@ -400,11 +410,18 @@ export function TransferItemCard(props: {
             backgroundColor: tokens.surfaceSubtle,
             alignItems: "center",
             justifyContent: "center",
-            flexShrink: 0,
-            opacity: props.deleting || busy ? 0.5 : pressed ? 0.72 : 1,
+            maxWidth: "42%",
+            opacity:
+              (props.deleting || busy) && !props.downloading && !props.loadingText
+                ? 0.5
+                : pressed
+                  ? 0.72
+                  : 1,
           })}
         >
-          <AppText style={{ fontSize: 12.5, fontWeight: "500", color: tokens.t1 }}>
+          <AppText
+            style={{ fontSize: 12.5, fontWeight: "500", color: tokens.t1, textAlign: "center" }}
+          >
             {action}
           </AppText>
         </Pressable>

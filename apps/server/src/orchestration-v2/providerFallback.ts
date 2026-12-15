@@ -12,6 +12,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 
+import { findModelForOptions } from "@t3tools/shared/model";
 import { antigravityQuotaPool } from "@t3tools/shared/usageLimits";
 
 export function antigravityCrossPoolCandidates(
@@ -620,11 +621,15 @@ export function modelFallbackModelSelection(
 export function providerFallbackModelSelection(
   instanceId: ProviderInstanceId,
   source: ModelSelection,
-  sameDriver: boolean,
+  sharedDriver: string | undefined,
   models: ReadonlyArray<ServerProviderModel> | undefined,
 ): ModelSelection | null {
-  const sameModel = sameDriver && models?.find((model) => model.slug === source.model);
-  if (sameModel || (sameDriver && models === undefined)) return { ...source, instanceId };
+  if (
+    sharedDriver !== undefined &&
+    (models === undefined || findModelForOptions(models, source.model, sharedDriver) !== undefined)
+  ) {
+    return { ...source, instanceId };
+  }
   const model = models?.find((model) => model.isDefault) ?? models?.[0];
   return model === undefined ? null : { instanceId, model: model.slug };
 }

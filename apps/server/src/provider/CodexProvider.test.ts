@@ -36,7 +36,9 @@ import { codexHomeLaunchArgs, parseCodexAuthPlanType } from "./Drivers/CodexHome
 
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
-function makeFakeCodexAppServers() {
+function makeFakeCodexAppServers(
+  reply?: (method: string) => { readonly result: unknown } | { readonly error: unknown },
+) {
   const helpers: Array<{
     readonly codexHome: unknown;
     readonly crash: Effect.Effect<void>;
@@ -51,6 +53,9 @@ function makeFakeCodexAppServers() {
         Effect.andThen(Queue.end(output)),
         Effect.asVoid,
       );
+      if (command._tag === "StandardCommand" && command.args.includes("--version")) {
+        yield* crash;
+      }
       const helper = {
         codexHome: command._tag === "StandardCommand" ? command.options.env?.CODEX_HOME : undefined,
         crash,
@@ -87,6 +92,14 @@ function makeFakeCodexAppServers() {
                   userAgent: "codex/0.0.0",
                 });
               }
+              if (reply) {
+                return Queue.offer(
+                  output,
+                  new TextEncoder().encode(
+                    JSON.stringify({ id: frame.id, ...reply(frame.method) }) + "\n",
+                  ),
+                );
+              }
               if (frame.method === "account/read") {
                 return respond(frame.id, { account: null, requiresOpenaiAuth: true });
               }
@@ -120,6 +133,75 @@ function makeFakeCodexAppServers() {
   );
   return { helpers, spawner };
 }
+
+it.effect("keeps the guarded Magpie catalog independent from a revoked local plugin login", () =>
+  Effect.gen(function* () {
+    const magpie = "http://127.0.0.1:3425/backend-api/codex";
+    const run = (route: string, binaryPath: string, catalog: boolean) => {
+      const methods: string[] = [];
+      const { spawner } = makeFakeCodexAppServers((method) => {
+        methods.push(method);
+        if (method === "config/read") {
+          return { result: { config: { openai_base_url: route }, origins: {} } };
+        }
+        if (method === "model/list" && catalog) {
+          return {
+            result: {
+              data: [
+                {
+                  id: "gpt-test",
+                  model: "gpt-test",
+                  displayName: "Test",
+                  description: "Test",
+                  hidden: false,
+                  isDefault: true,
+                  defaultReasoningEffort: "high",
+                  supportedReasoningEfforts: ["high", "persistent"].map((reasoningEffort) => ({
+                    reasoningEffort,
+                    description: reasoningEffort,
+                  })),
+                },
+              ],
+            },
+          };
+        }
+        return {
+          error: { code: -32603, message: "Your refresh token was revoked. Sign in again." },
+        };
+      });
+      return checkCodexProviderStatus(decodeCodexSettings({ binaryPath }), undefined, {}).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.map((provider) => ({ provider, methods })),
+      );
+    };
+    const guarded = "/bin/codex-guarded";
+    const { provider, methods } = yield* run(magpie, guarded, true);
+    assert.strictEqual(provider.status, "warning");
+    assert.strictEqual(provider.auth.status, "unknown");
+    assert.strictEqual(provider.auth.endpoint, "http://127.0.0.1:3425");
+    assert.match(provider.message ?? "", /sign-in/i);
+    assert.isFalse(methods.includes("account/rateLimits/read"));
+    const level = provider.models[0]?.capabilities?.optionDescriptors?.find(
+      ({ id }) => id === "reasoningEffort",
+    );
+    assert.deepStrictEqual(level?.type === "select" && level.options.map((o) => o.id), [
+      "high",
+      "persistent",
+    ]);
+    for (const checked of [
+      yield* run("https://chatgpt.com/backend-api/codex", guarded, true),
+      yield* run(magpie, "codex", true),
+      yield* run(magpie, guarded, false),
+    ]) {
+      assert.strictEqual(checked.provider.auth.status, "unauthenticated");
+      assert.deepStrictEqual(checked.provider.models, []);
+    }
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "win32"),
+    Effect.provideService(SpawnExecutableResolution, async (command) => command),
+    Effect.provide(NodeServices.layer),
+  ),
+);
 
 it.effect("closes the Windows Codex status probe without spawning pgrep", () =>
   Effect.gen(function* () {

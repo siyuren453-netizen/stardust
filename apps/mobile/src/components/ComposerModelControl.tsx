@@ -1,11 +1,15 @@
 import type {
+  EnvironmentId,
   ModelSelection,
+  ServerConfig,
   ProviderDriverKind,
   ProviderOptionSelection,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { View } from "react-native";
+import { useRef, useState } from "react";
+import { View, type ViewInstance } from "react-native";
+import { ComposerModelChoices } from "./ComposerModelChoices";
 
 import { useCodexQuotaPoolText } from "../custom/codexQuotaPool";
 import {
@@ -25,16 +29,18 @@ export interface ComposerCodexQuotaPoolInfo {
 }
 
 export function ComposerModelControl(props: {
+  readonly environmentId: EnvironmentId;
+  readonly serverConfig: ServerConfig | null;
+  readonly modelOptions: ReadonlyArray<ModelOption>;
+  readonly onSelectModel: (model: ModelOption) => void;
   readonly modelOption: ModelOption | null;
   readonly selection: ModelSelection | null;
   readonly provider: ProviderDriverKind | undefined;
   readonly reportedSelection?: ModelSelection | null | undefined;
   readonly prompt: string;
-  readonly surfaceColor: string;
   readonly codexQuotaPool?: ComposerCodexQuotaPoolInfo | null | undefined;
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
-  readonly iconOnly?: boolean;
   /** Shows a compact model and reasoning summary for the collapsed composer. */
   readonly compact?: boolean;
   readonly onPress: () => void;
@@ -44,6 +50,9 @@ export function ComposerModelControl(props: {
   const gt = useGT();
 
   const tPool = useCodexQuotaPoolText();
+  const anchor = useRef<ViewInstance>(null);
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
   const descriptors = resolveProviderOptionDescriptors({
     capabilities: props.modelOption?.isUnavailable ? null : props.modelOption?.capabilities,
     selections: props.selection?.options,
@@ -92,28 +101,55 @@ export function ComposerModelControl(props: {
         />
       )}
       label={modelLabel}
-      showChevron={false}
+      showChevron
       maxWidth="100%"
-      onPress={props.onPress}
+      onPress={() => setOpen(true)}
     />
   );
-  if (!effort) return model;
   return (
     <View className="min-w-0 flex-1 flex-row items-center gap-1" style={{ maxWidth: "100%" }}>
-      <View className="min-w-0 shrink">{model}</View>
-      <ModelEffortMenu
-        key={props.modelOption?.key}
-        menu={effort}
-        disabled={props.disabled}
-        compact={props.compact}
-        modelLabel={modelLabel}
-        onChange={(change) => {
-          if (props.disabled) return;
-          void Haptics.selectionAsync();
-          if (change.prompt !== props.prompt) props.onPromptChange(change.prompt);
-          props.onUpdateOptionSelections(change.modelOptions ?? []);
-        }}
-      />
+      <View ref={anchor} collapsable={false} className="min-w-0 shrink">
+        {model}
+      </View>
+      {open && !props.disabled ? (
+        <ComposerModelChoices
+          anchor={anchor}
+          config={props.serverConfig}
+          models={props.modelOptions}
+          selection={props.selection}
+          reportedSelection={props.reportedSelection}
+          prompt={props.prompt}
+          onClose={close}
+          onBrowse={() => {
+            close();
+            props.onPress();
+          }}
+          onSelect={(choice) => {
+            close();
+            void Haptics.selectionAsync();
+            props.onSelectModel(choice);
+          }}
+        />
+      ) : null}
+      {effort && props.selection ? (
+        <ModelEffortMenu
+          key={props.selection.instanceId + ":" + props.selection.model}
+          refreshTarget={{
+            environmentId: props.environmentId,
+            instanceId: props.selection.instanceId,
+          }}
+          menu={effort}
+          disabled={props.disabled}
+          compact={props.compact}
+          modelLabel={modelLabel}
+          onChange={(change) => {
+            if (props.disabled) return;
+            void Haptics.selectionAsync();
+            if (change.prompt !== props.prompt) props.onPromptChange(change.prompt);
+            props.onUpdateOptionSelections(change.modelOptions ?? []);
+          }}
+        />
+      ) : null}
     </View>
   );
 }

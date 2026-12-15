@@ -2905,10 +2905,15 @@ function replaceStreamingMessageRows(
     )
       continue;
     if (!isStreamingMessageTextUpdate(previousEntry.message, entry.message)) return null;
+    const previousText = previousEntry.message.text;
+    const text = entry.message.text;
+    const wasCollapsible = isCollapsibleIntermediateCommentary(previousText);
+    const isCollapsible = isCollapsibleIntermediateCommentary(text);
+    // A folded message can supply the turn preview even when it has no message row to patch.
     if (
-      entry.message.role === "assistant" &&
-      isCollapsibleIntermediateCommentary(previousEntry.message.text) !==
-        isCollapsibleIntermediateCommentary(entry.message.text) &&
+      (wasCollapsible !== isCollapsible ||
+        (isCollapsible &&
+          latestFoldedProcessPreview(previousText) !== latestFoldedProcessPreview(text))) &&
       (entry.attempt?.status === "superseded" ||
         timelineEntries
           .slice(index + 1)
@@ -2916,6 +2921,8 @@ function replaceStreamingMessageRows(
             (later) =>
               timelineEntryRunId(later) === entry.message.runId &&
               (later.kind === "work" ||
+                later.kind === "html-render" ||
+                later.kind === "mcp-app" ||
                 (later.kind === "message" && later.message.role === "assistant")),
           ))
     )

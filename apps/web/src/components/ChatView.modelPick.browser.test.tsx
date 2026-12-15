@@ -65,8 +65,12 @@ it("a model picked for an existing thread reaches the server before any message 
   const modelSets = () =>
     dispatchedCommands().filter((command) => command.type === "thread.model-selection.set");
 
-  await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
-  await page.getByRole("option", { name: /GPT-5\.5/ }).click();
+  const openModelPicker = () =>
+    page.elementLocator(document.querySelector("button[data-chat-provider-model-picker]")!).click();
+  const search = page.getByRole("combobox");
+  await openModelPicker();
+  await search.fill("5.5");
+  await page.getByRole("option", { name: /5\.5/ }).click();
   await vi.waitFor(() =>
     expect(modelSets()).toEqual([
       expect.objectContaining({
@@ -80,8 +84,9 @@ it("a model picked for an existing thread reaches the server before any message 
   await userEvent.keyboard("{Escape}");
   await router.navigate({ href: `/${ENVIRONMENT_ID}/${aliasThread.id}` });
   await expect.element(page.getByText("Answer 0 for thread-model-alias.")).toBeVisible();
-  await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
-  await page.getByRole("option", { name: /GPT-5\.4/ }).click();
+  await openModelPicker();
+  await search.fill("5.4");
+  await page.getByRole("option", { name: /5\.4/ }).click();
   await vi.waitFor(() =>
     expect(modelSets().at(-1)).toEqual(
       expect.objectContaining({ threadId: aliasThread.id, modelSelection: stored }),

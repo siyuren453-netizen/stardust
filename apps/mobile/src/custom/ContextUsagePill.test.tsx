@@ -28,10 +28,16 @@ vi.mock("react-native-svg", () => ({ default: () => null, Circle: () => null }))
 vi.mock("../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("../components/ui/Sheet", () => ({ Sheet: () => <div>details</div> }));
+vi.mock("../components/ui/Sheet", () => ({
+  Sheet: ({ children }: { children: ReactNode }) => <div>details{children}</div>,
+}));
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("../components/ui/Button", () => ({ Button: () => null }));
-it("keeps the ring without telemetry and compacts once on tap, without opening a second dialog", async () => {
+vi.mock("../components/ui/Button", () => ({
+  Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
+    <button onClick={onPress}>{label}</button>
+  ),
+}));
+it("tapping context opens details and only the explicit compact button submits once", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div"),
     root = createRoot(host),
@@ -58,13 +64,54 @@ it("keeps the ring without telemetry and compacts once on tap, without opening a
       button.click();
       button.click();
     });
+    expect(submit).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("details");
+    const compact = host.querySelectorAll("button")[1]!;
+    expect(compact.textContent).toContain("Compact context");
+    await act(async () => {
+      compact.click();
+      compact.click();
+    });
     expect(submit).toHaveBeenCalledTimes(1);
     expect(host.textContent).not.toContain("details");
-    await act(async () => {
-      button.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
-    });
-    expect(host.textContent).toContain("details");
-    expect(submit).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("embeds context details in the quota sheet without a second modal or an automatic action", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const submit = vi.fn(async () => "ok");
+  const state = {
+    ...computeMobileContextLiquidState(null),
+    hasData: true,
+    compactLabel: "27%",
+    usedPercent: 27,
+  };
+  try {
+    await act(async () =>
+      root.render(<ContextUsagePill state={state} appearance="dark" onlyWhenHigh />),
+    );
+    expect(host.textContent).toBe("");
+    await act(async () =>
+      root.render(
+        <ContextUsagePill
+          embedded
+          state={state}
+          appearance="dark"
+          onCompact={submit}
+          canCompact={false}
+        />,
+      ),
+    );
+    expect(host.textContent).toContain("Context usage");
+    expect(host.textContent).toContain("27%");
+    expect(host.querySelector("button")).toBeNull();
+    expect(host.textContent).not.toContain("details");
+    expect(submit).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

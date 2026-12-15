@@ -38,6 +38,7 @@ import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react"
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
   catalogModelFavorites,
+  keepExplicitTraitOptions,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
@@ -91,7 +92,8 @@ import {
 } from "../../lib/modelOptions";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
-import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
+import { ModelEffortMenu, type ModelEffortChange } from "../../components/ModelEffortMenu";
+import { modelEffortMenu, resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import {
   registerProviderDriverLookup,
   rememberModelOptions,
@@ -393,7 +395,8 @@ type ThreadSettingsSessionValue = {
   readonly showLegacy: boolean;
   readonly applyOptionChange: (id: string, value: string | boolean) => void;
   readonly commitPendingModel: () => boolean;
-  readonly selectModelImmediately: (option: ModelOption) => boolean;
+  readonly effortForModel: (option: ModelOption) => ReturnType<typeof modelEffortMenu>;
+  readonly selectModelImmediately: (option: ModelOption, change?: ModelEffortChange) => boolean;
   readonly isApplied: (option: ModelOption) => boolean;
   readonly isDisplayed: (option: ModelOption) => boolean;
   readonly pressModel: (option: ModelOption) => void;
@@ -718,12 +721,12 @@ function ThreadSettingsSessionProvider(
         }
       }
     }
-    const next = change
+    const updated = change
       ? (change.modelOptions ?? [])
       : applyProviderOptionSelection(displayedDescriptors, { id, value });
-    if (!next) {
-      return;
-    }
+    if (!updated) return;
+    const next =
+      keepExplicitTraitOptions(displayedDescriptors, activeSelection?.options, updated, id) ?? [];
     if (pendingModel) {
       rememberModelOptions(
         pendingModel.selection.instanceId,
@@ -765,7 +768,25 @@ function ThreadSettingsSessionProvider(
     );
   };
 
-  const selectModelImmediately = (option: ModelOption): boolean => {
+  const selectionForModel = (option: ModelOption) =>
+    isDisplayed(option)
+      ? (activeSelection ?? option.selection)
+      : (props.restoreSelection?.(option.selection) ?? option.selection);
+  const effortForModel = (option: ModelOption) => {
+    if (manageHidden || option.isUnavailable || option.isHidden) return null;
+    const selection = selectionForModel(option);
+    return modelEffortMenu({
+      selection,
+      descriptors: resolveProviderOptionDescriptors({
+        capabilities: option.capabilities,
+        selections: selection.options,
+      }),
+      reportedSelection: isApplied(option) ? props.reportedModelSelection : null,
+      prompt: isDisplayed(option) ? displayedPrompt : props.prompt,
+    });
+  };
+
+  const selectModelImmediately = (option: ModelOption, change?: ModelEffortChange): boolean => {
     if (manageHidden) {
       pressModel(option);
       return false;
@@ -778,17 +799,25 @@ function ThreadSettingsSessionProvider(
       return false;
     }
     void Haptics.selectionAsync();
-    if (isApplied(option)) {
-      setPendingModel(null);
-      setPendingPrompt(null);
-      return true;
+    if (change) {
+      const options = change.modelOptions ?? [];
+      if (isApplied(option)) {
+        props.onUpdateOptionSelections(options);
+      } else {
+        rememberModelOptions(
+          option.selection.instanceId,
+          option.selection.model,
+          options,
+          option.providerDriver,
+        );
+        props.onSelectModel({ ...option, selection: { ...option.selection, options } });
+      }
+      if (change.prompt !== props.prompt) props.onPromptChange(change.prompt);
+    } else if (!isApplied(option)) {
+      props.onSelectModel({ ...option, selection: selectionForModel(option) });
     }
-    const restoredOption = props.restoreSelection
-      ? { ...option, selection: props.restoreSelection(option.selection) }
-      : option;
     setPendingModel(null);
     setPendingPrompt(null);
-    props.onSelectModel(restoredOption);
     return true;
   };
 
@@ -884,6 +913,7 @@ function ThreadSettingsSessionProvider(
     showLegacy: showLegacyToggle,
     applyOptionChange,
     commitPendingModel,
+    effortForModel,
     selectModelImmediately,
     isApplied,
     isDisplayed,
@@ -1513,17 +1543,34 @@ function ThreadSettingsModelListRow(props: {
 }) {
   const session = useThreadSettingsSession();
   const isPhoneLocal = isPhoneLocalEnvironmentId(session.environmentId);
-  const onPress = () => {
-    if (session.selectModelImmediately(props.option)) {
-      props.onSelectedAndClose();
-    }
+  const effort = session.effortForModel(props.option);
+  const select = (change?: ModelEffortChange) => {
+    if (session.selectModelImmediately(props.option, change)) props.onSelectedAndClose();
   };
 
   return (
     <ModelRow
       isFirst={props.isFirst}
       isLast={props.isLast}
-      onPress={onPress}
+      onPress={() => select()}
+      effortMenu={
+        effort ? (
+          <ModelEffortMenu
+            key={props.option.key}
+            menu={effort}
+            modelLabel={props.option.label}
+            refreshTarget={
+              session.environmentId && !isPhoneLocal
+                ? {
+                    environmentId: session.environmentId,
+                    instanceId: props.option.selection.instanceId,
+                  }
+                : undefined
+            }
+            onChange={select}
+          />
+        ) : null
+      }
       isFavorite={session.favoriteKeys.has(props.option.key)}
       favoritesLoaded={session.favoritesLoaded}
       onToggleFavorite={isPhoneLocal ? undefined : () => session.toggleFavorite(props.option)}
@@ -2148,7 +2195,7 @@ function ThreadSettingsModelsScreen() {
   const favoritesOnly = isAgentPage && route.params?.agentKey === null;
   const title = session.manageHidden
     ? gt("Manage hidden models")
-    : (agent?.label ?? (favoritesOnly ? gt("Frequent models") : gt("Agents")));
+    : (agent?.label ?? (favoritesOnly ? gt("Frequent models") : gt("Choose model")));
   const commitAndClose = useEffectEvent(() => {
     if (!session.commitPendingModel()) return;
     presentation.onClose();
@@ -2370,16 +2417,14 @@ export function ExistingThreadSettingsRouteScreen({
       prompt={prompt}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
-      onSelectModel={(option) =>
-        updateModelSelection(
-          withStoredThreadModelOptions(
-            withRememberedModelOptions(option.selection),
-            selectedThread.modelSelection,
-            serverConfig,
-          ),
+      onSelectModel={(option) => updateModelSelection(option.selection)}
+      restoreSelection={(selection) =>
+        withStoredThreadModelOptions(
+          withRememberedModelOptions(selection),
+          selectedThread.modelSelection,
+          serverConfig,
         )
       }
-      restoreSelection={withRememberedModelOptions}
       optionDescriptors={resolveProviderOptionDescriptors({
         capabilities: currentModelOption?.capabilities,
         selections: modelSelection.options,

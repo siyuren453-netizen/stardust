@@ -1,4 +1,5 @@
-import { Platform, Pressable } from "react-native";
+import { ConversationTitleButton } from "../../components/ConversationTitleButton";
+import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -20,6 +21,9 @@ import {
 export interface ThreadHeaderProps {
   readonly title: string;
   readonly subtitle: string;
+  readonly host?: string | null | undefined;
+  readonly connected?: boolean | undefined;
+  readonly status?: string | null | undefined;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: { readonly transfer: AppBarAction };
@@ -132,21 +136,19 @@ export function ThreadHeader(
       title={props.title}
       subtitle={Platform.OS === "ios" ? undefined : localizedSubtitle}
       iosTitleContent={
-        Platform.OS !== "ios" ? undefined : props.onOpenQuota ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={[props.title, localizedSubtitle].filter(Boolean).join(" · ")}
-            accessibilityHint={gt("Subscription quota, tap to view details")}
-            onPress={props.onOpenQuota}
-            className="min-h-[44px] justify-center"
-          >
-            {title}
-          </Pressable>
+        Platform.OS !== "ios" ? undefined : props.onOpenQuota && props.connected !== undefined ? (
+          <ConversationTitleButton
+            title={props.title}
+            host={props.host ?? null}
+            connected={props.connected}
+            status={props.status}
+            onOpen={props.onOpenQuota}
+          />
         ) : (
           title
         )
       }
-      optionsVersion={localizedSubtitle}
+      optionsVersion={[localizedSubtitle, props.connected, props.host, props.status]}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={

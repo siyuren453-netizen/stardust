@@ -10,6 +10,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import {
   extractSafeFileExtension,
+  type FileTransferRuntimeOptions,
   type RegisterFile,
   FileTransferNotFoundError,
   FileTransferStorageError,
@@ -21,7 +22,12 @@ import {
   toPublicItem,
   UploadInit,
 } from "./fileTransferModel.ts";
-import { isMissingFile, uploadIo, writeJsonAtomically } from "./fileTransferStorage.ts";
+import {
+  isMissingFile,
+  renameUploadedPartWithRetry,
+  uploadIo,
+  writeJsonAtomically,
+} from "./fileTransferStorage.ts";
 
 const uploadTtlMs = 6 * 60 * 60 * 1000;
 const CORRUPT_MANIFEST_OPERATION = "upload.manifest.corrupt";
@@ -41,6 +47,8 @@ export function createFileTransferUploadSessions({
   filesDirResolved,
   requireIndex,
   maxFileBytes,
+  renameImpl,
+  renameRetryDelaysMs,
   stateLock,
   getItems,
   getVersion,
@@ -50,6 +58,8 @@ export function createFileTransferUploadSessions({
   readonly filesDirResolved: string;
   readonly requireIndex: Effect.Effect<void, FileTransferStorageError>;
   readonly maxFileBytes: number;
+  readonly renameImpl: NonNullable<FileTransferRuntimeOptions["renameImpl"]>;
+  readonly renameRetryDelaysMs: ReadonlyArray<number>;
   readonly stateLock: Semaphore.Semaphore;
   readonly getItems: () => readonly StoredFileTransferItem[];
   readonly getVersion: () => number;
@@ -351,15 +361,21 @@ export function createFileTransferUploadSessions({
           const row = yield* openUpload(id);
           if (!row.progress.complete)
             return yield* new FileTransferValidationError({ message: "文件尚未上传完整。" });
-          yield* uploadIo("upload.promote", async () => {
-            await NodeFSP.mkdir(filesDirResolved, { recursive: true });
-            try {
-              await NodeFSP.rename(row.part, row.target);
-            } catch (cause) {
-              if (!isMissingFile(cause)) throw cause;
-              await NodeFSP.access(row.target);
-            }
-          });
+          yield* uploadIo("upload.promote", () =>
+            NodeFSP.mkdir(filesDirResolved, { recursive: true }),
+          );
+          yield* renameUploadedPartWithRetry(
+            row.part,
+            row.target,
+            renameImpl,
+            renameRetryDelaysMs,
+            "upload.promote",
+          ).pipe(
+            Effect.catchIf(
+              (error) => isMissingFile(error.cause),
+              () => uploadIo("upload.promote", () => NodeFSP.access(row.target)),
+            ),
+          );
           const result = yield* stateLock.withPermit(
             Effect.gen(function* () {
               const registered = getItems().find((item) => item.id === id && item.kind === "file");

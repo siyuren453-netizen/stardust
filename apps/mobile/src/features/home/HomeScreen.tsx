@@ -11,7 +11,6 @@ import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import { buildThreadSubagentSummaryByParentKey } from "../threads/threadSubagentSummary";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -34,7 +33,6 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   use,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -45,7 +43,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Text as RNText,
   useWindowDimensions,
   View,
   type ScrollViewProps,
@@ -53,7 +50,6 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { NativeScrollViewMarker as ScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -70,8 +66,6 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { RainyWindowBackground } from "../threads/RainyWindowBackground";
 import type { WorkspaceState } from "../../state/workspaceModel";
@@ -207,39 +201,6 @@ const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 84;
 // rows that are already built instead of rows still being rebuilt.
 const THREAD_LIST_V2_DRAW_DISTANCE = 1_000;
 
-function HomeTopContentSpacer() {
-  return <View className="h-2" />;
-}
-
-function HomeBottomFeatherFade(props: { readonly color: string; readonly height: number }) {
-  const gradientId = `${useId().replaceAll(":", "")}-home-bottom-fade`;
-  return (
-    <View
-      pointerEvents="none"
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={{
-        position: "absolute",
-        left: 0,
-        right: 0,
-        bottom: 0,
-        height: props.height,
-      }}
-    >
-      <Svg pointerEvents="none" width="100%" height="100%">
-        <Defs>
-          <LinearGradient id={gradientId} x1="0%" y1="0%" x2="0%" y2="100%">
-            <Stop offset="0%" stopColor={props.color} stopOpacity={0} />
-            <Stop offset="55%" stopColor={props.color} stopOpacity={0.78} />
-            <Stop offset="100%" stopColor={props.color} stopOpacity={1} />
-          </LinearGradient>
-        </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradientId})`} />
-      </Svg>
-    </View>
-  );
-}
-
 interface HomeFilterMenuProps {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
@@ -363,20 +324,10 @@ function HomeGlimmerThreadsSectionHeader(
     readonly recentCount: number | null;
     readonly selectedProjectLabel: string | null;
     readonly onResetFilters: () => void;
-    readonly appearance: MobileThemeAppearance;
-    readonly themeVariables: MobileThemeVariables;
-    readonly isRainyWindow: boolean;
   },
 ) {
   const gt = useGT();
-  const tokens = props.isRainyWindow
-    ? getGlimmerDepthTokens(props.appearance, props.themeVariables)
-    : null;
   const hasAnyFilter = props.selectedEnvironmentId !== null || props.selectedProjectKey !== null;
-  const showFilterMenu =
-    props.environments.length > 1 ||
-    props.selectedEnvironmentId !== null ||
-    props.projects.length > 0;
   const deck = props.recentCount !== null;
   const actions = buildHomeFilterMenuActions(
     {
@@ -387,91 +338,50 @@ function HomeGlimmerThreadsSectionHeader(
     },
     gt,
   );
-
   const filterActions = deck
     ? (actions.find((action) => action.id === "project")?.subactions ?? [])
     : actions;
   const activeParts = [
     deck ? null : props.selectedEnvironmentLabel,
     props.selectedProjectLabel,
-  ].filter((part): part is string => Boolean(part));
-  const triggerLabel = activeParts.length > 0 ? activeParts.join(" · ") : gt("All projects");
+  ].filter(Boolean);
+  const triggerLabel = activeParts.join(" · ");
+  const host = deck ? props.selectedEnvironmentLabel : null;
 
   return (
-    <View
-      style={{
-        marginTop: 16,
-        marginBottom: 8,
-        paddingHorizontal: 20,
-        minHeight: 44,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 12,
-      }}
-    >
+    <View className="mx-5 mt-1 flex-row flex-wrap items-center justify-between gap-x-2">
       <AppText
-        numberOfLines={deck ? 1 : undefined}
-        className="min-w-0 shrink text-[17px] leading-[23px] font-t3-semibold text-foreground"
+        accessibilityRole="header"
+        className="py-2.5 text-base font-t3-semibold text-foreground"
       >
-        {props.recentCount === null
-          ? gt("Recent conversations")
-          : gt("Recent conversations · {count}", { count: props.recentCount })}
+        {props.recentCount
+          ? gt("Recent conversations · {count}", { count: props.recentCount })
+          : gt("Recent conversations")}
       </AppText>
-      {showFilterMenu ? (
-        <View
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 12,
-            flexShrink: 1,
-            maxWidth: "64%",
-          }}
-        >
-          {deck && props.selectedEnvironmentLabel ? (
+      {hasAnyFilter || filterActions.length > 0 ? (
+        <View className="max-w-full flex-row items-center gap-1">
+          {host || (!deck && hasAnyFilter) ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Clear {host} filter", {
-                host: props.selectedEnvironmentLabel,
-              })}
+              accessibilityLabel={
+                host ? gt("Clear {host} filter", { host }) : gt("Reset thread filters")
+              }
               onPress={() => {
                 void Haptics.selectionAsync().catch(() => undefined);
-                props.onEnvironmentChange(null);
+                if (host) props.onEnvironmentChange(null);
+                else props.onResetFilters();
               }}
-              className="min-h-8 min-w-0 shrink flex-row items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1.5 active:opacity-70"
-              hitSlop={6}
+              className="min-h-[44px] min-w-[44px] shrink flex-row items-center justify-center gap-1.5 active:opacity-70"
             >
               <AppText
                 numberOfLines={1}
-                className="shrink text-xs font-t3-medium text-primary-text"
+                className="max-w-32 shrink text-xs font-t3-medium text-primary-text"
               >
-                {props.selectedEnvironmentLabel}
+                {host ?? gt("Clear", { $context: "verb, clear active filters" })}
               </AppText>
-              <SymbolView name="xmark" size={10} tintColorClassName="accent-primary" />
-            </Pressable>
-          ) : !deck && hasAnyFilter ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Reset thread filters")}
-              hitSlop={8}
-              onPress={() => {
-                void Haptics.selectionAsync().catch(() => undefined);
-                props.onResetFilters();
-              }}
-              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-            >
-              <RNText
-                className={tokens ? undefined : "text-primary-text"}
-                style={{
-                  fontSize: 12,
-                  lineHeight: 18,
-                  fontWeight: "500",
-                  ...(tokens ? { color: tokens.lampText } : {}),
-                  includeFontPadding: false,
-                }}
-              >
-                {gt("Clear", { $context: "verb, clear active filters" })}
-              </RNText>
+              {host ? (
+                <SymbolView name="xmark" size={10} tintColorClassName="accent-primary" />
+              ) : null}
             </Pressable>
           ) : null}
           {filterActions.length > 0 ? (
@@ -479,59 +389,28 @@ function HomeGlimmerThreadsSectionHeader(
               title={gt("Filter threads")}
               actions={filterActions}
               onPressAction={({ nativeEvent }) =>
-                handleHomeFilterMenuSelection(
-                  {
-                    environments: props.environments,
-                    projects: props.projects,
-                    selectedEnvironmentId: props.selectedEnvironmentId,
-                    selectedProjectKey: props.selectedProjectKey,
-                    onEnvironmentChange: props.onEnvironmentChange,
-                    onProjectChange: props.onProjectChange,
-                  },
-                  nativeEvent.event,
-                )
+                handleHomeFilterMenuSelection(props, nativeEvent.event)
               }
             >
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt("Filter threads")}
-                accessibilityState={{ selected: hasAnyFilter }}
-                hitSlop={8}
-                style={({ pressed }) => ({
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                  opacity: pressed ? 0.6 : 1,
-                })}
+                accessibilityHint={triggerLabel || gt("All projects")}
+                accessibilityState={{ selected: activeParts.length > 0 }}
+                className="min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1 active:opacity-70"
               >
-                <RNText
-                  numberOfLines={1}
-                  className={
-                    tokens ? undefined : hasAnyFilter ? "text-foreground" : "text-foreground-muted"
-                  }
-                  style={{
-                    fontSize: 14,
-                    lineHeight: 20,
-                    fontWeight: "500",
-                    ...(tokens ? { color: hasAnyFilter ? tokens.t1 : tokens.t3 } : {}),
-                    maxWidth: deck && props.selectedEnvironmentLabel ? 100 : 168,
-                    includeFontPadding: false,
-                  }}
-                >
-                  {triggerLabel}
-                </RNText>
+                {triggerLabel ? (
+                  <AppText
+                    numberOfLines={1}
+                    className="max-w-36 shrink text-xs font-t3-medium text-primary-text"
+                  >
+                    {triggerLabel}
+                  </AppText>
+                ) : null}
                 <SymbolView
-                  name="chevron.down"
-                  size={11}
-                  tintColor={tokens ? (hasAnyFilter ? tokens.t2 : tokens.t3) : undefined}
-                  tintColorClassName={
-                    tokens
-                      ? undefined
-                      : hasAnyFilter
-                        ? "accent-foreground-secondary"
-                        : "accent-icon-muted"
-                  }
-                  type="monochrome"
+                  name={triggerLabel ? "chevron.down" : "line.3.horizontal.decrease"}
+                  size={triggerLabel ? 12 : 18}
+                  tintColorClassName={triggerLabel ? "accent-primary" : "accent-icon-muted"}
                   weight="semibold"
                 />
               </Pressable>
@@ -580,7 +459,7 @@ function renderHomeScrollView(props: ScrollViewProps) {
 export function HomeScreen(props: HomeScreenProps) {
   const gt = useGT();
   const m = useMessages();
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
+  const { themeId, themeAppearance } = useAppearancePreferences();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const workspace = useWorkspaceTabs();
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
@@ -604,7 +483,6 @@ export function HomeScreen(props: HomeScreenProps) {
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const emptyTopInset = useWorkspaceListEmptyTopInset();
-  const { fabClearance } = useAndroidControlSizing();
   const screenMetrics = useNativeLayoutMetrics();
   const contentSideInsets = usesNativeWorkspaceColumns
     ? (columnMetrics ?? screenMetrics)?.safeArea
@@ -619,7 +497,7 @@ export function HomeScreen(props: HomeScreenProps) {
           minimumPadding: 0,
         })
       : 0;
-  const iosBottomClearance = Math.max(
+  const bottomClearance = Math.max(
     columnMetrics?.safeArea.bottom ?? insets.bottom,
     24,
     workspace?.bottomClearance ?? 0,
@@ -1172,12 +1050,27 @@ export function HomeScreen(props: HomeScreenProps) {
   useLayoutEffect(() => {
     return hasRowsToLayOut ? holdLaunchSplashForHomeRows() : undefined;
   }, [hasRowsToLayOut]);
+  const selectedEnvironment = props.pairedEnvironments.find(
+    (environment) => environment.environmentId === props.selectedEnvironmentId,
+  );
   const selectedEnvironmentLabel =
     props.selectedEnvironmentId === null
       ? null
-      : (props.savedConnectionsById[props.selectedEnvironmentId]?.environmentLabel ??
-        gt("this environment"));
-  const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
+      : selectedEnvironment?.label.trim() ||
+        props.savedConnectionsById[props.selectedEnvironmentId]?.environmentLabel ||
+        gt("this environment");
+  const emptyState = deriveHomeEmptyState(
+    props.catalogState,
+    props.projects.length,
+    selectedEnvironment?.connectionState,
+    m,
+  );
+  const emptyAction =
+    emptyState.action === null
+      ? null
+      : emptyState.action === "manage" && props.onOpenEnvironments
+        ? { label: gt("Manage host connections"), onPress: props.onOpenEnvironments }
+        : { label: gt("Add environment"), onPress: props.onAddConnection };
   const localizedScopeTitle = (scope: {
     readonly title: string;
     readonly representative: EnvironmentProject;
@@ -1190,34 +1083,32 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
-          <View
-            className={cn(
-              "flex-1 items-center justify-center px-8",
-              !isRainyWindow && Platform.OS !== "android" && contentBackground,
-            )}
-            style={{
-              paddingBottom:
-                Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
+          {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
+          <HomeScrollView
+            contentContainerStyle={{
+              flexGrow: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingBottom: bottomClearance,
               paddingTop: emptyTopInset,
-              paddingLeft: 32 + (contentSideInsets?.left ?? 0),
-              paddingRight: 32 + (contentSideInsets?.right ?? 0),
+              paddingLeft: 16 + (contentSideInsets?.left ?? 0),
+              paddingRight: 16 + (contentSideInsets?.right ?? 0),
             }}
           >
-            {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
             <View className="w-full max-w-[430px]">
               <EmptyState
                 title={emptyState.title}
                 detail={emptyState.detail}
-                actionLabel={emptyState.showsAddEnvironment ? gt("Add environment") : undefined}
-                onAction={emptyState.showsAddEnvironment ? props.onAddConnection : undefined}
+                actionLabel={emptyAction?.label}
+                onAction={emptyAction?.onPress}
                 action={
-                  Platform.OS === "android" && emptyState.showsAddEnvironment ? (
+                  Platform.OS === "android" && emptyAction ? (
                     <FloatingActionButton
-                      label={gt("Add environment")}
-                      icon="plus"
+                      label={emptyAction.label}
+                      icon={emptyState.action === "manage" ? "gearshape" : "plus"}
                       variant="extended"
                       tone="primary"
-                      onPress={props.onAddConnection}
+                      onPress={emptyAction.onPress}
                     />
                   ) : undefined
                 }
@@ -1238,13 +1129,12 @@ export function HomeScreen(props: HomeScreenProps) {
                 </View>
               ) : null}
             </View>
-          </View>
+          </HomeScrollView>
         </ScreenContent>
       </View>
     );
   }
 
-  const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
   const filterProjects = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
@@ -1256,12 +1146,6 @@ export function HomeScreen(props: HomeScreenProps) {
     key: scope.key,
     label: localizedScopeTitle(scope),
   }));
-  const selectedFilterEnvironmentLabel =
-    props.selectedEnvironmentId === null
-      ? null
-      : (props.pairedEnvironments.find(
-          (environment) => environment.environmentId === props.selectedEnvironmentId,
-        )?.label ?? selectedEnvironmentLabel);
   const selectedFilterProjectLabel =
     filterProjects.find((project) => project.key === props.selectedProjectKey)?.label ?? null;
   const environmentLabelById = new Map(
@@ -1287,7 +1171,6 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const v2ListHeader = (
     <>
-      {listHeader}
       {showGlimmerHero ? (
         <HomeCommandDeck
           appearance={themeAppearance}
@@ -1312,7 +1195,7 @@ export function HomeScreen(props: HomeScreenProps) {
               const machine =
                 environmentLabelById.get(thread.environmentId)?.trim() ||
                 resolveRemoteMachineFallbackLabel(m);
-              return `${project} · ${machine}`;
+              return hasMultipleEnvironments ? `${project} · ${machine}` : project;
             },
             onSelectThread: selectThread,
             onQuickReplyThread: props.onQuickReplyThread,
@@ -1320,27 +1203,26 @@ export function HomeScreen(props: HomeScreenProps) {
           onOpenUsage={props.onOpenUsage}
         />
       ) : null}
-      <HomeGlimmerThreadsSectionHeader
-        environments={props.environments}
-        projects={filterProjects}
-        selectedEnvironmentId={props.selectedEnvironmentId}
-        selectedEnvironmentLabel={selectedFilterEnvironmentLabel}
-        recentCount={
-          showGlimmerHero
-            ? displayListItems.filter(
-                (item) => item.type === "v2-thread" && item.item.variant === "card",
-              ).length
-            : null
-        }
-        selectedProjectKey={props.selectedProjectKey}
-        selectedProjectLabel={selectedFilterProjectLabel}
-        onEnvironmentChange={props.onEnvironmentChange}
-        onProjectChange={props.onProjectChange}
-        onResetFilters={resetAllFilters}
-        appearance={themeAppearance}
-        themeVariables={themeVariables}
-        isRainyWindow={isRainyWindow}
-      />
+      {hasAnyThreads || filterProjects.length > 0 || props.selectedEnvironmentId !== null ? (
+        <HomeGlimmerThreadsSectionHeader
+          environments={props.environments}
+          projects={filterProjects}
+          selectedEnvironmentId={props.selectedEnvironmentId}
+          selectedEnvironmentLabel={selectedEnvironmentLabel}
+          recentCount={
+            showGlimmerHero
+              ? displayListItems.filter(
+                  (item) => item.type === "v2-thread" && item.item.variant === "card",
+                ).length
+              : null
+          }
+          selectedProjectKey={props.selectedProjectKey}
+          selectedProjectLabel={selectedFilterProjectLabel}
+          onEnvironmentChange={props.onEnvironmentChange}
+          onProjectChange={props.onProjectChange}
+          onResetFilters={resetAllFilters}
+        />
+      ) : null}
     </>
   );
 
@@ -1366,13 +1248,14 @@ export function HomeScreen(props: HomeScreenProps) {
         detail={gt('No threads matching "{query}".', { query: props.searchQuery })}
         variant={emptyVariant}
       />
-    ) : !hasAnyThreads ? (
-      <View className="items-center gap-3 px-4">
+    ) : !hasAnyThreads ||
+      (selectedEnvironment && (emptyState.action === "manage" || emptyState.loading)) ? (
+      <View className="mt-2 items-center gap-3 px-4">
         <EmptyState
           title={emptyState.title}
           detail={emptyState.detail}
-          actionLabel={emptyState.showsAddEnvironment ? gt("Add environment") : undefined}
-          onAction={emptyState.showsAddEnvironment ? props.onAddConnection : undefined}
+          actionLabel={emptyAction?.label}
+          onAction={emptyAction?.onPress}
           variant={emptyVariant}
         />
         {emptyState.loading ? <AppActivityIndicator colorClassName="accent-icon-muted" /> : null}
@@ -1436,11 +1319,11 @@ export function HomeScreen(props: HomeScreenProps) {
   ) {
     return (
       <ScreenContent surface="screen">
-        <View className="flex-1" style={{ paddingBottom: insets.bottom }}>
-          {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
+        {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
+        <HomeScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomClearance }}>
           {v2ListHeader}
-          <View className="flex-1 items-center justify-center px-4">{v2ListEmpty}</View>
-        </View>
+          <View className="grow items-center justify-center px-4">{v2ListEmpty}</View>
+        </HomeScrollView>
       </ScreenContent>
     );
   }
@@ -1519,22 +1402,11 @@ export function HomeScreen(props: HomeScreenProps) {
                     (contentSideInsets?.left ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
                   paddingRight:
                     (contentSideInsets?.right ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
-                  paddingBottom:
-                    Platform.OS === "ios"
-                      ? iosBottomClearance
-                      : (workspace?.bottomClearance ??
-                        Math.max(insets.bottom, 16) +
-                          (Platform.OS === "android" ? fabClearance : 88)),
+                  paddingBottom: bottomClearance,
                 }}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
-          {isRainyWindow && !sidebarSurface ? (
-            <HomeBottomFeatherFade
-              color={getGlimmerDepthTokens(themeAppearance, themeVariables).bg}
-              height={Math.max(84, (workspace?.bottomClearance ?? insets.bottom + 72) * 0.9)}
-            />
-          ) : null}
         </View>
       </ScreenContent>
     </View>

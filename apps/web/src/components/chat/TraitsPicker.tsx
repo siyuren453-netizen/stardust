@@ -12,6 +12,7 @@ import {
 import type { ProviderOptionDescriptor } from "@t3tools/contracts";
 import {
   buildProviderOptionSelectionsFromDescriptors,
+  keepExplicitTraitOptions,
   getProviderOptionCurrentLabel,
 } from "@t3tools/shared/model";
 import { memo } from "react";
@@ -100,6 +101,8 @@ export function useTraitsSelection({
     allowPromptInjectedEffort,
     includePlanAgent,
   });
+  const updateTrait = (id: string, next: ProviderOptions | undefined) =>
+    updateModelOptions(keepExplicitTraitOptions(selected.descriptors, modelOptions, next, id));
   return {
     ...selected,
     /** The option a select shows, where an Ultrathink prompt owns the primary select. */
@@ -119,10 +122,11 @@ export function useTraitsSelection({
       onPromptEdit?.(
         (prompt) => getTraitSelectChange(selected, descriptor, prompt, value)?.prompt ?? prompt,
       );
-      updateModelOptions(change.modelOptions);
+      updateTrait(descriptor.id, change.modelOptions);
     },
     changeBoolean: (descriptorId: string, value: boolean) => {
-      updateModelOptions(
+      updateTrait(
+        descriptorId,
         buildProviderOptionSelectionsFromDescriptors(
           replaceDescriptorCurrentValue(selected.descriptors, descriptorId, value),
         ),

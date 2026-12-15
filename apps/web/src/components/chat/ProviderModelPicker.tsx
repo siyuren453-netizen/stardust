@@ -115,6 +115,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   compact?: boolean;
   isComposerOwned?: boolean;
   splitComposerTrigger?: boolean;
+  compactAgentTrigger?: boolean;
   disabled?: boolean;
   terminalOpen?: boolean;
   open?: boolean;
@@ -415,7 +416,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               size="xs"
               disabled={props.disabled}
               aria-label={uiText("Choose agent")}
-              className="order-first h-7 min-w-0 shrink gap-1.5 rounded-md px-1.5 text-stardust-body"
+              className="order-first h-7 min-w-12 shrink gap-1.5 rounded-md px-1.5 text-stardust-body"
             />
           }
         >
@@ -425,7 +426,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             status="idle"
             className="size-4"
           />
-          <span className="max-w-24 truncate">{activeEntry.displayName}</span>
+          {!props.compactAgentTrigger ? (
+            <span className="max-w-24 truncate">{activeEntry.displayName}</span>
+          ) : null}
           <ChevronDownIcon aria-hidden className="size-3" />
         </PopoverTrigger>
       ) : null}
@@ -572,7 +575,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </SharedTooltipTrigger>
           )}
           {props.splitComposerTrigger && props.triggerDetail ? (
-            <span className="min-w-0 flex-1 truncate">· {props.triggerDetail}</span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+              · {props.triggerDetail}
+            </span>
           ) : (
             props.triggerSuffix
           )}

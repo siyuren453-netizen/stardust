@@ -379,11 +379,13 @@ export function ChatViewColumnHeader({
           ) : undefined
         }
         swarmBoardControl={
-          <ThreadSwarmBoardDrawer
-            environmentId={activeThread.environmentId}
-            candidateIds={swarmCandidateIds}
-            watchActive={isWorking}
-          />
+          paneToolbarTarget !== null && !rightPanelControlsInPanel ? null : (
+            <ThreadSwarmBoardDrawer
+              environmentId={activeThread.environmentId}
+              candidateIds={swarmCandidateIds}
+              watchActive={isWorking}
+            />
+          )
         }
         {...(activeDraftLogicalProjectKey
           ? { onOpenProjectSettings: onOpenDraftProjectSettings }

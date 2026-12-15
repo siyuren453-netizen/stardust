@@ -843,6 +843,7 @@
   "175a0d01f0995996": "Max",
   "dcc08f4d4e1a6a38": "Extreme",
   "43c88ac2b4695d4a": "Ultra",
+  "7c2e754dbf03a210": "Длительный",
   "b7adfcaf951deae0": "Default",
   "3ea72907ca6e81be": "Auto",
   "514e519d7e3792e2": "Adaptive",
@@ -2635,6 +2636,9 @@
   "55f4078f7fe8e597": "{term, select, mr {MR} cr {Запрос на изменение} other {PR}} #{number}, статус ожидается",
   "3260b22f72f7effb": "{tooltipLead}: {title}",
   "feac8e54b30c5a03": "Процесс в терминале запущен",
+  "f31a95961de19433": "Задача {key}: {title}, {state}",
+  "02d9667ff2c8e0b8": "Issue {key}: {title}",
+  "2dd9d295c882ef65": "{count, plural, one {{count} связанная задача} few {{count} связанные задачи} many {{count} связанных задач} other {{count} связанной задачи}}",
   "fc2c9a91f498ad6b": "{count, plural, one {Запущен {count} процесс в терминале. Открыть терминал} few {Запущено {count} процесса в терминале. Открыть терминал} many {Запущено {count} процессов в терминале. Открыть терминал} other {Запущено {count} процесса в терминале. Открыть терминал}}",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
@@ -3370,6 +3374,8 @@
   "890c34762a621a66": "Открыть родительский тред: {title}",
   "7514746d2bd43a1c": "Название треда",
   "ab42a6d2ab6073d9": "Действия с тредом «{title}»",
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
   "1c983a010570cdbb": [
     "Запущен агентом на ",
     {
@@ -3387,8 +3393,6 @@
       "v": "v"
     }
   ],
-  "703b05c595a6ff1e": "Waiting for your approval",
-  "5d535e73a72f02ae": "Waiting for your answer",
   "601807baf4e25b94": "Предпросмотр {name}",
   "922a18febd2c86d7": "Предпросмотр изображения",
   "932e6e0577492ff3": "Аудио недоступно",
@@ -4174,7 +4178,6 @@
       "v": "v"
     }
   ],
-  "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} комментарий} few {{count} комментария} many {{count} комментариев} other {{count} комментария}}",
   "42f634397f3960aa": "Показывать в сведениях о треде",
   "e3738ef0423ddfe7": "Сбросить по умолчанию",

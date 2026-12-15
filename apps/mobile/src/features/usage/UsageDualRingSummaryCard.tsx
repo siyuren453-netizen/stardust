@@ -112,7 +112,7 @@ export function UsageDualRingSummaryCard(props: {
         </Text>
         <Text style={{ fontSize: 11, color: tokens.t3 }}>{legend}</Text>
       </View>
-      <View style={{ flexDirection: "row", gap: 4 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 4, rowGap: 12 }}>
         {entries.map(({ card, primary, weekly }) => {
           const main = computeUsageWindowMetrics(primary);
           const inner = weekly ? computeUsageWindowMetrics(weekly) : null;
@@ -164,8 +164,8 @@ export function UsageDualRingSummaryCard(props: {
                 }
               }}
               style={({ pressed }) => ({
-                flex: 1,
-                minWidth: 0,
+                flexBasis: RING_SIZE,
+                flexGrow: 1,
                 alignItems: "center",
                 gap: 3,
                 opacity: pressed ? 0.7 : 1,
@@ -196,21 +196,30 @@ export function UsageDualRingSummaryCard(props: {
                   ) : null}
                 </Svg>
                 <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
                   maxFontSizeMultiplier={1.3}
                   style={[
                     GLIMMER_TABULAR_NUM_STYLE,
-                    { fontSize: 17, fontWeight: "700", color: tokens.t1 },
+                    { maxWidth: 49, fontSize: 17, fontWeight: "700", color: tokens.t1 },
                   ]}
                 >
                   {value}
                 </Text>
               </View>
-              <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: tokens.t1 }}>
+              <Text
+                numberOfLines={2}
+                style={{ textAlign: "center", fontSize: 13, fontWeight: "600", color: tokens.t1 }}
+              >
                 {provider}
               </Text>
               <Text
-                numberOfLines={1}
-                style={{ fontSize: 11, color: usageToneColor(tone, tokens, tokens.t3) }}
+                numberOfLines={2}
+                style={{
+                  textAlign: "center",
+                  fontSize: 12,
+                  color: usageToneColor(tone, tokens, tokens.t2),
+                }}
               >
                 {subtitle}
               </Text>

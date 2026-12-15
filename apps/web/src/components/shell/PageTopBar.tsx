@@ -13,6 +13,7 @@ export function PageTopBar(props: {
   readonly title: ReactNode;
   readonly titleLevel?: 1 | 2;
   readonly tags?: ReactNode;
+  readonly tagsClassName?: string;
   readonly actions?: ReactNode;
   readonly className?: string;
 }) {
@@ -37,7 +38,14 @@ export function PageTopBar(props: {
         </Heading>
       )}
       {props.tags ? (
-        <div className="flex min-w-0 shrink items-center gap-2 overflow-hidden">{props.tags}</div>
+        <div
+          className={cn(
+            "flex min-w-0 shrink items-center gap-2 overflow-hidden",
+            props.tagsClassName,
+          )}
+        >
+          {props.tags}
+        </div>
       ) : null}
       <div className="flex-1" />
       {props.actions || settingsTopBar?.trailingAction ? (

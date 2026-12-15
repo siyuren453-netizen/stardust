@@ -22,11 +22,14 @@ it("exposes quota details from the bar and model settings from the composer", ()
     new URL("./AssistantConversationComposer.tsx", import.meta.url),
     "utf8",
   );
-  expect(view).toContain("headerMetrics.iosSubtitle");
-  expect(view).toContain("subtitle={headerMetrics.subtitle}");
+  expect(view).toMatch(
+    /<ConversationTitleButton[\s\S]*?host=\{hostLabel\}[\s\S]*?onOpen=\{openQuota\}/,
+  );
+  expect(view).toContain("contextDetails={");
+  expect(view).not.toContain("headerMetrics.iosSubtitle");
   expect(view).toMatch(/id: "subscription-quota",[\s\S]*?onPress: openQuota/);
   expect(view).toContain("<ThreadQuotaSheet");
   expect(composer).toMatch(
-    /<ComposerModelControl[\s\S]*?iconOnly=\{false\}[\s\S]*?onPress=\{onOpenModelSettings\}/,
+    /<ComposerModelControl[\s\S]*?onSelectModel=[\s\S]*?onPress=\{onOpenModelSettings\}/,
   );
 });

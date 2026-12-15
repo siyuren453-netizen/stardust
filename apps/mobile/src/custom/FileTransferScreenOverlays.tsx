@@ -1,12 +1,14 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile file transfer screen intentionally renders concise Chinese UI copy */
 
 import { Image } from "expo-image";
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Modal, View, Pressable, StyleSheet, ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
+import { Notice } from "../components/ui/Notice";
 import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
 import { cn } from "../lib/cn";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../lib/glimmerDepthSurface";
@@ -42,7 +44,12 @@ export function DownloadedImagePreviewModal(props: {
       >
         <View className="flex-row items-center justify-between gap-3 px-4 py-2.5">
           <View className="min-w-0 flex-1 gap-0.5">
-            <AppText textRole="footnote" numberOfLines={1} className="font-t3-semibold text-white">
+            <AppText
+              textRole="footnote"
+              numberOfLines={1}
+              ellipsizeMode="middle"
+              className="font-t3-semibold text-white"
+            >
               {file?.name ?? ""}
             </AppText>
             {file ? (
@@ -75,7 +82,7 @@ export function DownloadedImagePreviewModal(props: {
         </View>
 
         {file ? (
-          <View className="flex-row items-center justify-center gap-3 px-4 pt-3">
+          <View className="flex-row flex-wrap items-center justify-center gap-3 px-4 pt-3">
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`打开或分享 ${file.name}`}
@@ -319,7 +326,10 @@ export function ActiveTransferProgressCard(props: {
   if (!activeTransfer) {
     return null;
   }
-  const progressPercent = activeTransfer.percent;
+  const progressPercent =
+    activeTransfer.totalBytes === 0 && activeTransfer.bytesTransferred === 0
+      ? null
+      : activeTransfer.percent;
   const tokens = props.surface.tokens;
 
   return (
@@ -345,7 +355,6 @@ export function ActiveTransferProgressCard(props: {
           )}
           <AppText
             textRole="footnote"
-            numberOfLines={1}
             className={cn("min-w-0 flex-1 font-t3-semibold", !tokens && "text-foreground")}
             style={tokens ? { color: tokens.t1 } : undefined}
           >
@@ -353,8 +362,6 @@ export function ActiveTransferProgressCard(props: {
             {activeTransfer.batchIndex !== undefined && activeTransfer.batchTotal !== undefined
               ? ` (${activeTransfer.batchIndex}/${activeTransfer.batchTotal})`
               : ""}
-            {" · "}
-            {activeTransfer.fileName}
           </AppText>
         </View>
         <Pressable
@@ -375,24 +382,38 @@ export function ActiveTransferProgressCard(props: {
         </Pressable>
       </View>
 
-      <View
-        className={cn("overflow-hidden rounded-full", !props.surface.trackBg && "h-2 bg-subtle")}
-        style={
-          props.surface.trackBg
-            ? { height: 6, borderRadius: 3, backgroundColor: props.surface.trackBg }
-            : undefined
-        }
+      <AppText
+        textRole="footnote"
+        numberOfLines={1}
+        ellipsizeMode="middle"
+        className={cn(!tokens && "text-foreground")}
+        style={tokens ? { color: tokens.t1 } : undefined}
       >
-        <View
-          className={cn("h-full rounded-full", !tokens && "bg-primary")}
-          style={{
-            width: `${progressPercent !== null ? Math.max(4, progressPercent) : 35}%`,
-            ...(tokens ? { backgroundColor: tokens.t1, opacity: 0.86 } : null),
-          }}
-        />
-      </View>
+        {activeTransfer.fileName}
+      </AppText>
 
-      <View className="flex-row items-center justify-between">
+      {progressPercent !== null ? (
+        <View
+          accessibilityRole="progressbar"
+          accessibilityValue={{ min: 0, max: 100, now: progressPercent }}
+          className={cn("overflow-hidden rounded-full", !props.surface.trackBg && "h-2 bg-subtle")}
+          style={
+            props.surface.trackBg
+              ? { height: 6, borderRadius: 3, backgroundColor: props.surface.trackBg }
+              : undefined
+          }
+        >
+          <View
+            className={cn("h-full rounded-full", !tokens && "bg-primary")}
+            style={{
+              width: `${(activeTransfer.fraction ?? 0) * 100}%`,
+              ...(tokens ? { backgroundColor: tokens.t1, opacity: 0.86 } : null),
+            }}
+          />
+        </View>
+      ) : null}
+
+      <View className="flex-row flex-wrap items-center justify-between gap-x-2">
         <AppText
           textRole="micro"
           className={cn("tabular-nums", !tokens && "text-foreground-muted")}
@@ -420,16 +441,23 @@ export function TransferListPaginationFooter(props: {
   readonly totalCount: number;
   readonly hasMore: boolean;
   readonly loadingMore: boolean;
+  readonly error?: string | null | undefined;
   readonly isRainyWindow: boolean;
   readonly surface: SurfacePalette;
   readonly onLoadMore: () => void;
 }) {
-  if (!props.hasMore && !props.loadingMore) {
+  const gt = useGT();
+  if (!props.hasMore && !props.loadingMore && !props.error) {
     return null;
   }
   const tokens = props.surface.tokens;
   return (
-    <View className="items-center pt-4">
+    <View className="items-center gap-2 pt-4">
+      {props.error ? (
+        <View className="self-stretch">
+          <Notice message={props.error} tone="danger" icon="exclamationmark.triangle" />
+        </View>
+      ) : null}
       {props.loadingMore ? (
         <View className="flex-row items-center gap-2 py-2">
           <AppActivityIndicator
@@ -448,7 +476,7 @@ export function TransferListPaginationFooter(props: {
       ) : (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="加载更多文件"
+          accessibilityLabel={props.error ? gt("Retry") : "加载更多文件"}
           onPress={props.onLoadMore}
           className={cn(
             "flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-75",
@@ -461,7 +489,7 @@ export function TransferListPaginationFooter(props: {
           }
         >
           <SymbolView
-            name="chevron.down"
+            name={props.error ? "arrow.clockwise" : "chevron.down"}
             size={12}
             tintColor={tokens?.t2}
             tintColorClassName={tokens ? undefined : "accent-primary"}
@@ -471,8 +499,14 @@ export function TransferListPaginationFooter(props: {
             className={cn("font-t3-medium tabular-nums", !tokens && "text-primary-text")}
             style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t1 }] : undefined}
           >
-            加载更多（已显示 {props.visibleCount}
-            {props.totalCount > props.visibleCount ? ` / ${props.totalCount}` : ""}）
+            {props.error ? (
+              gt("Retry")
+            ) : (
+              <>
+                加载更多（已显示 {props.visibleCount}
+                {props.totalCount > props.visibleCount ? ` / ${props.totalCount}` : ""}）
+              </>
+            )}
           </AppText>
         </Pressable>
       )}

@@ -1,13 +1,17 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, PHONE_LOCAL_ENV_ID, ThreadId } from "@t3tools/contracts";
 import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { makeThreadShellFixture } from "../../test-fixtures";
+import { HomeCommandDeck } from "./HomeCommandDeck";
+import { makeMagpieQuotaFixture, makeThreadShellFixture } from "../../test-fixtures";
 import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
 import { HomeGlimmerStatusBar, type HomeGlimmerStatusBarProps } from "./HomeGlimmerStatusBar";
 
 const harness = vi.hoisted(() => ({
+  presentations: new Map(),
+  updateQuota: () => {},
+  refresh: vi.fn(),
   platform:
     process.env.T3_MOBILE_TEST_PLATFORM === "android" ? ("android" as const) : ("ios" as const),
   changeText: (_text: string) => {},
@@ -26,6 +30,7 @@ vi.mock("react-native", () => ({
   },
   StyleSheet: { hairlineWidth: 0.5 },
   LayoutAnimation: { configureNext: vi.fn(), Presets: { easeInEaseOut: {} } },
+  Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   TextInput: ({
     placeholder,
     onChangeText,
@@ -48,7 +53,7 @@ vi.mock("react-native", () => ({
   }: {
     children?: ReactNode;
     accessibilityLabel?: string;
-    accessibilityState?: { selected: boolean };
+    accessibilityState?: { selected?: boolean; expanded?: boolean };
     onPress?: () => void;
     onLongPress?: () => void;
     disabled?: boolean;
@@ -57,19 +62,13 @@ vi.mock("react-native", () => ({
       aria-label={accessibilityLabel}
       disabled={disabled}
       aria-pressed={accessibilityState?.selected}
+      aria-expanded={accessibilityState?.expanded}
       onClick={onPress}
       onContextMenu={onLongPress}
     >
       {children}
     </button>
   ),
-}));
-vi.mock("react-native-svg", () => ({
-  default: () => null,
-  Defs: () => null,
-  LinearGradient: () => null,
-  Rect: () => null,
-  Stop: () => null,
 }));
 vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../components/ui/AppText", () => ({
@@ -91,6 +90,41 @@ vi.mock("../../custom/phoneLocal/phoneLocalDb", () => ({
     harness.providerListeners.add(listener);
     return () => harness.providerListeners.delete(listener);
   },
+}));
+
+vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
+vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
+vi.mock("../../lib/modelOptions", () => ({ buildModelOptions: () => [] }));
+vi.mock("../../lib/appState", () => ({ useAppActive: () => true }));
+vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => makeMagpieQuotaFixture().now }));
+vi.mock("../../state/use-composer-drafts", () => ({
+  useStickyComposerModelSelection: () => null,
+  setStickyComposerModelSelection: vi.fn(),
+}));
+vi.mock("@effect/atom-react", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    harness.updateQuota = listener;
+    return () => {
+      harness.updateQuota = () => {};
+    };
+  };
+  return {
+    useAtomValue: () => useSyncExternalStore(subscribe, () => harness.presentations),
+    useAtomMount: vi.fn(),
+  };
+});
+vi.mock("../usage/usageLimitsRefresh", () => ({ limitsAutoRefreshSetAtom: harness.refresh }));
+vi.mock("../../state/presentation", () => ({ environmentPresentations: {} }));
+vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeId: "t3-code" }),
+}));
+vi.mock("../../custom/codexQuotaPool", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../custom/codexQuotaPool")>()),
+  useCodexQuotaPoolText: () => (text: string) => text,
+}));
+vi.mock("../../custom/customApiBalanceStore", () => ({
+  useMobileCustomApiBalances: () => ({ summary: { sites: [] } }),
 }));
 
 const phoneDevice = harness.platform === "android" ? "Android" : "iPhone";
@@ -162,6 +196,11 @@ describe("HomeGlimmerStatusBar", () => {
     expect(onEnvironmentChange.mock.calls).toEqual([[mac], [windows], [null]]);
     act(() => macButton.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
     expect(onOpenEnvironments).toHaveBeenCalledOnce();
+
+    screen.render({
+      environments: environments.map((entry) => ({ ...entry, connectionState: "reconnecting" })),
+    });
+    expect(screen.button("Mac Mini").textContent).toContain("Reconnecting");
 
     screen.render({
       environments: environments.map((entry) => ({ ...entry, connectionState: "offline" })),
@@ -254,7 +293,9 @@ describe("HomeGlimmerHeroSection", () => {
       expect(container.textContent).toContain("Waiting for approval");
       expect(container.textContent).toContain("Stardust · Mac Mini");
       expect(container.textContent).not.toContain("Check device list");
-      act(() => button("Review approval").click());
+      expect(container.textContent).toContain("1 in progress");
+      expect(container.querySelectorAll("button")).toHaveLength(2);
+      act(() => container.querySelector("button")!.click());
       expect(onSelectThread).toHaveBeenCalledWith(attentionThread);
       act(() => button("1 more active conversation").click());
       expect(container.textContent).toContain("Thinking");
@@ -267,6 +308,10 @@ describe("HomeGlimmerHeroSection", () => {
       expect(onQuickReplyThread).toHaveBeenCalledWith(runningThread, "Keep the existing filters.");
       expect(container.querySelector("input")).toBeNull();
 
+      act(() => button("Show fewer active conversations").click());
+      expect(container.textContent).not.toContain("Check device list");
+      render([], [runningThread, makeThreadShellFixture({ id: ThreadId.make("second") })]);
+      expect(container.textContent).toContain("2 in progress");
       render([], [runningThread]);
       expect(container.textContent).toContain("Check device list");
       expect(container.textContent).not.toContain("Review approval");
@@ -275,5 +320,127 @@ describe("HomeGlimmerHeroSection", () => {
     } finally {
       act(() => root.unmount());
     }
+  });
+});
+
+describe("HomeCommandDeck quota", () => {
+  it("expands readings for one host, opens its limits and pauses refresh while hidden or offline", () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _cleanup = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    const onOpenUsage = vi.fn();
+    const summary = () => container.querySelector("button")!;
+    const render = (selected: EnvironmentId | null = null, visible = true) =>
+      act(() => {
+        harness.updateQuota();
+        root.render(
+          <HomeCommandDeck
+            appearance="dark"
+            isRainyWindow={false}
+            visible={visible}
+            selectedEnvironmentId={selected}
+            devices={{
+              environments: [],
+              runningThreads: [],
+              attentionThreads: [],
+              onEnvironmentChange: vi.fn(),
+            }}
+            activity={{
+              attentionThreads: [],
+              runningThreads: [],
+              getThreadSubtitle: () => "",
+              onSelectThread: vi.fn(),
+            }}
+            onOpenUsage={onOpenUsage}
+          />,
+        );
+      });
+
+    const { providers, usageLimitSources } = makeMagpieQuotaFixture();
+    const first = EnvironmentId.make("mac-mini");
+    harness.presentations = new Map([
+      [
+        first,
+        {
+          connection: { phase: "connected" },
+          serverConfig: { providers, usageLimitSources },
+        },
+      ],
+    ]);
+    render();
+    expect(summary().getAttribute("aria-expanded")).toBe("false");
+    expect(summary().textContent).toContain("Codex");
+    expect(summary().textContent).toContain("70%");
+    expect(container.textContent).not.toContain("96%");
+    expect(harness.refresh).toHaveBeenLastCalledWith("mac-mini");
+    act(() => summary().click());
+    expect(onOpenUsage).not.toHaveBeenCalled();
+    expect(summary().getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain("96%");
+    act(() => container.querySelectorAll("button")[1]!.click());
+    expect(onOpenUsage).toHaveBeenCalledOnce();
+    expect(onOpenUsage).toHaveBeenLastCalledWith(first);
+    act(() => summary().click());
+    expect(container.textContent).not.toContain("96%");
+
+    render(first, false);
+    expect(harness.refresh).toHaveBeenLastCalledWith("");
+    render(EnvironmentId.make(PHONE_LOCAL_ENV_ID));
+    expect(summary()).toBeNull();
+    expect(harness.refresh).toHaveBeenLastCalledWith("");
+
+    const second = EnvironmentId.make("second");
+    render(second);
+    expect(summary()).toBeNull();
+    expect(harness.refresh).toHaveBeenLastCalledWith("");
+    harness.presentations = new Map(harness.presentations).set(second, {
+      connection: { phase: "connected" },
+      serverConfig: { providers: [] },
+    });
+    render(second);
+    expect(summary().textContent).toContain("No limits available");
+    expect(summary().hasAttribute("aria-expanded")).toBe(false);
+    expect(container.textContent).not.toContain("70%");
+    expect(harness.refresh).toHaveBeenLastCalledWith("second");
+    act(() => summary().click());
+    expect(onOpenUsage).toHaveBeenCalledTimes(2);
+    expect(onOpenUsage).toHaveBeenLastCalledWith(second);
+
+    harness.presentations = new Map(harness.presentations).set(first, {
+      connection: { phase: "reconnecting" },
+      serverConfig: { providers, usageLimitSources },
+    });
+    render(first);
+    expect(summary().textContent).toContain("Reconnecting");
+    expect(container.textContent).not.toContain("70%");
+    expect(harness.refresh).toHaveBeenLastCalledWith("");
+
+    harness.presentations = new Map(harness.presentations).set(first, {
+      connection: { phase: "offline" },
+      serverConfig: { providers, usageLimitSources },
+    });
+    render(first);
+    expect(summary().textContent).toContain("Offline");
+    expect(summary().getAttribute("aria-label")).not.toContain("70%");
+    expect(container.textContent).not.toContain("70%");
+    expect(harness.refresh).toHaveBeenLastCalledWith("");
+    act(() => summary().click());
+    expect(container.textContent).toContain("Offline");
+    expect(container.textContent).toContain("70%");
+    act(() => container.querySelectorAll("button")[1]!.click());
+    expect(onOpenUsage).toHaveBeenCalledTimes(3);
+    expect(onOpenUsage).toHaveBeenLastCalledWith(first);
+
+    harness.presentations = new Map(harness.presentations).set(second, {
+      connection: { phase: "connected" },
+      serverConfig: { providers, usageLimitSources },
+    });
+    render(second);
+    expect(summary().getAttribute("aria-expanded")).toBe("false");
+
+    harness.presentations = new Map();
+    render();
+    expect(summary()).toBeNull();
   });
 });

@@ -219,8 +219,8 @@ export function fileTransferHostSectionContent({
             </View>
 
             {/* Search & sort */}
-            <View className="flex-row items-center gap-2">
-              <View className="relative min-w-0 flex-1 justify-center">
+            <View className="flex-row flex-wrap items-center gap-2">
+              <View className="relative min-w-[144px] flex-1 justify-center">
                 <View
                   pointerEvents="none"
                   className="absolute left-2.5 z-10 items-center justify-center"
@@ -240,7 +240,7 @@ export function fileTransferHostSectionContent({
                   returnKeyType="search"
                   style={[
                     {
-                      height: 36,
+                      minHeight: 36,
                       paddingLeft: 32,
                       paddingRight: hostSearchDraft.length > 0 ? 30 : 10,
                       paddingVertical: 0,

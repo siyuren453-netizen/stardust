@@ -99,44 +99,54 @@ export function ComposerFooterBar({
         <div
           data-chat-composer-footer="true"
           className={cn(
-            "flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden px-2 pb-2",
+            "flex min-w-0 flex-wrap items-center gap-1 px-2 pb-2",
             props.hasPendingUserInputs && "pt-2",
             props.showMobilePendingAnswerActions &&
               props.speechInput.state.phase === "idle" &&
               "hidden sm:flex",
           )}
         >
-          {composerAttachButton && !props.dictationTakesFooter ? (
-            <div data-composer-attach-slot="true" className="flex shrink-0 items-center">
-              {composerAttachButton}
+          <div
+            className={cn(
+              "flex min-w-0 grow items-center gap-1",
+              props.controlsBarProps.desktopConversation && !props.controlsBarProps.compactFooter
+                ? "basis-96"
+                : "basis-64",
+              props.dictationTakesFooter && "hidden",
+            )}
+          >
+            {composerAttachButton ? (
+              <div data-composer-attach-slot="true" className="flex shrink-0 items-center">
+                {composerAttachButton}
+              </div>
+            ) : null}
+            {props.assistantLiveToggle ? (
+              <div className="flex shrink-0 items-center">{props.assistantLiveToggle}</div>
+            ) : null}
+            <div
+              ref={attachExpandedComposerControls}
+              data-chat-composer-controls="footer"
+              data-chat-composer-footer-controls="true"
+              className="relative flex min-w-0 flex-1 items-center gap-1"
+            >
+              {composerControls}
             </div>
-          ) : null}
-          {!props.dictationTakesFooter && props.assistantLiveToggle ? (
-            <div className="flex shrink-0 items-center">{props.assistantLiveToggle}</div>
-          ) : null}
+          </div>
           <div
             data-chat-composer-actions="right"
             data-chat-composer-transition-actions="true"
             data-chat-composer-primary-actions-compact={
               props.isComposerPrimaryActionsCompact ? "true" : "false"
             }
-            className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-1 sm:gap-1.5"
+            className={cn(
+              "ms-auto flex min-w-0 max-w-full items-center justify-end gap-1 sm:gap-1.5",
+              props.dictationTakesFooter ? "flex-1" : "flex-wrap",
+            )}
           >
-            <div
-              ref={attachExpandedComposerControls}
-              data-chat-composer-controls="footer"
-              data-chat-composer-footer-controls="true"
-              className={cn(
-                "relative flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden",
-                props.dictationTakesFooter && "hidden",
-              )}
-            >
-              {composerControls}
-            </div>
             {!props.dictationTakesFooter ? (
               <div
                 data-composer-leading
-                className="flex min-w-0 shrink items-center gap-1 overflow-hidden"
+                className="flex min-w-0 flex-wrap items-center justify-end gap-1"
               >
                 {props.footerLeading}
               </div>

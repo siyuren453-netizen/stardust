@@ -684,7 +684,6 @@ it("saves the first login from a masked account and reopens it without filling s
     });
     expect(el.querySelector("aside")).toBeNull();
     expect(el.textContent).not.toContain("未保存登录信息");
-    await click("sa•••");
     await click("编辑登录信息");
     expect(el.querySelector("aside")?.textContent).toContain("编辑登录信息");
     expect(
@@ -766,6 +765,10 @@ it("only reads a requested login field on tap and discards a late response after
     await act(async () => root.render(<AiGuardTool />));
     await click("密码库");
     expect(el.textContent).toContain("笔记");
+    const actions = Array.from(el.querySelectorAll("button"))
+      .map((button) => button.textContent)
+      .filter((value) => value?.startsWith("复制"));
+    expect(actions).toEqual(["复制密码", "复制账号", "复制验证码"]);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
@@ -790,6 +793,12 @@ it("only reads a requested login field on tap and discards a late response after
       expect(el.textContent).toContain("已复制");
       expect(el.textContent).not.toContain(`fixture-${field}`);
     }
+    probe.call.mockResolvedValueOnce({ ok: true, json: async () => ({ value: "private" }) });
+    probe.copy.mockResolvedValueOnce(false);
+    await click("复制密码");
+    expect(el.textContent).toContain("复制失败");
+    expect(el.textContent).not.toContain("已复制");
+    expect(el.textContent).not.toContain("private");
     const pending = Promise.withResolvers<{
       ok: boolean;
       json: () => Promise<{ value: string }>;
@@ -798,7 +807,7 @@ it("only reads a requested login field on tap and discards a late response after
     await click("复制密码");
     await click("账号");
     await act(async () => pending.resolve({ ok: true, json: async () => ({ value: "late" }) }));
-    expect(probe.copy).toHaveBeenCalledTimes(3);
+    expect(probe.copy).toHaveBeenCalledTimes(4);
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();
@@ -1048,12 +1057,22 @@ it("uses service brands for saved and unsaved entries while keeping the vault ma
     await act(async () => root.render(<AiGuardTool />));
     await click("密码库");
     const brands = () => Array.from(el.querySelectorAll("i"), (e) => e.getAttribute("data-brand"));
-    expect(brands()).toEqual(["codex", "antigravity"]);
-    expect(el.textContent).not.toContain("un•••ed");
-    await click("未保存登录信息");
     expect(brands()).toEqual(["codex", "antigravity", "devin"]);
     expect(el.textContent).toContain("un•••ed");
     expect(el.textContent).not.toContain("unlinked");
+    const copies = () =>
+      Array.from(el.querySelectorAll("button")).filter((b) => b.textContent === "复制密码");
+    expect(copies()).toHaveLength(2);
+    await click("示例登录");
+    expect(copies()).toHaveLength(1);
+    await click("未保存登录信息");
+    expect(brands()).toEqual(["codex", "antigravity"]);
+    expect(el.textContent).not.toContain("un•••ed");
+    await click("未保存登录信息");
+    expect(el.textContent).toContain("un•••ed");
+    expect(copies()).toHaveLength(1);
+    await click("示例登录");
+    expect(copies()).toHaveLength(2);
     await click("还原备份");
     expect(el.querySelector("aside")?.textContent).toContain("选择加密备份");
     expect(el.querySelector("aside")?.textContent).not.toContain("选择 CSV 文件");

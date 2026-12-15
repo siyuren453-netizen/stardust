@@ -22,6 +22,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
+  keepExplicitTraitOptions,
 } from "@t3tools/shared/model";
 
 import type { DraftId } from "../../composerDraftStore";
@@ -262,7 +263,15 @@ export function getReasoningTraitStep(input: {
     (option) => choices.includes(option),
   );
   const change = next && getTraitSelectChange(selected, descriptor, input.prompt, next.id);
-  return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;
+  const modelOptions =
+    change &&
+    keepExplicitTraitOptions(
+      selected.descriptors,
+      input.modelOptions,
+      change.modelOptions,
+      descriptor.id,
+    );
+  return change && modelOptions ? { prompt: change.prompt, modelOptions } : null;
 }
 
 export interface TraitsMenuContentProps {

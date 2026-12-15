@@ -4,7 +4,7 @@ import {
   type GuardView,
 } from "@t3tools/shared/custom/guard";
 import { type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { AppText as Text } from "../components/ui/AppText";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 
@@ -19,7 +19,9 @@ export function Card({ children }: { children: ReactNode }) {
         backgroundColor: t.surfaceCardSolid,
         borderRadius: 16,
         borderCurve: "continuous",
-        paddingHorizontal: 14,
+        paddingHorizontal: 12,
+        borderColor: t.hairline,
+        borderWidth: StyleSheet.hairlineWidth,
       }}
     >
       {children}
@@ -30,28 +32,27 @@ export function Link({
   label,
   onPress,
   disabled,
-  destructive,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
-  destructive?: boolean;
 }) {
   const t = useGlimmerDepthTokens();
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({
         opacity: disabled ? 0.4 : pressed ? 0.65 : 1,
-        minHeight: 38,
+        minHeight: 44,
+        minWidth: 44,
+        maxWidth: "100%",
         justifyContent: "center",
       })}
     >
-      <Text style={{ fontSize: 14, fontWeight: "500", color: destructive ? t.bad : t.accentText }}>
-        {label}
-      </Text>
+      <Text style={{ fontSize: 14, fontWeight: "500", color: t.accentText }}>{label}</Text>
     </Pressable>
   );
 }
@@ -59,10 +60,21 @@ export function DetailRows({ rows }: { rows: string[][] }) {
   const t = useGlimmerDepthTokens();
   if (!rows.length) return null;
   return (
-    <View style={{ gap: 9, paddingVertical: 10 }}>
+    <View
+      style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 20, rowGap: 5, paddingBottom: 8 }}
+    >
       {rows.map(([name, value]) => (
-        <View key={name} style={space}>
-          <Text style={{ color: t.t2, fontSize: 13 }}>{name}</Text>
+        <View
+          key={name}
+          style={{
+            ...space,
+            alignItems: "flex-start",
+            flexBasis: 220,
+            flexGrow: 1,
+            maxWidth: "100%",
+          }}
+        >
+          <Text style={{ maxWidth: "45%", color: t.t2, fontSize: 13 }}>{name}</Text>
           <Text selectable style={{ flex: 1, textAlign: "right", fontSize: 13, color: t.t1 }}>
             {value || "–"}
           </Text>

@@ -127,14 +127,17 @@ it("shows remaining quota in the card and disambiguates same-name accounts", () 
   expect(markup).toContain("Antigravity · DESKTOP-GKL51MT");
 });
 
-it("renders five accounts and a details tile in three complete rows", () => {
+it.each([4, 5, 6])("keeps the full list accessible with %i accounts in the grid", (count) => {
   const markup = renderCard(
-    Array.from({ length: 5 }, (_, index) => account(String(index), `Account ${index + 1}`, 100)),
+    Array.from({ length: count }, (_, index) =>
+      account(String(index), `Account ${index + 1}`, 100),
+    ),
   );
-  expect(markup.match(/data-testid="usage-account-grid-row"><button/g)).toHaveLength(3);
-  expect(markup.match(/data-testid="usage-account-grid-cell"/g)).toHaveLength(6);
-  expect(markup).toContain("Account details");
-  expect(markup).toContain("Account 5");
+  const rows = Math.ceil(count / 2);
+  expect(markup.match(/data-testid="usage-account-grid-row"><button/g)).toHaveLength(rows);
+  expect(markup.match(/data-testid="usage-account-grid-cell"/g)).toHaveLength(rows * 2);
+  expect(markup.match(/Account details/g)).toHaveLength(1);
+  expect(markup).toContain(`Account ${count}`);
 });
 
 it("previews the first five accounts in a larger pool", () => {

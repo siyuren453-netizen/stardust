@@ -8,7 +8,7 @@ import { Chip } from "../components/ui/Chip";
 import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { formatFileTransferSize } from "./fileTransfer";
-import { retryFailedFileTransfer, dismissFailedFileTransfer } from "./fileTransferManager";
+import { dismissFailedFileTransfer } from "./fileTransferManager";
 import { ActiveTransferProgressCard } from "./FileTransferScreenOverlays";
 import type { useFileTransferScreenData } from "./useFileTransferScreenData";
 import type { createFileTransferScreenActions } from "./createFileTransferScreenActions";
@@ -28,11 +28,12 @@ export function useFileTransferScreenHeaderContent({
   isRainyWindow,
   surface,
   handleCancelActiveTransfer,
+  handleRetryTransfer,
   handleClear,
   handleSendText,
   transferLifecycle,
   transferBusy,
-  connection,
+  pickingUpload,
   maxFileBytes,
 }: Pick<
   ReturnType<typeof useFileTransferScreenData>,
@@ -51,12 +52,12 @@ export function useFileTransferScreenHeaderContent({
   | "surface"
   | "transferLifecycle"
   | "transferBusy"
-  | "connection"
+  | "pickingUpload"
   | "maxFileBytes"
 > &
   Pick<
     ReturnType<typeof createFileTransferScreenActions>,
-    "handleCancelActiveTransfer" | "handleClear" | "handleSendText"
+    "handleCancelActiveTransfer" | "handleRetryTransfer" | "handleClear" | "handleSendText"
   >) {
   const gt = useGT();
   const m = useMessages();
@@ -101,6 +102,7 @@ export function useFileTransferScreenHeaderContent({
           accessibilityRole="tablist"
           style={{
             flexDirection: "row",
+            flexWrap: "wrap",
             maxWidth: "100%",
             padding: 3,
             gap: 3,
@@ -163,12 +165,11 @@ export function useFileTransferScreenHeaderContent({
                 })}
               >
                 <AppText
-                  numberOfLines={1}
-                  maxFontSizeMultiplier={1.25}
                   style={[
                     GLIMMER_TABULAR_NUM_STYLE,
                     {
                       fontSize: 13,
+                      textAlign: "center",
                       fontWeight: active ? "500" : "400",
                       color: active ? depthTokens.t1 : depthTokens.t2,
                     },
@@ -249,6 +250,7 @@ export function useFileTransferScreenHeaderContent({
               accessibilityRole="button"
               hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               disabled={!canSendPaste}
+              accessibilityState={{ disabled: !canSendPaste, busy: sendingText }}
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
                 void handleSendText();
@@ -272,7 +274,7 @@ export function useFileTransferScreenHeaderContent({
                   color: canSendPaste ? depthTokens.accentFg : depthTokens.t1,
                 }}
               >
-                {m(msg("Send"))}
+                {m(sendingText ? msg("Sending…") : msg("Send"))}
               </AppText>
             </Pressable>
           </View>
@@ -282,6 +284,9 @@ export function useFileTransferScreenHeaderContent({
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
+              flexWrap: "wrap",
+              columnGap: 8,
+              rowGap: 3,
               paddingHorizontal: 2,
             }}
           >
@@ -316,24 +321,20 @@ export function useFileTransferScreenHeaderContent({
                 gap: 6,
               }}
             >
-              <AppText textRole="body" numberOfLines={1} style={{ color: depthTokens.t1 }}>
+              <AppText textRole="body" numberOfLines={2} style={{ color: depthTokens.t1 }}>
                 {failure.direction === "upload"
                   ? gt("Upload failed: {name}", { name: failure.fileName })
                   : gt("Download failed: {name}", { name: failure.fileName })}
               </AppText>
-              <AppText
-                textRole="caption"
-                style={{ color: depthTokens.paceOverText }}
-                numberOfLines={2}
-              >
+              <AppText textRole="caption" style={{ color: depthTokens.paceOverText }}>
                 {failure.reason}
               </AppText>
-              <View className="flex-row gap-2">
+              <View className="flex-row flex-wrap gap-2">
                 <Button
                   label={gt("Retry")}
                   size="compact"
-                  disabled={!isConnected || transferBusy}
-                  onPress={() => retryFailedFileTransfer(hostKey, failure.id, connection)}
+                  disabled={!isConnected || transferBusy || pickingUpload}
+                  onPress={() => handleRetryTransfer(failure.id)}
                 />
                 <Button
                   label={gt("Dismiss")}

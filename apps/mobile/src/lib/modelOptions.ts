@@ -600,6 +600,27 @@ export function buildModelOptions(
   return [...options.values()];
 }
 
+export function buildComposerModelOptions(
+  config: T3ServerConfig | null | undefined,
+  selection: ModelSelection | null,
+  lockedInstanceId: ModelSelection["instanceId"] | undefined,
+  projectId: ProjectId | null,
+) {
+  // Hidden models stay out of the picker, but an existing conversation still needs
+  // the active model's controls. The catalog applies project and provider checks first.
+  const catalog = buildModelOptions(config, selection, lockedInstanceId, projectId, true);
+  return {
+    modelOptions: catalog.filter((option) => !option.isHidden),
+    currentModelOption: selection
+      ? (catalog.find(
+          (option) =>
+            option.selection.instanceId === selection.instanceId &&
+            option.selection.model === selection.model,
+        ) ?? null)
+      : null,
+  };
+}
+
 export function isCodexQuotaPoolActiveForConfig(
   config: T3ServerConfig | null | undefined,
   projectId: ProjectId | null,

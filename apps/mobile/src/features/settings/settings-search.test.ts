@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { filterSettingsSections } from "./settings-search";
 
 const SECTIONS = [
-  { rows: [{ id: "usage", label: "Usage" }] },
+  { rows: [{ id: "SettingsUsage", label: "Usage" }] },
   {
     title: "Connections",
     rows: [
@@ -59,9 +59,18 @@ describe("filterSettingsSections", () => {
       expected: [["Server settings", ["Provider accounts"]]],
     },
     { query: "usage", expected: [[null, ["Usage"]]] },
+    { query: "额度", expected: [[null, ["Usage"]]] },
+    { query: "tokens", expected: [[null, ["Usage"]]] },
     { query: "zzzz", expected: [] },
   ])("$query", ({ query, expected }) => {
     expect(visible(query)).toEqual(expected);
+  });
+
+  it("finds the connection page even when its title is the computer name", () => {
+    const rows = [{ id: "SettingsEnvironments", label: "Mac mini" }];
+    for (const query of ["Environments", "电脑", "Mac mini"]) {
+      expect(filterSettingsSections([{ rows }], query)).toEqual([{ rows }]);
+    }
   });
 
   it("drops sections that start empty", () => {

@@ -1,3 +1,6 @@
+import { ConversationTitleButton } from "../../components/ConversationTitleButton";
+import { ContextUsagePill } from "../../custom/ContextUsagePill";
+import { deriveMobileContextLiquidState } from "../../custom/contextLiquid";
 import { LegendList } from "@legendapp/list/react-native";
 import { useGT, useLocale, useMessages } from "gt-react-native";
 import { AssistantConversationComposer } from "./AssistantConversationComposer";
@@ -27,14 +30,8 @@ import { VideoPreviewModal } from "../../components/ui/VideoPreviewModal";
 import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { ThreadQuotaSheet } from "../../custom/ThreadQuotaBar";
 import { refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
-import { useCodexQuotaPoolText } from "../../custom/codexQuotaPool";
-import {
-  buildThreadHeaderMetrics,
-  useThreadHeaderMetricsText,
-} from "../../custom/threadHeaderMetrics";
 import { useEnvironments } from "../../state/environments";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useNowMinuteMs } from "../../lib/clock";
 
 import { AssistantAvatarSvg } from "../../custom/AssistantHubPanel";
 
@@ -158,47 +155,20 @@ export function AssistantConversationView({
     serverConfig?.environment.label?.trim() ||
     environments.find((environment) => environment.environmentId === environmentId)?.label ||
     null;
-  const headerMetrics = buildThreadHeaderMetrics({
-    serverConfig,
-    activeSelection: currentModelSelection,
-    projection,
-    hostLabel,
-    text: useThreadHeaderMetricsText(),
-    now: useNowMinuteMs(),
-    connected: props.connectionPhase === "connected",
-    quotaText: useCodexQuotaPoolText(),
-  });
   const openQuota = () => {
     Keyboard.dismiss();
     void Haptics.selectionAsync().catch(() => undefined);
     setQuotaOpen(true);
-    void refreshEnvironmentLimits(appAtomRegistry, environmentId, { automatic: true });
+    if (props.connectionPhase === "connected")
+      void refreshEnvironmentLimits(appAtomRegistry, environmentId, { automatic: true });
   };
   const headerTitle = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={[conversationTitle, headerMetrics.iosSubtitle].join(" · ")}
-      accessibilityHint={gt("Subscription quota, tap to view details")}
-      onPress={openQuota}
-      className="min-h-[44px] justify-center"
-    >
-      <AppText
-        className="font-t3-semibold text-foreground"
-        style={{ fontSize: 15, lineHeight: 16 }}
-        numberOfLines={1}
-      >
-        {conversationTitle}
-      </AppText>
-      <AppText
-        className="text-foreground-muted"
-        style={{ fontSize: 11, lineHeight: 12 }}
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.75}
-      >
-        {headerMetrics.iosSubtitle}
-      </AppText>
-    </Pressable>
+    <ConversationTitleButton
+      title={conversationTitle}
+      host={hostLabel}
+      connected={props.connectionPhase === "connected"}
+      onOpen={openQuota}
+    />
   );
 
   const moreActions: AppBarMenu = {
@@ -262,9 +232,9 @@ export function AssistantConversationView({
       <View className="flex-1">
         <WorkspacePageBar
           title={conversationTitle}
-          subtitle={headerMetrics.subtitle}
-          iosTitleContent={headerTitle}
-          optionsVersion={headerMetrics.iosSubtitle}
+          subtitle={hostLabel ?? undefined}
+          titleContent={headerTitle}
+          optionsVersion={[hostLabel, props.connectionPhase]}
           onBack={props.onBack}
           menus={[moreActions]}
         />
@@ -757,6 +727,15 @@ export function AssistantConversationView({
           environmentId={environmentId}
           serverConfig={serverConfig}
           activeSelection={currentModelSelection}
+          contextDetails={
+            <ContextUsagePill
+              embedded
+              state={deriveMobileContextLiquidState(projection)}
+              appearance={props.themeAppearance}
+              canCompact={conversation.canCompact}
+              onCompact={conversation.compactContext}
+            />
+          }
           connected={props.connectionPhase === "connected"}
           appearance={props.themeAppearance}
           onOpenModelPicker={operateDenied ? undefined : conversation.onOpenModelSettings}

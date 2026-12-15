@@ -7,6 +7,7 @@ import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
+import { Notice } from "../components/ui/Notice";
 import { Chip } from "../components/ui/Chip";
 import { cn } from "../lib/cn";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../lib/glimmerDepthSurface";
@@ -25,10 +26,11 @@ export function fileTransferDownloadsSectionContent({
   downloadedFiles,
   downloadedTotalBytes,
   downloadsLoading,
+  downloadsError,
+  downloadsActionBusy,
   clearingDownloads,
   refreshDownloadedFilesNow,
   surface,
-  deletingDownloadId,
   handleClearAllDownloads,
   downloadSearchDraft,
   setDownloadSearchDraft,
@@ -44,9 +46,9 @@ export function fileTransferDownloadsSectionContent({
   | "downloadedFiles"
   | "downloadedTotalBytes"
   | "downloadsLoading"
+  | "downloadsError"
   | "clearingDownloads"
   | "surface"
-  | "deletingDownloadId"
   | "downloadSearchDraft"
   | "setDownloadSearchDraft"
   | "setDownloadsVisibleLimit"
@@ -58,6 +60,7 @@ export function fileTransferDownloadsSectionContent({
     ReturnType<typeof createFileTransferScreenActions>,
     | "tokens"
     | "refreshDownloadedFilesNow"
+    | "downloadsActionBusy"
     | "handleClearAllDownloads"
     | "downloadCategoryCounts"
     | "downloadsFilterActive"
@@ -70,6 +73,9 @@ export function fileTransferDownloadsSectionContent({
   const downloadsHeaderElement = (
     <View className={cn("gap-3", !tokens && "pb-3")}>
       {sharedTopHeader}
+      {downloadsError ? (
+        <Notice message={downloadsError} tone="danger" icon="exclamationmark.triangle" />
+      ) : null}
 
       {/* Overview section: total count, storage usage, refresh & clear all */}
       <View
@@ -108,9 +114,11 @@ export function fileTransferDownloadsSectionContent({
                     : undefined
                 }
               >
-                {downloadedFiles.length > 0
-                  ? `${downloadedFiles.length} 个文件 · 共 ${formatFileTransferSize(downloadedTotalBytes)}`
-                  : "暂无已下载文件 · 共 0 B"}
+                {!downloadsLoaded
+                  ? null
+                  : downloadedFiles.length > 0
+                    ? `${downloadedFiles.length} 个文件 · 共 ${formatFileTransferSize(downloadedTotalBytes)}`
+                    : "暂无已下载文件 · 共 0 B"}
               </AppText>
             </View>
             <AppText
@@ -132,7 +140,7 @@ export function fileTransferDownloadsSectionContent({
           ) : null}
         </View>
 
-        <View className="flex-row items-center justify-end gap-2">
+        <View className="flex-row flex-wrap items-center justify-end gap-2">
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="刷新已下载列表"
@@ -166,15 +174,12 @@ export function fileTransferDownloadsSectionContent({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="清空全部已下载文件"
-            disabled={
-              downloadedFiles.length === 0 || clearingDownloads || deletingDownloadId !== null
-            }
+            disabled={downloadedFiles.length === 0 || downloadsActionBusy}
             onPress={handleClearAllDownloads}
             className={cn(
               "flex-row items-center gap-1.5 rounded-full px-3 py-1.5 active:opacity-70",
               !tokens && "rounded-xl border border-border-subtle bg-subtle",
-              (downloadedFiles.length === 0 || clearingDownloads || deletingDownloadId !== null) &&
-                "opacity-45",
+              (downloadedFiles.length === 0 || downloadsActionBusy) && "opacity-45",
             )}
             style={
               tokens
@@ -320,12 +325,14 @@ export function fileTransferDownloadsSectionContent({
   );
 
   const downloadsEmptyElement = !downloadsLoaded ? (
-    <View className="items-center justify-center py-10">
-      <AppActivityIndicator
-        color={tokens?.lampText}
-        colorClassName={tokens ? undefined : "accent-primary"}
-      />
-    </View>
+    downloadsError ? null : (
+      <View className="items-center justify-center py-10">
+        <AppActivityIndicator
+          color={tokens?.lampText}
+          colorClassName={tokens ? undefined : "accent-primary"}
+        />
+      </View>
+    )
   ) : downloadedFiles.length === 0 ? (
     <View
       className={cn(

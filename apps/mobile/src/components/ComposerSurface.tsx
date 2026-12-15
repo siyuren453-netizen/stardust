@@ -196,13 +196,13 @@ export function ComposerSurface(props: {
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
     <Animated.View
-      className="shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
+      className="shadow-[0_3px_14px] shadow-adaptive-black-a15-a35"
       layout={layoutTransition}
       style={[
         animatedShapeStyle,
         Platform.OS === "android"
           ? {
-              elevation: 4,
+              elevation: 2,
               shadowColor: "#000000",
               backgroundColor: colors["--color-composer-surface"],
             }

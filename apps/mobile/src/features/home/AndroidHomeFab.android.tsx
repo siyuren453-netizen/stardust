@@ -41,8 +41,21 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
     ? floatingTabsMetrics(enabledTabs.length + 1, scale, fabSize, barWidth).height
     : fabSize;
   const workspace = useWorkspaceTabs();
-  const bottomClearance = insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size;
-  const context = floatingTabsEnabled && workspace ? { ...workspace, bottomClearance } : workspace;
+  const showCompose =
+    !props.disabled && (!props.sidebar || floatingTabsEnabled) && state.hasConnections;
+  const position = floatingTabsEnabled
+    ? { right: FLOATING_TABS.edge, bottom: insets.bottom + FLOATING_TABS.bottom }
+    : androidHomeFabPosition(insets.bottom, props.sidebar);
+  const context =
+    workspace && (floatingTabsEnabled || showCompose)
+      ? {
+          ...workspace,
+          bottomClearance: Math.max(
+            workspace.bottomClearance,
+            position.bottom + size + FLOATING_TABS.edge,
+          ),
+        }
+      : workspace;
   const scrollState = useRef({ anchor: 0, expanded: true });
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -62,24 +75,14 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
       <WorkspaceTabsContext value={context}>
         <FabScrollContext value={onScroll}>{props.children}</FabScrollContext>
       </WorkspaceTabsContext>
-      {!props.disabled &&
-      (!props.sidebar || floatingTabsEnabled) &&
-      state.hasConnections &&
-      layoutWidth !== null ? (
+      {showCompose && layoutWidth !== null ? (
         <ScrollComposeButton
           key={`${appearance.baseFontSize}:${fontScale}:${layoutWidth}`}
           size={size}
           expanded={floatingTabsEnabled ? false : expanded}
           onPress={props.onStartNewTask}
           className="absolute"
-          style={
-            floatingTabsEnabled
-              ? {
-                  right: FLOATING_TABS.edge,
-                  bottom: insets.bottom + FLOATING_TABS.bottom,
-                }
-              : androidHomeFabPosition(insets.bottom, props.sidebar)
-          }
+          style={position}
         />
       ) : null}
     </View>

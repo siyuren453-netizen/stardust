@@ -113,7 +113,7 @@ import {
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { findModelForOptions, modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
@@ -2708,13 +2708,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       for (const instanceId of ranked) {
         const adapter = yield* providerAdapters.get(instanceId).pipe(Effect.option);
         if (Option.isNone(adapter)) continue;
-        const model = providerFallbackModelSelection(
-          instanceId,
-          source,
-          true,
-          context.providers.find((provider) => provider.instanceId === instanceId)?.models,
-        );
-        if (model !== null) return model;
+        const provider = context.providers.find((candidate) => candidate.instanceId === instanceId);
+        if (provider === undefined || exhaustedUsageWindow(provider, context.now, source.model))
+          continue;
+        if (findModelForOptions(provider.models, source.model, "codex") !== undefined) {
+          return { ...source, instanceId };
+        }
       }
       return source;
     },
@@ -2766,7 +2765,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )?.models;
               return (
                 !models?.length ||
-                models.some((model) => model.slug === source.modelSelection.model)
+                findModelForOptions(models, source.modelSelection.model, "codex") !== undefined
               );
             }),
             attemptedInstanceIds: attempted,
@@ -10874,23 +10873,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
 
       const now = command.createdAt ?? (yield* DateTime.now);
-      if (providerRegistry !== undefined) {
-        const provider = (yield* providerRegistry.getProviders).find(
-          ({ instanceId }) => instanceId === command.modelSelection.instanceId,
-        );
-        const blocked = exhaustedUsageWindow(
-          provider,
-          DateTime.toEpochMillis(now),
-          command.modelSelection.model,
-        );
-        if (blocked !== undefined) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: `Target model ${command.modelSelection.model} has exhausted ${blocked.label}.`,
-          });
-        }
-      }
       const taskNodeId = idAllocator.derive.delegatedTaskNode({
         commandId: command.commandId,
       });
@@ -11027,6 +11009,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: `Delegated child thread ${childThreadId} did not create a run.`,
         });
+      }
+      // Check the routed account while the child events are still uncommitted. The
+      // requested account may be exhausted even though its pool can serve the model.
+      if (providerRegistry !== undefined) {
+        const provider = (yield* providerRegistry.getProviders).find(
+          ({ instanceId }) => instanceId === childRun.providerInstanceId,
+        );
+        const blocked = exhaustedUsageWindow(
+          provider,
+          DateTime.toEpochMillis(now),
+          childRun.modelSelection.model,
+        );
+        if (blocked !== undefined) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Target model ${childRun.modelSelection.model} has exhausted ${blocked.label}.`,
+          });
+        }
       }
       const taskEvent = {
         threadId: command.parentThreadId,
@@ -17914,7 +17915,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : providerFallbackModelSelection(
               target.instanceId,
               source.modelSelection,
-              sourceAdapter.driver === adapter.value.driver,
+              sourceAdapter.driver === adapter.value.driver ? adapter.value.driver : undefined,
               metadata?.models,
             );
       if (modelSelection === null) continue;

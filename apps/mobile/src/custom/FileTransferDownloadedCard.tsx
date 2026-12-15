@@ -180,7 +180,13 @@ export function DownloadedFileCard(props: {
         </View>
 
         <View
-          style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 }}
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "flex-end",
+            gap: 8,
+          }}
         >
           <Pressable
             accessibilityRole="button"
@@ -348,7 +354,7 @@ export function DownloadedFileCard(props: {
         </Pressable>
       </View>
 
-      <View className="flex-row items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
+      <View className="flex-row flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={primaryActionA11yLabel}

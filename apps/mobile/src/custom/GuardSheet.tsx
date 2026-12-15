@@ -75,12 +75,13 @@ export function GuardSheet({
     >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           paddingHorizontal: 18,
           paddingTop: 12,
           paddingBottom: 28,
-          gap: 14,
+          gap: 12,
         }}
       >
         {formDescription(form, text) ? (
@@ -91,12 +92,14 @@ export function GuardSheet({
         {form.kind === "importLogins" ? (
           <>
             <Button
+              fullWidth
+              tone={form.count ? "secondary" : "primary"}
               label={text("Choose CSV file")}
               disabled={state.busy || form.reading}
               onPress={() => void c.pickLogins(pickGuardLogins)}
             />
             {form.count ? (
-              <Text>
+              <Text accessibilityLiveRegion="polite">
                 {text(
                   "Matched {count} accounts. Skipped {skipped} rows. Matches will be checked again on import.",
                   {
@@ -109,11 +112,12 @@ export function GuardSheet({
           </>
         ) : null}
         {guardFields(form, fields).map((f) => (
-          <View key={f.key} style={{ gap: 7 }}>
+          <View key={f.key} style={{ gap: 5 }}>
             {f.type === "toggle" ? (
               <View style={{ ...space, minHeight: 44 }}>
                 <Text className="flex-1">{f.label}</Text>
                 <Switch
+                  accessibilityLabel={f.label}
                   value={fields[f.key] === "true"}
                   onValueChange={(v) => update(f.key, String(v))}
                 />
@@ -138,6 +142,7 @@ export function GuardSheet({
                 ) : (
                   <AppTextInput
                     className="min-h-11 rounded-lg bg-subtle px-3 py-2.5 text-base"
+                    accessibilityLabel={f.label}
                     secureTextEntry={f.type === "secret"}
                     autoCorrect={false}
                     autoCapitalize="none"
@@ -154,7 +159,15 @@ export function GuardSheet({
             )}
           </View>
         ))}
-        {state.error ? <Text className="text-danger">{state.error}</Text> : null}
+        {state.error ? (
+          <Text
+            accessibilityRole="alert"
+            accessibilityLiveRegion="assertive"
+            className="text-danger"
+          >
+            {state.error}
+          </Text>
+        ) : null}
         <Button
           fullWidth
           label={

@@ -209,14 +209,15 @@ function QuotaWindowBar(props: {
   return (
     <View style={{ gap: 4 }}>
       <View style={styles.line}>
-        <View style={[styles.inline, { flex: 1, minWidth: 0 }]}>
-          <Text style={{ fontSize: 13, fontWeight: "500", color: tokens.t1 }}>{title}</Text>
+        <View style={[styles.inline, { flex: 1, minWidth: 0, flexWrap: "wrap", rowGap: 2 }]}>
+          <Text style={{ flexShrink: 1, fontSize: 13, fontWeight: "500", color: tokens.t1 }}>
+            {title}
+          </Text>
           {resetCopy ? (
             <Text
-              numberOfLines={1}
-              style={[GLIMMER_TABULAR_NUM_STYLE, { flexShrink: 1, fontSize: 12, color: tokens.t3 }]}
+              style={[GLIMMER_TABULAR_NUM_STYLE, { flexShrink: 1, fontSize: 12, color: tokens.t2 }]}
             >
-              · {resetCopy}
+              {resetCopy}
             </Text>
           ) : null}
         </View>
@@ -314,10 +315,7 @@ function QuotaAccountRow(props: {
       ]}
     >
       <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dot }} />
-      <Text
-        numberOfLines={name === account.name ? 1 : 2}
-        style={{ flex: 1, fontSize: 13, color: tokens.t1 }}
-      >
+      <Text numberOfLines={grid ? 2 : 0} style={{ flex: 1, fontSize: 13, color: tokens.t1 }}>
         {name}
       </Text>
       <Text
@@ -412,7 +410,7 @@ export function UsageV3LimitsCard(props: {
     />
   );
   const rows = visibleAccounts.map(renderAccount);
-  const showToggle = expanded || largePool || (grid && count % 2 === 1);
+  const showToggle = count > 2;
   const toggleLabel = expanded
     ? largePool
       ? gt("Show fewer accounts")
@@ -439,12 +437,17 @@ export function UsageV3LimitsCard(props: {
       ]}
     >
       <Text
-        numberOfLines={1}
-        style={{ flexShrink: 1, fontSize: 12, fontWeight: "500", color: tokens.t2 }}
+        style={{
+          flexShrink: 1,
+          textAlign: "center",
+          fontSize: 13,
+          fontWeight: "500",
+          color: tokens.accentText,
+        }}
       >
         {toggleLabel}
       </Text>
-      {!expanded ? <QuotaChevron color={tokens.t3} /> : null}
+      {!expanded ? <QuotaChevron color={tokens.accentText} /> : null}
     </Pressable>
   );
   const toggleInGrid = grid && rows.length % 2 === 1;
@@ -504,7 +507,11 @@ export function UsageV3LimitsCard(props: {
         <View style={{ gap: 6 }}>
           {gridCells.map((cell, index) =>
             index % 2 === 0 ? (
-              <View key={cell.key} testID="usage-account-grid-row" style={styles.inline}>
+              <View
+                key={cell.key}
+                testID="usage-account-grid-row"
+                style={[styles.inline, { flexWrap: "wrap" }]}
+              >
                 {cell}
                 {gridCells[index + 1]}
               </View>
@@ -537,6 +544,19 @@ const styles = StyleSheet.create({
   },
   inline: { flexDirection: "row", alignItems: "center", gap: 6 },
   line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  accountRow: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 42 },
-  gridCell: { flex: 1, alignSelf: "stretch", minWidth: 0, paddingHorizontal: 8, borderRadius: 9 },
+  accountRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 44,
+    paddingVertical: 6,
+  },
+  gridCell: {
+    flexGrow: 1,
+    flexBasis: 124,
+    alignSelf: "stretch",
+    minWidth: 0,
+    paddingHorizontal: 8,
+    borderRadius: 9,
+  },
 });

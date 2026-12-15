@@ -13,6 +13,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
+  keepExplicitTraitOptions,
   readCustomModelEntries,
   modelSelectionsEqual,
   pickModelSelection,
@@ -314,5 +315,26 @@ describe("withImplicitFastModeDefault", () => {
     expect(withImplicitFastModeDefault(caps, [{ id: "fastMode", value: true }])).toEqual([
       { id: "fastMode", value: true },
     ]);
+  });
+});
+
+describe("explicit model options", () => {
+  it("changes only the requested option, without committing other catalog defaults", () => {
+    const explicit = [
+      { id: "serviceTier", value: "custom" },
+      { id: "reasoningEffort", value: "high" },
+    ];
+    const change = { id: "reasoningEffort", value: "low" };
+    const next = [
+      change,
+      { id: "fastMode", value: false },
+      { id: "serviceTier", value: "default" },
+    ];
+    expect(
+      keepExplicitTraitOptions(codexCaps.optionDescriptors ?? [], explicit, next, change.id),
+    ).toEqual([explicit[0], change]);
+    expect(keepExplicitTraitOptions([], explicit, undefined, change.id)).toEqual([explicit[0]]);
+    expect(keepExplicitTraitOptions([], [change], [], change.id)).toBeUndefined();
+    expect(explicit[1]?.value).toBe("high");
   });
 });

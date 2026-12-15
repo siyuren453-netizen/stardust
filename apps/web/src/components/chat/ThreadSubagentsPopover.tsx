@@ -87,7 +87,7 @@ export function ThreadSubagentsPopover({
               data-thread-subagents-trigger=""
               aria-label={label}
               className={cn(
-                "inline-flex h-5.5 shrink-0 cursor-pointer items-center gap-1.25 rounded-md px-1.75 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.25 rounded-md px-1.75 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 activeCount > 0
                   ? "bg-(--chat-fill-strong) text-foreground hover:bg-accent"
                   : "bg-(--chat-fill) text-muted-foreground hover:bg-(--chat-fill-strong) hover:text-foreground",
@@ -107,7 +107,12 @@ export function ThreadSubagentsPopover({
               ) : (
                 <GitForkIcon aria-hidden className="size-3 shrink-0" />
               )}
-              <span className="tabular-nums">{label}</span>
+              <span className="max-w-40 truncate tabular-nums @max-[60rem]/quota-header:sr-only">
+                {label}
+              </span>
+              <span aria-hidden className="hidden tabular-nums @max-[60rem]/quota-header:inline">
+                {summary.total}
+              </span>
               <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
             </button>
           }

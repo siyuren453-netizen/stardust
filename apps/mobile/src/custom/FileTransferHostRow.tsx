@@ -23,6 +23,7 @@ export function HostFsEntryRow(props: {
 }) {
   const { entry } = props;
   const isDir = entry.kind === "directory";
+  const disabled = !isDir && props.transferBusy;
   const modifiedLabel = formatHostFsModifiedTime(entry.mtimeMs, props.nowMs);
   const iconName = hostEntryIconName(entry);
   const tokens = props.surface.tokens;
@@ -32,7 +33,8 @@ export function HostFsEntryRow(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={isDir ? `打开文件夹 ${entry.name}` : `下载并保存 ${entry.name}`}
-        disabled={!isDir && props.transferBusy && !props.downloading}
+        disabled={disabled}
+        accessibilityState={{ disabled, busy: props.downloading }}
         onPress={() => {
           if (isDir) {
             props.onOpenFolder(entry);
@@ -45,7 +47,7 @@ export function HostFsEntryRow(props: {
           paddingHorizontal: 20,
           paddingVertical: 13,
           gap: 13,
-          opacity: !isDir && props.transferBusy && !props.downloading ? 0.5 : 1,
+          opacity: disabled && !props.downloading ? 0.5 : 1,
         }}
       >
         <View
@@ -118,7 +120,8 @@ export function HostFsEntryRow(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={isDir ? `打开文件夹 ${entry.name}` : `下载并保存 ${entry.name}`}
-      disabled={!isDir && props.transferBusy && !props.downloading}
+      disabled={disabled}
+      accessibilityState={{ disabled, busy: props.downloading }}
       onPress={() => {
         if (isDir) {
           props.onOpenFolder(entry);
@@ -131,7 +134,7 @@ export function HostFsEntryRow(props: {
         props.isFirst && "rounded-t-2xl border-t",
         props.isLast && "rounded-b-2xl border-b",
         !props.isLast && "border-b",
-        !isDir && props.transferBusy && !props.downloading && "opacity-55",
+        disabled && !props.downloading && "opacity-55",
       )}
       style={{
         borderLeftWidth: StyleSheet.hairlineWidth,

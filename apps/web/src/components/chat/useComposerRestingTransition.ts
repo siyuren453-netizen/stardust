@@ -65,7 +65,6 @@ export function useComposerRestingTransition(
     footer?.style.removeProperty("bottom");
     footer?.style.removeProperty("left");
     footer?.style.removeProperty("right");
-    footer?.style.removeProperty("height");
     clearOverlayPin();
   };
 
@@ -183,7 +182,6 @@ export function useComposerRestingTransition(
         footer.style.position = "absolute";
         footer.style.top = "auto";
         footer.style.bottom = `${String(footerBottom)}px`;
-        footer.style.height = "3rem";
         if (nextIsCollapsed) {
           footer.style.left = "auto";
           footer.style.right = "1px";

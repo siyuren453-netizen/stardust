@@ -92,7 +92,7 @@ function useSettingsListPlacement() {
 }
 
 function SettingsListContent() {
-  return hasCloudPublicConfig() ? <ConfiguredSettingsRouteScreen /> : <LocalSettingsRouteScreen />;
+  return hasCloudPublicConfig() ? <ConfiguredSettingsRouteScreen /> : <SettingsList />;
 }
 
 export function SettingsListScreen(props: {
@@ -226,7 +226,6 @@ function ConfiguredSettingsRouteScreen() {
   const navigation = useNavigation();
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const { user } = useUser();
-  const environments = useEnvironmentsRow();
   const accountLabel = !isLoaded
     ? gt("Checking")
     : !isSignedIn
@@ -235,69 +234,19 @@ function ConfiguredSettingsRouteScreen() {
 
   return (
     <SettingsList
-      connections={[
-        fileTransferRow(gt("File Transfer"), () => navigation.navigate("FileTransfer")),
-        {
-          id: "account",
-          icon: "person.crop.circle",
-          label: gt("T3 Account"),
-          value: accountLabel,
-          disabled: !isLoaded,
-          onPress: () => navigation.navigate("SettingsAuth"),
-        },
-        environments,
-        systemMetricsRow(gt("System Metrics"), () => navigation.navigate("SystemMetrics")),
-        {
-          id: "SettingsNotifications",
-          icon: "bell.badge",
-          label: gt("Notifications"),
-          target: "SettingsNotifications",
-        },
-      ]}
+      account={{
+        id: "account",
+        icon: "person.crop.circle",
+        label: gt("T3 Account"),
+        value: accountLabel,
+        disabled: !isLoaded,
+        onPress: () => navigation.navigate("SettingsAuth"),
+      }}
     />
   );
 }
 
-function LocalSettingsRouteScreen() {
-  const gt = useGT();
-  const navigation = useNavigation();
-  const environments = useEnvironmentsRow();
-  return (
-    <SettingsList
-      connections={[
-        fileTransferRow(gt("File Transfer"), () => navigation.navigate("FileTransfer")),
-        environments,
-        systemMetricsRow(gt("System Metrics"), () => navigation.navigate("SystemMetrics")),
-        {
-          id: "SettingsNotifications",
-          icon: "bell.badge",
-          label: gt("Notifications"),
-          target: "SettingsNotifications",
-        },
-      ]}
-    />
-  );
-}
-
-function fileTransferRow(label: string, onPress: () => void): SettingsListRow {
-  return {
-    id: "FileTransfer",
-    icon: "arrow.left.arrow.right",
-    label,
-    onPress,
-  };
-}
-
-function systemMetricsRow(label: string, onPress: () => void): SettingsListRow {
-  return {
-    id: "SystemMetrics",
-    icon: "chart.bar.xaxis",
-    label,
-    onPress,
-  };
-}
-
-function SettingsList(props: { readonly connections: readonly SettingsListRow[] }) {
+function SettingsList(props: { readonly account?: SettingsListRow }) {
   const gt = useGT();
   const m = useMessages();
   const isSidebar = use(SettingsSidebarContext) !== null;
@@ -311,7 +260,7 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
   const overflowRows = useOverflowRows();
-  const phoneLocalControlRow = usePhoneLocalControlRow();
+  const shortcuts = [useEnvironmentsRow(), usePhoneLocalControlRow()];
   const indexSections = useSettingsIndexSections();
   const navigation = useNavigation();
   const { themeAppearance } = useAppearancePreferences();
@@ -321,12 +270,46 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const usageInBar = primaryTabs.includes("usage");
   const openUsage = () =>
     usageInBar ? selectTab("usage") : pushSettings(navigation, "SettingsUsage");
+  const usageLabel = gt("Usage", { $context: "screen title" });
   const trimmedQuery = query.trim();
-  const visibleSections = filterSettingsSections(
-    buildSettingsListSections({
-      connections: primaryTabs.includes("fileTransfer")
-        ? props.connections.filter((row) => row.id !== "FileTransfer")
-        : props.connections,
+  const sections = filterSettingsSections(
+    buildSettingsListSections<SettingsListRow>({
+      query: trimmedQuery,
+      primaryTabs,
+      connections: [
+        ...shortcuts,
+        {
+          id: "SettingsUsage",
+          icon: NAVIGATION_TAB_ICONS.usage,
+          label: usageLabel,
+          onPress: openUsage,
+        },
+        {
+          id: "FileTransfer",
+          icon: NAVIGATION_TAB_ICONS.fileTransfer,
+          label: gt("File Transfer"),
+          onPress: () =>
+            primaryTabs.includes("fileTransfer")
+              ? selectTab("fileTransfer")
+              : navigation.navigate("FileTransfer"),
+        },
+        {
+          id: "SystemMetrics",
+          icon: NAVIGATION_TAB_ICONS.systemMetrics,
+          label: gt("System Metrics"),
+          onPress: () =>
+            primaryTabs.includes("systemMetrics")
+              ? selectTab("systemMetrics")
+              : navigation.navigate("SystemMetrics"),
+        },
+        ...(props.account ? [props.account] : []),
+        {
+          id: "SettingsNotifications",
+          icon: "bell.badge",
+          label: gt("Notifications"),
+          target: "SettingsNotifications",
+        },
+      ],
       overflowRows,
       indexSections,
       titles: {
@@ -338,15 +321,6 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
     query,
     m,
   );
-  const sections = trimmedQuery
-    ? visibleSections
-    : visibleSections
-        .map((section) => ({
-          ...section,
-          rows: section.rows.filter((row) => row.id !== "SettingsPhoneLocalControl"),
-        }))
-        .filter((section) => section.rows.length > 0);
-  const { id: _phoneLocalId, ...phoneLocalRowProps } = phoneLocalControlRow;
   return (
     <View collapsable={false} className="flex-1">
       <ScrollView
@@ -363,19 +337,16 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
           ),
         }}
       >
-        {!query && (
+        {!trimmedQuery && (
           <>
             <SettingsSection showDividers dividerInsetLeft={62}>
-              {props.connections
-                .filter((row) => row.id === "SettingsEnvironments")
-                .map(({ id, ...row }) => (
-                  <SettingsRow key={id} {...row} />
-                ))}
-              <SettingsRow key="SettingsPhoneLocalControl" {...phoneLocalRowProps} />
+              {shortcuts.map(({ id, ...row }) => (
+                <SettingsRow key={id} {...row} />
+              ))}
             </SettingsSection>
             <View className="gap-1.5">
-              <View className="flex-row items-center justify-between px-1.5">
-                <Text className="font-t3-semibold text-sm text-foreground-secondary">
+              <View className="flex-row flex-wrap items-center justify-between gap-x-2 px-1.5">
+                <Text className="shrink font-t3-semibold text-sm text-foreground-secondary">
                   {gt("Accounts and quota")}
                 </Text>
                 {!usageInBar && (
@@ -383,11 +354,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
                     accessibilityRole="button"
                     hitSlop={6}
                     onPress={openUsage}
-                    className="min-h-10 flex-row items-center gap-1 px-1 active:opacity-70"
+                    className="min-h-11 flex-row items-center gap-1 px-1 active:opacity-70"
                   >
-                    <Text className="text-sm text-primary-text">
-                      {gt("Usage", { $context: "screen title" })}
-                    </Text>
+                    <Text className="text-sm text-primary-text">{usageLabel}</Text>
                     <SymbolView
                       name="chevron.right"
                       size={12}
@@ -427,7 +396,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
             <EmptyState
               variant="plain"
               title={gt("No results")}
-              detail={gt("No settings match “{query}”.", { query: query.trim() })}
+              detail={gt("No settings match “{query}”.", { query: trimmedQuery })}
+              actionLabel={gt("Clear search")}
+              onAction={() => workspace?.dispatch({ type: "query", tab: "settings", query: "" })}
             />
           </View>
         )}
@@ -496,7 +467,6 @@ function useSettingsIndexSections(): SettingsListSection[] {
     {
       title: gt("Agents"),
       rows: [
-        page("SettingsPhoneLocalControl", "iphone", gt("On-Device & Phone Control")),
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt("Providers")),
         serverPage(
           "SettingsQuotaPool",

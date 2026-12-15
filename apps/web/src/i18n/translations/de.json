@@ -843,6 +843,7 @@
   "175a0d01f0995996": "Max",
   "dcc08f4d4e1a6a38": "Extreme",
   "43c88ac2b4695d4a": "Ultra",
+  "7c2e754dbf03a210": "Ausdauernd",
   "b7adfcaf951deae0": "Default",
   "3ea72907ca6e81be": "Auto",
   "514e519d7e3792e2": "Adaptive",
@@ -2636,6 +2637,9 @@
   "55f4078f7fe8e597": "{term, select, mr {MR #{number}, Status ausstehend} cr {Änderungsanfrage #{number}, Status ausstehend} other {PR #{number}, Status ausstehend}}",
   "3260b22f72f7effb": "{tooltipLead}: {title}",
   "feac8e54b30c5a03": "Terminal-Prozess läuft",
+  "f31a95961de19433": "Issue {key}: {title}, {state}",
+  "02d9667ff2c8e0b8": "Issue {key}: {title}",
+  "2dd9d295c882ef65": "{count, plural, one {{count} verknüpftes Issue} other {{count} verknüpfte Issues}}",
   "fc2c9a91f498ad6b": "{count, plural, one {{count} Terminal-Prozess läuft. Terminal öffnen} other {{count} Terminal-Prozesse laufen. Terminal öffnen}}",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
@@ -3372,6 +3376,8 @@
   "890c34762a621a66": "Übergeordneten Thread öffnen: {title}",
   "7514746d2bd43a1c": "Thread-Titel",
   "ab42a6d2ab6073d9": "Thread-Aktionen für {title}",
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
   "1c983a010570cdbb": [
     "Von einem Agenten auf ",
     {
@@ -3389,8 +3395,6 @@
       "v": "v"
     }
   ],
-  "703b05c595a6ff1e": "Waiting for your approval",
-  "5d535e73a72f02ae": "Waiting for your answer",
   "601807baf4e25b94": "Vorschau von {name}",
   "922a18febd2c86d7": "Bildvorschau",
   "932e6e0577492ff3": "Audio nicht verfügbar",
@@ -4178,7 +4182,6 @@
     },
     " weitere anzeigen"
   ],
-  "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} Kommentar} other {{count} Kommentare}}",
   "42f634397f3960aa": "In Thread-Details anzeigen",
   "e3738ef0423ddfe7": "Auf Standard zurücksetzen",

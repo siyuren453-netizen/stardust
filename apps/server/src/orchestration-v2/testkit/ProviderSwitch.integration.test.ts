@@ -7433,6 +7433,30 @@ it.live.each([
   {
     scenario: "disabled pool",
     enabled: false,
+    usedPercent: 99,
+    manual: false,
+    expectedChild: "source",
+    retries: false,
+  },
+  {
+    scenario: "disabled pool with no quota",
+    enabled: false,
+    usedPercent: 100,
+    manual: false,
+    expectedChild: "source",
+    retries: false,
+  },
+  {
+    scenario: "pool without the requested model",
+    enabled: true,
+    usedPercent: 100,
+    manual: false,
+    expectedChild: "source",
+    retries: false,
+  },
+  {
+    scenario: "no remaining pool quota",
+    enabled: true,
     usedPercent: 100,
     manual: false,
     expectedChild: "source",
@@ -7465,10 +7489,23 @@ it.live.each([
       const parentEnded = yield* Deferred.make<void>();
       const generation = yield* Ref.make(0);
       const liveUsage = yield* Ref.make(0);
-      const source = CODEX_MODEL_SELECTION;
+      const source: ModelSelection = {
+        ...CODEX_MODEL_SELECTION,
+        model: `codex/${CODEX_MODEL_SELECTION.model}`,
+        options: [
+          { id: "reasoningEffort", value: "high" },
+          { id: "fastMode", value: true },
+        ],
+      };
       const pool = { ...source, instanceId: ProviderInstanceId.make("codex-quota-pool") };
       const manualTarget = { ...source, instanceId: ProviderInstanceId.make("codex-manual-chain") };
       const selections = { source, pool, manual: manualTarget };
+      const bareModel = {
+        slug: CODEX_MODEL_SELECTION.model,
+        name: CODEX_MODEL_SELECTION.model,
+        isCustom: false,
+        capabilities: null,
+      };
       const continuationKey = "codex:quota-pool-test";
       const wakeFails = scenario === "wake failure";
       const preparesWorkspace = scenario === "quota exhaustion during workspace preparation";
@@ -7493,9 +7530,10 @@ it.live.each([
         status: "ready",
         auth: { status: "authenticated" },
         checkedAt,
-        models: [
-          { slug: selection.model, name: selection.model, isCustom: false, capabilities: null },
-        ],
+        models:
+          scenario === "pool without the requested model" && selection !== source
+            ? [{ ...bareModel, slug: "different-model" }]
+            : [bareModel],
         slashCommands: [],
         skills: [],
         usageLimits: {
@@ -7548,6 +7586,7 @@ it.live.each([
               continuationKey,
               enabled: true,
               capabilities,
+              models: [bareModel],
             })),
         })),
       ).pipe(Layer.provide(adapters));
@@ -7596,7 +7635,7 @@ it.live.each([
         yield* Deferred.await(parentStarted);
         const [parentRun] = (yield* orchestrator.getThreadProjection(threadId)).runs;
         if (!preparesWorkspace) yield* Ref.set(liveUsage, usedPercent);
-        yield* orchestrator.dispatch({
+        const request = orchestrator.dispatch({
           type: "delegated_task.request",
           commandId: CommandId.make("quota:delegate"),
           parentThreadId: threadId,
@@ -7613,6 +7652,22 @@ it.live.each([
             ? { workspaceStrategy: { type: "worktree", baseRef: "main" } as const }
             : {}),
         });
+        if (
+          scenario === "disabled pool with no quota" ||
+          scenario === "pool without the requested model" ||
+          scenario === "no remaining pool quota"
+        ) {
+          const error = yield* request.pipe(Effect.flip);
+          assert.include(String(error.cause), "has exhausted Session");
+          assert.isEmpty((yield* orchestrator.getThreadProjection(threadId)).subagents);
+          yield* Deferred.succeed(releaseParent, undefined);
+          yield* waitForParentRun(1);
+          yield* Deferred.succeed(parentEnded, undefined);
+          yield* worker.drain();
+          assert.lengthOf(yield* Ref.get(capturedTurns), 1);
+          return;
+        }
+        yield* request;
         let preparingRunId: RunId | undefined;
         let preparingTaskId: NodeId | undefined;
         if (preparesWorkspace) {
@@ -7682,8 +7737,8 @@ it.live.each([
         const parentTurns = turns.filter((turn) => turn.threadId === threadId);
         const [initial, resumed] = child.runs;
         assert.deepEqual(
-          childTurns.map((turn) => turn.modelSelection.instanceId),
-          retries ? [source.instanceId, target.instanceId] : [target.instanceId],
+          childTurns.map((turn) => turn.modelSelection),
+          retries ? [source, target] : [target],
         );
         assert.lengthOf(child.runs, retries ? 2 : 1);
         assert.equal(initial?.status, retries || !enabled ? "failed" : "completed");
@@ -7725,12 +7780,8 @@ it.live.each([
         assert.equal(wake?.status, wakeFails ? "failed" : "completed");
         assert.include(parentTurns[1]?.text, enabled ? childResult : "Test quota exhausted");
         assert.deepEqual(
-          parentTurns.map((turn) => turn.modelSelection.instanceId),
-          [
-            source.instanceId,
-            preemptedWake ? pool.instanceId : source.instanceId,
-            ...(wakeFails ? [pool.instanceId] : []),
-          ],
+          parentTurns.map((turn) => turn.modelSelection),
+          [source, preemptedWake ? pool : source, ...(wakeFails ? [pool] : [])],
         );
         assert.equal(
           wake?.codexQuotaPoolFromInstanceId,
@@ -7767,8 +7818,8 @@ it.live.each([
               liveProviders: Ref.get(liveUsage).pipe(
                 Effect.map((usage) => [
                   createProvider(source, usage),
-                  createProvider(pool, 5),
-                  createProvider(manualTarget, 70),
+                  createProvider(pool, scenario === "no remaining pool quota" ? 100 : 5),
+                  createProvider(manualTarget, scenario === "no remaining pool quota" ? 100 : 70),
                 ]),
               ),
               settingsOverrides: {

@@ -25,12 +25,7 @@ import {
   usageEnvironmentProgress,
   usageProgress,
 } from "@t3tools/client-runtime/state/usage-progress";
-import {
-  isCompatibleUsageContractVersion,
-  isModelCostUnknown,
-  type DailyTotals,
-  type MergedUsage,
-} from "@t3tools/shared/usageMerge";
+import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -47,7 +42,14 @@ import {
 } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import * as Haptics from "expo-haptics";
-import { use, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import {
+  use,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import { StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
@@ -74,8 +76,13 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
+import { UsageStatusCard } from "./UsageStatusCard";
 import { UsageDailyChart } from "./UsageDailyChart";
-import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
+import {
+  hasUsageTotals,
+  toggleUsageEnvironment,
+  usageReportState,
+} from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import { UsageAccountNavigationContext } from "./UsageV3LimitsCard";
@@ -206,7 +213,7 @@ function UsageScreen(props: {
   const selectedEnvironmentIds =
     manualIds === undefined ? (preferred ? new Set([preferred]) : null) : manualIds;
   const screenActive = useTabScreenActive();
-  const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
+  const { merged, environments, selectedEnvironments, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
     screenActive && view !== "limits",
@@ -214,14 +221,10 @@ function UsageScreen(props: {
   const effectiveEnvironmentIds =
     selectedEnvironmentIds ?? new Set(environments.map((environment) => environment.environmentId));
   const limits = useRefreshLimits(effectiveEnvironmentIds, screenActive && view === "limits");
-  const showEnvironmentNames =
-    environments.filter((environment) => environment.isConnected).length > 1;
+  const report = usageReportState(selectedEnvironments);
   const sourceMessages = usageSourceMessages(
     selectedEnvironments.flatMap((environment) => environment.summary?.sources ?? []),
     m,
-  );
-  const canReadDiagnostics = selectedEnvironments.some(
-    (environment) => environment.canReadDiagnostics,
   );
 
   const days = enumerateDays(window.sinceDay, window.untilDay);
@@ -301,44 +304,17 @@ function UsageScreen(props: {
       ),
     );
   };
-  const environmentMenu = {
-    title: gt("Filter usage environments"),
-    icon:
-      selectedEnvironmentIds === null
-        ? ("line.3.horizontal.decrease" as const)
-        : ("line.3.horizontal.decrease.circle.fill" as const),
-    items: [
-      {
-        id: "all",
-        title: gt("All environments"),
-        selected: selectedEnvironmentIds === null,
-        onPress: () => selectEnvironment("all"),
-      },
-      ...environments.map((environment) => ({
-        id: environment.environmentId,
-        title: environment.label,
-        subtitle: showingLimits
-          ? undefined
-          : usageEnvironmentStatus(environment, refreshingUsage, m),
-        selected:
-          selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
-        onPress: () => selectEnvironment(environment.environmentId),
-      })),
-    ],
-  };
-
-  const canRefreshCurrentView = showingLimits
-    ? limits.hasConnectedEnvironments
-    : canReadDiagnostics;
+  const canRefreshCurrentView = showingLimits ? limits.hasConnectedEnvironments : report.canRefresh;
   const isRefreshingCurrentView = showingLimits ? limits.refreshing : refreshingUsage;
 
   const selectedEnvLabel =
     selectedEnvironmentIds === null
       ? gt("All computers")
-      : selectedEnvironmentIds.size === 1
-        ? (environments.find((env) => selectedEnvironmentIds.has(env.environmentId))?.label ??
-          gt("1 computer"))
-        : gt("{count} computers", { count: selectedEnvironmentIds.size });
+      : selectedEnvironments.length === 0
+        ? gt("Select a computer")
+        : selectedEnvironments.length === 1
+          ? selectedEnvironments[0]!.label
+          : gt("{count} computers", { count: selectedEnvironments.length });
 
   const providerFilterOptions = [
     { id: "all", label: gt("All providers") },
@@ -372,121 +348,80 @@ function UsageScreen(props: {
   };
 
   const usageControls = (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 8,
-      }}
-    >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
-        <Menu
-          actions={environmentMenu.items.map((item) => ({
-            id: item.id,
-            title: item.title,
-            state: item.selected ? "on" : "off",
-          }))}
-          onPressAction={({ nativeEvent }) => selectEnvironment(nativeEvent.event)}
-        >
-          <Pressable
-            accessibilityRole="button"
-            hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
-            style={({ pressed }) => ({
-              minHeight: 34,
-              paddingHorizontal: 10,
-              paddingVertical: 6,
-              borderRadius: 9999,
-              backgroundColor: tokens.surfaceCard,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 4,
-              opacity: pressed ? 0.78 : 1,
-            })}
-          >
-            <Text
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.25}
-              style={{ fontSize: 13, color: tokens.t1 }}
-            >
-              {selectedEnvLabel}
-            </Text>
-            <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
-              <Path
-                d="M3 4.5 6 7.5l3-3"
-                stroke={tokens.t2}
-                strokeWidth={1.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </Svg>
-          </Pressable>
-        </Menu>
-
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          gap: 8,
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: showingLimits ? 188 : 104,
+        }}
+      >
+        <UsageFilterMenu
+          tokens={tokens}
+          label={selectedEnvLabel}
+          accessibilityLabel={gt("Filter usage environments")}
+          active={selectedEnvironmentIds !== null}
+          actions={[
+            {
+              id: "all",
+              title: gt("All environments"),
+              state: selectedEnvironmentIds === null ? "on" : "off",
+            },
+            ...environments.map((environment) => ({
+              id: environment.environmentId,
+              title: environment.label,
+              subtitle: showingLimits
+                ? environment.isConnected
+                  ? gt("Online")
+                  : gt("Offline")
+                : usageEnvironmentStatus(environment, refreshingUsage, m),
+              state:
+                selectedEnvironmentIds === null ||
+                selectedEnvironmentIds.has(environment.environmentId)
+                  ? ("on" as const)
+                  : ("off" as const),
+            })),
+          ]}
+          onSelect={selectEnvironment}
+        />
         {showingLimits ? (
-          <Menu
+          <UsageFilterMenu
+            tokens={tokens}
+            label={selectedProviderLabel}
+            accessibilityLabel={gt("Providers")}
+            active={providerFilter !== "all"}
             actions={providerFilterOptions.map((option) => ({
               id: option.id,
               title: option.label,
               state: providerFilter === option.id ? "on" : "off",
             }))}
-            onPressAction={({ nativeEvent }) => {
+            onSelect={(value) => {
               void Haptics.selectionAsync().catch(() => undefined);
-              setProviderFilter(nativeEvent.event);
+              setProviderFilter(value);
             }}
-          >
-            <Pressable
-              accessibilityRole="button"
-              hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
-              style={({ pressed }) => ({
-                minHeight: 34,
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-                borderRadius: 9999,
-                backgroundColor: tokens.surfaceCard,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 4,
-                opacity: pressed ? 0.78 : 1,
-              })}
-            >
-              <Text
-                numberOfLines={1}
-                maxFontSizeMultiplier={1.25}
-                style={{ fontSize: 13, color: tokens.t1 }}
-              >
-                {selectedProviderLabel}
-              </Text>
-              <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
-                <Path
-                  d="M3 4.5 6 7.5l3-3"
-                  stroke={tokens.t2}
-                  strokeWidth={1.5}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </Svg>
-            </Pressable>
-          </Menu>
+          />
         ) : null}
       </View>
 
       <Pressable
         testID="usage-manage-accounts-button"
         accessibilityRole="button"
-        hitSlop={{ top: 5, bottom: 5, left: 6, right: 6 }}
         onPress={() => {
           void Haptics.selectionAsync().catch(() => undefined);
           pushSettings(navigation, "SettingsProviderAccounts");
         }}
         style={({ pressed }) => ({
-          minHeight: 34,
-          paddingHorizontal: 6,
+          minHeight: 44,
+          marginLeft: "auto",
+          paddingHorizontal: 4,
+          maxWidth: "100%",
           justifyContent: "center",
           opacity: pressed ? 0.65 : 1,
         })}
       >
-        <Text maxFontSizeMultiplier={1.25} style={{ fontSize: 13, color: tokens.t2 }}>
+        <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.accentText }}>
           {gt("Manage accounts")}
         </Text>
       </Pressable>
@@ -574,9 +509,9 @@ function UsageScreen(props: {
                     })}
                   >
                     <Text
-                      numberOfLines={1}
-                      maxFontSizeMultiplier={1.25}
+                      numberOfLines={2}
                       style={{
+                        textAlign: "center",
                         fontSize: 14,
                         fontWeight: active ? "500" : "400",
                         color: active ? tokens.t1 : tokens.t2,
@@ -589,14 +524,43 @@ function UsageScreen(props: {
               })}
             </View>
 
-            {showingLimits ? null : usageControls}
+            {usageControls}
+            {!showingLimits ? (
+              <View style={{ width: "100%", maxWidth: 460, alignSelf: "center" }}>
+                <SegmentedControl
+                  options={windowOptions}
+                  selected={windowDays}
+                  onSelect={selectWindow}
+                  size="compact"
+                />
+              </View>
+            ) : null}
 
             <Animated.View
               key={view}
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               style={{ gap: 12 }}
             >
-              {showingLimits ? (
+              {selectedEnvironments.length === 0 ? (
+                <UsageStatusCard
+                  tokens={tokens}
+                  messages={[
+                    environments.length === 0
+                      ? gt("Connect an environment to see usage.")
+                      : showingLimits
+                        ? gt("Select an environment to see limits.")
+                        : gt("Select an environment to see usage."),
+                  ]}
+                  action={
+                    environments.length === 0
+                      ? {
+                          label: gt("Environments"),
+                          onPress: () => pushSettings(navigation, "SettingsEnvironments"),
+                        }
+                      : { label: gt("All computers"), onPress: () => selectEnvironment("all") }
+                  }
+                />
+              ) : showingLimits ? (
                 <UsageAccountNavigationContext.Provider
                   value={(target, environmentIds) =>
                     pushSettings(navigation, "SettingsUsageAccount", { ...target, environmentIds })
@@ -607,25 +571,32 @@ function UsageScreen(props: {
                     failedLabels={limits.failedLabels}
                     selectedEnvironmentIds={effectiveEnvironmentIds}
                     providerFilter={providerFilter}
-                    controls={usageControls}
+                    refreshing={limits.refreshing}
+                    onClearProvider={() => setProviderFilter("all")}
+                    onRetry={limits.hasConnectedEnvironments ? limits.refresh : undefined}
                     onRevealCard={revealQuotaCard}
                   />
                 </UsageAccountNavigationContext.Provider>
               ) : (
                 <>
-                  {wide ? null : (
-                    <View style={isRainyWindow ? { marginHorizontal: 16 } : undefined}>
-                      <SegmentedControl
-                        options={windowOptions}
-                        selected={windowDays}
-                        onSelect={selectWindow}
-                        size="compact"
-                      />
-                    </View>
-                  )}
-                  <View style={isRainyWindow ? { paddingHorizontal: 16 } : undefined}>
-                    <ChatGptUsageSummary selectedEnvironmentIds={effectiveEnvironmentIds} />
-                  </View>
+                  {report.issues.length > 0 ? (
+                    <UsageStatusCard
+                      tokens={tokens}
+                      messages={report.issues.map((environment) => {
+                        const status = usageEnvironmentStatus(environment, refreshingUsage, m);
+                        return selectedEnvironments.length > 1 &&
+                          (!environment.summary || hasUsageTotals(environment))
+                          ? `${environment.label} · ${status}`
+                          : status;
+                      })}
+                      busy={refreshingUsage}
+                      action={
+                        report.canRetry
+                          ? { label: gt("Retry"), onPress: refreshAction.onPress }
+                          : undefined
+                      }
+                    />
+                  ) : null}
                   {merged.duplicateSources.length > 0 ? (
                     <Text
                       className="text-sm text-foreground-muted"
@@ -639,38 +610,14 @@ function UsageScreen(props: {
                       </T>
                     </Text>
                   ) : null}
-                  {isPending ? (
-                    <Text
-                      className="py-16 text-center text-base text-foreground-muted"
-                      style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
-                    >
-                      <T>Scanning provider transcripts…</T>
-                    </Text>
-                  ) : selectedEnvironments.length === 0 ? (
-                    <Text
-                      className="py-16 text-center text-base text-foreground-muted"
-                      style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
-                    >
-                      {environments.length === 0
-                        ? gt("Connect an environment to see usage.")
-                        : gt("Select an environment to see usage.")}
-                    </Text>
-                  ) : !canReadDiagnostics ? (
-                    <View className="gap-2 px-5 py-16">
-                      {selectedEnvironments.map((environment) => (
-                        <Text
-                          key={environment.environmentId}
-                          className="text-center text-base text-foreground-muted"
-                          style={rainyTokens ? { color: rainyTokens.t3 } : undefined}
-                        >
-                          {showEnvironmentNames ? `${environment.label}: ` : null}
-                          {environment.error
-                            ? formatUsageErrorForClient(environment.error, m)
-                            : null}
-                        </Text>
-                      ))}
+                  {report.loading ? (
+                    <View className="items-center gap-3 py-8" accessibilityState={{ busy: true }}>
+                      <AppActivityIndicator size="small" colorClassName="accent-primary" />
+                      <Text className="text-center text-base" style={{ color: tokens.t2 }}>
+                        <T>Scanning provider transcripts…</T>
+                      </Text>
                     </View>
-                  ) : (
+                  ) : report.hasTotals ? (
                     <>
                       {sourceMessages.map((message) => (
                         <Text
@@ -734,7 +681,8 @@ function UsageScreen(props: {
                         <ModelsSection merged={merged} metric={metric} columns={wide ? 2 : 1} />
                       </UsageUpdating>
                     </>
-                  )}
+                  ) : null}
+                  <ChatGptUsageSummary selectedEnvironmentIds={effectiveEnvironmentIds} />
                 </>
               )}
             </Animated.View>
@@ -748,6 +696,61 @@ function UsageScreen(props: {
         </ScrollView>
       )}
     </View>
+  );
+}
+
+function UsageFilterMenu(props: {
+  readonly tokens: GlimmerDepthTokens;
+  readonly label: string;
+  readonly accessibilityLabel: string;
+  readonly active: boolean;
+  readonly actions: ComponentProps<typeof Menu>["actions"];
+  readonly onSelect: (id: string) => void;
+}) {
+  const { tokens, active } = props;
+  const color = active ? tokens.chipActiveFg : tokens.t1;
+  return (
+    <Menu
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`${props.accessibilityLabel}, ${props.label}`}
+      style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%" }}
+      actions={props.actions}
+      onPressAction={({ nativeEvent }) => props.onSelect(nativeEvent.event)}
+    >
+      <View
+        style={{
+          minHeight: 44,
+          paddingHorizontal: 10,
+          paddingVertical: 6,
+          borderRadius: 16,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: active ? tokens.accentText : tokens.hairlineStrong,
+          backgroundColor: active ? tokens.chipActiveBg : tokens.surfaceCard,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 4,
+        }}
+      >
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="middle"
+          style={{ fontSize: 14, flexShrink: 1, color }}
+        >
+          {props.label}
+        </Text>
+        <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
+          <Path
+            d="M3 4.5 6 7.5l3-3"
+            stroke={color}
+            strokeWidth={1.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </Svg>
+      </View>
+    </Menu>
   );
 }
 
@@ -770,23 +773,25 @@ function UsageUpdating({
   } as const;
 
   return (
-    <View>
-      <Animated.View style={dimStyle} className="gap-6" accessibilityState={{ busy: dimmed }}>
-        {children}
-      </Animated.View>
+    <View className="gap-3">
       {label !== null ? (
         <Animated.View
           entering={FadeIn.delay(150).duration(150).reduceMotion(ReduceMotion.System)}
           accessibilityLiveRegion="polite"
           pointerEvents="none"
-          className="absolute right-4 top-4 h-5 max-w-[55%] flex-row items-center gap-1.5"
+          className="flex-row items-center gap-1.5 px-1"
         >
           <AppActivityIndicator size="small" colorClassName="accent-primary" />
-          <Text className="shrink text-sm text-primary-text" numberOfLines={1}>
-            {label}
-          </Text>
+          <Text className="shrink text-sm text-primary-text">{label}</Text>
         </Animated.View>
       ) : null}
+      <Animated.View
+        style={dimStyle}
+        className="gap-6"
+        accessibilityState={{ busy: label !== null }}
+      >
+        {children}
+      </Animated.View>
     </View>
   );
 }
@@ -982,6 +987,8 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
         {metric === "cost" ? gt("Raw token cost") : gt("Processed tokens")}
       </Text>
       <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
         className="text-4xl font-t3-bold tabular-nums text-foreground"
         style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t1 }] : undefined}
       >
@@ -1609,10 +1616,7 @@ function usageEnvironmentStatus(
   refreshing: boolean,
   resolve: MessageResolver,
 ): string {
-  if (
-    environment.summary &&
-    !isCompatibleUsageContractVersion(environment.summary.contractVersion, USAGE_CONTRACT_VERSION)
-  ) {
+  if (environment.summary && !hasUsageTotals(environment)) {
     return formatUsageContractMismatch(
       environment.label,
       {

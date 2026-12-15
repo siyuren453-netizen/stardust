@@ -110,10 +110,13 @@ describe("ThreadFloatingHeader compact model formatters", () => {
     expect(formatCompactModelShortName("Claude Opus 4.6", "claude-opus-4-6")).toBe("Opus");
     expect(formatCompactModelShortName("Claude Sonnet 4.6", "claude-sonnet-4-6")).toBe("Sonnet");
     expect(formatCompactModelShortName("Gemini 4 Neon", "gemini-4-neon")).toBe("Neon");
-    expect(formatCompactModelShortName("GPT-5.4", "gpt-5.4")).toBe("GPT-5.4");
+    expect(formatCompactModelShortName("GPT-5.4", "gpt-5.4")).toBe("5.4");
     expect(formatCompactModelShortName("GPT 6.2 Sol", "gpt-6.2-sol")).toBe("Sol");
     expect(formatCompactEffortLabel("High", true)).toBe("高");
-    expect(formatCompactEffortLabel("Extra High", true)).toBe("极高");
+    expect(formatCompactEffortLabel("超高", true)).toBe("超高");
+    expect(formatCompactEffortLabel("Persistent", true)).toBe("持续");
+    expect(formatCompactEffortLabel("Extra High", true)).toBe("超高");
+    expect(formatCompactEffortLabel("Ultra", true)).toBe("极高");
     expect(formatCompactEffortLabel("High", false)).toBe("High");
   });
 });

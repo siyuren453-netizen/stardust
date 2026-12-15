@@ -195,7 +195,7 @@ export function ComposerControlsBar(props: {
           render={
             <ComposerControl
               size="xs"
-              className="h-7 min-w-0 gap-1.5 rounded-md px-1.5 text-stardust-body"
+              className="h-7 min-w-12 shrink gap-1.5 rounded-md px-1.5 text-stardust-body"
             />
           }
           aria-label={gt("Account {name}", { name: activeAccount.displayName })}
@@ -269,6 +269,7 @@ export function ComposerControlsBar(props: {
       compact={false}
       isComposerOwned
       splitComposerTrigger={splitDesktopTrigger}
+      compactAgentTrigger={accountPicker !== null}
       // The trigger grows away from this edge when its model or effort label changes.
       popupAlign={composerControlsCollapsed ? "start" : "end"}
       disabled={providerCatalogPending || isSendBusy}
@@ -296,9 +297,11 @@ export function ComposerControlsBar(props: {
       size={controlSize}
       triggerClassName={cn(
         "group/model-trigger",
-        props.desktopConversation && "max-w-64",
+        splitDesktopTrigger && "max-w-64",
+        splitDesktopTrigger && effort.detail && "min-w-40",
         MODEL_TRIGGER_STATES,
-        composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13 shrink",
+        "shrink",
+        composerControlsCollapsed && "text-xs!",
       )}
       terminalOpen={terminalOpen}
       open={modelPickerOpen}
@@ -325,10 +328,12 @@ export function ComposerControlsBar(props: {
         }
       }}
       data-chat-provider-unavailable="true"
-      className="shrink-0"
+      className="min-w-0 shrink"
     >
       <CircleAlertIcon className="size-4" />
-      {providerSetupInstanceId ? gt("Open provider settings") : gt("No provider available")}
+      <span className="truncate">
+        {providerSetupInstanceId ? gt("Open provider settings") : gt("No provider available")}
+      </span>
     </ComposerControl>
   ) : (
     <>

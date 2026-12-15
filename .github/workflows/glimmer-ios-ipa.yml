@@ -273,6 +273,12 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/phone_control_syms.txt" "$RUNNER_TEMP/app_syms.txt"
           echo "Verified IDevice.xcframework symbols compiled into $phone_control_lib and linked into $sym_target"
+          if [[ "$GLIMMER_PRODUCTION" == true ]]; then
+            IFS=. read -r major minor patch <<< "$RESOLVED_APP_VERSION"
+            build_number=$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" "$app/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = "$build_number"
+          fi
           versioned_ipa_name="Glimmer-iOS-v${RESOLVED_APP_VERSION}.ipa"
           versioned_ipa_path="$GITHUB_WORKSPACE/${versioned_ipa_name}"
           rm -rf "$GITHUB_WORKSPACE/.build/Payload" "$versioned_ipa_path"

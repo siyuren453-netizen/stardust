@@ -123,7 +123,7 @@ function setup() {
     command.mockReset().mockResolvedValue({ _tag: "Success" });
   return { storage, [Symbol.dispose]: () => local[Symbol.dispose]() };
 }
-const probe = (projection = fixture(), canCompact = true, enabled = false) => (
+const probe = (projection = fixture(), canCompact = true, enabled = false, battery = false) => (
   <GTProvider locale="zh" translations={{ zh, en: {} } as never}>
     <ContextHandoffNotice
       environmentId={env}
@@ -131,6 +131,7 @@ const probe = (projection = fixture(), canCompact = true, enabled = false) => (
       projection={projection}
       cwd="/fictional"
       enabled={enabled}
+      battery={battery}
       disabled={false}
       onCompact={canCompact ? test.compact : undefined}
     />
@@ -347,7 +348,7 @@ describe("V9 compact context ring capsule", () => {
   });
 
   it.each([
-    ["light", 27, "rgb(95, 97, 105)", "rgba(0, 0, 0, 0.035)", "rgb(37, 99, 235)"],
+    ["light", 27, "rgb(72, 74, 82)", "rgba(0, 0, 0, 0.035)", "rgb(37, 99, 235)"],
     [
       "light",
       85,
@@ -413,6 +414,16 @@ describe("V9 compact context ring capsule", () => {
       expect(getComputedStyle(trigger).borderRadius).toBe("999px");
       expect(getComputedStyle(ring).width).toBe("14px");
       expect(getComputedStyle(ring).backgroundImage).toContain(`${ringColor} ${usage}%`);
+
+      await screen.rerender(
+        <div data-slot="composer-host" style={{ width: 360 }}>
+          <div data-composer-leading="">{probe(projection, true, true, true)}</div>
+        </div>,
+      );
+      const battery = screen.getByRole("button", { name: `上下文占用 ${usage}%` }).element();
+      const fill = battery.querySelector<HTMLElement>("span[aria-hidden] > span")!;
+      expect(fill.getBoundingClientRect().width).toBeGreaterThan(0);
+      expect(fill.getBoundingClientRect().height).toBeGreaterThan(0);
     },
   );
 

@@ -12,6 +12,7 @@ import {
   resolveRemoteMachineFallbackLabel,
 } from "../../lib/machineLabels";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
+import { connectionTone } from "../connection/connectionTone";
 import { HomePhoneLocalQuickBar } from "./HomePhoneLocalQuickBar";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 
@@ -40,9 +41,7 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
     })),
   );
   const allOffline = context.connectedComputerEnvironments.length === 0;
-  const scrollable =
-    context.computerEnvironments.length + Number(props.onOpenPhoneLocalControl !== undefined) > 3;
-  const cellStyle = scrollable ? { width: 136 } : { flex: 1, minWidth: 0 };
+  const cellStyle = { flexGrow: 1, minWidth: 88 };
   const runningByEnvironment = new Map<EnvironmentId, number>();
   for (const thread of props.runningThreads) {
     runningByEnvironment.set(
@@ -59,25 +58,37 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
       .map((thread) => thread.environmentId),
   );
 
-  const chips = (
-    <>
+  if (context.computerEnvironments.length === 0 && !props.onOpenPhoneLocalControl) return null;
+  return (
+    <ScrollView
+      horizontal
+      nestedScrollEnabled
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      className="m-1.5"
+      contentContainerClassName="grow gap-1"
+    >
       {context.computerEnvironments.map((environment) => {
         const { environmentId } = environment;
-        const online = environment.connection?.phase === "connected";
+        const phase = environment.connection?.phase;
+        const online = phase === "connected";
         const selected = environmentId === props.selectedEnvironmentId;
         const count = runningByEnvironment.get(environmentId) ?? 0;
         const attention = attentionEnvironments.has(environmentId);
         const title =
           context.environmentLabelById.get(environmentId) ?? resolveRemoteMachineFallbackLabel(m);
-        const subtitle = !online
-          ? gt("Offline", { $context: "compact host status" })
-          : approvalEnvironments.has(environmentId)
-            ? m(msg("Needs approval"))
-            : attention
-              ? gt("Needs your input")
-              : count > 0
-                ? gt("{running} in progress", { running: count })
-                : gt("Idle");
+        const subtitle =
+          phase === "connecting" || phase === "reconnecting"
+            ? connectionTone(phase, false, m).label
+            : !online
+              ? gt("Offline", { $context: "compact host status" })
+              : approvalEnvironments.has(environmentId)
+                ? m(msg("Needs approval"))
+                : attention
+                  ? gt("Needs your input")
+                  : count > 0
+                    ? gt("{running} in progress", { running: count })
+                    : gt("Idle");
         const manage = props.onOpenEnvironments;
         return (
           <Pressable
@@ -85,6 +96,13 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
             accessibilityRole="button"
             accessibilityLabel={`${title}, ${subtitle}`}
             accessibilityState={{ selected }}
+            accessibilityHint={
+              selected
+                ? gt("Clear {host} filter", { host: title })
+                : allOffline && manage
+                  ? gt("Manage host connections")
+                  : undefined
+            }
             accessibilityActions={
               manage ? [{ name: "longpress", label: gt("Manage host connections") }] : undefined
             }
@@ -100,7 +118,7 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
                 props.onEnvironmentChange(selected ? null : environmentId);
               }
             }}
-            className={`min-h-[56px] justify-center gap-1 rounded-[16px] px-2 py-2 active:opacity-70 ${selected ? "bg-primary/10" : ""}`}
+            className={`min-h-[48px] justify-center gap-0.5 rounded-[14px] px-2 py-1.5 active:opacity-70 ${selected ? "bg-primary/10" : ""}`}
             style={cellStyle}
           >
             <View className="flex-row items-center gap-1.5">
@@ -108,19 +126,19 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
                 <GlimmerLampDot
                   appearance={props.appearance}
                   size="sm"
-                  tone={count > 0 && !attention ? "ok" : "accent"}
+                  tone={attention ? "warn" : count > 0 ? "ok" : "accent"}
                 />
               ) : (
                 <View className="size-[7px] shrink-0 rounded-full bg-foreground-muted" />
               )}
               <AppText
                 numberOfLines={1}
-                className={`min-w-0 shrink text-sm font-t3-semibold ${selected ? "text-primary-text" : "text-foreground"}`}
+                className={`min-w-0 max-w-44 shrink text-sm font-t3-semibold ${selected ? "text-primary-text" : "text-foreground"}`}
               >
                 {title}
               </AppText>
             </View>
-            <AppText numberOfLines={1} className="ps-3 text-[12px] leading-4 text-foreground-muted">
+            <AppText numberOfLines={1} className="ps-3 text-2xs text-foreground-muted">
               {subtitle}
             </AppText>
           </Pressable>
@@ -133,22 +151,6 @@ export function HomeGlimmerStatusBar(props: HomeGlimmerStatusBarProps) {
           onStartLocalChat={props.onStartPhoneLocalChat}
         />
       ) : null}
-    </>
-  );
-
-  if (context.computerEnvironments.length === 0 && !props.onOpenPhoneLocalControl) return null;
-  return scrollable ? (
-    <ScrollView
-      horizontal
-      nestedScrollEnabled
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
-      className="m-2 overflow-hidden rounded-[17px] bg-subtle"
-      contentContainerClassName="gap-1"
-    >
-      {chips}
     </ScrollView>
-  ) : (
-    <View className="m-2 flex-row gap-1 rounded-[17px] bg-subtle">{chips}</View>
   );
 }

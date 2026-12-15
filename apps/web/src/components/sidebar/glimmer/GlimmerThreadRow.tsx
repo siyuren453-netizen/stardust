@@ -6,7 +6,10 @@ import {
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  resolveThreadCurrentPullRequestLink,
+  resolveThreadPullRequestBadge,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import {
   AuthOrchestrationOperateScope,
   AuthPreviewOperateScope,
@@ -50,7 +53,8 @@ import {
   useSidebarRowSubscriptionLease,
 } from "../../LegacySidebar.logic";
 import { openDiscoveredPort } from "../../preview/openDiscoveredPort";
-import { PullRequestGlyph } from "../../pullRequest/pullRequestIcons";
+import { useRightPanelStore } from "../../../rightPanelStore";
+import { InlineButton } from "../../ui/button";
 import {
   ThreadListMark,
   ThreadListTime,
@@ -62,8 +66,8 @@ import {
 import { hasUnseenCompletion } from "../../Sidebar.logic";
 import { TaskBoardDot } from "../../TaskBoardIndicators";
 import {
-  ChangeRequestStatusIcon,
-  PrStatusTooltipContent,
+  ThreadIssueBadgeControl,
+  ThreadPullRequestBadgeControl,
   ThreadTerminalStatusButton,
   ThreadWorktreeIndicator,
   prStatusIndicator,
@@ -373,17 +377,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       }
     })();
   };
-  const handlePrClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    const url = prStatus?.url ?? currentLinkedPr?.url;
+  const activateLinkedThread = () => {
+    if (!isActive) void navigateToThread(threadRef);
+  };
+  const openLinkedItems = () => {
+    useRightPanelStore.getState().open(threadRef, "pull-requests");
+    activateLinkedThread();
+  };
+  const handlePrClick = (event: React.MouseEvent<HTMLElement>, targetUrl?: string) => {
+    const url = targetUrl ?? prStatus?.url ?? currentLinkedPr?.url;
     if (!url) return;
     const openedInRightPanel = openPrLink(
       event,
       url,
       openPullRequestsInRightPanel ? threadRef : undefined,
     );
-    if (openedInRightPanel && openPullRequestsInRightPanel && !isActive) {
-      void navigateToThread(threadRef);
-    }
+    if (openedInRightPanel && openPullRequestsInRightPanel) activateLinkedThread();
   };
   const handleRenameInputRef = (element: HTMLInputElement | null) => {
     if (element && renamingInputRef.current !== element) {
@@ -695,44 +704,33 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <TaskBoardDot cwd={thread.worktreePath ?? projectCwd} threadId={thread.id} />
             </div>
             <span className="inline-flex shrink-0 items-center gap-1.5 empty:hidden">
-              {prStatus && pr && (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <a
-                        href={prStatus.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={prStatus.tooltip}
-                        className={`inline-flex items-center justify-center ${prStatus.colorClass} cursor-pointer rounded-sm outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring`}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={handlePrClick}
-                      >
-                        <ChangeRequestStatusIcon
-                          state={pr.state}
-                          isDraft={pr.isDraft}
-                          className="size-3"
-                        />
-                      </a>
-                    }
-                  />
-                  <TooltipPopup side="top">
-                    <PrStatusTooltipContent status={prStatus} />
-                  </TooltipPopup>
-                </Tooltip>
-              )}
-              {!pr && currentLinkedPr ? (
-                <a
-                  href={currentLinkedPr.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={handlePrClick}
-                  className="text-muted-foreground"
-                  aria-label={uiText("PR #{0}, status pending", { "0": currentLinkedPr.number })}
-                >
-                  <PullRequestGlyph.pullRequest className="size-3" />
-                </a>
+              {thread.issues?.length ? (
+                <ThreadIssueBadgeControl
+                  threadRef={threadRef}
+                  links={thread.issues}
+                  live={leaseLiveStatus}
+                  onOpenList={openLinkedItems}
+                  onActivate={activateLinkedThread}
+                />
+              ) : null}
+              {pr ||
+              currentLinkedPr ||
+              (supportsMultiplePullRequests && thread.pullRequests.length > 0) ? (
+                <ThreadPullRequestBadgeControl
+                  render={<InlineButton />}
+                  badge={
+                    supportsMultiplePullRequests
+                      ? resolveThreadPullRequestBadge(thread.pullRequests)
+                      : null
+                  }
+                  pullRequests={thread.pullRequests}
+                  number={pr?.number ?? currentLinkedPr?.number}
+                  url={pr?.url ?? currentLinkedPr?.url}
+                  status={prStatus}
+                  onOpenList={openLinkedItems}
+                  onOpenPullRequest={handlePrClick}
+                  side="right"
+                />
               ) : null}
               {canOperatePreview && discoveredPorts.length > 0 && (
                 <Tooltip>

@@ -4,6 +4,7 @@ import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connect
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react-native";
 import { removeComposerDraftAttachment } from "../../state/use-composer-drafts";
+import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { useAssistantConversationScroll } from "./use-assistant-conversation-scroll";
 
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
@@ -84,7 +85,7 @@ import {
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import {
-  buildModelOptions,
+  buildComposerModelOptions,
   isCodexQuotaPoolActiveForConfig,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
@@ -367,19 +368,14 @@ export function useAssistantConversation(
     isCodexQuotaPoolActiveForConfig(serverConfig, projectId)
       ? (serverConfig?.providers.filter(isCodexQuotaPoolEligibleProvider).length ?? 0)
       : 0;
-  const modelOptions = buildModelOptions(
+  const { modelOptions, currentModelOption } = buildComposerModelOptions(
     serverConfigForCwd(serverConfig, projectCwd),
     currentModelSelection,
-    undefined,
+    threadAllowsProviderSwitch({ thread: threadShell, projection })
+      ? undefined
+      : currentModelSelection?.instanceId,
     projectId,
   );
-  const currentModelOption = currentModelSelection
-    ? (modelOptions.find(
-        (option) =>
-          option.selection.instanceId === currentModelSelection.instanceId &&
-          option.selection.model === currentModelSelection.model,
-      ) ?? null)
-    : null;
   const onOpenModelSettings = () => {
     Keyboard.dismiss();
     navigation.dispatch(
@@ -409,6 +405,7 @@ export function useAssistantConversation(
     (composerMenu.items.length > 0 || composerMenu.isLoading || composerMenu.error !== null);
 
   const canCompact =
+    props.connectionPhase === "connected" &&
     !operateDenied &&
     !sending &&
     !runtimeActive &&
@@ -684,11 +681,7 @@ export function useAssistantConversation(
     if (operateDenied || startingConversation) return;
     const targetProjectId =
       assistantShell?.projectId ?? threadShell?.projectId ?? projection?.thread.projectId ?? null;
-    const targetModelSelection =
-      assistantShell?.modelSelection ??
-      threadShell?.modelSelection ??
-      projection?.thread.modelSelection ??
-      null;
+    const targetModelSelection = currentModelSelection;
     const targetRuntimeMode =
       assistantShell?.runtimeMode ??
       threadShell?.runtimeMode ??
@@ -967,6 +960,7 @@ export function useAssistantConversation(
     draftKey,
     currentModelSelection,
     currentModelOption,
+    modelOptions,
     reportedModelSelection: projection === null ? null : deriveReportedModelSelection(projection),
     selectedProviderStatus,
     codexQuotaPool: pooledCodexAccountCount >= 2 ? { accountCount: pooledCodexAccountCount } : null,

@@ -58,13 +58,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { useNowMinuteMs } from "../../lib/clock";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
-import { useCodexQuotaPoolText } from "../../custom/codexQuotaPool";
-import {
-  buildThreadHeaderMetrics,
-  useThreadHeaderMetricsText,
-} from "../../custom/threadHeaderMetrics";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
@@ -83,10 +77,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import {
-  useQuietThreadStructure,
-  useSelectedThreadDetailState,
-} from "../../state/use-thread-detail";
+import { useSelectedThreadDetailState } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { stopPendingThreadMessage } from "../../state/threadOutboxDelivery";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
@@ -413,10 +404,6 @@ function ThreadRouteContent(
   );
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
-  const quietThreadStructure = useQuietThreadStructure(selectedThreadDetailRef);
-  const nowMs = useNowMinuteMs();
-  const tQuota = useCodexQuotaPoolText();
-  const headerMetricsText = useThreadHeaderMetricsText();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const composer = useThreadComposerState({ startSideChat });
@@ -1083,29 +1070,17 @@ function ThreadRouteContent(
   }
 
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
-  const activeHeaderModelSelection = composer.modelSelection ?? selectedThread.modelSelection;
   const useIosHeader = Platform.OS === "ios";
   const headerHostLabel =
     selectedEnvironmentConnection?.environmentLabel?.trim() ||
     machineContext.environmentLabelById.get(environmentId) ||
     hostLabel;
-  const headerMetrics = buildThreadHeaderMetrics({
-    serverConfig,
-    activeSelection: activeHeaderModelSelection,
-    projection: quietThreadStructure?.projection,
-    hostLabel,
-    iosHostLabel: headerHostLabel,
-    text: headerMetricsText,
-    now: nowMs,
-    connected: routeConnectionState === "connected",
-    quotaText: tQuota,
-  });
   const threadHeader = {
     title: displayThreadTitle(selectedThread.title, m),
-    subtitle: useIosHeader
-      ? headerMetrics.iosSubtitle
-      : (threadStatusLabel ??
-        (headerMetrics.quota || headerMetrics.context ? headerMetrics.subtitle : headerSubtitle)),
+    host: headerHostLabel,
+    connected: routeConnectionState === "connected",
+    status: threadStatusLabel,
+    subtitle: threadStatusLabel ?? (useIosHeader ? (headerHostLabel ?? "") : headerSubtitle),
     gitControls: threadGitControlProps,
     hasThreadCwd: selectedThreadCwd !== null,
     inspectorMode,

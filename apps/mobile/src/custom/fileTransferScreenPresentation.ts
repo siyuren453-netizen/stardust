@@ -80,6 +80,7 @@ export interface HostFsState {
   readonly skippedCount: number;
   readonly hasMore: boolean;
   readonly loadingMore: boolean;
+  readonly loadMoreError: string | null;
   readonly listLoading: boolean;
   readonly listError: string | null;
 }

@@ -14,6 +14,7 @@ import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type ScopedThreadRef,
+  type ThreadIssueLink,
   type ThreadLinkedPullRequest,
   type ThreadPullRequestLink,
   type VcsStatusResult,
@@ -22,6 +23,9 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
+import { useSidebarLinkedIssueState } from "../state/issues";
+import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
+import { IssueGlyph, issueStatePresentation } from "./issue/issuePresentation";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
@@ -41,7 +45,7 @@ import {
   type ReactElement,
 } from "react";
 import { cn } from "../lib/utils";
-import { Button } from "./ui/button";
+import { Button, InlineButton } from "./ui/button";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
 
 import { useEnvironmentQuery } from "../state/query";
@@ -593,6 +597,68 @@ function LinkedItemsOverflow({
   );
 }
 
+export function ThreadIssueBadgeControl({
+  threadRef,
+  links,
+  live,
+  onOpenList,
+  onActivate,
+}: {
+  threadRef: ScopedThreadRef;
+  links: ReadonlyArray<ThreadIssueLink>;
+  live: boolean;
+  onOpenList: () => void;
+  onActivate: () => void;
+}) {
+  const gt = useGT();
+  const firstIssue = links[0];
+  const issueCount = links.length;
+  const issueState = useSidebarLinkedIssueState(threadRef.environmentId, live ? links : undefined);
+  const issueStatus = issueState === null ? null : issueStatePresentation(issueState);
+  const issueLabel =
+    issueCount === 1 && firstIssue
+      ? issueStatus
+        ? gt("Issue {key}: {title}, {state}", {
+            key: firstIssue.displayKey,
+            title: firstIssue.title,
+            state: issueStatus.label,
+          })
+        : gt("Issue {key}: {title}", { key: firstIssue.displayKey, title: firstIssue.title })
+      : gt("{count, plural, one {{count} linked issue} other {{count} linked issues}}", {
+          count: issueCount,
+        });
+  return firstIssue ? (
+    <ThreadLinkBadge
+      control={
+        <InlineButton
+          aria-label={issueLabel}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpenList();
+          }}
+        />
+      }
+      Icon={issueStatus?.Icon ?? IssueGlyph.issue}
+      toneClassName={issueStatus?.toneClassName ?? "text-muted-foreground"}
+      text={issueCount === 1 ? firstIssue.displayKey.replace(/^#/, "") : issueCount}
+      side="right"
+    >
+      <ThreadDetailsIssueRows
+        links={links.slice(0, LINKED_ITEMS_PREVIEW_LIMIT)}
+        threadRef={threadRef}
+        compact={false}
+        mountScope="sidebar-tooltip"
+        onOpen={onActivate}
+      />
+      <LinkedItemsOverflow
+        hidden={issueCount - LINKED_ITEMS_PREVIEW_LIMIT}
+        onShowAll={onOpenList}
+      />
+    </ThreadLinkBadge>
+  ) : null;
+}
+
 export function ThreadPullRequestsMiniList({
   pullRequests,
   onOpenPullRequest,
@@ -735,7 +801,7 @@ export function ChangeRequestStatusIcon({
   return <presentation.Icon className={className} />;
 }
 
-export function PrStatusTooltipContent({ status }: { status: PrStatusIndicator }) {
+function PrStatusTooltipContent({ status }: { status: PrStatusIndicator }) {
   return (
     <span className="flex max-w-[min(34rem,calc(100vw-2rem))] items-stretch overflow-hidden whitespace-nowrap">
       <span className="shrink-0 pr-2 font-medium">{status.tooltipLead}</span>

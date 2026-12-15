@@ -843,6 +843,7 @@
   "175a0d01f0995996": "最大",
   "dcc08f4d4e1a6a38": "极限",
   "43c88ac2b4695d4a": "极高",
+  "7c2e754dbf03a210": "持续",
   "b7adfcaf951deae0": "默认",
   "3ea72907ca6e81be": "自动",
   "514e519d7e3792e2": "自适应",
@@ -2639,6 +2640,9 @@
   "55f4078f7fe8e597": "{term, select, mr {MR} cr {change request} other {PR}} #{number}，状态待定",
   "3260b22f72f7effb": "{tooltipLead}：{title}",
   "feac8e54b30c5a03": "终端进程正在运行",
+  "f31a95961de19433": "议题 {key}：{title}，{state}",
+  "02d9667ff2c8e0b8": "issue {key}：{title}",
+  "2dd9d295c882ef65": "{count, plural, other {{count} 个关联议题}}",
   "fc2c9a91f498ad6b": "{count, plural, other {{count} 个终端进程正在运行。打开终端}}",
   "643c4b50feadc874": "工作树：{path}（{branch}）",
   "fb7c44da0f0825ea": "工作树：{path}",
@@ -3375,6 +3379,8 @@
   "890c34762a621a66": "打开父会话：{title}",
   "7514746d2bd43a1c": "会话标题",
   "ab42a6d2ab6073d9": "{title} 的会话操作",
+  "703b05c595a6ff1e": "等你批准",
+  "5d535e73a72f02ae": "等你回答",
   "1c983a010570cdbb": [
     "由 ",
     {
@@ -3393,8 +3399,6 @@
     },
     " 中新建会话"
   ],
-  "703b05c595a6ff1e": "等你批准",
-  "5d535e73a72f02ae": "等你回答",
   "601807baf4e25b94": "预览 {name}",
   "922a18febd2c86d7": "预览图片",
   "932e6e0577492ff3": "音频不可用",
@@ -4180,7 +4184,6 @@
     },
     " 个"
   ],
-  "02d9667ff2c8e0b8": "issue {key}：{title}",
   "4276743ee60a3c62": "{count, plural, other {{count} 条评论}}",
   "42f634397f3960aa": "在会话详情中显示",
   "e3738ef0423ddfe7": "恢复默认值",

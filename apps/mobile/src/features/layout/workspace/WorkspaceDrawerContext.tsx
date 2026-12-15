@@ -134,6 +134,7 @@ export function DrawerMenuButton(props: {
  * drawer button on the left, 20px title (or 17px title + subtitle), optional right control.
  */
 export function V3PageTopBar(props: {
+  readonly titleContent?: ReactNode;
   readonly title: string;
   readonly subtitle?: string | undefined;
   readonly trailing?: ReactNode;
@@ -193,30 +194,34 @@ export function V3PageTopBar(props: {
         <DrawerMenuButton />
       )}
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <Text
-          numberOfLines={1}
-          style={{
-            fontSize: props.subtitle ? 17 : 20,
-            fontWeight: "600",
-            lineHeight: props.subtitle ? 22 : 26,
-            letterSpacing: props.subtitle ? -0.25 : -0.4,
-            color: tokens.t1,
-          }}
-        >
-          {props.title}
-        </Text>
-        {props.subtitle ? (
-          <Text
-            numberOfLines={1}
-            style={{
-              fontSize: 12,
-              lineHeight: 15,
-              color: tokens.t3,
-            }}
-          >
-            {props.subtitle}
-          </Text>
-        ) : null}
+        {props.titleContent ?? (
+          <>
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: props.subtitle ? 17 : 20,
+                fontWeight: "600",
+                lineHeight: props.subtitle ? 22 : 26,
+                letterSpacing: props.subtitle ? -0.25 : -0.4,
+                color: tokens.t1,
+              }}
+            >
+              {props.title}
+            </Text>
+            {props.subtitle ? (
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontSize: 12,
+                  lineHeight: 15,
+                  color: tokens.t3,
+                }}
+              >
+                {props.subtitle}
+              </Text>
+            ) : null}
+          </>
+        )}
       </View>
       {props.trailing}
     </View>

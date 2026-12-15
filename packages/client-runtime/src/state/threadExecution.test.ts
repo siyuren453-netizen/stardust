@@ -813,6 +813,24 @@ describe("formatModelSelectionEffort", () => {
     ).toBeNull();
     expect(formatModelSelectionEffort(selected)).toBeNull();
     expect(
+      formatModelSelectionEffort(
+        saved,
+        [
+          {
+            slug: saved.model,
+            name: "Astra",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                { id: "fastMode", label: "Fast", type: "boolean", currentValue: false },
+              ],
+            },
+          },
+        ],
+        reported,
+      ),
+    ).toBe("ultra");
+    expect(
       formatModelSelectionEffort(saved, [
         {
           slug: saved.model,

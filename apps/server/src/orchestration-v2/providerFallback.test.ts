@@ -91,16 +91,51 @@ describe("provider fallback chain", () => {
         capabilities: null,
       },
     ];
-    expect(providerFallbackModelSelection(id("b"), source, true, undefined)).toEqual({
+    expect(providerFallbackModelSelection(id("b"), source, "codex", undefined)).toEqual({
       ...source,
       instanceId: "b",
     });
-    expect(providerFallbackModelSelection(id("b"), source, false, models)).toEqual({
+    expect(providerFallbackModelSelection(id("b"), source, undefined, models)).toEqual({
       instanceId: "b",
       model: "target-model",
     });
-    expect(providerFallbackModelSelection(id("b"), source, false, undefined)).toBeNull();
-    expect(providerFallbackModelSelection(id("b"), source, true, [])).toBeNull();
+    expect(providerFallbackModelSelection(id("b"), source, undefined, undefined)).toBeNull();
+    expect(providerFallbackModelSelection(id("b"), source, "codex", [])).toBeNull();
+  });
+
+  it.each([
+    ["codex/gpt-6.3-astra", "gpt-6.3-astra"],
+    ["gpt-6.3-astra", "codex/gpt-6.3-astra"],
+  ])("keeps the full Codex selection for %s when the catalog lists %s", (model, catalogSlug) => {
+    const source = {
+      instanceId: id("codex-a"),
+      model,
+      options: [
+        { id: "reasoningEffort", value: "xhigh" },
+        { id: "fastMode", value: true },
+      ],
+    };
+    const target = id("codex-b");
+    const defaultModel = { ...makeModel("gpt-6.2-sol"), isDefault: true };
+    const match = makeModel(catalogSlug);
+
+    expect(providerFallbackModelSelection(target, source, "codex", [defaultModel, match])).toEqual({
+      ...source,
+      instanceId: target,
+    });
+    const defaultSelection = { instanceId: target, model: defaultModel.slug };
+    expect(providerFallbackModelSelection(target, source, "codex", [defaultModel])).toEqual(
+      defaultSelection,
+    );
+    expect(
+      providerFallbackModelSelection(target, source, "codex", [
+        defaultModel,
+        { ...match, isCustom: true },
+      ]),
+    ).toEqual(defaultSelection);
+    expect(
+      providerFallbackModelSelection(target, source, "opencode", [defaultModel, match]),
+    ).toEqual(defaultSelection);
   });
 });
 

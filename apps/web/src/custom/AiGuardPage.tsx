@@ -5,7 +5,7 @@ import {
   RefreshCwIcon,
   ShieldCheckIcon,
   ShieldAlertIcon,
-  CopyIcon,
+  CheckIcon,
   ArrowUpRightIcon,
   PlusIcon,
   CalendarClockIcon,
@@ -32,6 +32,7 @@ import {
   guardFields,
   guardGroups,
   guardIssue,
+  guardIssueNeedsAttention,
   guardRemaining,
   guardSummary,
   guardTabs,
@@ -39,9 +40,8 @@ import {
   warmLabel,
   warmResult,
   type GuardLogin,
-  type GuardController,
   type GuardForm,
-  type GuardView,
+  type GuardAccount,
   type GuardWindow,
 } from "@t3tools/shared/custom/guard";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
@@ -95,68 +95,257 @@ export function isGuardHost() {
 }
 const fieldClass =
   "h-10 w-full min-w-0 rounded-lg border bg-background px-3 text-sm font-normal text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-inset focus:ring-ring/20";
-function Meter({ w, label }: { w?: GuardWindow | undefined; label: string }) {
-  const text = guardText(useLocale());
-  const passed = useDeadlinePassed(w?.resetsAt ? Date.parse(w.resetsAt) : null);
-  const n = w ? guardRemaining(w, passed) : null;
+function DisclosureIcon({ open }: { open: boolean }) {
   return (
-    <div className="min-w-0" aria-label={w ? guardDate(w.resetsAt) : text("No quota information")}>
-      <div className={line + " mb-1.5 text-xs"}>
+    <ChevronDownIcon
+      aria-hidden
+      className={"size-4 shrink-0 text-muted-foreground" + (open ? "" : " -rotate-90")}
+    />
+  );
+}
+
+function useRemaining(w: GuardWindow | undefined) {
+  const passed = useDeadlinePassed(w?.resetsAt ? Date.parse(w.resetsAt) : null);
+  return w ? guardRemaining(w, passed) : null;
+}
+
+function Meter({ remaining: n, label }: { remaining: number | null; label: string }) {
+  const text = guardText(useLocale());
+  return (
+    <span className="grid min-w-0 gap-1">
+      <span className="flex flex-wrap items-baseline justify-between gap-x-1 text-xs">
         <span className="text-muted-foreground">{label}</span>
-        <span className="font-semibold tabular-nums">
-          {!w ? "–" : n === null ? text("Refresh due") : `${n}%`}
-        </span>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-foreground/8">
-        {n !== null ? (
-          <div
-            className={"h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-(--glimmer-ok)")}
+        {n === null ? (
+          <span className="font-medium text-(--glimmer-warn)">{text("Refresh due")}</span>
+        ) : (
+          <strong
+            className={
+              n <= 10 ? "text-base tabular-nums text-destructive" : "text-base tabular-nums"
+            }
+          >
+            {n}%
+          </strong>
+        )}
+      </span>
+      {n !== null ? (
+        <span className="h-1.5 overflow-hidden rounded-full bg-foreground/8">
+          <span
+            className={
+              "block h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-(--glimmer-ok)")
+            }
             style={{ width: n + "%" }}
           />
-        ) : null}
-      </div>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+function LoginActions({ entry, c, state }: { entry: GuardLogin } & Pick<Controls, "c" | "state">) {
+  const text = guardText(useLocale());
+  const copied = state.error ? null : state.copied;
+  const actions = loginActions(entry, copied);
+  const password = actions.find(({ field }) => field === "password");
+  return (
+    <div
+      role="group"
+      aria-label={entry.label}
+      className="flex flex-wrap items-center gap-1.5 pointer-coarse:gap-y-3"
+    >
+      {[
+        password ?? { field: "password" as const, label: text("Add password") },
+        ...actions.filter(({ field }) => field !== "password"),
+      ].map(({ field, label }) => {
+        const primary = field === "password";
+        const missing = primary && !entry.hasPassword;
+        const done = copied?.id === entry.id && copied.field === field;
+        return (
+          <Button
+            key={field}
+            size={primary ? "sm" : "xs"}
+            variant={primary ? "default" : "secondary"}
+            disabled={state.busy}
+            onClick={() => {
+              if (missing) void c.editLogin(entry, "addPassword");
+              else void c.copyLogin(entry, field, (value) => navigator.clipboard.writeText(value));
+            }}
+          >
+            {done ? <CheckIcon /> : null}
+            <span aria-live="polite">{label}</span>
+          </Button>
+        );
+      })}
     </div>
   );
 }
-function LoginActions({
-  entry,
-  c,
-  copied,
-}: {
-  entry: GuardLogin;
-  c: GuardController;
-  copied: GuardView["copied"];
-}) {
+function AccountRow({ account: a, c, data, state }: Controls & { account: GuardAccount }) {
   const text = guardText(useLocale());
+  const open = !state.collapsedAccounts.has(a.id);
+  const entry = data.codes.find((x) => x.account === a.ref);
+  const name = data.notes[a.id]?.trim() || accountTitle(a);
+  const issue = guardIssue(a);
+  const status = issue || a.state;
+  const five = useRemaining(a.five);
+  const week = useRemaining(a.week);
+  const { five: shortWindow, week: longWindow, ...details } = a;
+  const rows = open
+    ? accountDetails(
+        {
+          ...details,
+          ...(shortWindow?.resetsAt && five !== null ? { five: shortWindow } : {}),
+          ...(longWindow?.resetsAt && week !== null ? { week: longWindow } : {}),
+        },
+        { title: name, plan: true, resets: false, status },
+      )
+    : [];
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      {loginActions(entry, copied).map(({ field, label }) => (
-        <Button
-          key={field}
-          size="sm"
-          variant="ghost-muted"
-          onClick={() =>
-            void c.copyLogin(entry, field, (value) => navigator.clipboard.writeText(value))
-          }
-        >
-          <CopyIcon />
-          {label}
-        </Button>
-      ))}
-      {!entry.hasPassword ? (
-        <Button variant="outline" size="sm" onClick={() => void c.editLogin(entry, "addPassword")}>
-          {text("Add password")}
-        </Button>
+    <div>
+      <button
+        type="button"
+        className="flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @lg/guard:px-4"
+        aria-expanded={open}
+        onClick={() => c.toggleAccount(a.id)}
+      >
+        <span className="grid min-w-0 flex-1 items-center gap-x-6 gap-y-1.5 @xl/guard:grid-cols-2">
+          <span className="flex min-w-0 items-center gap-2">
+            <Provider id={a.provider} />
+            <span className="grid min-w-0 gap-0.5 wrap-anywhere">
+              <span className="text-sm font-semibold">{name}</span>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                {a.plan ? <span>{a.plan}</span> : null}
+                {status ? (
+                  <span
+                    className={
+                      guardIssueNeedsAttention(issue)
+                        ? "rounded-md bg-(--glimmer-warn-soft) px-1.5 py-0.5 font-medium text-(--glimmer-warn)"
+                        : undefined
+                    }
+                  >
+                    {status}
+                  </span>
+                ) : null}
+              </span>
+            </span>
+          </span>
+          {a.five || a.week ? (
+            <span className="grid auto-cols-fr grid-flow-col items-start gap-4">
+              {a.five ? <Meter label={text("5 hours")} remaining={five} /> : null}
+              {a.week ? <Meter label={text("7 days")} remaining={week} /> : null}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">{text("No quota information")}</span>
+          )}
+        </span>
+        <DisclosureIcon open={open} />
+      </button>
+      {open ? (
+        <div className="space-y-2 px-3 pb-3 @lg/guard:px-4">
+          {rows.length ? <Pairs rows={rows} /> : null}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 pointer-coarse:gap-y-4">
+            {entry ? <LoginActions entry={entry} c={c} state={state} /> : null}
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              onClick={() => c.form({ kind: "note", account: a })}
+            >
+              {text("Edit note")}
+            </Button>
+            {entry ? (
+              <Button
+                variant="ghost-muted"
+                size="sm"
+                disabled={state.busy}
+                onClick={() => void c.editLogin(entry)}
+              >
+                {text("Edit login")}
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => c.form({ kind: "saveLogin", account: a })}
+              >
+                {text("Save login")}
+              </Button>
+            )}
+            {a.slot ? (
+              <Button
+                variant="ghost-muted"
+                size="sm"
+                disabled={!a.ready || state.busy || state.statusStale}
+                onClick={() => {
+                  if (a.slot) c.browser(a.slot);
+                }}
+              >
+                {text("Isolated browser")}
+                <ArrowUpRightIcon />
+              </Button>
+            ) : null}
+            {a.provider === "codex" ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!warmAvailable(a) || state.busy || data.busy || state.statusStale}
+                onClick={() => c.warm("one", a.id)}
+              >
+                {text("Warm up")}
+              </Button>
+            ) : null}
+          </div>
+        </div>
       ) : null}
     </div>
+  );
+}
+function ProviderSection({ id, c, data, state }: Controls & { id: GuardAccount["provider"] }) {
+  const text = guardText(useLocale());
+  const [open, setOpen] = useState(true);
+  const accounts = data.accounts.filter((a) => a.provider === id);
+  if (!accounts.length) return null;
+  return (
+    <section className="space-y-1">
+      <div className={line}>
+        <h2 className="min-w-0 flex-1">
+          <button
+            type="button"
+            aria-expanded={open}
+            className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md text-base font-semibold hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onClick={() => setOpen(!open)}
+          >
+            <Provider id={id} />
+            {guardBrands[id]}
+            <span className="text-xs font-normal text-muted-foreground tabular-nums">
+              {accounts.length}
+            </span>
+            <DisclosureIcon open={open} />
+          </button>
+        </h2>
+        {id === "codex" ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={state.busy || data.busy || state.statusStale}
+            onClick={() => c.warm("all")}
+          >
+            {data.busy ? text("Warming up…") : text("Warm up all")}
+          </Button>
+        ) : null}
+      </div>
+      {open ? (
+        <Card>
+          {accounts.map((a) => (
+            <AccountRow key={a.id} account={a} c={c} data={data} state={state} />
+          ))}
+        </Card>
+      ) : null}
+    </section>
   );
 }
 function Accounts({ c, data, state }: Controls) {
   const text = guardText(useLocale());
   const summary = guardSummary(data, state.statusStale);
   return (
-    <div className="flex flex-col gap-6">
-      <div className={line}>
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className={line + " flex-wrap gap-y-1"}>
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="text-lg font-semibold tracking-tight">{text("Remaining quota")}</h2>
           {state.updatedAt ? (
@@ -167,7 +356,7 @@ function Accounts({ c, data, state }: Controls) {
             </span>
           ) : null}
         </div>
-        <Button variant="ghost-muted" size="sm" onClick={() => c.tab("guards")}>
+        <Button variant="ghost-muted" size="sm-multiline" onClick={() => c.tab("guards")}>
           {summary.ok ? (
             <ShieldCheckIcon className="text-(--glimmer-ok-text)" />
           ) : (
@@ -176,148 +365,9 @@ function Accounts({ c, data, state }: Controls) {
           {summary.text}
         </Button>
       </div>
-      {guardGroups.map((id) => {
-        const accounts = data.accounts.filter((a) => a.provider === id);
-        if (!accounts.length) return null;
-        return (
-          <section key={id} className="space-y-2.5">
-            <div className={line + " min-h-8"}>
-              <h2 className="flex items-center gap-2 text-sm font-semibold">
-                <Provider id={id} />
-                {guardBrands[id]}
-                <span className="font-normal text-muted-foreground">{accounts.length}</span>
-              </h2>
-              {id === "codex" ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={state.busy || data.busy || state.statusStale}
-                  onClick={() => c.warm("all")}
-                >
-                  {data.busy ? text("Warming up…") : text("Warm up all")}
-                </Button>
-              ) : null}
-            </div>
-            <Card>
-              {accounts.map((a) => {
-                const open = !state.collapsedAccounts.has(a.id),
-                  entry = data.codes.find((x) => x.account === a.ref),
-                  issue = guardIssue(a),
-                  name = data.notes[a.id]?.trim() || accountTitle(a);
-                return (
-                  <div key={a.id}>
-                    <div className="flex items-center gap-2 px-4 py-4 hover:bg-muted/30">
-                      <button
-                        type="button"
-                        className="grid min-w-0 flex-1 cursor-pointer items-center grid-cols-2 gap-x-6 gap-y-3 text-left @xl/guard:grid-cols-[minmax(0,2fr)_1fr_1fr]"
-                        aria-expanded={open}
-                        onClick={() => c.toggleAccount(a.id)}
-                      >
-                        <div className="col-span-2 min-w-0 @xl/guard:col-span-1">
-                          <div className="flex items-center gap-2 text-sm font-medium">
-                            <Provider id={a.provider} />
-                            <span className="min-w-0 wrap-anywhere">{name}</span>
-                          </div>
-                          <div className="mt-1 truncate text-xs text-muted-foreground">
-                            {[
-                              a.plan,
-                              a.slot?.country?.split(" · ")[0],
-                              a.tickets != null
-                                ? text("{count} reset tickets", { count: a.tickets })
-                                : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                            {issue ? (
-                              <span className="ml-2 text-(--glimmer-warn)">{issue}</span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <Meter label={text("5 hours")} w={a.five} />
-                        <Meter label={text("7 days")} w={a.week} />
-                      </button>
-                      <Button
-                        variant="ghost-muted"
-                        size="icon-xs"
-                        aria-label={open ? text("Collapse details") : text("Expand details")}
-                        aria-expanded={open}
-                        onClick={() => c.toggleAccount(a.id)}
-                      >
-                        <ChevronDownIcon className={open ? "rotate-180" : ""} />
-                      </Button>
-                    </div>
-                    {open ? (
-                      <div className="space-y-4 px-4 pb-4">
-                        <Pairs
-                          rows={accountDetails(a, {
-                            title: name,
-                            plan: true,
-                            resets: false,
-                            status: issue,
-                          })}
-                        />
-                        <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
-                          {entry ? (
-                            <LoginActions entry={entry} c={c} copied={state.copied} />
-                          ) : null}
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => c.form({ kind: "note", account: a })}
-                          >
-                            {text("Edit note")}
-                          </Button>
-                          {entry ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => void c.editLogin(entry)}
-                            >
-                              {text("Edit login")}
-                            </Button>
-                          ) : (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => c.form({ kind: "saveLogin", account: a })}
-                            >
-                              {text("Save login")}
-                            </Button>
-                          )}
-                          {a.slot ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={!a.ready || state.busy || state.statusStale}
-                              onClick={() => {
-                                if (a.slot) c.browser(a.slot);
-                              }}
-                            >
-                              {text("Isolated browser")}
-                              <ArrowUpRightIcon />
-                            </Button>
-                          ) : null}
-                          {id === "codex" ? (
-                            <Button
-                              size="sm"
-                              disabled={
-                                !warmAvailable(a) || state.busy || data.busy || state.statusStale
-                              }
-                              onClick={() => c.warm("one", a.id)}
-                            >
-                              {text("Warm up")}
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </Card>
-          </section>
-        );
-      })}
+      {guardGroups.map((id) => (
+        <ProviderSection key={id} id={id} c={c} state={state} data={data} />
+      ))}
       {!data.accounts.length ? (
         <p className="text-muted-foreground">{text("No accounts")}</p>
       ) : null}
@@ -458,6 +508,7 @@ function Warm({ c, state, data }: Controls) {
 function LoginVault({ c, data, state, computer }: Controls & { computer: string }) {
   const text = guardText(useLocale());
   const { saved, available } = guardLogins(data);
+  const [showAvailable, setShowAvailable] = useState(true);
   return (
     <>
       <div className={line + " flex-wrap"}>
@@ -468,13 +519,13 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
           </span>
         </h2>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => c.form({ kind: "saveLogin" })}>
+          <Button size="sm" variant="outline" onClick={() => c.form({ kind: "saveLogin" })}>
             <PlusIcon />
             {text("Add login")}
           </Button>
           <Button
             size="sm"
-            variant="outline"
+            variant="ghost-muted"
             onClick={() => c.form({ kind: "importLogins", computer })}
           >
             <UploadIcon />
@@ -484,59 +535,96 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
       </div>
       {saved.length ? (
         <Card>
-          {saved.map(({ entry, provider, title, hint }) => (
-            <div key={entry.id} className={line + " flex-wrap px-4 py-3"}>
-              <div className="flex min-w-0 basis-full items-center gap-3 @3xl/guard:flex-1">
-                {provider ? (
-                  <Provider id={provider} />
-                ) : (
-                  <KeyRoundIcon className="size-5 text-muted-foreground" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">{title}</div>
-                  {hint ? (
-                    <div className="mt-1 truncate text-xs text-muted-foreground">{hint}</div>
-                  ) : null}
-                </div>
-                {!entry.hasPassword ? (
-                  <span className="text-xs text-(--glimmer-warn)">{text("No password saved")}</span>
-                ) : null}
-              </div>
-              <LoginActions entry={entry} c={c} copied={state.copied} />
-              <div className="flex items-center gap-1">
-                <Button variant="ghost-muted" size="sm" onClick={() => void c.editLogin(entry)}>
-                  {text("Edit")}
-                </Button>
-                <Button
-                  variant="ghost-destructive"
-                  size="sm"
-                  onClick={() => c.form({ kind: "remove", entry })}
+          {saved.map(({ entry, provider, title, hint }) => {
+            const open = !state.collapsedAccounts.has(entry.id);
+            return (
+              <div
+                key={entry.id}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 @lg/guard:px-4"
+              >
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @3xl/guard:min-w-40"
+                  onClick={() => c.toggleAccount(entry.id)}
                 >
-                  {text("Delete")}
-                </Button>
+                  {provider ? (
+                    <Provider id={provider} />
+                  ) : (
+                    <KeyRoundIcon className="size-5 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className="min-w-0 flex-1 wrap-anywhere">
+                    <span className="block text-sm font-semibold">{title}</span>
+                    <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                      {hint ? <span>{hint}</span> : null}
+                      {!entry.hasPassword ? (
+                        <span className="text-(--glimmer-warn)">{text("No password saved")}</span>
+                      ) : null}
+                    </span>
+                  </span>
+                  <DisclosureIcon open={open} />
+                </button>
+                {open ? (
+                  <div className="order-last basis-full @3xl/guard:order-none @3xl/guard:basis-auto">
+                    <LoginActions entry={entry} c={c} state={state} />
+                  </div>
+                ) : null}
+                <div className="flex items-center gap-1">
+                  <Button
+                    variant="ghost-muted"
+                    size="sm"
+                    disabled={state.busy}
+                    onClick={() => void c.editLogin(entry)}
+                  >
+                    {text("Edit")}
+                  </Button>
+                  <Button
+                    variant="ghost-destructive"
+                    size="sm"
+                    disabled={state.busy}
+                    onClick={() => c.form({ kind: "remove", entry })}
+                  >
+                    {text("Delete")}
+                  </Button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </Card>
       ) : null}
       {available.length ? (
-        <section className="space-y-2.5">
-          <h2 className={title}>{text("Accounts without saved logins")}</h2>
-          <Card>
-            {available.map(({ account, title }) => (
-              <div className={line + " px-4 py-3"} key={account.id}>
-                <Provider id={account.provider} />
-                <span className="min-w-0 flex-1 truncate text-sm">{title}</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => c.form({ kind: "saveLogin", account })}
-                >
-                  {text("Add")}
-                </Button>
-              </div>
-            ))}
-          </Card>
+        <section className="space-y-1">
+          <h2 className={title}>
+            <button
+              type="button"
+              className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              aria-expanded={showAvailable}
+              onClick={() => setShowAvailable(!showAvailable)}
+            >
+              {text("Accounts without saved logins")}
+              <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                {available.length}
+              </span>
+              <DisclosureIcon open={showAvailable} />
+            </button>
+          </h2>
+          {showAvailable ? (
+            <Card>
+              {available.map(({ account, title }) => (
+                <div className={line + " px-3 py-2 @lg/guard:px-4"} key={account.id}>
+                  <Provider id={account.provider} />
+                  <span className="min-w-0 flex-1 wrap-anywhere text-sm">{title}</span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => c.form({ kind: "saveLogin", account })}
+                  >
+                    {text("Add")}
+                  </Button>
+                </div>
+              ))}
+            </Card>
+          ) : null}
         </section>
       ) : null}
       {!saved.length && !available.length ? (
@@ -695,6 +783,7 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
             </Button>
             <Button
               type="submit"
+              variant={form.kind === "remove" ? "destructive" : "default"}
               disabled={state.busy || (form.kind === "importLogins" && !form.count)}
             >
               {form.kind === "importLogins"
@@ -763,63 +852,71 @@ function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: st
   const state = useSyncExternalStore(c.subscribe, c.snapshot);
   const { data } = state;
   const props = data ? { data, state, c } : null;
+  const feedback = !state.form && (state.error || state.message);
   return (
-    <ScrollArea className="min-h-0 flex-1" observeContent>
-      <WorkspacePageContainer width="wide" className="@container/guard gap-5 px-4 pt-4 @lg:pt-5">
-        <div className={line + " min-w-0 flex-wrap border-b border-border/70 pb-4"}>
-          <ToggleGroup
-            aria-label={text("Guard tools")}
-            variant="segmented"
-            value={[state.tab]}
-            onValueChange={(v) => {
-              const tab = guardTabs.find((x) => x.value === v[0]);
-              if (tab) c.tab(tab.value);
-            }}
-          >
-            {guardTabs.map((x) => (
-              <Toggle value={x.value} key={x.value}>
-                {x.label}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-          <Button
-            aria-label={state.tab === "accounts" ? text("Refresh quotas") : text("Refresh")}
-            title={state.tab === "accounts" ? text("Refresh quotas") : text("Refresh")}
-            aria-busy={state.refreshingQuotas}
-            disabled={state.busy || state.refreshingQuotas}
-            size="icon-sm"
-            variant="ghost-muted"
-            onClick={() => void c.manualRefresh()}
-          >
-            <RefreshCwIcon className={state.refreshingQuotas ? "animate-spin" : undefined} />
-          </Button>
-        </div>
-        {state.error && !state.form ? (
-          <div role="alert" className="text-sm text-destructive">
-            {state.error}
+    <>
+      <ScrollArea className="min-h-0 flex-1" observeContent>
+        <WorkspacePageContainer width="wide" className="@container/guard gap-3 px-3 pt-3 @lg:pt-4">
+          <div className={line + " min-w-0 flex-wrap border-b border-border/70 pb-3"}>
+            <ToggleGroup
+              aria-label={text("Guard tools")}
+              variant="segmented"
+              value={[state.tab]}
+              onValueChange={(v) => {
+                const tab = guardTabs.find((x) => x.value === v[0]);
+                if (tab) c.tab(tab.value);
+              }}
+            >
+              {guardTabs.map((x) => (
+                <Toggle value={x.value} key={x.value}>
+                  {x.label}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+            <Button
+              aria-label={state.tab === "accounts" ? text("Refresh quotas") : text("Refresh")}
+              title={state.tab === "accounts" ? text("Refresh quotas") : text("Refresh")}
+              aria-busy={state.refreshingQuotas}
+              disabled={state.busy || state.refreshingQuotas}
+              size="icon-sm"
+              variant="ghost-muted"
+              onClick={() => void c.manualRefresh()}
+            >
+              <RefreshCwIcon className={state.refreshingQuotas ? "animate-spin" : undefined} />
+            </Button>
           </div>
-        ) : null}
-        {state.message ? (
-          <p role="status" className="text-sm text-muted-foreground select-text">
-            {state.message}
-          </p>
-        ) : null}
-        {props ? (
-          state.tab === "accounts" ? (
-            <Accounts {...props} />
-          ) : state.tab === "guards" ? (
-            <GuardStatus {...props} />
-          ) : state.tab === "warm" ? (
-            <Warm {...props} />
-          ) : (
-            <LoginVault {...props} computer={computer} />
-          )
-        ) : !state.error ? (
-          <p className="text-sm text-muted-foreground">{text("Loading accounts…")}</p>
-        ) : null}
-        {props && state.form ? <Form form={state.form} {...props} /> : null}
-      </WorkspacePageContainer>
-    </ScrollArea>
+          {props ? (
+            state.tab === "accounts" ? (
+              <Accounts {...props} />
+            ) : state.tab === "guards" ? (
+              <GuardStatus {...props} />
+            ) : state.tab === "warm" ? (
+              <Warm {...props} />
+            ) : (
+              <LoginVault {...props} computer={computer} />
+            )
+          ) : !state.error ? (
+            <p className="text-sm text-muted-foreground">{text("Loading accounts…")}</p>
+          ) : null}
+          {props && state.form ? <Form form={state.form} {...props} /> : null}
+        </WorkspacePageContainer>
+      </ScrollArea>
+      {feedback ? (
+        <div
+          role={state.error ? "alert" : "status"}
+          className="flex shrink-0 items-center justify-center gap-3 border-t bg-card px-4 py-2.5 text-sm select-text"
+        >
+          <span className={state.error ? "wrap-anywhere text-destructive" : "wrap-anywhere"}>
+            {feedback}
+          </span>
+          {state.error ? (
+            <Button size="sm" variant="outline" onClick={() => void c.manualRefresh()}>
+              {data ? text("Refresh") : text("Retry")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </>
   );
 }
 export function AiGuardPage() {

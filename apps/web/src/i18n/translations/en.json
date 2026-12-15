@@ -843,6 +843,7 @@
   "175a0d01f0995996": "Max",
   "dcc08f4d4e1a6a38": "Extreme",
   "43c88ac2b4695d4a": "Ultra",
+  "7c2e754dbf03a210": "Persistent",
   "b7adfcaf951deae0": "Default",
   "3ea72907ca6e81be": "Auto",
   "514e519d7e3792e2": "Adaptive",
@@ -2635,6 +2636,9 @@
   "55f4078f7fe8e597": "{term, select, mr {MR} cr {change request} other {PR}} #{number}, status pending",
   "3260b22f72f7effb": "{tooltipLead}: {title}",
   "feac8e54b30c5a03": "Terminal process running",
+  "f31a95961de19433": "Issue {key}: {title}, {state}",
+  "02d9667ff2c8e0b8": "Issue {key}: {title}",
+  "2dd9d295c882ef65": "{count, plural, one {{count} linked issue} other {{count} linked issues}}",
   "fc2c9a91f498ad6b": "{count, plural, one {{count} terminal process running. Open terminal} other {{count} terminal processes running. Open terminal}}",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
@@ -3371,6 +3375,8 @@
   "890c34762a621a66": "Open parent thread: {title}",
   "7514746d2bd43a1c": "Thread title",
   "ab42a6d2ab6073d9": "Thread actions for {title}",
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
   "1c983a010570cdbb": [
     "Started by an agent on ",
     {
@@ -3388,8 +3394,6 @@
       "v": "v"
     }
   ],
-  "703b05c595a6ff1e": "Waiting for your approval",
-  "5d535e73a72f02ae": "Waiting for your answer",
   "601807baf4e25b94": "Preview {name}",
   "922a18febd2c86d7": "Preview image",
   "932e6e0577492ff3": "Audio unavailable",
@@ -4177,7 +4181,6 @@
     },
     " more"
   ],
-  "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} comment} other {{count} comments}}",
   "42f634397f3960aa": "Show in thread details",
   "e3738ef0423ddfe7": "Reset to default",

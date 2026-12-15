@@ -331,6 +331,7 @@ const REASONING_EFFORT_LEVEL_LABELS: Readonly<Record<string, string>> = {
   maximum: msg("Max", { $context: "reasoning effort level" }),
   extreme: msg("Extreme", { $context: "reasoning effort level" }),
   ultra: msg("Ultra", { $context: "reasoning effort level" }),
+  persistent: msg("Persistent", { $context: "reasoning effort level" }),
   default: msg("Default", { $context: "reasoning effort level" }),
   auto: msg("Auto", { $context: "reasoning effort level" }),
   automatic: msg("Auto", { $context: "reasoning effort level" }),
@@ -394,7 +395,7 @@ export function formatModelSelectionEffort(
   reportedSelection?: ModelSelection | null,
 ): string | null {
   const caps = models.find((model) => model.slug === selection.model)?.capabilities;
-  if (!caps?.optionDescriptors?.length) {
+  if (!caps?.optionDescriptors?.some(isReasoningEffortDescriptor)) {
     const reported =
       reportedSelection?.instanceId === selection.instanceId &&
       reportedSelection.model === selection.model

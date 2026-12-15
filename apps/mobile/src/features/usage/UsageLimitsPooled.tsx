@@ -20,7 +20,7 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
-import { useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -60,6 +60,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
 import { UsageV3LimitsCard } from "./UsageV3LimitsCard";
+import { UsageStatusCard } from "./UsageStatusCard";
 import { UsageDualRingSummaryCard } from "./UsageDualRingSummaryCard";
 
 function formatRainyQuotaLabel(label: string, driver: string | null, zh: boolean): string {
@@ -307,14 +308,18 @@ export function UsageLimitsSection({
   failedLabels,
   selectedEnvironmentIds,
   providerFilter = null,
-  controls,
+  refreshing,
+  onClearProvider,
+  onRetry,
   onRevealCard,
 }: {
   readonly now: number;
   readonly failedLabels: readonly string[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly providerFilter?: string | null | undefined;
-  readonly controls: ReactNode;
+  readonly refreshing: boolean;
+  readonly onClearProvider: () => void;
+  readonly onRetry: (() => void) | undefined;
   readonly onRevealCard: (node: ComponentRef<typeof View>) => void;
 }) {
   const navigation = useNavigation();
@@ -454,27 +459,43 @@ export function UsageLimitsSection({
           if (node) onRevealCard(node);
         }}
       />
-      {controls}
-
-      {orderedCards.length === 0 &&
-      notices.length === 0 &&
-      failedLabels.length === 0 &&
-      externalLinks.length === 0 ? (
-        <View
-          style={{
-            backgroundColor: tokens.surfaceCard,
-            borderRadius: 18,
-            paddingHorizontal: 18,
-            paddingVertical: 28,
-            alignItems: "center",
-          }}
-        >
-          <Text style={{ fontSize: 14, color: tokens.t3, textAlign: "center" }}>
-            {selected.size === 0
-              ? gt("Select an environment to see limits.")
-              : gt("No provider on the selected environments reports subscription limits.")}
-          </Text>
-        </View>
+      {failedLabels.length > 0 ? (
+        <UsageStatusCard
+          tokens={tokens}
+          busy={refreshing}
+          messages={[
+            orderedCards.length === 0
+              ? gt("Could not refresh limits for {computers}.", {
+                  computers: failedLabels.join(", "),
+                })
+              : showEnvironmentNames
+                ? gt("{computers} could not refresh limits. Showing saved limits.", {
+                    computers: failedLabels.join(", "),
+                  })
+                : gt("Could not refresh. Showing the last saved limits."),
+          ]}
+          action={onRetry ? { label: gt("Retry"), onPress: onRetry } : undefined}
+        />
+      ) : null}
+      {orderedCards.length === 0 ? (
+        refreshing && failedLabels.length === 0 ? (
+          <UsageStatusCard tokens={tokens} busy messages={[gt("Refreshing limits…")]} />
+        ) : cards.length > 0 ? (
+          <UsageStatusCard
+            tokens={tokens}
+            messages={[gt("No limits match this provider.")]}
+            action={{ label: gt("All providers"), onPress: onClearProvider }}
+          />
+        ) : notices.length === 0 && failedLabels.length === 0 && externalLinks.length === 0 ? (
+          <UsageStatusCard
+            tokens={tokens}
+            messages={[
+              onRetry
+                ? gt("No provider on the selected environments reports subscription limits.")
+                : gt("No environments connected"),
+            ]}
+          />
+        ) : null
       ) : null}
 
       {orderedCards.map((card) => (
@@ -512,17 +533,17 @@ export function UsageLimitsSection({
           ) : null}
           <Pressable
             accessibilityRole="link"
-            className="min-h-10 justify-center self-start active:opacity-65"
+            className="min-h-11 justify-center self-start active:opacity-65"
             onPress={() => void tryOpenExternalUrl(link.url)}
           >
-            <Text style={{ fontSize: 13.5, fontWeight: "500", color: tokens.accent }}>
+            <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.accentText }}>
               <T>Manage usage</T>
             </Text>
           </Pressable>
         </View>
       ))}
 
-      {notices.length > 0 || failedLabels.length > 0 ? (
+      {notices.length > 0 ? (
         <View
           accessible
           accessibilityRole="alert"
@@ -544,15 +565,6 @@ export function UsageLimitsSection({
                 {notice}
               </Text>
             ))}
-            {failedLabels.length > 0 ? (
-              <Text style={{ fontSize: 13, lineHeight: 18, color: tokens.paceOverText }}>
-                {showEnvironmentNames
-                  ? gt("{computers} could not refresh limits. Showing saved limits.", {
-                      computers: failedLabels.join(", "),
-                    })
-                  : gt("Could not refresh. Showing the last saved limits.")}
-              </Text>
-            ) : null}
           </View>
         </View>
       ) : null}

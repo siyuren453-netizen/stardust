@@ -43,6 +43,30 @@ it("reuses the original turn after a lost response and sends edited text as a ne
   expect(next?.input.commandId).not.toBe(first?.input.commandId);
 });
 
+it("applies a new effort on retry even if the draft text is unchanged", async () => {
+  const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.3-astra" };
+  const draft = { text: "Keep my draft", attachments: [] };
+  const attempt = (level: string) =>
+    ({
+      threadId: ThreadId.make("conversation"),
+      draft,
+      settings: {
+        modelSelection: { ...modelSelection, options: [{ id: "reasoningEffort", value: level }] },
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      },
+      dispatchMode: undefined,
+      prepareMessage: async () => draft,
+    }) as const;
+  const first = await resolveAssistantTurnAttempt(null, attempt("persistent"));
+  const unchanged = await resolveAssistantTurnAttempt(first, attempt("persistent"));
+  expect(unchanged).toBe(first);
+  const next = await resolveAssistantTurnAttempt(unchanged, attempt("high"));
+  expect(next?.input.modelSelection?.options).toEqual([{ id: "reasoningEffort", value: "high" }]);
+  expect(next?.input.message.text).toBe(draft.text);
+  expect(next?.input.commandId).not.toBe(first?.input.commandId);
+});
+
 it("sends a separate compact command and returns a message only when accepted", async () => {
   const thread = ThreadId.make("assistant");
   const settings = {

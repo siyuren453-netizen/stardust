@@ -414,7 +414,6 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
   }, [instanceId, model]);
 
   if (traits.modelIsUnavailable) {
-    if (traits.descriptors.length === 0) return <NoEffortRow />;
     return (
       <>
         {traits.descriptors.map((descriptor) => {
@@ -428,6 +427,9 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
             </div>
           ) : null;
         })}
+        <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
+          {uiText("{label}: Unavailable.", { label: uiText("Model options") })}
+        </div>
       </>
     );
   }

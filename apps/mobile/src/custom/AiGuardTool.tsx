@@ -16,8 +16,6 @@ import {
   warmResult,
   type GuardAccount,
   type GuardLogin,
-  type GuardController,
-  type GuardView,
 } from "@t3tools/shared/custom/guard";
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
@@ -70,51 +68,56 @@ function subscribeGuardNetwork(networkChanged: (online: boolean, changed?: boole
   };
 }
 
-function LoginActions({
-  entry,
-  c,
-  copied,
-}: {
-  entry: GuardLogin;
-  c: GuardController;
-  copied: GuardView["copied"];
-}) {
+function LoginActions({ entry, c, state }: { entry: GuardLogin } & Pick<Controls, "c" | "state">) {
   const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
-  const actions = loginActions(entry, copied).map(({ field, label }) => ({
-    field,
-    label,
-    onPress: () => void c.copyLogin(entry, field, (value) => Clipboard.setStringAsync(value)),
-  }));
-  if (!entry.hasPassword)
-    actions.splice(entry.loginHint ? 1 : 0, 0, {
-      field: "password",
-      label: text("Add password"),
-      onPress: () => void c.editLogin(entry, "addPassword"),
-    });
+  const copied = state.error ? null : state.copied;
+  const actions = loginActions(entry, copied);
+  const password = actions.find(({ field }) => field === "password");
   return (
-    <View style={{ ...row, gap: 7, paddingBottom: 6 }}>
-      {actions.map(({ field, label, onPress }) => {
-        const missing = field === "password" && !entry.hasPassword;
+    <View style={{ ...row, gap: 6, flexWrap: "wrap", alignItems: "stretch" }}>
+      {[
+        password ?? { field: "password" as const, label: text("Add password") },
+        ...actions.filter(({ field }) => field !== "password"),
+      ].map(({ field, label }) => {
+        const primary = field === "password";
+        const done = copied?.id === entry.id && copied.field === field;
+        const color = primary ? t.accentFg : done ? t.statusLiveColor : t.t1;
         return (
           <Pressable
             key={field}
             accessibilityRole="button"
+            accessibilityLabel={[label, entry.label].filter(Boolean).join(" · ")}
+            accessibilityLiveRegion="polite"
+            accessibilityState={{ disabled: state.busy }}
+            disabled={state.busy}
             style={({ pressed }) => ({
-              flex: 1,
-              alignItems: "center",
+              ...row,
+              gap: 3,
+              flexBasis: primary ? 86 : field === "otp" ? 80 : 70,
+              flexGrow: 1,
+              paddingHorizontal: 4,
+              paddingVertical: 5,
               justifyContent: "center",
-              minHeight: 42,
+              minHeight: 44,
               borderRadius: 11,
-              backgroundColor: missing ? t.accentSoft : t.surfaceSubtle,
-              opacity: pressed ? 0.65 : 1,
+              backgroundColor: primary ? t.accent : t.surfaceSubtle,
+              opacity: state.busy ? 0.45 : pressed ? 0.65 : 1,
             })}
-            onPress={onPress}
+            onPress={() => {
+              if (primary && !entry.hasPassword) void c.editLogin(entry, "addPassword");
+              else void c.copyLogin(entry, field, (value) => Clipboard.setStringAsync(value));
+            }}
           >
+            {done ? <SymbolView name="checkmark" size={14} tintColor={color} /> : null}
             <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              style={{ fontSize: 13, fontWeight: "500", color: missing ? t.accentText : t.t1 }}
+              style={{
+                flexShrink: 1,
+                textAlign: "center",
+                fontSize: 14,
+                fontWeight: primary ? "600" : "500",
+                color,
+              }}
             >
               {label}
             </Text>
@@ -136,8 +139,8 @@ function AccountDetails({
   return (
     <>
       <DetailRows rows={rows} />
-      {entry ? <LoginActions entry={entry} c={c} copied={state.copied} /> : null}
-      <View style={{ ...row, flexWrap: "wrap", columnGap: 20, rowGap: 0 }}>
+      {entry ? <LoginActions entry={entry} c={c} state={state} /> : null}
+      <View style={{ ...row, flexWrap: "wrap", columnGap: 12, rowGap: 0 }}>
         <Link label={text("Note")} onPress={() => c.form({ kind: "note", account: a })} />
         {entry ? (
           <Link label={text("Edit login")} onPress={() => void c.editLogin(entry)} />
@@ -280,23 +283,23 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
   const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
   const { saved, available } = guardLogins(data);
-  const [showAvailable, setShowAvailable] = useState(false);
-  const expanded = !saved.length || showAvailable;
+  const [expanded, setExpanded] = useState(true);
   return (
     <>
-      <View style={{ ...space, flexWrap: "wrap", rowGap: 0 }}>
-        <Text accessibilityRole="header" style={{ color: t.t1, fontSize: 18, fontWeight: "600" }}>
-          {text("Saved logins")}　{saved.length}
-        </Text>
-        <Link label={text("Add login")} onPress={() => c.form({ kind: "saveLogin" })} />
-      </View>
-      <View style={{ ...space, marginTop: -10 }}>
-        <View style={{ ...space, flex: 1 }}>
+      <View>
+        <View style={{ ...space, flexWrap: "wrap", rowGap: 0 }}>
+          <Text accessibilityRole="header" style={{ color: t.t1, fontSize: 18, fontWeight: "600" }}>
+            {text("Saved logins")}　{saved.length}
+          </Text>
+          <Link label={text("Add login")} onPress={() => c.form({ kind: "saveLogin" })} />
+        </View>
+        <View style={{ ...space, flexWrap: "wrap", rowGap: 0 }}>
           <Link
             label={text("Import passwords")}
             onPress={() => c.form({ kind: "importLogins", computer })}
           />
           <Menu
+            accessibilityLabel={text("Backup and restore")}
             actions={[
               { id: "export", title: text("Encrypted backup") },
               { id: "import", title: text("Restore backup") },
@@ -310,9 +313,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
               accessibilityLabel={text("Backup and restore")}
               style={{ minHeight: 44, alignItems: "center", justifyContent: "center" }}
             >
-              <Text style={{ color: t.accentText, fontSize: 14 }}>
-                {text("Backup and restore")}
-              </Text>
+              <Text style={{ color: t.t2, fontSize: 14 }}>{text("Backup and restore")}</Text>
             </Pressable>
           </Menu>
         </View>
@@ -320,61 +321,83 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
       {saved.length ? (
         <Card>
           {saved.map(({ entry, provider, title, hint }, index) => {
-            const open = state.expanded === entry.id;
+            const open = !state.collapsedAccounts.has(entry.id);
             return (
               <View
                 key={entry.id}
                 style={{
-                  paddingVertical: 10,
+                  paddingTop: 6,
+                  paddingBottom: open ? 12 : 6,
+                  gap: 6,
                   borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
                   borderTopColor: t.hairline,
                 }}
               >
-                <Pressable
-                  style={{ ...row, minHeight: 44 }}
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: open }}
-                  onPress={() => c.expand(entry.id)}
-                >
-                  <GuardAccountIcon provider={provider} />
-                  <View style={{ flex: 1, gap: 3 }}>
-                    <Text
-                      numberOfLines={1}
-                      ellipsizeMode="middle"
-                      style={{ color: t.t1, fontSize: 16, fontWeight: "600" }}
-                    >
-                      {title}
-                    </Text>
-                    {hint ? (
+                <View style={row}>
+                  <Pressable
+                    style={{ ...row, minHeight: 44, flex: 1 }}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: open }}
+                    onPress={() => c.toggleAccount(entry.id)}
+                  >
+                    <GuardAccountIcon provider={provider} />
+                    <View style={{ flex: 1, gap: 2 }}>
                       <Text
-                        numberOfLines={1}
+                        numberOfLines={open ? undefined : 1}
                         ellipsizeMode="middle"
-                        style={{ color: t.t2, fontSize: 13 }}
+                        style={{ color: t.t1, fontSize: 16, fontWeight: "600" }}
                       >
-                        {hint}
+                        {title}
                       </Text>
-                    ) : null}
-                  </View>
-                  {!entry.hasPassword ? (
-                    <Text style={{ color: t.warn, fontSize: 12 }}>{text("No password saved")}</Text>
-                  ) : null}
-                  <SymbolView
-                    name={open ? "chevron.up" : "chevron.down"}
-                    size={12}
-                    tintColorClassName="accent-icon-muted"
-                  />
-                </Pressable>
-                <LoginActions entry={entry} c={c} copied={state.copied} />
-                {open ? (
-                  <View style={space}>
-                    <Link label={text("Edit login")} onPress={() => void c.editLogin(entry)} />
-                    <Link
-                      destructive
-                      label={text("Delete")}
-                      onPress={() => c.form({ kind: "remove", entry })}
+                      <View style={{ ...row, flexWrap: "wrap", rowGap: 0 }}>
+                        {hint ? <Text style={{ color: t.t2, fontSize: 13 }}>{hint}</Text> : null}
+                        {!entry.hasPassword ? (
+                          <Text style={{ color: t.statusWarnColor, fontSize: 12 }}>
+                            {text("No password saved")}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+                    <SymbolView
+                      name={open ? "chevron.down" : "chevron.right"}
+                      size={12}
+                      tintColor={t.t2}
                     />
-                  </View>
-                ) : null}
+                  </Pressable>
+                  <Menu
+                    accessibilityLabel={[text("Edit login"), title].join(" · ")}
+                    actions={[
+                      {
+                        id: "edit",
+                        title: text("Edit login"),
+                        attributes: { disabled: state.busy },
+                      },
+                      {
+                        id: "delete",
+                        title: text("Delete"),
+                        attributes: { destructive: true, disabled: state.busy },
+                      },
+                    ]}
+                    onPressAction={({ nativeEvent: { event } }) => {
+                      if (event === "edit") void c.editLogin(entry);
+                      if (event === "delete") c.form({ kind: "remove", entry });
+                    }}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={[text("Edit login"), title].join(" · ")}
+                      style={{
+                        minWidth: 44,
+                        minHeight: 44,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <SymbolView name="ellipsis" size={18} tintColor={t.t2} />
+                    </Pressable>
+                  </Menu>
+                </View>
+                {open ? <LoginActions entry={entry} c={c} state={state} /> : null}
               </View>
             );
           })}
@@ -382,53 +405,41 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
       ) : null}
       {available.length ? (
         <Card>
-          {saved.length ? (
-            <Pressable
-              style={{ ...row, minHeight: 52 }}
-              accessibilityRole="button"
-              accessibilityState={{ expanded }}
-              onPress={() => setShowAvailable(!showAvailable)}
-            >
-              <Text style={{ flex: 1, color: t.t1, fontSize: 15 }}>
-                {text("Accounts without saved logins")}
-              </Text>
-              <Text style={{ color: t.t2, fontSize: 13 }}>
-                {available.length === 1
-                  ? text("1 account")
-                  : text("{count} accounts", { count: available.length })}
-              </Text>
-              <SymbolView
-                name={expanded ? "chevron.down" : "chevron.right"}
-                size={12}
-                tintColorClassName="accent-icon-muted"
-              />
-            </Pressable>
-          ) : (
-            <Text style={{ color: t.t2, paddingTop: 14, paddingBottom: 4, fontSize: 13 }}>
+          <Pressable
+            style={{ ...row, minHeight: 48 }}
+            accessibilityRole="button"
+            accessibilityState={{ expanded }}
+            onPress={() => setExpanded(!expanded)}
+          >
+            <Text style={{ flex: 1, color: t.t1, fontSize: 15 }}>
               {text("Accounts without saved logins")}
             </Text>
-          )}
+            <Text style={{ color: t.t2, fontSize: 13 }}>
+              {available.length === 1
+                ? text("1 account")
+                : text("{count} accounts", { count: available.length })}
+            </Text>
+            <SymbolView
+              name={expanded ? "chevron.down" : "chevron.right"}
+              size={12}
+              tintColorClassName="accent-icon-muted"
+            />
+          </Pressable>
           {expanded &&
-            available.map(({ account, title }, index) => (
+            available.map(({ account, title }) => (
               <Pressable
                 key={account.id}
                 accessibilityRole="button"
                 style={{
                   ...row,
-                  minHeight: 54,
-                  borderTopWidth: index || saved.length ? StyleSheet.hairlineWidth : 0,
+                  minHeight: 48,
+                  borderTopWidth: StyleSheet.hairlineWidth,
                   borderTopColor: t.hairline,
                 }}
                 onPress={() => c.form({ kind: "saveLogin", account })}
               >
                 <GuardAccountIcon provider={account.provider} />
-                <Text
-                  style={{ flex: 1, color: t.t1, fontSize: 15 }}
-                  numberOfLines={1}
-                  ellipsizeMode="middle"
-                >
-                  {title}
-                </Text>
+                <Text style={{ flex: 1, color: t.t1, fontSize: 15 }}>{title}</Text>
                 <Text style={{ color: t.accentText, fontSize: 14 }}>{text("Add")}</Text>
               </Pressable>
             ))}
@@ -596,6 +607,8 @@ function GuardClient({
     bottom = useWorkspaceTabs()?.bottomClearance ?? 0;
   const [refreshing, setRefreshing] = useState(false);
   const { data } = state;
+  const feedback = !state.form && (state.error || state.message);
+  const clearance = Math.max(bottom + 22, insets.bottom + 32);
   const props = data ? { c, data, state } : null;
   return (
     <View style={{ flex: 1, backgroundColor: t.bgCanvas }}>
@@ -608,8 +621,8 @@ function GuardClient({
         contentContainerStyle={{
           paddingHorizontal: 17,
           paddingTop: 4,
-          paddingBottom: Math.max(bottom + 22, insets.bottom + 32),
-          gap: 12,
+          paddingBottom: feedback ? 10 : clearance,
+          gap: 10,
         }}
         refreshControl={
           <RefreshControl
@@ -623,19 +636,6 @@ function GuardClient({
         }
       >
         <SegmentedControl options={guardTabs} selected={state.tab} onSelect={c.tab} role="tab" />
-        {state.error && !state.form ? (
-          <View style={space}>
-            <Text className="flex-1" style={{ color: t.bad }}>
-              {state.error}
-            </Text>
-            <Link label={text("Retry")} onPress={() => void c.manualRefresh()} />
-          </View>
-        ) : null}
-        {state.message ? (
-          <Text selectable style={{ color: t.t2 }}>
-            {state.message}
-          </Text>
-        ) : null}
         {props ? (
           state.tab === "accounts" ? (
             <GuardQuotaOverview
@@ -695,6 +695,34 @@ function GuardClient({
           </View>
         ) : null}
       </ScreenScrollView>
+      {feedback ? (
+        <View
+          style={{
+            ...space,
+            paddingHorizontal: 17,
+            paddingTop: 8,
+            paddingBottom: clearance,
+            backgroundColor: t.surfaceCardSolid,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: t.hairline,
+          }}
+        >
+          <Text
+            selectable
+            accessibilityRole={state.error ? "alert" : undefined}
+            accessibilityLiveRegion="polite"
+            style={{ flex: 1, fontSize: 14, color: state.error ? t.bad : t.t1 }}
+          >
+            {feedback}
+          </Text>
+          {state.error ? (
+            <Link
+              label={data ? text("Refresh") : text("Retry")}
+              onPress={() => void c.manualRefresh()}
+            />
+          ) : null}
+        </View>
+      ) : null}
       {props && state.form ? <GuardSheet form={state.form} {...props} /> : null}
     </View>
   );

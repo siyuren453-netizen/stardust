@@ -90,6 +90,6 @@ export function fileTransferDropboxSectionContent({
         ) : null}
       </View>
     ),
-    dropboxEmptyElement: <InboxEmpty loading={initialLoading} />,
+    dropboxEmptyElement: currentSync?.error ? null : <InboxEmpty loading={initialLoading} />,
   };
 }

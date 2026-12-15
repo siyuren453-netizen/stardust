@@ -269,6 +269,7 @@ export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly authInvalidated?: boolean;
   readonly endpoint?: string | undefined;
+  readonly magpieLocalLoginExpired?: boolean;
   readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
@@ -289,6 +290,7 @@ const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
   xhigh: "Extra High",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
 };
 
 const DEFAULT_SERVICE_TIER_ID = "default";
@@ -912,10 +914,22 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   const versionMatch = initialize.userAgent.match(/\/([^\s]+)/);
   const version = versionMatch ? versionMatch[1] : undefined;
 
-  // Custom endpoints use their own credentials and catalog, not the shared login.
-  const accountResponse: CodexSchema.V2GetAccountResponse = input.customApi
-    ? { account: null, requiresOpenaiAuth: false }
-    : yield* client.request("account/read", {});
+  const accountRead = input.customApi
+    ? Result.succeed({ account: null, requiresOpenaiAuth: false })
+    : yield* Effect.result(client.request("account/read", {}));
+  const localLoginError = Result.isFailure(accountRead) ? accountRead.failure : undefined;
+  if (
+    localLoginError &&
+    (input.skipNativeUsage ||
+      !/(?:^|[/\\])codex-guarded$/u.test(input.binaryPath) ||
+      !isCodexAuthInvalidationError(localLoginError))
+  )
+    return yield* localLoginError;
+  // The guarded Magpie route sources model access from the pool. account/read
+  // checks the separate local login used by Codex plugins.
+  const accountResponse: CodexSchema.V2GetAccountResponse = Result.isSuccess(accountRead)
+    ? accountRead.success
+    : { account: null, requiresOpenaiAuth: false };
   if (!accountResponse.account && accountResponse.requiresOpenaiAuth) {
     return {
       account: accountResponse,
@@ -957,7 +971,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
                 )
               : input.customApi
                 ? Effect.succeed({ models: undefined, authInvalidated: false })
-                : Effect.fail(error),
+                : Effect.fail(localLoginError ?? error),
         }),
       ),
       // The shared catalog must exclude config from the server's launch project.
@@ -989,12 +1003,19 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     { concurrency: "unbounded" },
   );
 
+  if (
+    localLoginError &&
+    (codexRouteBaseUrl(config)?.replace(/\/$/u, "") !== "http://127.0.0.1:3425/backend-api/codex" ||
+      !modelsProbe.models?.length)
+  )
+    return yield* localLoginError;
   const authInvalidated =
     modelsProbe.authInvalidated ||
     (rateLimits !== undefined && "failure" in rateLimits && rateLimits.authInvalidated === true);
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
   return {
     account: accountResponse,
+    ...(localLoginError ? { magpieLocalLoginExpired: true } : {}),
     ...(authInvalidated ? { authInvalidated: true } : {}),
     endpoint: config ? codexCustomEndpoint(config) : undefined,
     nativeUsage,
@@ -1222,7 +1243,7 @@ const readCachedCodexAuthIdentity = Effect.fn("CodexProvider.readCachedCodexAuth
 );
 
 function accountProbeStatus(
-  { account, authInvalidated, rateLimits }: CodexAppServerProviderSnapshot,
+  { account, authInvalidated, rateLimits, magpieLocalLoginExpired }: CodexAppServerProviderSnapshot,
   codexHome: string | undefined,
 ): {
   readonly status: Exclude<ServerProviderState, "disabled">;
@@ -1261,6 +1282,9 @@ function accountProbeStatus(
     ...(workspaceId ? { workspaceId } : {}),
   } satisfies ServerProvider["auth"];
 
+  if (magpieLocalLoginExpired) {
+    return { status: "warning", auth, message: CODEX_SIGN_IN_EXPIRED_MESSAGE };
+  }
   if (account.account) {
     return { status: "ready", auth };
   }

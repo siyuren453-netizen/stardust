@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 
 import {
+  buildComposerModelOptions,
   buildModelOptions,
   compactModelLabel,
   describeUnavailableModelSelection,
@@ -905,6 +906,20 @@ describe("synchronized mobile model visibility", () => {
       models,
     })),
   } as unknown as ServerConfig;
+
+  it("keeps the hidden current model's controls scoped to its account and out of the picker", () => {
+    const selection = { instanceId: provider, model: "hidden" };
+    const { modelOptions, currentModelOption } = buildComposerModelOptions(
+      config,
+      selection,
+      undefined,
+      null,
+    );
+    expect(currentModelOption).toMatchObject({ selection, isHidden: true });
+    expect(modelOptions.map((option) => option.key)).not.toContain(provider + ":hidden");
+    expect(modelOptions.map((option) => option.key)).toContain(other + ":hidden");
+    expect(buildComposerModelOptions(config, selection, other, null).currentModelOption).toBeNull();
+  });
 
   it("applies server visibility and ordering independently to each provider instance", () => {
     const options = buildModelOptions(config, null, undefined, null);

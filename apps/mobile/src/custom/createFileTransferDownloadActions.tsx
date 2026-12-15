@@ -17,7 +17,7 @@ import type { useFileTransferScreenData } from "./useFileTransferScreenData";
 import type { StatusBanner } from "./fileTransferScreenPresentation";
 
 export function createFileTransferDownloadActions({
-  openingDownloadId,
+  openingDownloadRef,
   clearingDownloads,
   setFeedback,
   setOpeningDownloadId,
@@ -35,7 +35,7 @@ export function createFileTransferDownloadActions({
   refreshDownloadedFilesNow,
 }: Pick<
   ReturnType<typeof useFileTransferScreenData>,
-  | "openingDownloadId"
+  | "openingDownloadRef"
   | "clearingDownloads"
   | "setFeedback"
   | "setOpeningDownloadId"
@@ -53,47 +53,48 @@ export function createFileTransferDownloadActions({
   showFeedback: (next: StatusBanner) => void;
   refreshDownloadedFilesNow: () => Promise<void>;
 }) {
-  const handleOpenDownloadedFile = async (file: DownloadedMobileFile) => {
-    if (openingDownloadId !== null || clearingDownloads) return;
-    void Haptics.selectionAsync();
-    setFeedback(null);
+  const openDownloadedFile = async (
+    file: DownloadedMobileFile,
+    open: () => Promise<string | null>,
+  ) => {
+    if (openingDownloadRef.current || deletingDownloadId !== null || clearingDownloads) return;
+    openingDownloadRef.current = true;
     setOpeningDownloadId(file.id);
-    const openError = await openOrShareTransferLocalFileAsync({
-      localUri: file.localUri,
-      fileName: file.fileName,
-      mimeType: file.mimeType,
-      dialogTitle: file.name,
-    });
-    setOpeningDownloadId(null);
-    if (openError) {
-      showFeedback({ tone: "danger", message: openError });
-      if (openError.includes("不存在")) {
-        void refreshDownloadedFilesNow();
+    try {
+      void Haptics.selectionAsync();
+      setFeedback(null);
+      const error = await open();
+      if (error) {
+        showFeedback({ tone: "danger", message: error });
+        if (error.includes("不存在")) void refreshDownloadedFilesNow();
       }
+    } finally {
+      openingDownloadRef.current = false;
+      setOpeningDownloadId(null);
     }
   };
 
-  const handleShareDownloadedFile = async (file: DownloadedMobileFile) => {
-    if (openingDownloadId !== null || clearingDownloads) return;
-    void Haptics.selectionAsync();
-    setFeedback(null);
-    setOpeningDownloadId(file.id);
-    const shareError = await shareTransferLocalFileAsync({
-      localUri: file.localUri,
-      mimeType: file.mimeType || inferDownloadedFileMimeType(file.fileName),
-      dialogTitle: file.name,
-    });
-    setOpeningDownloadId(null);
-    if (shareError) {
-      showFeedback({ tone: "danger", message: shareError });
-      if (shareError.includes("不存在")) {
-        void refreshDownloadedFilesNow();
-      }
-    }
-  };
+  const handleOpenDownloadedFile = (file: DownloadedMobileFile) =>
+    openDownloadedFile(file, () =>
+      openOrShareTransferLocalFileAsync({
+        localUri: file.localUri,
+        fileName: file.fileName,
+        mimeType: file.mimeType,
+        dialogTitle: file.name,
+      }),
+    );
+
+  const handleShareDownloadedFile = (file: DownloadedMobileFile) =>
+    openDownloadedFile(file, () =>
+      shareTransferLocalFileAsync({
+        localUri: file.localUri,
+        mimeType: file.mimeType || inferDownloadedFileMimeType(file.fileName),
+        dialogTitle: file.name,
+      }),
+    );
 
   const handleDeleteDownloadedFile = (file: DownloadedMobileFile) => {
-    if (deletingDownloadId !== null || clearingDownloads) return;
+    if (openingDownloadRef.current || deletingDownloadId !== null || clearingDownloads) return;
     void Haptics.selectionAsync();
     const executeDelete = async () => {
       setDeletingDownloadId(file.id);
@@ -124,7 +125,13 @@ export function createFileTransferDownloadActions({
   };
 
   const handleClearAllDownloads = () => {
-    if (clearingDownloads || deletingDownloadId !== null || downloadedFiles.length === 0) return;
+    if (
+      openingDownloadRef.current ||
+      clearingDownloads ||
+      deletingDownloadId !== null ||
+      downloadedFiles.length === 0
+    )
+      return;
     void Haptics.selectionAsync();
     const fileCount = downloadedFiles.length;
     const totalSizeLabel = formatFileTransferSize(downloadedTotalBytes);

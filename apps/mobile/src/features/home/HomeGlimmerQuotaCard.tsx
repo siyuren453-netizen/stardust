@@ -8,8 +8,8 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { useAtomValue } from "@effect/atom-react";
 import { isPhoneLocalEnvironmentId, type EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { useGT, useLocale } from "gt-react-native";
-import { useMemo } from "react";
+import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text as RNText, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -23,6 +23,7 @@ import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { environmentPresentations } from "../../state/presentation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { connectionTone } from "../connection/connectionTone";
 import { useConversationLimits } from "../usage/useConversationLimits";
 import {
   resolveHomeQuotaThemeColors,
@@ -138,50 +139,71 @@ export interface HomeGlimmerQuotaSummaryProps {
 
 function HomeQuotaDeckBar(props: {
   readonly cards: ReadonlyArray<ThreadQuotaProviderCard>;
-  readonly connected: boolean;
+  readonly connectionLabel: string | null;
   readonly colors: HomeQuotaThemeColors;
   readonly onOpenUsage: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const [open, setOpen] = useState(false);
   const measured = props.cards.filter((card) => card.headlinePercent !== null);
   const rings = selectHomeQuotaRings(measured);
+  const expandable = rings.length > 0;
+  const expanded = expandable && open;
   const label = gt("Remaining quota");
-  const status = !props.connected
-    ? gt("Offline", { $context: "compact host status" })
-    : rings.length === 0
-      ? gt("No limits available")
-      : null;
-
+  const status = props.connectionLabel ?? (!expandable ? gt("No limits available") : null);
+  const summary = !expanded && !status ? selectCompactHomeQuotaRing(rings)?.ring : null;
+  const actionable = expandable || !!props.onOpenUsage;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={[label, status, ...rings.map((ring) => `${ring.label} ${ring.percent}%`)]
-        .filter(Boolean)
-        .join(", ")}
-      disabled={!props.onOpenUsage}
-      onPress={() => {
-        void Haptics.selectionAsync().catch(() => undefined);
-        props.onOpenUsage?.();
-      }}
-      className="min-h-[44px] justify-center gap-2 border-t-border py-2.5 active:opacity-75"
-      style={{ borderTopWidth: StyleSheet.hairlineWidth }}
-    >
-      <View className="flex-row items-center gap-2 px-3">
-        <RNText className="min-w-0 flex-1 text-[15px] font-t3-semibold text-foreground">
-          {label}
-        </RNText>
-        {status ? (
-          <RNText numberOfLines={1} className="shrink text-xs text-foreground-muted">
-            {status}
-          </RNText>
+    <View className="mx-3 border-t-border" style={{ borderTopWidth: StyleSheet.hairlineWidth }}>
+      <Pressable
+        accessibilityRole={actionable ? "button" : "text"}
+        accessibilityLabel={[label, status, summary && `${summary.label} ${summary.percent}%`]
+          .filter(Boolean)
+          .join(", ")}
+        accessibilityState={expandable ? { expanded } : undefined}
+        disabled={!actionable}
+        onPress={() => {
+          void Haptics.selectionAsync().catch(() => undefined);
+          if (expandable) setOpen(!expanded);
+          else props.onOpenUsage?.();
+        }}
+        className="min-h-[44px] flex-row items-center gap-2 py-2 active:opacity-75"
+      >
+        <View className="min-w-0 flex-1 flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <RNText className="text-sm font-t3-medium text-foreground-secondary">{label}</RNText>
+          {status ? (
+            <RNText className="text-xs text-foreground-muted">{status}</RNText>
+          ) : summary ? (
+            <View className="max-w-full flex-row items-center gap-1.5">
+              <RNText
+                numberOfLines={1}
+                className="min-w-0 shrink text-xs text-foreground-secondary"
+              >
+                {summary.label}
+              </RNText>
+              <RNText
+                className="text-sm font-t3-semibold"
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  { color: resolveRingValueColor(summary, props.colors) },
+                ]}
+              >
+                {`${summary.percent}%`}
+              </RNText>
+            </View>
+          ) : null}
+        </View>
+        {actionable ? (
+          <SymbolView
+            name={!expandable ? "chevron.right" : expanded ? "chevron.up" : "chevron.down"}
+            size={12}
+            tintColor={props.colors.t3}
+          />
         ) : null}
-        {props.onOpenUsage ? (
-          <SymbolView name="chevron.right" size={12} tintColor={props.colors.t3} />
-        ) : null}
-      </View>
-      {rings.length > 0 ? (
-        <View className="flex-row items-center">
-          {rings.map((ring, index) => {
+      </Pressable>
+      {expanded ? (
+        <View className="gap-3 pb-2">
+          {rings.map((ring) => {
             const percent = Math.max(0, Math.min(100, Math.round(ring.percent ?? 0)));
             const card = measured.find((item) => item.id === ring.id);
             const limitingWindow = card?.primaryWindows.find(
@@ -191,41 +213,28 @@ function HomeQuotaDeckBar(props: {
               limitingWindow?.resetsInMs ?? null,
               limitingWindow?.key,
             );
-            const lowQuota = percent <= 30;
             const color =
-              lowQuota || (pace !== null && 100 - percent > pace)
+              percent <= 30 || (pace !== null && 100 - percent > pace)
                 ? props.colors.warn
                 : percent >= 85
                   ? props.colors.ok
                   : props.colors.accent;
             return (
-              <View
-                key={ring.id}
-                className="min-w-0 flex-1 gap-2 border-l-border px-2"
-                style={{ borderLeftWidth: index > 0 ? StyleSheet.hairlineWidth : 0 }}
-              >
-                <View className="flex-row items-center justify-between gap-1">
+              <View key={ring.id} className="gap-1.5">
+                <View className="flex-row flex-wrap items-center justify-between gap-x-2">
+                  <RNText className="text-sm text-foreground">{ring.label}</RNText>
                   <RNText
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.85}
-                    className="min-w-0 shrink text-xs font-t3-medium text-foreground-muted"
-                  >
-                    {ring.label}
-                  </RNText>
-                  <RNText
-                    numberOfLines={1}
-                    className="shrink-0 text-right text-sm font-t3-semibold text-foreground"
+                    className="text-sm font-t3-semibold"
                     style={[
                       GLIMMER_TABULAR_NUM_STYLE,
-                      lowQuota ? { color: props.colors.warn } : null,
+                      { color: resolveRingValueColor(ring, props.colors) },
                     ]}
                   >
                     {`${percent}%`}
                   </RNText>
                 </View>
                 <View
-                  className="h-[5px] overflow-hidden rounded-full"
+                  className="h-1 overflow-hidden rounded-full"
                   style={{ backgroundColor: props.colors.mutedDot }}
                 >
                   <View
@@ -238,7 +247,19 @@ function HomeQuotaDeckBar(props: {
           })}
         </View>
       ) : null}
-    </Pressable>
+      {expanded && props.onOpenUsage ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={props.onOpenUsage}
+          className="min-h-[44px] flex-row items-center justify-between gap-2 active:opacity-70"
+        >
+          <RNText className="shrink text-sm font-t3-medium text-primary-text">
+            {gt("Usage limits")}
+          </RNText>
+          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
@@ -308,13 +329,23 @@ export function HomeCommandDeckQuota(
     readonly onOpenUsage?: ((environmentId: EnvironmentId) => void) | undefined;
   },
 ) {
+  const gt = useGT();
+  const m = useMessages();
   const { overview, tokens, activeEntry, connected } = useHomeQuotaSource(props);
   if (!activeEntry) return null;
+  const { phase, awaitingApproval } = activeEntry.presentation.connection;
   return (
     <HomeQuotaDeckBar
+      key={activeEntry.environmentId}
       cards={overview.cards}
       colors={tokens}
-      connected={connected}
+      connectionLabel={
+        connected
+          ? null
+          : phase === "available"
+            ? gt("Offline", { $context: "compact host status" })
+            : connectionTone(phase, awaitingApproval, m).label
+      }
       onOpenUsage={props.onOpenUsage && (() => props.onOpenUsage?.(activeEntry.environmentId))}
     />
   );

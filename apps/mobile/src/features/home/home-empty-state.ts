@@ -7,31 +7,22 @@ export interface HomeEmptyState {
   readonly title: string;
   readonly detail: string;
   readonly loading: boolean;
-  readonly showsAddEnvironment: boolean;
+  readonly action: "add" | "manage" | null;
 }
 
 export function deriveHomeEmptyState(
   catalogState: WorkspaceState,
   projectCount: number,
+  selectedPhase?: WorkspaceState["connectionState"],
   resolve: MessageResolver = m,
 ): HomeEmptyState {
-  const emptyState = deriveEmptyState(catalogState, projectCount, resolve);
-  return {
-    ...emptyState,
-    showsAddEnvironment: !emptyState.loading && !catalogState.hasReadyEnvironment,
-  };
-}
-
-function deriveEmptyState(
-  catalogState: WorkspaceState,
-  projectCount: number,
-  resolve: MessageResolver,
-): Omit<HomeEmptyState, "showsAddEnvironment"> {
+  const phase = selectedPhase ?? catalogState.connectionState;
   if (catalogState.isLoadingConnections) {
     return {
       title: resolve(msg("Loading environments")),
       detail: resolve(msg("Checking saved environments on this device.")),
       loading: true,
+      action: null,
     };
   }
 
@@ -40,39 +31,57 @@ function deriveEmptyState(
       title: resolve(msg("No environments connected")),
       detail: resolve(msg("Add an environment to load projects and start coding sessions.")),
       loading: false,
+      action: "add",
+    };
+  }
+
+  if (catalogState.networkStatus === "offline") {
+    return {
+      title: resolve(msg("This device is offline")),
+      detail: resolve(msg("Connect this device to the internet. Stardust reconnects on its own.")),
+      loading: false,
+      action: "manage",
     };
   }
 
   if (
-    (catalogState.connectionState === "available" ||
-      catalogState.connectionState === "offline" ||
-      catalogState.connectionState === "error" ||
-      catalogState.connectionState === "unsupported") &&
-    !catalogState.hasLoadedShellSnapshot
+    phase === "available" ||
+    phase === "offline" ||
+    phase === "error" ||
+    phase === "unsupported"
   ) {
     return {
       title:
-        catalogState.connectionState === "unsupported"
+        phase === "unsupported"
           ? resolve(msg("Client not supported"))
           : resolve(msg("Environment unavailable")),
       detail:
-        catalogState.connectionError ??
+        (selectedPhase === undefined ? catalogState.connectionError : null) ??
         resolve(
           msg(
             "The saved environment is offline. Check the URL or start the environment, then retry.",
           ),
         ),
       loading: false,
+      action: "manage",
     };
   }
 
-  if (isWorkspaceCatalogPending(catalogState)) {
+  if (
+    selectedPhase === undefined
+      ? isWorkspaceCatalogPending(catalogState)
+      : phase === "connecting" ||
+        phase === "reconnecting" ||
+        catalogState.hasSyncingConnectedEnvironment
+  ) {
     return {
-      title: catalogState.hasReadyEnvironment
-        ? resolve(msg("Loading threads"))
-        : resolve(msg("Connecting to environment")),
+      title:
+        phase === "connected"
+          ? resolve(msg("Loading threads"))
+          : resolve(msg("Connecting to environment")),
       detail: resolve(msg("Loading projects and threads from the saved environment.")),
       loading: true,
+      action: null,
     };
   }
 
@@ -81,14 +90,14 @@ function deriveEmptyState(
       title: resolve(msg("No projects found")),
       detail: resolve(msg("The connected environment did not report any projects.")),
       loading: false,
+      action: null,
     };
   }
 
   return {
     title: resolve(msg("No threads yet")),
-    detail: resolve(
-      msg("Create a task to start a new coding runtime in one of your connected projects."),
-    ),
+    detail: resolve(msg("Create a task to start a new coding session.")),
     loading: false,
+    action: null,
   };
 }

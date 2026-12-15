@@ -12,6 +12,7 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -51,6 +52,8 @@ import type { ProviderDriverError } from "./Errors.ts";
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
 const HEALTH_CHECK_TIMEOUT_MS = 90_000;
+const CATALOG_RETRY_MIN_MS = 60_000;
+const CATALOG_RETRY_MAX_MS = 15 * 60_000;
 const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
@@ -347,12 +350,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   let savedThinkingLevels = thinkingStore?.saved;
   const thinkingLevels = new Map<string, ThinkingConfig | null>();
   let thinkingVersion: string | undefined;
+  let catalogProbeWindow: { retryAt: number; delay: number } | undefined;
   let defaultModelSlug: string | undefined;
   const setThinkingVersion = (version: string | null | undefined) => {
     if (!version || version === "unknown" || version === thinkingVersion) return undefined;
     thinkingLevels.clear();
     defaultModelSlug = undefined;
     thinkingVersion = version;
+    catalogProbeWindow = undefined;
     const saved = savedThinkingLevels;
     savedThinkingLevels = undefined;
     if (saved?.version !== version || saved.authType !== authType) return undefined;
@@ -416,14 +421,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
   );
   const scope = yield* Effect.scope;
-  const catalogProbeAttempts = new Set<string>();
   const hasCompleteThinkingLevels = (models: ReadonlyArray<ServerProviderModel>) =>
     models.length > 0 && models.every((model) => thinkingLevels.has(model.slug));
   const backfillThinkingLevels = Effect.fn("AntigravityProvider.backfillThinkingLevels")(function* (
     version: string,
   ) {
     const probe = options.catalogProbe;
-    if (!probe || !thinkingStore || catalogProbeAttempts.has(version)) return;
+    if (!probe || !thinkingStore) return;
+    const now = yield* Clock.currentTimeMillis;
+    if (catalogProbeWindow && now < catalogProbeWindow.retryAt) return;
     const eligible = (draft: ServerProviderDraft) =>
       thinkingVersion === version &&
       draft.supportsTextGeneration &&
@@ -433,8 +439,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (!eligible(draft)) return;
     if (draft.auth.status !== "authenticated" && !(yield* probe.isSignedIn)) return;
     const { draft: current } = yield* SubscriptionRef.get(metadata);
-    if (!eligible(current) || catalogProbeAttempts.has(version)) return;
-    catalogProbeAttempts.add(version);
+    if (!eligible(current) || (catalogProbeWindow && now < catalogProbeWindow.retryAt)) return;
+    // Incomplete catalogs retry on a later provider check. A slow probe occupies the
+    // slot until it settles, even if several checks or sessions arrive in between.
+    const attempt = {
+      retryAt: Infinity,
+      delay: catalogProbeWindow
+        ? Math.min(catalogProbeWindow.delay * 2, CATALOG_RETRY_MAX_MS)
+        : CATALOG_RETRY_MIN_MS,
+    };
+    catalogProbeWindow = attempt;
     const warn = Effect.logWarning("Could not backfill Antigravity thinking levels.");
     yield* probe.refresh.pipe(
       Effect.andThen(SubscriptionRef.get(metadata)),
@@ -444,6 +458,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : Effect.void,
       ),
       Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : warn)),
+      Effect.ensuring(
+        Clock.currentTimeMillis.pipe(
+          Effect.map((finished) => {
+            attempt.retryAt = finished + attempt.delay;
+          }),
+        ),
+      ),
     );
   });
 
@@ -635,7 +656,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         const version = started.executableVersion ?? started.initializeResult.agentInfo?.version;
         const previousVersion = thinkingVersion;
         setThinkingVersion(version);
-        if (session?.fromCatalogProbe && thinkingVersion) catalogProbeAttempts.add(thinkingVersion);
+        if (session?.fromCatalogProbe && thinkingVersion && !catalogProbeWindow) {
+          catalogProbeWindow = {
+            retryAt: (yield* Clock.currentTimeMillis) + CATALOG_RETRY_MIN_MS,
+            delay: CATALOG_RETRY_MIN_MS,
+          };
+        }
         if (authoritative) {
           const modelSlug = sessionModelSlug(started.sessionSetupResult);
           if (modelSlug) defaultModelSlug = modelSlug;
@@ -804,6 +830,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         discoveredSkills.clear();
         workspaceCommands.clear();
         thinkingLevels.clear();
+        catalogProbeWindow = undefined;
         savedThinkingLevels = undefined;
         defaultModelSlug = undefined;
         yield* thinkingStore?.clear ?? Effect.void;

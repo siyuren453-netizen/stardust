@@ -4,13 +4,11 @@ import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/mod
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
-import { useId, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { LayoutAnimation, Pressable, StyleSheet, TextInput, View } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import { cn } from "../../lib/cn";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -45,8 +43,7 @@ function LiveActivityLabel(props: {
 
   return (
     <AppText
-      numberOfLines={1}
-      className="min-w-0 shrink text-[11px] font-t3-semibold text-adaptive-emerald-600-400"
+      className="min-w-0 shrink text-xs font-t3-medium text-adaptive-emerald-700-300"
       style={GLIMMER_TABULAR_NUM_STYLE}
     >
       {hasStart ? gt("Thinking · {elapsed}", { elapsed }) : gt("Thinking")}
@@ -77,7 +74,6 @@ function ActivityRow(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const gradientId = `${useId().replaceAll(":", "")}-activity`;
   const [replyOpen, setReplyOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const { thread, waiting } = props;
@@ -91,101 +87,73 @@ function ActivityRow(props: {
     setReplyOpen(false);
     props.onQuickReplyThread(thread, message);
   };
-  const amber = props.appearance === "dark" ? "#FBBF24" : "#B45309";
-  const glow = waiting ? "#F59E0B" : "#10B981";
+  const title = displayThreadTitle(thread.title, m);
 
   return (
-    <View className="border-t-border px-3" style={{ borderTopWidth: StyleSheet.hairlineWidth }}>
-      <View
-        pointerEvents="none"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        className="absolute inset-0"
-      >
-        <Svg width="100%" height="100%">
-          <Defs>
-            <LinearGradient id={gradientId} x1="0%" x2="100%" y1="0%" y2="0%">
-              <Stop
-                offset="0%"
-                stopColor={glow}
-                stopOpacity={props.appearance === "dark" ? 0.14 : 0.1}
-              />
-              <Stop offset="100%" stopColor={glow} stopOpacity={0} />
-            </LinearGradient>
-          </Defs>
-          <Rect width="100%" height="100%" fill={`url(#${gradientId})`} />
-        </Svg>
-      </View>
-      <View className="flex-row items-center gap-2.5">
+    <View className="mx-3 border-b-border" style={{ borderBottomWidth: StyleSheet.hairlineWidth }}>
+      <View className="flex-row items-center gap-2">
         <Pressable
           accessibilityRole="button"
+          accessibilityHint={
+            waiting
+              ? thread.hasPendingApprovals
+                ? gt("Review approval")
+                : gt("Respond")
+              : undefined
+          }
           onPress={openThread}
-          className="min-w-0 flex-1 gap-0.5 py-2.5 active:opacity-75"
+          className="min-h-[48px] min-w-0 flex-1 flex-row items-center gap-2 py-3 active:opacity-70"
         >
-          <View className="flex-row items-center gap-1.5">
-            <View
-              className={cn(
-                "size-[7px] shrink-0 rounded-full",
-                !waiting && "bg-adaptive-emerald-600-400",
-              )}
-              style={waiting ? { backgroundColor: amber } : undefined}
-            />
-            {waiting ? (
-              <AppText
-                numberOfLines={1}
-                className="min-w-0 shrink text-[11px] font-t3-semibold"
-                style={{ color: amber }}
-              >
-                {thread.hasPendingApprovals ? gt("Waiting for approval") : gt("Needs your input")}
-              </AppText>
-            ) : (
-              <LiveActivityLabel thread={thread} visible={props.visible} />
-            )}
-          </View>
-          <AppText numberOfLines={1} className="text-[15px] font-t3-bold text-foreground">
-            {displayThreadTitle(thread.title, m)}
-          </AppText>
-          {props.subtitle ? (
-            <AppText numberOfLines={1} className="text-[11px] text-foreground-muted">
-              {props.subtitle}
+          <View className="min-w-0 flex-1 gap-1">
+            <AppText numberOfLines={2} className="text-base font-t3-semibold text-foreground">
+              {title}
             </AppText>
+            <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+              <View className="max-w-full flex-row items-center gap-1.5">
+                <View
+                  className={
+                    waiting
+                      ? "size-[7px] rounded-full bg-warning-foreground"
+                      : "size-[7px] rounded-full bg-adaptive-emerald-600-400"
+                  }
+                />
+                {waiting ? (
+                  <AppText className="shrink text-xs font-t3-medium text-warning-foreground">
+                    {thread.hasPendingApprovals
+                      ? gt("Waiting for approval")
+                      : gt("Needs your input")}
+                  </AppText>
+                ) : (
+                  <LiveActivityLabel thread={thread} visible={props.visible} />
+                )}
+              </View>
+              {props.subtitle ? (
+                <AppText numberOfLines={1} className="max-w-full text-xs text-foreground-muted">
+                  {props.subtitle}
+                </AppText>
+              ) : null}
+            </View>
+          </View>
+          {waiting ? (
+            <SymbolView name="chevron.right" size={13} tintColorClassName="accent-primary" />
           ) : null}
         </Pressable>
-        {waiting || props.onQuickReplyThread ? (
+        {!waiting && props.onQuickReplyThread ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityState={waiting ? undefined : { expanded: replyOpen }}
+            accessibilityLabel={gt("Add a note")}
+            accessibilityHint={title}
+            accessibilityState={{ expanded: replyOpen }}
             onPress={() => {
               void Haptics.selectionAsync().catch(() => undefined);
-              if (waiting) {
-                openThread();
-              } else {
-                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                setReplyOpen(!replyOpen);
-              }
+              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+              setReplyOpen(!replyOpen);
             }}
-            className="min-h-[44px] max-w-[38%] shrink-0 justify-center active:opacity-70"
+            className="min-h-[48px] min-w-[48px] max-w-[38%] justify-center active:opacity-70"
           >
-            <View
-              className={cn("rounded-full px-2.5 py-1.5", !waiting && "bg-subtle")}
-              style={
-                waiting
-                  ? { backgroundColor: props.appearance === "dark" ? "#FBBF2420" : "#F59E0B23" }
-                  : undefined
-              }
-            >
-              <AppText
-                className={cn(
-                  "text-center text-[12px] font-t3-semibold",
-                  !waiting && "text-foreground",
-                )}
-                style={waiting ? { color: amber } : undefined}
-              >
-                {waiting
-                  ? thread.hasPendingApprovals
-                    ? gt("Review approval")
-                    : gt("Respond")
-                  : gt("Add a note")}
+            <View className="rounded-full bg-primary/10 px-3 py-1.5">
+              <AppText className="text-center text-[13px] font-t3-medium text-primary-text">
+                {gt("Add a note")}
               </AppText>
             </View>
           </Pressable>
@@ -235,6 +203,17 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
 
   const visible = expanded ? activities : activities.slice(0, 1);
   const extra = activities.length - 1;
+  const waitingCount = props.attentionThreads.length;
+  const runningCount = props.runningThreads.length;
+  const waitingSummary = waitingCount > 0 ? `${gt("Needs attention")} · ${waitingCount}` : null;
+  const runningSummary =
+    runningCount > 0 ? gt("{running} in progress", { running: runningCount }) : null;
+  const toggleLabel = expanded
+    ? gt("Show fewer active conversations")
+    : gt(
+        "{count, plural, one {{count} more active conversation} other {{count} more active conversations}}",
+        { count: extra },
+      );
   return (
     <View>
       {visible.map(({ thread, waiting }) => (
@@ -252,26 +231,45 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
       {extra > 0 ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel={toggleLabel}
+          accessibilityValue={
+            expanded
+              ? undefined
+              : { text: [waitingSummary, runningSummary].filter(Boolean).join(", ") }
+          }
           accessibilityState={{ expanded }}
           onPress={() => {
             void Haptics.selectionAsync().catch(() => undefined);
             LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
             setExpanded(!expanded);
           }}
-          className="min-h-[36px] flex-row items-center gap-1.5 px-3 active:opacity-70"
+          className="mx-3 min-h-[44px] flex-row items-center justify-between gap-2 border-b-border py-1 active:opacity-70"
+          style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
         >
-          <AppText numberOfLines={1} className="shrink text-[12px] text-foreground-muted">
-            {expanded
-              ? gt("Show fewer active conversations")
-              : gt(
-                  "{count, plural, one {{count} more active conversation} other {{count} more active conversations}}",
-                  { count: extra },
-                )}
-          </AppText>
+          <View className="shrink flex-row flex-wrap gap-x-3 gap-y-1">
+            {expanded ? (
+              <AppText className="text-[13px] font-t3-medium text-primary-text">
+                {toggleLabel}
+              </AppText>
+            ) : (
+              <>
+                {waitingSummary ? (
+                  <AppText className="text-[13px] font-t3-medium text-warning-foreground">
+                    {waitingSummary}
+                  </AppText>
+                ) : null}
+                {runningSummary ? (
+                  <AppText className="text-[13px] font-t3-medium text-primary-text">
+                    {runningSummary}
+                  </AppText>
+                ) : null}
+              </>
+            )}
+          </View>
           <SymbolView
             name={expanded ? "chevron.up" : "chevron.down"}
-            size={9}
-            tintColorClassName="accent-icon-muted"
+            size={12}
+            tintColorClassName="accent-primary"
           />
         </Pressable>
       ) : null}

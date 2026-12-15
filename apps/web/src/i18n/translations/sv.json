@@ -843,6 +843,7 @@
   "175a0d01f0995996": "Max",
   "dcc08f4d4e1a6a38": "Extreme",
   "43c88ac2b4695d4a": "Ultra",
+  "7c2e754dbf03a210": "Ihållande",
   "b7adfcaf951deae0": "Default",
   "3ea72907ca6e81be": "Auto",
   "514e519d7e3792e2": "Adaptive",
@@ -2635,6 +2636,9 @@
   "55f4078f7fe8e597": "{term, select, mr {MR} cr {Ändringsbegäran} other {PR}} #{number}, status väntande",
   "3260b22f72f7effb": "{tooltipLead}: {title}",
   "feac8e54b30c5a03": "Terminalprocess körs",
+  "f31a95961de19433": "Ärende {key}: {title}, {state}",
+  "02d9667ff2c8e0b8": "Ärende {key}: {title}",
+  "2dd9d295c882ef65": "{count, plural, one {{count} länkat ärende} other {{count} länkade ärenden}}",
   "fc2c9a91f498ad6b": "{count, plural, one {{count} terminalprocess körs. Öppna terminalen} other {{count} terminalprocesser körs. Öppna terminalen}}",
   "643c4b50feadc874": "Worktree: {path} ({branch})",
   "fb7c44da0f0825ea": "Worktree: {path}",
@@ -3371,6 +3375,8 @@
   "890c34762a621a66": "Öppna överordnad tråd: {title}",
   "7514746d2bd43a1c": "Trådtitel",
   "ab42a6d2ab6073d9": "Trådåtgärder för {title}",
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d535e73a72f02ae": "Waiting for your answer",
   "1c983a010570cdbb": [
     "Startad av en agent på ",
     {
@@ -3388,8 +3394,6 @@
       "v": "v"
     }
   ],
-  "703b05c595a6ff1e": "Waiting for your approval",
-  "5d535e73a72f02ae": "Waiting for your answer",
   "601807baf4e25b94": "Förhandsvisa {name}",
   "922a18febd2c86d7": "Förhandsvisa bild",
   "932e6e0577492ff3": "Ljudet är inte tillgängligt",
@@ -4176,7 +4180,6 @@
     },
     " till"
   ],
-  "02d9667ff2c8e0b8": "Ärende {key}: {title}",
   "4276743ee60a3c62": "{count, plural, one {{count} kommentar} other {{count} kommentarer}}",
   "42f634397f3960aa": "Visa i tråddetaljer",
   "e3738ef0423ddfe7": "Återställ till standard",

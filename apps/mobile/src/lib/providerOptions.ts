@@ -9,6 +9,7 @@ import type {
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
+  keepExplicitTraitOptions,
   getProviderOptionDescriptors,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
@@ -31,8 +32,7 @@ export function modelEffortMenu(input: {
   const candidates = descriptors.filter(isReasoningSelect);
   const descriptor =
     candidates.find((candidate) => candidate.role === "reasoning") ?? candidates[0];
-  if (!descriptor) {
-    if (descriptors.length) return null;
+  if (!descriptor || selectableProviderOptionChoices(descriptor).length === 0) {
     const saved = formatModelSelectionEffort(selection, [], reportedSelection);
     return saved
       ? {
@@ -49,7 +49,6 @@ export function modelEffortMenu(input: {
   const traits = getPromptControlledTraits(descriptors, prompt);
   const promptControlled =
     traits.ultrathinkPromptControlled && descriptor.id === traits.primarySelectDescriptor?.id;
-  if (choices.length === 0) return null;
   if (choices.length === 1 && !promptControlled) {
     const only = choices[0]!;
     return {
@@ -74,7 +73,18 @@ export function modelEffortMenu(input: {
     locked: promptControlled && traits.ultrathinkInBodyText,
     change(value: string) {
       if (!choices.some((choice) => choice.id === value)) return null;
-      return getTraitSelectChange({ ...traits, descriptors }, descriptor, prompt, value);
+      const change = getTraitSelectChange({ ...traits, descriptors }, descriptor, prompt, value);
+      return change
+        ? {
+            ...change,
+            modelOptions: keepExplicitTraitOptions(
+              descriptors,
+              selection.options,
+              change.modelOptions,
+              descriptor.id,
+            ),
+          }
+        : null;
     },
   };
 }

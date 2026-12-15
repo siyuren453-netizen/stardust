@@ -16,6 +16,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -219,10 +220,14 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       version: options.version ?? initializeResult.agentInfo.version,
     },
   }).pipe(Effect.andThen(initialUpdate), Effect.asVoid);
-  // Subscribe before the trigger; yield the returned pull to await the publish.
+  // The stream subscribes on the first pull. Start it before sign-out can publish.
   const nextPublish = (predicate: (snapshot: ServerProvider) => boolean) =>
-    Stream.toPull(provider.snapshot.streamChanges.pipe(Stream.filter(predicate))).pipe(
-      Effect.map((pull) => pull.pipe(Effect.map((snapshots) => snapshots[0]))),
+    provider.snapshot.streamChanges.pipe(
+      Stream.filter(predicate),
+      Stream.runHead,
+      Effect.map(Option.getOrUndefined),
+      Effect.forkChild({ startImmediately: true }),
+      Effect.map((fiber) => Fiber.join(fiber)),
     );
   return {
     provider,
@@ -572,6 +577,42 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* upgraded.initialize;
       expect(yield* Ref.get(probeCalls)).toBe(2);
     }),
+  );
+
+  it.effect(
+    "retries missing levels on a later check, without overlapping a slow catalog probe",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-retry-",
+        });
+        const attempts = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          profileDirectory,
+          catalogProbe: {
+            isSignedIn: Effect.succeed(true),
+            refresh: Ref.updateAndGet(attempts, (n) => n + 1).pipe(
+              Effect.flatMap((n) =>
+                n === 1
+                  ? Effect.fail(
+                      new ProviderDriverError({ driver, instanceId, detail: "Catalog timed out" }),
+                    )
+                  : Effect.never,
+              ),
+            ),
+          },
+        });
+        yield* harness.initialize;
+        yield* harness.provider.snapshot.refresh;
+        expect(yield* Ref.get(attempts)).toBe(1);
+        yield* TestClock.adjust("65 seconds");
+        yield* harness.provider.snapshot.refresh;
+        expect(yield* Ref.get(attempts)).toBe(2);
+        yield* TestClock.adjust("3 minutes");
+        yield* harness.provider.snapshot.refresh;
+        expect(yield* Ref.get(attempts)).toBe(2);
+      }),
   );
 
   it.effect("warns once when catalog backfill fails and still accepts sessions", () => {

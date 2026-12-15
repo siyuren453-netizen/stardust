@@ -8,13 +8,21 @@ html:root [data-v9-unified-model-btn][data-stardust-model-chip] {
   gap: 0;
   background: var(--apple-fill, var(--muted));
   color: var(--foreground);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--v9-hair);
 }
 html:root.dark [data-v9-unified-model-btn][data-stardust-model-chip] {
   --chip-ink-text: var(--background);
 }
 html:root [data-v9-unified-model-btn][data-stardust-model-chip]:is(:hover, [data-popup-open]) {
   background: var(--apple-fill-hover, var(--accent));
+  box-shadow: inset 0 0 0 1px var(--v9-line-strong);
+}
+html:root [data-v9-unified-model-btn][data-stardust-model-chip][data-popup-open] {
+  box-shadow: inset 0 0 0 1px var(--v9-ac-ring);
+}
+[data-stardust-model-chip] [data-model-chip-copy] {
+  text-box: normal;
+  padding-block: 0;
 }
 [data-stardust-model-chip] [data-v9-logo-chip][data-size="trigger"] {
   position: relative;
@@ -55,7 +63,7 @@ html:root [data-v9-unified-model-btn][data-stardust-model-chip]:is(:hover, [data
   position: relative;
   display: flex;
   min-width: 0;
-  max-width: 128px;
+  max-width: 10rem;
   align-items: center;
   font-size: 12px;
   font-weight: 560;
@@ -86,5 +94,9 @@ html:root [data-v9-unified-model-btn][data-stardust-model-chip]:is(:hover, [data
   text-overflow: ellipsis;
 }
 [data-model-chip-tail] {
+  min-width: 0;
+  max-width: 65%;
   flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

@@ -3928,6 +3928,7 @@ describe("streaming v2 row projection", () => {
     ["Visible", ""],
     ["", " \t\n"],
     ["Visible", "★ Insight\nKeep these line breaks"],
+    ["Starting the example", "Starting the example\n\n```ts\n" + "console.log(1);\n".repeat(200)],
   ])("keeps row parity and history identity from %j to %j", (before, after) => {
     const initial = fixture(before);
     const previous = deriveMessagesTimelineRowsWithState({
@@ -3975,6 +3976,41 @@ describe("streaming v2 row projection", () => {
         expect(next.rows[index]).toBe(row);
       }
     }
+  });
+
+  it.each([
+    ["Checking the", "Checking the tests"],
+    ["**", "**Checking the tests**"],
+  ])("refreshes the folded commentary preview from %j to %j", (before, after) => {
+    const initial = fixture(before);
+    const commentary = initial.visibleTurnItems.at(-1)!;
+    if (commentary.item.type !== "assistant_message") throw new Error("Expected commentary");
+    const visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
+      ...initial.visibleTurnItems.slice(0, -2),
+      { ...commentary, item: { ...commentary.item, phase: "commentary" as const } },
+      initial.visibleTurnItems.at(-2)!,
+    ].map((row, position) => ({ ...row, position }));
+    const timelineInput = { ...initial.timelineInput, visibleTurnItems };
+    const timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(timelineInput);
+    const input = {
+      ...initial.input,
+      timelineEntries: timeline.entries,
+    };
+    const previous = deriveMessagesTimelineRowsWithState(input);
+    const nextInput = {
+      ...input,
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItemsWithState(
+        { ...timelineInput, visibleTurnItems: updateText(visibleTurnItems, after) },
+        timeline,
+      ).entries,
+    };
+    const foldId = `turn-fold:${initial.runId}`;
+    const next = deriveMessagesTimelineRowsWithState(nextInput, previous);
+    expect(next.rows.find((row) => row.id === foldId)).toMatchObject({
+      preview: "Checking the tests",
+      previewEntryId: commentary.item.messageId,
+    });
+    expect(next.rows).toEqual(deriveMessagesTimelineRows(nextInput));
   });
 
   it.each(["file", "image", "handoff", "streaming-image"] as const)(

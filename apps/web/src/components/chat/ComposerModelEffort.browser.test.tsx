@@ -1,6 +1,7 @@
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  type ModelSelection,
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
@@ -80,15 +81,26 @@ function traitsInput(
   };
 }
 
-function Column() {
-  const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
-  const traits = traitsInput(options, (next) => setOptions(next ?? []));
+function Column(props: {
+  initialOptions?: ReadonlyArray<ProviderOptionSelection>;
+  reportedModelSelection?: ModelSelection;
+  models?: ReadonlyArray<ServerProviderModel>;
+  display?: "label" | "bars";
+}) {
+  const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>(
+    props.initialOptions ?? [],
+  );
+  const traits = {
+    ...traitsInput(options, (next) => setOptions(next ?? [])),
+    models: props.models ?? models,
+    reportedModelSelection: props.reportedModelSelection,
+  };
   return (
     <>
       <div data-model-picker-effort>
         <ComposerEffortColumn traits={traits} />
       </div>
-      <p role="status">{describeComposerEffort(traits, "bars", "sm").suffix}</p>
+      <p role="status">{describeComposerEffort(traits, props.display ?? "bars", "sm").suffix}</p>
     </>
   );
 }
@@ -204,6 +216,52 @@ it("selects reasoning levels by clicking tick buttons and keeps labels visible a
   ).toBeGreaterThan(0.95);
 
   await userEvent.click(screen.getByRole("button", { name: "High" }));
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
+  await userEvent.click(screen.getByRole("button", { name: "Low" }));
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Low");
+});
+
+it("updates the same model's effort without replacing its other options with catalog defaults", async () => {
+  const reportedModelSelection = {
+    instanceId: ProviderInstanceId.make("devin"),
+    model: "fusion",
+    options: [
+      { id: "thought_level", value: "low" },
+      { id: "speed", value: "fast" },
+    ],
+  };
+  await using screen = await render(
+    <Column
+      initialOptions={[{ id: "mode", value: "plan" }]}
+      reportedModelSelection={reportedModelSelection}
+      display="label"
+    />,
+    { router: false },
+  );
+  const slider = screen.getByRole("slider", { name: "Reasoning effort" });
+  const speed = screen.getByRole("button", { name: "Speed: Fast" });
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "Low");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Low");
+  await expect.element(speed).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "High" }));
+  await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("High");
+  await expect.element(screen.getByRole("button", { name: "Session Mode: Plan" })).toBeVisible();
+  await expect.element(speed).toBeVisible();
+});
+
+it("shows a saved effort as read-only while the catalog is empty and restores the controls when it returns", async () => {
+  const initialOptions = [{ id: "thought_level", value: "high" }];
+  await using screen = await render(<Column models={[]} initialOptions={initialOptions} />, {
+    router: false,
+  });
+  const slider = screen.getByRole("slider", { name: "Reasoning effort" });
+  await expect.element(screen.getByRole("status")).toHaveTextContent("High");
+  await expect.element(screen.getByText("Model options: Unavailable.")).toBeVisible();
+  await expect.element(slider).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "High" })).not.toBeInTheDocument();
+
+  await screen.rerender(<Column models={models} initialOptions={initialOptions} />);
   await expect.element(slider).toHaveAttribute("aria-valuetext", "High");
   await userEvent.click(screen.getByRole("button", { name: "Low" }));
   await expect.element(slider).toHaveAttribute("aria-valuetext", "Low");

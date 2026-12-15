@@ -2,7 +2,7 @@ import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { Platform, Pressable, View, type ViewStyle } from "react-native";
 
@@ -168,10 +168,14 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
                   className="min-h-[58px] flex-row items-center gap-3 px-3.5 py-3 active:opacity-70"
                 >
                   <View
+                    accessible={false}
+                    accessibilityElementsHidden
+                    importantForAccessibility="no-hide-descendants"
                     className="size-7 shrink-0 items-center justify-center rounded-[9px]"
                     style={{ backgroundColor: isDark ? tint.darkBg : tint.lightBg }}
                   >
                     <AppText
+                      maxFontSizeMultiplier={1.4}
                       className="text-xs font-t3-bold"
                       style={{ color: isDark ? tint.darkFg : tint.lightFg }}
                     >
@@ -189,11 +193,11 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
                       {subtitle}
                     </AppText>
                   </View>
-                  <View className="shrink-0 flex-row items-center gap-1">
+                  <View className="max-w-[34%] flex-row items-center gap-1">
                     <AppText
                       numberOfLines={1}
                       textRole="micro"
-                      className="text-foreground-muted"
+                      className="shrink text-foreground-muted"
                       style={GLIMMER_TABULAR_NUM_STYLE}
                     >
                       {timeLabel}
@@ -219,7 +223,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
                 }}
                 className="min-h-[44px] flex-row items-center justify-between px-4 py-2.5 active:opacity-70"
               >
-                <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
+                <AppText textRole="label" className="shrink font-t3-medium text-primary-text">
                   {gt("View all archived sessions")}
                 </AppText>
                 <SymbolView name="chevron.right" size={10} tintColorClassName="accent-icon-muted" />
@@ -234,6 +238,19 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
   return (
     <View className="mx-4 mt-1 rounded-[20px] bg-card" style={cardStyle}>
       <View className="overflow-hidden rounded-[20px]">
+        {archivedSnapshots.isLoading || archivedSnapshots.error ? (
+          <AppText
+            accessibilityLiveRegion="polite"
+            textRole="caption"
+            className="px-4 pt-3 text-foreground-muted"
+          >
+            {archivedSnapshots.isLoading ? (
+              gt("Loading archived sessions…")
+            ) : (
+              <T>Could not load every archive</T>
+            )}
+          </AppText>
+        ) : null}
         {props.assistantThreadCount > 0 && props.onOpenAssistants ? (
           <Pressable
             accessibilityRole="button"
@@ -247,7 +264,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
               <AppText numberOfLines={1} className="text-[14px] font-t3-medium text-foreground">
                 {gt("View Assistants")}
               </AppText>
-              <AppText numberOfLines={1} textRole="micro" className="text-foreground-muted">
+              <AppText textRole="caption" className="text-foreground-muted">
                 {gt("You have {count} assistant chats, shown separately from regular sessions.", {
                   count: props.assistantThreadCount,
                 })}
@@ -270,12 +287,14 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
               className="min-h-[56px] flex-row items-center justify-between gap-3 px-4 py-3 active:opacity-70"
             >
               <View className="min-w-0 flex-1 gap-0.5">
-                <AppText numberOfLines={1} className="text-[14px] font-t3-medium text-foreground">
+                <AppText className="text-sm font-t3-medium text-primary-text">
                   {gt("Start a new session")}
                 </AppText>
-                <AppText numberOfLines={1} textRole="micro" className="text-foreground-muted">
-                  {gt("Other completed sessions will show up right here.")}
-                </AppText>
+                {!archivedSnapshots.isLoading && !archivedSnapshots.error ? (
+                  <AppText textRole="caption" className="text-foreground-muted">
+                    {gt("Other completed sessions will show up right here.")}
+                  </AppText>
+                ) : null}
               </View>
               <SymbolView name="chevron.right" size={10} tintColorClassName="accent-icon-muted" />
             </Pressable>

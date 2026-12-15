@@ -11,6 +11,7 @@ export type ModelRowProps = {
   readonly showDefaultBadge?: boolean;
   readonly selected: boolean;
   readonly onPress: () => void;
+  readonly effortMenu?: ReactNode;
   readonly isFavorite: boolean;
   readonly favoritesLoaded: boolean;
   readonly onToggleFavorite?: (() => void) | undefined;
@@ -109,6 +110,7 @@ export function ModelRowContent(
         </View>
         {props.trailingSelection}
       </Pressable>
+      {props.effortMenu}
       {props.onToggleHidden ? (
         <Pressable
           accessibilityLabel={

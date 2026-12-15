@@ -77,17 +77,19 @@ vi.mock("./customHttpClient", () => ({
           browserGrants: i === 1 ? ["geolocation"] : [],
         })),
       })),
-      accounts: ["claude", "codex", "devin"].map((provider, i) => ({
-        provider,
-        id: String(i),
-        ref: String(i),
-        name: "sample" + i + "@example.org",
-        plan: "Pro",
-        ready: true,
-        state: "运行中",
-        week: { used: 20 },
-        five: { used: 30, stale: provider === "claude" },
-      })),
+      accounts: ["claude", "codex", "devin", "codex", "codex", "codex", "codex"].map(
+        (provider, i) => ({
+          provider,
+          id: String(i),
+          ref: String(i),
+          name: "sample" + i + "@example.org",
+          plan: "Pro",
+          ready: true,
+          state: i === 6 ? "守卫未就绪" : "运行中",
+          week: { used: 20, resetsAt: i === 6 ? "2099-01-02T03:00:00Z" : undefined },
+          five: { used: 30, stale: provider === "claude" },
+        }),
+      ),
       notes: {},
       codes: fixture.saved
         ? [
@@ -183,26 +185,44 @@ it("renders a native overview with real provider marks, expandable actions and n
   using _locale = testUiLocale("zh-CN");
   fixture.saved = false;
   fixture.save.mockReset();
+  fixture.requests.mockClear();
   await page.viewport(1120, 812);
   await using screen = await render(<AiGuardPage />);
   await expect.element(page.getByText("sample1@example.org")).toBeVisible();
   expect(screen.container.querySelector("iframe")).toBeNull();
-  expect(screen.container.querySelectorAll("section h2 svg")).toHaveLength(3);
+  expect(screen.container.querySelectorAll("section h2 button")).toHaveLength(3);
   for (const element of screen.container.querySelectorAll("section h2")) {
     const logo = element.querySelector("svg");
+    expect(logo?.getAttribute("viewBox")).not.toBe("0 0 24 24");
     expect(
-      element.closest("section")?.querySelector("button[aria-expanded] svg")?.isEqualNode(logo),
+      element
+        .closest("section")
+        ?.querySelector("div > div > button[aria-expanded] svg")
+        ?.isEqualNode(logo),
     ).toBe(true);
   }
   const saveActions = page.getByRole("button", { name: "保存登录信息" });
-  expect(saveActions.elements()).toHaveLength(3);
-  await page.getByText("sample0@example.org").click();
+  expect(saveActions.elements()).toHaveLength(7);
+  const codex = page.getByRole("button", { name: /^Codex/ });
+  const fifth = page.getByRole("button", { name: /sample6@example.org/ });
+  await expect.element(fifth).toHaveAttribute("aria-expanded", "true");
+  await expect.element(fifth.getByText("守卫未就绪")).toBeVisible();
+  await expect.element(page.getByText("7 天重置")).toBeVisible();
+  await page.viewport(320, 720);
+  const viewport = screen.container.querySelector('[data-slot="scroll-area-viewport"]')!;
+  expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth + 1);
+  await fifth.click();
+  await expect.element(page.getByText("7 天重置")).not.toBeInTheDocument();
+  expect(saveActions.elements()).toHaveLength(6);
+  await codex.click();
+  await expect.element(fifth).not.toBeInTheDocument();
   expect(saveActions.elements()).toHaveLength(2);
-  await page.getByText("sample2@example.org").click();
-  expect(saveActions.elements()).toHaveLength(1);
+  await codex.click();
+  await expect.element(fifth).toHaveAttribute("aria-expanded", "false");
+  expect(saveActions.elements()).toHaveLength(6);
+  await page.viewport(1120, 812);
   expect(screen.container.textContent?.match(/sample1@example.org/g)).toHaveLength(1);
-  await expect.element(page.getByRole("button", { name: "保存登录信息" })).toBeVisible();
-  await page.getByRole("button", { name: "保存登录信息" }).click();
+  await saveActions.first().click();
   await expect.element(page.getByRole("dialog")).toBeVisible();
   await expect.element(page.getByLabelText("登录账号")).toHaveValue("sample1@example.org");
   await expect.element(page.getByLabelText("登录账号")).toHaveAttribute("autocomplete", "username");
@@ -231,11 +251,30 @@ it("renders a native overview with real provider marks, expandable actions and n
   await page.getByText("密码库", { exact: true }).click();
   await expect.element(page.getByText("工作账号")).toBeVisible();
   expect(screen.container.textContent).not.toContain("@example.org");
+  await page.viewport(320, 720);
+  expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth + 1);
+  const saved = page.getByRole("button", { name: /工作账号/ });
+  await expect.element(saved).toHaveAttribute("aria-expanded", "true");
+  await saved.click();
+  await expect.element(page.getByRole("button", { name: "复制密码" })).not.toBeInTheDocument();
+  await saved.click();
+  expect(fixture.requests).not.toHaveBeenCalledWith("/api/custom/ai-guard/loginDetail");
+  const passwordCopy = page.getByRole("button", { name: "复制密码" });
+  const accountCopy = page.getByRole("button", { name: "复制账号" });
+  const otpCopy = page.getByRole("button", { name: "复制验证码" });
+  const passwordRect = passwordCopy.element().getBoundingClientRect();
+  expect(passwordRect.left).toBeLessThan(accountCopy.element().getBoundingClientRect().left);
+  expect(otpCopy.element().getBoundingClientRect().top).toBeLessThan(passwordRect.bottom);
   using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-  await page.getByRole("button", { name: "复制密码" }).click();
+  await passwordCopy.click();
   await expect.element(page.getByRole("button", { name: "已复制" })).toBeVisible();
   expect(copy).toHaveBeenCalledWith("synthetic-clipboard-value");
   expect(screen.container.textContent).not.toContain("synthetic-clipboard-value");
+  copy.mockRejectedValueOnce(new Error("private clipboard failure"));
+  await otpCopy.click();
+  await expect.element(page.getByRole("alert").getByText(/复制失败/)).toBeVisible();
+  expect(screen.container.textContent).not.toContain("已复制");
+  expect(screen.container.textContent).not.toContain("private clipboard failure");
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   await expect.element(page.getByLabelText("登录账号")).toHaveValue("sample1@example.org");
   await expect.element(page.getByLabelText("密码", { exact: true })).toHaveValue("");

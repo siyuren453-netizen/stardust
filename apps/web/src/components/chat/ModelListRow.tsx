@@ -82,12 +82,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
       selectedFill={false}
       index={props.index}
       value={modelPickerModelKey(props.instanceId, props.slug)}
-      disabled={Boolean(props.disabledReason)}
+      disabled={props.unavailable || Boolean(props.disabledReason)}
       data-v9-mp-item
       data-v9-selected={props.isSelected ? "true" : undefined}
       className={cn(
         "group relative w-full !min-w-0 max-w-full cursor-pointer",
-        props.disabledReason &&
+        (props.unavailable || props.disabledReason) &&
           "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
       )}
     >

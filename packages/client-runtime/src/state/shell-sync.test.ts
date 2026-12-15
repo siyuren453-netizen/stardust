@@ -16,6 +16,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -27,8 +28,10 @@ import {
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
+import type { EnvironmentRpcInput } from "../rpc/client.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
@@ -1182,10 +1185,12 @@ describe("environment shell cold start", () => {
       readonly serverResumes: boolean;
       readonly holdLoads?: boolean | "uninterruptible";
     },
+    firstStream?: Stream.Stream<OrchestrationV2ShellStreamItem>,
   ) {
     yield* TestClock.setTime(NOW);
+    type SubscribeInput = EnvironmentRpcInput<typeof ORCHESTRATION_V2_WS_METHODS.subscribeShell>;
     const subscriptions = yield* Queue.unbounded<{
-      readonly input: unknown;
+      readonly input: SubscribeInput;
       readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
     }>();
     const saved = yield* Queue.unbounded<{
@@ -1195,6 +1200,8 @@ describe("environment shell cold start", () => {
     const httpLoads = yield* Ref.make(0);
     const loadOptions = yield* Queue.unbounded<ShellSnapshotLoader.ShellSnapshotOptions>();
     const releases = yield* Queue.unbounded<void>();
+    const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+    const firstSubscription = yield* Ref.make(true);
     const scope = yield* Effect.scope;
     const holdLoad =
       early?.holdLoads === "uninterruptible"
@@ -1206,12 +1213,14 @@ describe("environment shell cold start", () => {
           ? Queue.take(releases)
           : Effect.void;
     const client = {
-      [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+      [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: SubscribeInput) =>
         Stream.unwrap(
           Effect.gen(function* () {
             const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
             yield* Queue.offer(subscriptions, { input, events });
-            return Stream.fromQueue(events);
+            return (yield* Ref.getAndSet(firstSubscription, false)) && firstStream !== undefined
+              ? firstStream
+              : Stream.fromQueue(events);
           }),
         ),
     } as unknown as WsRpcProtocolClient;
@@ -1272,6 +1281,10 @@ describe("environment shell cold start", () => {
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       Effect.provideService(Persistence.EnvironmentCacheStore, cache),
       Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
+      Effect.provideService(
+        ConnectionWakeups.ConnectionWakeups,
+        ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
+      ),
     );
     const nextConnection = Effect.suspend(() =>
       SubscriptionRef.set(
@@ -1304,6 +1317,7 @@ describe("environment shell cold start", () => {
           }),
         ),
       reconnect: SubscriptionRef.set(activeSession, Option.some(session(client))),
+      foreground: Queue.offer(wakeups, "application-active"),
       // The registry swaps a rotated bearer into the prepared connection of a live session.
       rotateCredential: SubscriptionRef.update(
         prepared,
@@ -1324,6 +1338,59 @@ describe("environment shell cold start", () => {
         ),
     };
   });
+
+  it.effect("waits for the new completion marker after a foreground resubscribe", () =>
+    Effect.gen(function* () {
+      const sent = yield* Deferred.make<void>();
+      const replay = Array.from({ length: 100 }, (_, index) => ({
+        kind: "thread.updated" as const,
+        sequence: CACHED_SEQUENCE + index + 1,
+        location: "active" as const,
+        thread: { ...v2ThreadShell, title: `Replayed title ${index}` },
+      }));
+      const h = yield* makeColdStart(
+        RECENT_ORIGIN,
+        undefined,
+        Stream.fromArray([...replay, { kind: "synchronized" } as const]).pipe(
+          Stream.rechunk(1),
+          Stream.concat(Stream.fromEffect(Deferred.succeed(sent, undefined)).pipe(Stream.drain)),
+          Stream.concat(Stream.never),
+        ),
+      );
+      yield* Queue.take(h.subscriptions);
+      yield* Deferred.await(sent);
+      yield* h.foreground;
+      const replacement = yield* Queue.take(h.subscriptions);
+      const cursor = replacement.input.afterSequence ?? 0;
+      expect(cursor).toBeGreaterThanOrEqual(CACHED_SEQUENCE);
+      expect(cursor).toBeLessThanOrEqual(CACHED_SEQUENCE + replay.length);
+      const sequence = CACHED_SEQUENCE + replay.length + 1;
+      yield* Queue.offerAll(replacement.events, [
+        ...replay.filter((item) => item.sequence > cursor),
+        {
+          kind: "thread.updated",
+          sequence,
+          location: "active",
+          thread: { ...v2ThreadShell, title: "Latest title" },
+        },
+      ]);
+      const caughtUp = yield* SubscriptionRef.changes(h.shellState).pipe(
+        Stream.filter((state) =>
+          Option.exists(state.snapshot, (snapshot) => snapshot.snapshotSequence === sequence),
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      expect(caughtUp.status).toBe("synchronizing");
+      yield* Queue.offer(replacement.events, { kind: "synchronized" });
+      expect(Option.getOrThrow((yield* h.liveAt(sequence)).snapshot).threads[0]?.title).toBe(
+        "Latest title",
+      );
+    }).pipe(
+      // Let the replacement start while the old stream's completion marker is buffered.
+      Effect.provideService(Scheduler.MaxOpsBeforeYield, 5),
+    ),
+  );
 
   it.effect.each([
     { label: "a recent matching origin", origin: RECENT_ORIGIN, resumes: true },

@@ -369,6 +369,8 @@ export const makeFileTransferServiceForDir = Effect.fn("FileTransferService.make
       filesDirResolved,
       requireIndex,
       maxFileBytes,
+      renameImpl,
+      renameRetryDelaysMs,
       stateLock,
       getItems: () => currentItems,
       getVersion: () => currentVersion,

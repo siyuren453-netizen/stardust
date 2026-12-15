@@ -121,6 +121,9 @@ it("yields header quota and secondary chips at narrow widths so the title stays 
         isServerThread
         activeProject={null}
         branch="t3/glimmer-desktop-hig-polish-1"
+        machineLabel="Remote development workstation"
+        machineKind="mac-mini"
+        waiting="approval"
         parentThreadLink={null}
         onOpenThread={() => {}}
         rightPanelOpen={false}
@@ -152,6 +155,17 @@ it("yields header quota and secondary chips at narrow widths so the title stays 
     .element();
   expect(titleButton.getBoundingClientRect().width).toBeGreaterThanOrEqual(200);
   expect(titleButton.getBoundingClientRect().height).toBeGreaterThanOrEqual(24);
+
+  const status = screen.getByRole("status").element();
+  expect(status).toHaveTextContent("Waiting for your approval");
+  const { x, y, width, height } = status.getBoundingClientRect();
+  expect(status.contains(document.elementFromPoint(x + width / 2, y + height / 2))).toBe(true);
+  const firstTool = screen.getByRole("button", { name: "1", exact: true }).element();
+  expect(x + width).toBeLessThanOrEqual(firstTool.getBoundingClientRect().left);
+  openMenu.mockClear();
+  (titleButton as HTMLButtonElement).focus();
+  await userEvent.keyboard("{Enter}");
+  expect(openMenu).toHaveBeenCalledOnce();
 });
 
 it("omits duplicate header quota on wide desktop when ShellStatusBar is mounted", async () => {
