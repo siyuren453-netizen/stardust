@@ -6,10 +6,11 @@ import * as NodeFS from "node:fs";
 const { existsSync } = NodeFS;
 import { engine } from "./warm.mjs";
 import { vault, requireValid, InputError, atomic } from "./vault.mjs";
-import { guardAction } from "./guards.mjs";
+import { exitWatch, guardAction } from "./guards.mjs";
 import { guardLoginTargets, refreshQuotas } from "./accounts.mjs";
 
 export { InputError };
+export const exitAlert = exitWatch();
 
 export function createGuard(dir = join(homedir(), ".config/magpie"), { runMagpie } = {}) {
   const store = join(dir, "magpie-ai-guard");

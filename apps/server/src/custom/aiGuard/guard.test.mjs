@@ -2,7 +2,7 @@ import { test, vi } from "vite-plus/test";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-const { mkdtempSync, readFileSync, rmSync, statSync } = NodeFS;
+const { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } = NodeFS;
 import * as NodeOS from "node:os";
 const { tmpdir } = NodeOS;
 import * as NodePath from "node:path";
@@ -360,8 +360,11 @@ test("守卫命令仅允许指定槽位与日志", () => {
     confirm: false,
   };
   NodeAssert.deepEqual(command(input), ["browser-launch", "--slot", "3"]);
+  NodeAssert.deepEqual(command({ ...input, slot: 12 }), ["browser-launch", "--slot", "12"]);
   for (const b of [
     { slot: 0 },
+    { slot: 1.5 },
+    { slot: "3" },
     { id: "../" },
     { action: "save-ip" },
     { action: "logs", channel: "stderr" },
@@ -549,6 +552,9 @@ test("历史日志只给界面传域名、结果和耗时，隐藏旧错误里�
     "blocked",
   );
   NodeAssert.equal(row.target, "long.service.example:443");
+  NodeAssert.equal(row.slot, 2);
+  NodeAssert.equal(guardApi.logRecord({ slotId: 12 }, "events").slot, 12);
+  NodeAssert.equal(guardApi.logRecord({ slotId: 0 }, "events").slot, undefined);
   NodeAssert.equal(row.at, 1767225600123);
   NodeAssert.equal(row.result, "block");
   NodeAssert.equal(row.connectMs, 0);
@@ -571,5 +577,128 @@ test("历史日志只给界面传域名、结果和耗时，隐藏旧错误里�
   NodeAssert.equal(
     guardApi.logRecord({ result: "block", reason_zh: "目标域名已被策略拦截" }, "blocked").reason,
     "目标域名已被策略拦截",
+  );
+});
+
+test("从守卫的状态文件读出在用的出口，状态停更就当守卫没有在运行", (t) => {
+  const base = temp(t);
+  const now = 1800000000000;
+  const write = (directory, state) => {
+    mkdirSync(join(base, directory), { recursive: true });
+    writeFileSync(join(base, directory, "egress-state.json"), state);
+  };
+  write(
+    "codex-ip-guard",
+    JSON.stringify({
+      updatedAt: now - 4000,
+      slots: [
+        { slotId: 1, ready: true, standby: false, reason: "出口检查通过" },
+        { slotId: 10, ready: false, standby: false, reason: "实际出口节点与锁定节点不一致" },
+        { slotId: 11, ready: false, standby: true, reason: "备用槽位等待按需核验" },
+        {
+          slotId: 12,
+          ready: false,
+          standby: false,
+          reason: "failed https://private.example 192.0.2.3",
+        },
+        { slotId: "13", ready: false, standby: false, reason: "无法完成出口核验" },
+      ],
+    }),
+  );
+  write("claude-ip-guard", JSON.stringify({ updatedAt: now - 91000, ready: true, reason: "" }));
+  NodeAssert.deepEqual(guardApi.exitStates(now, base), [
+    { key: "claude1", label: "Claude 1 守卫", ready: false, reason: "没有在运行" },
+    { key: "codex/1", label: "Codex 槽位 1", ready: true, reason: "出口检查通过" },
+    {
+      key: "codex/10",
+      label: "Codex 槽位 10",
+      ready: false,
+      reason: "实际出口节点与锁定节点不一致",
+    },
+    { key: "codex/12", label: "Codex 槽位 12", ready: false, reason: "" },
+  ]);
+  write(
+    "claude-ip-guard-2",
+    JSON.stringify({ updatedAt: now, ready: false, reason: "实测出口 IP 与允许清单不一致" }),
+  );
+  write("claude-ip-guard", JSON.stringify({ updatedAt: now + 60000, ready: true }));
+  write("codex-ip-guard", "{");
+  NodeAssert.deepEqual(guardApi.exitStates(now, base), [
+    { key: "claude1", label: "Claude 1 守卫", ready: false, reason: "没有在运行" },
+    { key: "claude2", label: "Claude 2", ready: false, reason: "实测出口 IP 与允许清单不一致" },
+    { key: "codex", label: "Codex 守卫", ready: false, reason: "没有在运行" },
+  ]);
+  NodeAssert.deepEqual(guardApi.exitStates(now, temp(t)), []);
+});
+
+test("出口连续被拦满 2 分钟才提醒，没送达会再提醒，同一次故障只提醒一次", () => {
+  const start = 1800000000000;
+  const slot = (id, ready, reason = "无法完成出口核验") => ({
+    key: "codex/" + id,
+    label: "Codex 槽位 " + id,
+    ready,
+    reason,
+  });
+  let exits = [slot(3, false), slot(4, true)];
+  const check = guardApi.exitWatch(() => exits);
+  NodeAssert.equal(check(start), undefined);
+  NodeAssert.equal(check(start + 90000), undefined);
+  const alert = check(start + 120000);
+  NodeAssert.deepEqual(
+    [alert.title, alert.body],
+    ["AI 守卫 · 出口超过 2 分钟不能用", "Codex 槽位 3：无法完成出口核验"],
+  );
+  NodeAssert.equal(check(start + 150000).body, alert.body);
+  check(start + 180000).delivered();
+  NodeAssert.equal(check(start + 210000), undefined);
+
+  exits = [slot(3, true)];
+  NodeAssert.equal(check(start + 240000), undefined);
+  exits = [slot(3, false, "")];
+  NodeAssert.equal(check(start + 270000), undefined);
+  NodeAssert.equal(check(start + 330000), undefined);
+  NodeAssert.equal(check(start + 390000).body, "Codex 槽位 3：出口未通过检查");
+});
+
+test("电脑睡眠或微光停过之后重新计时，已提醒过的故障不重复提醒", () => {
+  const start = 1800000000000;
+  const night = 8 * 3600000;
+  const exits = [{ key: "claude2", label: "Claude 2", ready: false, reason: "无法完成出口核验" }];
+  const check = guardApi.exitWatch(() => exits);
+  check(start);
+  NodeAssert.equal(check(start + night), undefined);
+  NodeAssert.equal(check(start + night + 90000), undefined);
+  check(start + night + 120000).delivered();
+  NodeAssert.equal(check(start + 2 * night), undefined);
+  NodeAssert.equal(check(start + 2 * night + 60000), undefined);
+  NodeAssert.equal(check(start + 2 * night + 120000), undefined);
+});
+
+test("同时被拦的出口合成一条提醒", () => {
+  const start = 1800000000000;
+  const blocked = (count) =>
+    Array.from({ length: count }, (_, index) => ({
+      key: "codex/" + (index + 1),
+      label: "Codex 槽位 " + (index + 1),
+      ready: false,
+      reason: "无法完成出口核验",
+    }));
+  const after = (exits) => {
+    const check = guardApi.exitWatch(() => exits);
+    check(start);
+    check(start + 60000);
+    return check(start + 120000).body;
+  };
+  NodeAssert.equal(after(blocked(2)), "Codex 槽位 1、Codex 槽位 2 不能用，请到守卫页查看");
+  NodeAssert.equal(
+    after([
+      ...blocked(4),
+      { key: "claude1", label: "Claude 1 守卫", ready: false, reason: "没有在运行" },
+    ]),
+    "Codex 槽位 1、Codex 槽位 2、Codex 槽位 3 等 5 个出口不能用，请到守卫页查看",
+  );
+  NodeAssert.equal(
+    after([{ key: "codex", label: "Codex 守卫", ready: false, reason: "没有在运行" }]),
+    "Codex 守卫：没有在运行",
   );
 });

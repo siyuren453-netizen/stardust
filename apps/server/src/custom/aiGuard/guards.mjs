@@ -15,6 +15,12 @@ import { requireValid, InputError } from "./vault.mjs";
 const run = promisify(execFile);
 const roots = { claude1: "claude-ip-guard", claude2: "claude-ip-guard-2", codex: "codex-ip-guard" };
 const ports = { claude1: 12451, claude2: 12453 };
+const guardName = (id) => (id === "codex" ? "Codex" : "Claude " + id.slice(-1));
+// The guard decides which slots exist. Repeating its slot count here went stale when it grew.
+const slotNumber = (value) => Number.isSafeInteger(value) && value >= 1;
+const hiddenReason = "已隐藏详细信息";
+const blockedAfterMs = 120000;
+const staleAfterMs = 90000;
 export function listening(port) {
   return new Promise((resolve) => {
     const s = createConnection({ host: "127.0.0.1", port });
@@ -85,7 +91,7 @@ function safeReason(value) {
     value.replace(/IP|HTTPS|Surge Verge|443/g, ""),
   )
     ? value.slice(0, 120)
-    : "已隐藏详细信息";
+    : hiddenReason;
 }
 export function logRecord(record, channel) {
   const raw = record.host || record.target;
@@ -106,10 +112,7 @@ export function logRecord(record, channel) {
   const duration = (ms) => (Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined);
   return {
     at: Number.isFinite(timestamp) ? timestamp : "",
-    slot:
-      Number.isInteger(record.slotId) && record.slotId >= 1 && record.slotId <= 7
-        ? record.slotId
-        : undefined,
+    slot: slotNumber(record.slotId) ? record.slotId : undefined,
     target,
     result: result === "dynamic_ip_change" ? "出口已变更" : logResults.has(result) ? result : "",
     reason:
@@ -209,7 +212,7 @@ export async function guards() {
       } catch {
         return {
           id,
-          name: id === "codex" ? "Codex" : "Claude " + id.slice(-1),
+          name: guardName(id),
           online: false,
           blocked: null,
           slots: [],
@@ -218,12 +221,77 @@ export async function guards() {
     }),
   );
 }
+export function exitStates(now = Date.now(), base = join(homedir(), ".orca")) {
+  const exits = [];
+  for (const [id, directory] of Object.entries(roots)) {
+    let state;
+    try {
+      state = JSON.parse(readFileSync(join(base, directory, "egress-state.json"), "utf8"));
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+    }
+    const age = now - state?.updatedAt;
+    // A guard rewrites its state every few seconds, so an old file means the guard has stopped.
+    if (!(age >= -5000 && age <= staleAfterMs)) {
+      exits.push({ key: id, label: guardName(id) + " 守卫", ready: false, reason: "没有在运行" });
+      continue;
+    }
+    const codex = id === "codex";
+    for (const slot of codex ? [state.slots].flat() : [state]) {
+      if (!slot || slot.standby === true || (codex && !slotNumber(slot.slotId))) continue;
+      const reason = safeReason(slot.reason);
+      exits.push({
+        key: codex ? id + "/" + slot.slotId : id,
+        label: codex ? "Codex 槽位 " + slot.slotId : guardName(id),
+        ready: slot.ready === true,
+        reason: reason === hiddenReason ? "" : reason,
+      });
+    }
+  }
+  return exits;
+}
+export function exitWatch(read = exitStates) {
+  const incidents = new Map();
+  return (now = Date.now()) => {
+    const blocked = read(now).filter((exit) => !exit.ready);
+    for (const key of incidents.keys())
+      if (!blocked.some((exit) => exit.key === key)) incidents.delete(key);
+    const due = [];
+    for (const exit of blocked) {
+      let incident = incidents.get(exit.key);
+      // Guards re-verify within seconds of a wake, so time that passed unobserved does not count.
+      if (!incident || now - incident.seen > staleAfterMs) {
+        incident = { since: now, sent: incident?.sent === true };
+        incidents.set(exit.key, incident);
+      }
+      incident.seen = now;
+      if (!incident.sent && now - incident.since >= blockedAfterMs) due.push({ exit, incident });
+    }
+    if (!due.length) return undefined;
+    const names = due
+      .slice(0, 3)
+      .map(({ exit }) => exit.label)
+      .join("、");
+    return {
+      title: "AI 守卫 · 出口超过 " + blockedAfterMs / 60000 + " 分钟不能用",
+      body:
+        due.length === 1
+          ? due[0].exit.label + "：" + (due[0].exit.reason || "出口未通过检查")
+          : names +
+            (due.length > 3 ? " 等 " + due.length + " 个出口" : " ") +
+            "不能用，请到守卫页查看",
+      delivered() {
+        for (const { incident } of due) incident.sent = true;
+      },
+    };
+  };
+}
 export function command({ id, action, slot, channel, ip, node, confirm }) {
   root(id);
   const codex = id === "codex";
   const args = [];
   if (codex && slot != null) {
-    requireValid(Number.isInteger(slot) && slot >= 1 && slot <= 7);
+    requireValid(slotNumber(slot));
     args.push("--slot", String(slot));
   }
   if (action === "logs") {

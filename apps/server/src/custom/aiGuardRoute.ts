@@ -5,7 +5,8 @@ import * as Schedule from "effect/Schedule";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { authenticateRawRouteWithScope } from "../http.ts";
 import * as ServerConfig from "../config.ts";
-import { createGuard, InputError, installed } from "./aiGuard/service.mjs";
+import { createGuard, exitAlert, InputError, installed } from "./aiGuard/service.mjs";
+import * as BarkPushService from "./barkPushService.ts";
 
 const operations = new Set([
   "status",
@@ -35,13 +36,29 @@ export const scheduler = Layer.effectDiscard(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     if (config.mode !== "desktop" || !config.desktopBootstrapToken) return;
+    const barkPush = yield* BarkPushService.BarkPushService;
     const tick = Effect.tryPromise({
       try: async () => {
         if (installed()) await guard().tick();
       },
       catch: () => "guard-unavailable" as const,
     }).pipe(Effect.orElseSucceed(() => undefined));
-    yield* Effect.forkScoped(tick.pipe(Effect.repeat(Schedule.spaced("30 seconds"))));
+    const alertBlockedExits = Effect.gen(function* () {
+      const alert = yield* Effect.try({
+        try: () => (installed() ? exitAlert() : undefined),
+        catch: () => "guard-unavailable" as const,
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      if (!alert) return;
+      const delivery = yield* barkPush.send({
+        title: alert.title,
+        body: alert.body,
+        url: "glimmer://",
+      });
+      if (delivery.ok) alert.delivered();
+    });
+    yield* Effect.forkScoped(
+      alertBlockedExits.pipe(Effect.andThen(tick), Effect.repeat(Schedule.spaced("30 seconds"))),
+    );
   }),
 );
 
