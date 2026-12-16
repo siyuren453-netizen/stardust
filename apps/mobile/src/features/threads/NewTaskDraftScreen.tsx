@@ -1202,6 +1202,8 @@ export function NewTaskDraftScreen(props: {
               )}
             </Text>
             <ComposerEditor
+              ref={promptInputRef}
+              autoFocus={!props.draftId && !props.incomingShareId}
               draftKey={flow.draftKey}
               value={flow.prompt}
               onChangeText={flow.setPrompt}

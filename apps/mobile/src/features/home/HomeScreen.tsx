@@ -116,7 +116,7 @@ import {
 } from "./homeThreadList";
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
-import { useFabScroll } from "./FabScrollContext";
+import { HomeNewTaskBar } from "./HomeNewTaskBar";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { deriveHomeEmptyState } from "./home-empty-state";
@@ -132,6 +132,7 @@ interface HomeScreenProps {
   readonly environments: ReadonlyArray<HomeDeviceEnvironment>;
   readonly pairedEnvironments: ReadonlyArray<HomeDeviceEnvironment>;
   readonly searchQuery: string;
+  readonly searchActive: boolean;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectScope: HomeProjectScope | null;
   readonly filterProjects: readonly HomeListFilterMenuProject[];
@@ -476,7 +477,6 @@ export function HomeScreen(props: HomeScreenProps) {
     openSwipeableRef.current?.close();
     openThreadPullRequests(thread, pr);
   };
-  const onFabScroll = useFabScroll();
   const listRef = useRef<LegendListRef>(null);
   const searchMode = workspace?.state.tabs.threads.searchMode;
   const restoredOffset = workspace?.state.tabs.threads.scrollOffset;
@@ -500,7 +500,6 @@ export function HomeScreen(props: HomeScreenProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the row activation timer on unmount
   useEffect(() => () => clearTimeout(activationTimerRef.current), []);
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    onFabScroll?.(event);
     if (workspace)
       workspace.recordScrollOffset("threads", Math.max(0, event.nativeEvent.contentOffset.y));
     clearTimeout(activationTimerRef.current);
@@ -604,6 +603,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
   const showGlimmerHero = !sidebarSurface && !hasSearchQuery;
+  const showNewTaskBar = showGlimmerHero && !props.searchActive;
   const heroPartition = useMemo(
     () =>
       showGlimmerHero
@@ -1146,7 +1146,6 @@ export function HomeScreen(props: HomeScreenProps) {
         onOpenArchivedThread={props.onOpenArchivedThread}
         onOpenArchive={props.onOpenArchive}
         onOpenAssistants={props.onOpenAssistants}
-        onStartNewTask={props.onStartNewTask}
       />
     ) : null;
 
@@ -1224,7 +1223,11 @@ export function HomeScreen(props: HomeScreenProps) {
                     ? (homeHeroFallbackEmpty ?? v2ListEmpty)
                     : v2ListEmpty
                 }
-                style={{ flex: 1, ...scrollInsets }}
+                style={{
+                  flex: 1,
+                  marginTop: scrollInsets.marginTop,
+                  marginBottom: showNewTaskBar ? 0 : scrollInsets.marginBottom,
+                }}
                 automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
                 contentInsetAdjustmentBehavior="never"
                 initialScrollOffset={initialScrollOffset || undefined}
@@ -1243,6 +1246,17 @@ export function HomeScreen(props: HomeScreenProps) {
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
+          {showNewTaskBar ? (
+            <View
+              style={{
+                marginLeft: (contentSideInsets?.left ?? 0) + androidListGutter,
+                marginRight: (contentSideInsets?.right ?? 0) + androidListGutter,
+                marginBottom: scrollInsets.marginBottom,
+              }}
+            >
+              <HomeNewTaskBar onStartNewTask={props.onStartNewTask} />
+            </View>
+          ) : null}
         </View>
       </ScreenContent>
     </View>

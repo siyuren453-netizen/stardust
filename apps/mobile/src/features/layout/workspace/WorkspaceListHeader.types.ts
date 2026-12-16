@@ -7,6 +7,8 @@ export interface WorkspaceListHeaderProps {
   readonly onOpenEnvironments: () => void;
   readonly search: {
     readonly value: string;
+    readonly active: boolean;
+    readonly onActiveChange: (active: boolean) => void;
     readonly onChangeText: (value: string) => void;
     readonly placeholder: string;
     readonly accessibilityLabel: string;

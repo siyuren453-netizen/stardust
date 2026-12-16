@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { BackHandler, Keyboard } from "react-native";
 
@@ -19,21 +19,19 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     homeFocused && (workspace === null || workspace.state.selectedTab === "threads");
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
-  const [searchOpen, setSearchOpen] = useState(false);
-  const searching = searchOpen || search.value.length > 0;
+  const searching = search.active;
   const openSearch = () => {
     sidebar?.onRequestVisibility();
-    setSearchOpen(true);
+    search.onActiveChange(true);
     return true;
   };
   useHardwareKeyboardCommand("focusSearch", openSearch);
 
   const closeSearch = () => {
     onSearchQueryChange("");
-    setSearchOpen(false);
+    search.onActiveChange(false);
     Keyboard.dismiss();
   };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to BackHandler while searching to close search on Android back
   useEffect(() => {
     if (!searching || !listFocused) return;
@@ -74,6 +72,19 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
           onPress: props.onStartNewTask,
         },
       ]}
+      menus={
+        props.filter.items.length > 0
+          ? [
+              {
+                title: gt("Filter threads"),
+                icon: props.filter.customized
+                  ? "line.3.horizontal.decrease.circle.fill"
+                  : "line.3.horizontal.decrease.circle",
+                items: props.filter.items,
+              },
+            ]
+          : undefined
+      }
     />
   );
 }

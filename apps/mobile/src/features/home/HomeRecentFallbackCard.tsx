@@ -33,7 +33,6 @@ export interface HomeRecentFallbackCardProps {
   }) => void;
   readonly onOpenArchive?: (() => void) | undefined;
   readonly onOpenAssistants?: (() => void) | undefined;
-  readonly onStartNewTask?: (() => void) | undefined;
 }
 
 export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
@@ -176,24 +175,6 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
           </View>
           <SymbolView name="chevron.right" size={10} tintColorClassName="accent-icon-muted" />
         </Pressable>
-      ) : null}
-      {props.onStartNewTask ? (
-        <View>
-          {props.assistantThreadCount > 0 && props.onOpenAssistants ? separator : null}
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              props.onStartNewTask?.();
-            }}
-            className="min-h-[48px] flex-row items-center gap-2 px-3.5 py-2 active:opacity-70"
-          >
-            <SymbolView name="plus" size={16} tintColorClassName="accent-primary" />
-            <AppText className="shrink text-sm font-t3-medium text-primary-text">
-              {gt("Start a new session")}
-            </AppText>
-          </Pressable>
-        </View>
       ) : null}
     </View>
   );
