@@ -18,6 +18,21 @@ function temp(t) {
   t.onTestFinished(() => rmSync(d, { recursive: true, force: true }));
   return d;
 }
+function writeQuotas(dir, quotas, signedIn = Object.keys(quotas)) {
+  writeFileSync(join(dir, "quotas.json"), JSON.stringify(quotas));
+  writeFileSync(
+    join(dir, "logins.json"),
+    JSON.stringify(
+      signedIn.map((id) => {
+        const [provider, ...user] = id.split("/");
+        return {
+          agent: ["codex", "claude"].includes(provider) ? provider : "plugin:" + provider,
+          user: user.join("/"),
+        };
+      }),
+    ),
+  );
+}
 function base32(text) {
   const bits = [...Buffer.from(text)].map((x) => x.toString(2).padStart(8, "0")).join("");
   return bits
@@ -173,10 +188,7 @@ test("导入只补全当前守卫的匹配账号，保留已有登录信息，�
   const devin = "devin/other";
   const other = "codex/changed";
   const selected = [codex, claude, devin, other];
-  NodeFS.writeFileSync(
-    join(dir, "quotas.json"),
-    JSON.stringify(Object.fromEntries(selected.map((id) => [id, { quota: {} }]))),
-  );
+  writeQuotas(dir, Object.fromEntries(selected.map((id) => [id, { quota: {} }])));
   const service = createGuard(dir);
   const { id } = await service.run("saveLogin", {
     account: codex,
@@ -228,7 +240,7 @@ test("导入只补全当前守卫的匹配账号，保留已有登录信息，�
 });
 test("导入跳过错站、失效绑定和无效密钥，不替换已有库", async (t) => {
   const dir = temp(t);
-  NodeFS.writeFileSync(join(dir, "quotas.json"), JSON.stringify({ "codex/sample": { quota: {} } }));
+  writeQuotas(dir, { "codex/sample": { quota: {} } });
   const service = createGuard(dir);
   const item = {
     account: "codex/sample",
@@ -277,16 +289,13 @@ test("主动刷新只查询已有平台，共用一次读取，部分失败仍�
     windows: [{ name: "7 days", used }],
   });
   const save = (used) =>
-    NodeFS.writeFileSync(
-      join(dir, "quotas.json"),
-      JSON.stringify({
-        "codex/a": { quota: quota(used) },
-        "codex/b": { quota: quota(used) },
-        "claude/a": { quota: quota(43) },
-        "devin/a": { quota: quota(33) },
-        "other/not-allowed": { quota: quota(15) },
-      }),
-    );
+    writeQuotas(dir, {
+      "codex/a": { quota: quota(used) },
+      "codex/b": { quota: quota(used) },
+      "claude/a": { quota: quota(43) },
+      "devin/a": { quota: quota(33) },
+      "other/not-allowed": { quota: quota(15) },
+    });
   save(41);
   const runMagpie = vi.fn(async (_file, args) => {
     if (args[2] === "claude") throw new Error("private command output");
@@ -334,10 +343,7 @@ test("Codex 和 Claude 使用相同出口地址时，各自保留真实状态，
     accountProxies: { sample: "http://127.0.0.1:" + g.slots[0].port },
   }));
   NodeFS.writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers }));
-  NodeFS.writeFileSync(
-    join(dir, "quotas.json"),
-    JSON.stringify({ "claude/sample": { quota: {} }, "codex/sample": { quota: {} } }),
-  );
+  writeQuotas(dir, { "claude/sample": { quota: {} }, "codex/sample": { quota: {} } });
   const result = await overview(dir, []);
   NodeAssert.deepEqual(
     result.accounts.map((a) => a.state),
@@ -349,6 +355,26 @@ test("Codex 和 Claude 使用相同出口地址时，各自保留真实状态，
   ]) {
     NodeAssert.ok(!("duplicate" in slot));
   }
+});
+test("额度缓存里留着的已删账号不再出现在守卫列表", async (t) => {
+  const dir = temp(t);
+  const guards = vi.spyOn(guardApi, "guards").mockResolvedValue([]);
+  const listening = vi.spyOn(guardApi, "listening").mockResolvedValue(true);
+  t.onTestFinished(() => {
+    guards.mockRestore();
+    listening.mockRestore();
+  });
+  NodeFS.writeFileSync(join(dir, "providers.json"), '{"providers":[]}');
+  writeQuotas(
+    dir,
+    { "codex/kept@example.org · Team": { quota: {} }, "codex/removed@example.org": { quota: {} } },
+    ["codex/kept@example.org · team"],
+  );
+  const result = await overview(dir, []);
+  NodeAssert.deepEqual(
+    result.accounts.map((a) => a.name),
+    ["kept@example.org · Team"],
+  );
 });
 test("守卫命令仅允许指定槽位与日志", () => {
   const input = {

@@ -10,10 +10,20 @@ import { guards, listening } from "./guards.mjs";
 
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const providers = ["codex", "claude", "devin"];
+function signedIn(dir) {
+  const logins = JSON.parse(readFileSync(join(dir, "logins.json"), "utf8"));
+  return new Set(
+    logins.map((login) =>
+      `${String(login.agent).replace(/^plugin:/, "")}/${login.user}`.toLowerCase(),
+    ),
+  );
+}
 function quotaEntries(dir) {
   const quotas = JSON.parse(readFileSync(join(dir, "quotas.json"), "utf8"));
+  const active = signedIn(dir);
   return Object.entries(quotas).filter(
-    ([id, entry]) => entry?.quota && providers.includes(id.split("/")[0]),
+    ([id, entry]) =>
+      entry?.quota && providers.includes(id.split("/")[0]) && active.has(id.toLowerCase()),
   );
 }
 function accountIdentity(id) {
