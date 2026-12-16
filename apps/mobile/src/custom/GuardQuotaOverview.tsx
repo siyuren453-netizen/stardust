@@ -346,13 +346,7 @@ function ProviderCard({
             const warning = group === "busy" || group === "pending";
             const dot = group === "available" ? t.ok : warning ? t.warn : t.bad;
             const color =
-              group === "available"
-                ? t.t2
-                : group === "pending"
-                  ? t.statusWarnColor
-                  : group === "busy"
-                    ? t.warn
-                    : t.statusErrorColor;
+              group === "available" ? t.t2 : warning ? t.statusWarnColor : t.statusErrorColor;
             return (
               <View key={a.id} style={divider}>
                 <Pressable
