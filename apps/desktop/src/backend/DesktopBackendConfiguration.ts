@@ -547,7 +547,9 @@ const buildObservabilityFragment = (observabilitySettings: BackendObservabilityS
   }),
 });
 
-export const PRIMARY_BACKEND_MAX_OLD_SPACE_SIZE_MB = 512;
+// Multi-session use (several agents running at once) outgrew the old 512 MB cap and
+// crash-restarted the backend; keep a generous ceiling so V8 can collect instead of aborting.
+export const PRIMARY_BACKEND_MAX_OLD_SPACE_SIZE_MB = 2048;
 export const PRIMARY_BACKEND_MAX_SEMI_SPACE_SIZE_MB = 8;
 
 /** Bound the desktop server's V8 heap unless the host environment already sets those flags. */
