@@ -377,7 +377,7 @@ export function getGlimmerDepthTokens(
     dispatchSlotActiveBg: soft,
     dispatchSlotActiveBorder: accentText,
     agentMono: t1,
-    ok: themeColorWithContrast(color("--color-update-foreground", base.ok), surfaces),
+    ok: themeColorWithContrast(base.ok, surfaces),
     warn: themeColorWithContrast(color("--color-warning-foreground", base.warn), surfaces),
     lamp: accentText,
     lampRing: soft,

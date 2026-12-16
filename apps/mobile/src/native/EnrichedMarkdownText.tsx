@@ -105,7 +105,7 @@ function enrichedStyle(
     code: {
       fontFamily: monospace,
       color: style.inlineCodeColor,
-      backgroundColor: "transparent",
+      backgroundColor: style.codeBackgroundColor,
       borderColor: "transparent",
       fontSize: style.fontSize * 0.9,
     },
