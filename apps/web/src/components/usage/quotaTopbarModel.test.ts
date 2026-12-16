@@ -1292,7 +1292,7 @@ describe("sidebar quota popover model", () => {
       presentations,
       now,
     });
-    expect(rows.map((row) => row.shortLabel)).toEqual(["Magpie 智能", "Claude"]);
+    expect(rows.map((row) => row.shortLabel)).toEqual(["Codex account pool", "Claude"]);
     expect(rows[0]?.tooltip).toContain("1/3 个账号有额度 · 1 个未更新");
     const [card] = buildSidebarHttpQuotaCards(presentations, now);
     expect(card).toMatchObject({

@@ -110,7 +110,7 @@ export function UsageLimitRings({
   now,
   label,
   fullLabel = label,
-  totalAccounts = pool.accounts.length,
+  totalAccounts,
   availableAccounts,
   poolId,
   flashHighlighted = false,
@@ -291,7 +291,10 @@ export function UsageLimitRings({
                       {fullLabel}
                     </TooltipPopup>
                   </Tooltip>
-                  <AccountCount total={totalAccounts} available={availableAccounts} />
+                  <AccountCount
+                    total={totalAccounts ?? pool.accounts.length}
+                    available={availableAccounts}
+                  />
                 </div>
                 <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               </div>

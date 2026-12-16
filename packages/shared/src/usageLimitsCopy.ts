@@ -16,30 +16,8 @@ import {
   type ResetCreditChoice,
   resetCountdown,
   unshownFailedHubAccounts,
-  type workBuddyQuotaSummary,
 } from "./usageLimits.ts";
 import { formatUsageErrorForClient } from "./usageFormatCopy.ts";
-
-export function formatWorkBuddyQuotaSummary(
-  summary: NonNullable<ReturnType<typeof workBuddyQuotaSummary>>,
-  format: Intl.NumberFormat,
-  resolve: MFunctionType = mFallback,
-) {
-  const { accountCount, pendingCount, remaining } = summary;
-  const balance = resolve(msg("{remaining} credits left", { remaining: format.format(remaining) }));
-  const count =
-    accountCount === null
-      ? null
-      : resolve(
-          msg("{count, plural, one {{count} account} other {{count} accounts}}", {
-            count: accountCount,
-            $context: "WorkBuddy quota",
-          }),
-        );
-  const pending =
-    pendingCount > 0 ? resolve(msg("{count} awaiting update", { count: pendingCount })) : null;
-  return [count, balance, pending].filter(Boolean).join(" · ");
-}
 
 export function workBuddyCreditWindowLabel(
   window: Pick<ServerProviderUsageWindow, "id" | "label">,
