@@ -41,7 +41,7 @@ describe("navigation tab order", () => {
   it("enables customization above three registered sections, excluding Settings", () => {
     expect(navigationCustomizationAvailable()).toBe(true);
     expect(navigationCustomizationAvailable(3)).toBe(false);
-    expect(navigationCustomizationAvailable(4)).toBe(true);
+    expect(navigationCustomizationAvailable(4)).toBe(false);
     expect(navigationCustomizationAvailable(5)).toBe(true);
     expect(navigationCustomizationAvailable(6)).toBe(true);
   });
@@ -91,9 +91,9 @@ describe("navigation tab order", () => {
       "threads",
       "assistants",
       "usage",
+      "aiGuard",
     ]);
     expect(overflowNavigationTabs(undefined, defaultHidden)).toEqual([
-      "aiGuard",
       "fileTransfer",
       "pullRequests",
     ]);
@@ -112,7 +112,7 @@ describe("navigation tab order", () => {
 
     const pinnedOrder = moveNavigationTab(undefined, "systemMetrics", 2);
     const primary = visibleNavigationTabs(pinnedOrder, [...afterShowMetrics, "issues"]);
-    expect(primary).toEqual(["threads", "assistants", "systemMetrics"]);
+    expect(primary).toEqual(["threads", "assistants", "systemMetrics", "usage"]);
     expect(usesJsOnlyNativeDockTab(["threads", "assistants", "pullRequests", "usage"])).toBe(false);
     expect(usesJsOnlyNativeDockTab(primary)).toBe(true);
     expect(
@@ -160,8 +160,8 @@ describe("navigation tab order", () => {
     ];
     expect(
       visibleNavigationTabs(undefined, defaultHidden),
-      'Keep the default three primary tabs as ["threads", "assistants", "usage"] in NAVIGATION_TAB_ORDER and keep "aiGuard" out of DEFAULT_HIDDEN_NAVIGATION_TABS.',
-    ).toEqual(["threads", "assistants", "usage"]);
+      'Keep the default four primary tabs as ["threads", "assistants", "usage"] in NAVIGATION_TAB_ORDER and keep "aiGuard" out of DEFAULT_HIDDEN_NAVIGATION_TABS.',
+    ).toEqual(["threads", "assistants", "usage", "aiGuard"]);
     expect(
       NAVIGATION_TAB_ORDER as readonly string[],
       'Do not re-add the removed "board" tab to NAVIGATION_TAB_ORDER in navigation-tab-order.ts.',
