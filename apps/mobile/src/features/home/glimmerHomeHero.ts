@@ -6,6 +6,7 @@ import {
 import type { ArchivedSnapshotEntry } from "@t3tools/client-runtime/state/threads";
 import {
   resolveThreadActivityTimestamp,
+  resolveSettledThreadTimestamp,
   toSortableTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
 import {
@@ -119,8 +120,25 @@ export function buildHomeDisplayListItems(input: {
         )
       : filtered;
 
+  // Use calendar boundaries rather than 24-hour intervals across daylight-saving changes.
+  const midnight = new Date(input.nowMs);
+  const today = midnight.setHours(0, 0, 0, 0);
+  const yesterday = midnight.setDate(midnight.getDate() - 1);
+  const days = input.showGlimmerHero
+    ? ordered.map((entry) => {
+        if (entry.type !== "v2-thread" || entry.item.pinned || entry.item.snoozed) return undefined;
+        const { thread, variant } = entry.item;
+        const timestamp = Date.parse(
+          variant === "slim"
+            ? (resolveSettledThreadTimestamp(thread) ?? thread.createdAt)
+            : homeRecentActivityTimestamp(thread),
+        );
+        return timestamp >= today ? "today" : timestamp >= yesterday ? "yesterday" : "earlier";
+      })
+    : [];
+
   return ordered.map((entry, index): ThreadListV2ListItem => {
-    const groupPosition = resolveHomeRowGroupPosition(ordered, index);
+    const groupPosition = resolveHomeRowGroupPosition(ordered, index, days);
     if (entry.type === "v2-pending") {
       const showTrailingDivider = groupPosition === "first" || groupPosition === "middle";
       return showTrailingDivider === entry.showTrailingDivider &&
@@ -130,12 +148,9 @@ export function buildHomeDisplayListItems(input: {
     }
     if (entry.type !== "v2-thread") return entry;
     const startsAfterPending = ordered[index - 1]?.type === "v2-pending";
-    const next = ordered[index + 1];
-    const showTrailingDivider =
-      entry.item.variant === "card" &&
-      next?.type === "v2-thread" &&
-      next.item.variant === "card" &&
-      next.showActiveDivider !== true;
+    const dayHeading =
+      groupPosition === "solo" || groupPosition === "first" ? days[index] : undefined;
+    const showTrailingDivider = groupPosition === "first" || groupPosition === "middle";
     const needsUnreadTimeLabel =
       input.isRainyWindow &&
       entry.item.variant === "card" &&
@@ -143,8 +158,7 @@ export function buildHomeDisplayListItems(input: {
       entry.item.wokeAt === null &&
       resolveThreadListV2RowStatus(entry.item.thread) === "ready" &&
       threadHasUnseenCompletion(entry.item.thread);
-    const hasRecentTimeLabel =
-      input.showGlimmerHero && entry.item.variant === "card" && entry.timeLabel !== "";
+    const hasRecentTimeLabel = input.showGlimmerHero && entry.item.variant === "card";
     const timeLabel =
       needsUnreadTimeLabel || hasRecentTimeLabel
         ? relativeTime(
@@ -155,6 +169,7 @@ export function buildHomeDisplayListItems(input: {
         : entry.timeLabel;
     if (
       !startsAfterPending &&
+      dayHeading === entry.dayHeading &&
       showTrailingDivider === entry.showTrailingDivider &&
       timeLabel === entry.timeLabel &&
       groupPosition === entry.groupPosition
@@ -164,6 +179,7 @@ export function buildHomeDisplayListItems(input: {
     return {
       ...entry,
       ...(startsAfterPending ? { showActiveDivider: true } : {}),
+      dayHeading,
       showTrailingDivider,
       timeLabel,
       groupPosition,
@@ -256,14 +272,19 @@ function startsNewRowGroup(item: ThreadListV2ListItem | undefined): boolean {
 export function resolveHomeRowGroupPosition(
   items: ReadonlyArray<ThreadListV2ListItem>,
   index: number,
+  days: readonly (string | undefined)[] = [],
 ): HomeRowGroupPosition | undefined {
   const current = items[index];
   const family = rowGroupFamily(current);
   if (family === null) return undefined;
   const previous = index > 0 ? items[index - 1] : undefined;
   const next = items[index + 1];
-  const connectsPrevious = !startsNewRowGroup(current) && rowGroupFamily(previous) === family;
-  const connectsNext = !startsNewRowGroup(next) && rowGroupFamily(next) === family;
+  const connectsPrevious =
+    days[index - 1] === days[index] &&
+    !startsNewRowGroup(current) &&
+    rowGroupFamily(previous) === family;
+  const connectsNext =
+    days[index + 1] === days[index] && !startsNewRowGroup(next) && rowGroupFamily(next) === family;
   if (connectsPrevious && connectsNext) return "middle";
   if (connectsPrevious) return "last";
   if (connectsNext) return "first";

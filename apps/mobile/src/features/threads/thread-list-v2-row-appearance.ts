@@ -1,7 +1,5 @@
-import { msg } from "gt-react-native";
 import type { ViewStyle } from "react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type {
   MobileThemeAppearance,
@@ -9,32 +7,17 @@ import type {
   MobileThemeVariables,
 } from "../../lib/mobileTheme";
 
-export const THREAD_LIST_V2_MONO_FONT = "Menlo";
-export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-3.5 py-3";
-export const THREAD_LIST_V2_ROW_DIVIDERS = false;
-export const THREAD_LIST_V2_SIDEBAR_ROW_STYLE = {
-  borderRadius: 12,
-  paddingHorizontal: 12,
-  paddingVertical: 10,
-} satisfies ViewStyle;
-export const THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE = {
-  borderRadius: 12,
-  overflow: "hidden",
-} satisfies ViewStyle;
-
-const CARD_ROW_CONTAINER_STYLE = {
-  borderRadius: 18,
-  overflow: "hidden",
-  marginHorizontal: 16,
-  marginVertical: 5,
-} satisfies ViewStyle;
-
-const SLIM_ROW_CONTAINER_STYLE = {
-  borderRadius: 15,
-  overflow: "hidden",
-  marginHorizontal: 16,
-  marginVertical: 3.5,
-} satisfies ViewStyle;
+export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "min-h-[60px] justify-center px-4 py-3";
+import {
+  THREAD_LIST_V2_SIDEBAR_ROW_STYLE,
+  THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
+} from "./thread-list-v2-platform";
+export {
+  THREAD_LIST_V2_SIDEBAR_ROW_STYLE,
+  THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
+  THREAD_LIST_V2_MONO_FONT,
+  getThreadListV2NewBranchMenuTitle,
+} from "./thread-list-v2-platform";
 
 export const selectedThreadRowColors = {
   foregroundClassName: "text-thread-selected-foreground",
@@ -50,6 +33,7 @@ export interface ThreadListV2RowAppearanceOptions {
   readonly themeAppearance?: MobileThemeAppearance;
   readonly isWorking?: boolean;
   readonly variant?: "card" | "slim";
+  readonly hasHeading?: boolean;
   readonly groupPosition?: ThreadListV2RowGroupPosition | undefined;
 }
 
@@ -74,44 +58,6 @@ function groupedRowRadii(groupPosition: ThreadListV2RowGroupPosition, radius: nu
   return { borderRadius: 0 };
 }
 
-function groupedContainerStyle(
-  groupPosition: ThreadListV2RowGroupPosition,
-  radius: number,
-): ViewStyle {
-  return {
-    ...groupedRowRadii(groupPosition, radius),
-    overflow: "hidden",
-    marginHorizontal: 16,
-    marginTop: groupPosition === "solo" || groupPosition === "first" ? 2 : 0,
-    marginBottom: groupPosition === "solo" || groupPosition === "last" ? 8 : 0,
-  };
-}
-
-function groupedBorderWidths(groupPosition: ThreadListV2RowGroupPosition): ViewStyle {
-  if (groupPosition === "solo") return { borderWidth: 0.5 };
-  if (groupPosition === "first") {
-    return {
-      borderTopWidth: 0.5,
-      borderLeftWidth: 0.5,
-      borderRightWidth: 0.5,
-      borderBottomWidth: 0,
-    };
-  }
-  if (groupPosition === "last") {
-    return {
-      borderTopWidth: 0,
-      borderLeftWidth: 0.5,
-      borderRightWidth: 0.5,
-      borderBottomWidth: 0.5,
-    };
-  }
-  return { borderTopWidth: 0, borderLeftWidth: 0.5, borderRightWidth: 0.5, borderBottomWidth: 0 };
-}
-
-export function getThreadListV2NewBranchMenuTitle(_branch: string, resolve: MessageResolver = m) {
-  return resolve(msg("New thread on branch"));
-}
-
 export function getThreadListV2RowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
@@ -120,7 +66,6 @@ export function getThreadListV2RowAppearance(
 ) {
   const appearance: MobileThemeAppearance = options?.themeAppearance ?? "light";
   const isWorking = options?.isWorking === true;
-  const isSlim = options?.variant === "slim";
   const selectedBackgroundColor = theme["--color-thread-selected"];
   const glimmerTokens = getGlimmerDepthTokens(appearance, theme);
 
@@ -158,56 +103,34 @@ export function getThreadListV2RowAppearance(
     };
   }
 
-  const groupPosition = options?.groupPosition;
-  const borderRadius = groupPosition ? (isSlim ? 18 : 20) : isSlim ? 15 : 18;
-  const groupedRadii = groupPosition
-    ? groupedRowRadii(groupPosition, borderRadius)
-    : { borderRadius };
-  const groupedBorders = groupPosition ? groupedBorderWidths(groupPosition) : { borderWidth: 1 };
-  const groupedHairlineColor =
-    appearance === "dark" ? "rgba(255, 255, 255, 0.08)" : "rgba(17, 19, 24, 0.06)";
-  const surfaceStyle: ViewStyle = selected
-    ? {
-        backgroundColor: selectedBackgroundColor,
-        borderColor: "transparent",
-        ...groupedBorders,
-        ...groupedRadii,
-      }
-    : {
-        backgroundColor: isSlim ? theme["--color-card-translucent"] : theme["--color-card"],
-        borderColor: groupPosition
-          ? groupedHairlineColor
-          : isWorking
-            ? glimmerTokens.activeCardSubtleBorder
-            : glimmerTokens.groupCardSubtleBorder,
-        ...(groupPosition === undefined
-          ? {
-              borderTopColor: isWorking
-                ? glimmerTokens.activeCardTopHighlight
-                : glimmerTokens.groupCardTopHighlight,
-            }
-          : {}),
-        ...groupedBorders,
-        ...groupedRadii,
-        ...(isWorking && !groupPosition ? glimmerTokens.cardShadow : {}),
-      };
+  const position = options?.groupPosition ?? "solo";
+  const radii = groupedRowRadii(
+    options?.hasHeading ? (position === "solo" ? "last" : "middle") : position,
+    22,
+  );
+  const surfaceStyle: ViewStyle = {
+    ...radii,
+    backgroundColor: selected ? selectedBackgroundColor : theme["--color-card"],
+  };
+  const swipeContainerStyle: ViewStyle = {
+    ...radii,
+    overflow: "hidden",
+    marginHorizontal: 16,
+    marginBottom: position === "solo" || position === "last" ? 12 : 0,
+  };
 
   return {
     className: undefined,
     interactionClassName: "bg-row-hover",
     interactionOpacity: selected ? 0 : 1,
     foregroundClassName: "text-foreground",
-    mutedForegroundClassName: "text-foreground-muted",
-    tertiaryForegroundClassName: "text-foreground-tertiary",
+    mutedForegroundClassName: "text-foreground-secondary",
+    tertiaryForegroundClassName: "text-foreground-secondary",
     mutedIconTintClassName: "accent-foreground-muted",
     tertiaryIconTintClassName: "accent-foreground-tertiary",
     style: surfaceStyle,
     cardStyle: surfaceStyle,
-    swipeContainerStyle: groupPosition
-      ? groupedContainerStyle(groupPosition, borderRadius)
-      : isSlim
-        ? SLIM_ROW_CONTAINER_STYLE
-        : CARD_ROW_CONTAINER_STYLE,
+    swipeContainerStyle,
     swipeBackgroundColor: "transparent",
     providerIconSurfaceColor: selected ? selectedBackgroundColor : theme["--color-card"],
   };

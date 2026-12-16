@@ -181,7 +181,7 @@ interface HomeScreenProps {
 }
 
 const NO_ACTIVE_REORDER_ENVIRONMENTS: ReadonlySet<EnvironmentId> = new Set();
-const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 84;
+const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 72;
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -319,15 +319,15 @@ function HomeGlimmerThreadsSectionHeader(
     .join(" ｜ ");
   if (props.searching && !filterActions.length) return null;
   return (
-    <View className="mx-4 mt-1 flex-row flex-wrap items-center justify-between gap-x-2 px-1">
+    <View className="mx-4 mt-3 flex-row flex-wrap items-center justify-between gap-x-2">
       {!props.searching ? (
         <AppText
           accessibilityRole="header"
-          className="max-w-full py-2.5 text-base font-t3-semibold text-foreground"
+          className="max-w-full py-2 text-xl font-t3-bold text-foreground"
         >
           {props.startsWithPending
             ? gt("Unsent", { $context: "section of tasks not yet sent" })
-            : gt("Recent conversations")}
+            : gt("Recent", { $context: "recent conversations" })}
         </AppText>
       ) : null}
       {filterActions.length > 0 ? (
@@ -349,10 +349,7 @@ function HomeGlimmerThreadsSectionHeader(
             {triggerLabel ? (
               <AppText
                 numberOfLines={1}
-                className={cn(
-                  "max-w-40 shrink text-sm",
-                  triggerLabel ? "font-t3-medium text-primary-text" : "text-foreground-secondary",
-                )}
+                className="max-w-40 shrink text-sm font-t3-medium text-primary-text"
               >
                 {triggerLabel}
               </AppText>
@@ -834,6 +831,7 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozePresetMinute={item.snoozePresetMinute ?? ""}
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
+        dayHeading={item.dayHeading}
         showActiveDivider={item.showActiveDivider}
         showTrailingDivider={item.showTrailingDivider}
         project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}

@@ -443,6 +443,7 @@ export interface ThreadListV2ThreadListItem {
   readonly timeLabel: string;
   readonly snoozePresetMinute: string | undefined;
   readonly showActiveDivider?: boolean;
+  readonly dayHeading?: "today" | "yesterday" | "earlier" | undefined;
   readonly showTrailingDivider: boolean;
   readonly groupPosition?: "solo" | "first" | "middle" | "last" | undefined;
   /** Include queued state in item equality; outbox writes do not update thread shells. */
@@ -524,6 +525,7 @@ export function threadListV2ListItemsAreEqual(
         previous.timeLabel === item.timeLabel &&
         previous.snoozePresetMinute === item.snoozePresetMinute &&
         previous.showActiveDivider === item.showActiveDivider &&
+        previous.dayHeading === item.dayHeading &&
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.groupPosition === item.groupPosition &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
