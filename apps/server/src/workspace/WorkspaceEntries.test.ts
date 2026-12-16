@@ -16,6 +16,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import * as SafeMode from "../safeMode.ts";
+import { startAfterCrashes } from "../safeMode.testkit.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -83,6 +85,39 @@ const searchWorkspaceEntries = (input: {
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
     return yield* workspaceEntries.search(input);
   });
+
+it.effect("pauses indexed workspace queries and resumes after safe mode exits", () =>
+  Effect.gen(function* () {
+    const mode = yield* startAfterCrashes();
+    yield* Effect.gen(function* () {
+      const cwd = yield* makeTempDir();
+      yield* writeTextFile(cwd, "resume.txt", "resume");
+      const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+      expect(yield* workspaceEntries.search({ cwd, query: "resume", limit: 10 })).toEqual({
+        entries: [],
+        truncated: false,
+      });
+      expect(
+        yield* workspaceEntries.searchContents({
+          cwd,
+          query: "resume",
+          limit: 10,
+          caseSensitive: false,
+          wholeWord: false,
+          useRegex: false,
+        }),
+      ).toEqual({ matches: [], truncated: false });
+      yield* workspaceEntries.refresh(cwd);
+      expect((yield* workspaceEntries.list({ cwd, directoryPath: "" })).entries).toEqual(
+        expect.arrayContaining([{ path: "resume.txt", kind: "file" }]),
+      );
+      yield* mode.exit;
+      expect((yield* workspaceEntries.search({ cwd, query: "resume", limit: 10 })).entries).toEqual(
+        [{ path: "resume.txt", kind: "file" }],
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(layerTest, Layer.succeed(SafeMode.SafeMode, mode))));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 const appendSeparator = (input: string) =>
   Effect.map(HostProcess.Platform, (platform) =>

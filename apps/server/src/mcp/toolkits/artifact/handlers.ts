@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "../../../safeMode.ts";
 import * as ArtifactWall from "../../../artifacts/ArtifactWall.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -16,6 +17,7 @@ export const layer = McpToolAccess.toLayer(ArtifactToolkit, {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "artifact_list");
+      if (yield* (yield* SafeMode.SafeMode).active) return { artifacts: [], nextOffset: null };
       const wall = yield* ArtifactWall.ArtifactWall;
       const artifacts = yield* wall.list(thread.threadId, "thread").pipe(Effect.mapError(failure));
       const offset = input.offset ?? 0,
@@ -35,6 +37,12 @@ export const layer = McpToolAccess.toLayer(ArtifactToolkit, {
           scope,
           "artifact_record_check",
         );
+        if (yield* (yield* SafeMode.SafeMode).active) {
+          return yield* new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: "Artifact checks are paused in safe mode.",
+          });
+        }
         const wall = yield* ArtifactWall.ArtifactWall;
         return yield* wall
           .recordCheck({ ...input, threadId: thread.threadId })

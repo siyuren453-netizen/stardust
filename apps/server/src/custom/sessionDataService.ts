@@ -13,6 +13,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "../safeMode.ts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -135,6 +136,9 @@ export const cleanProviderSessionData = Effect.fn("SessionData.cleanProviderData
     import("@t3tools/contracts").ServerSettingsError
   > = Effect.succeed(true),
 ) {
+  if (yield* (yield* SafeMode.SafeMode).active) {
+    return { ok: true as const, removedCount: 0, freedBytes: 0, skippedCount: selected.length };
+  }
   const layout = yield* tryFs(() => bucketRoots(config));
   const cutoff = sessionDataCutoff(now, olderThanDays);
   const protection = yield* fileProtection(layout.roots["antigravity-brain"]);

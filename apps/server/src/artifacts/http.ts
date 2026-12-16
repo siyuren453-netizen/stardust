@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as SafeMode from "../safeMode.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -22,7 +23,10 @@ export const routes = Layer.mergeAll(
       if (!threadId || threadId.length > 256 || !["thread", "project"].includes(scope))
         return HttpServerResponse.empty({ status: 400 });
       const wall = yield* ArtifactWall.ArtifactWall;
-      const artifacts = yield* wall.list(threadId, scope as "thread" | "project");
+      const safeMode = yield* SafeMode.SafeMode;
+      const artifacts = (yield* safeMode.active)
+        ? []
+        : yield* wall.list(threadId, scope as "thread" | "project");
       return HttpServerResponse.jsonUnsafe(
         { artifacts },
         { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } },

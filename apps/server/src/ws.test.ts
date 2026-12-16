@@ -11,6 +11,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  AuthEnvironmentMaintainScope,
   AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthDiagnosticsReadScope,
@@ -60,6 +61,8 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { ProviderDriverError } from "./provider/Errors.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "./safeMode.ts";
+import { startAfterCrashes } from "./safeMode.testkit.ts";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
@@ -1052,6 +1055,7 @@ it.effect.each([
   "direct-cached",
   "direct-failed",
   "direct-interrupted",
+  "safe-mode",
 ] as const)(
   "%s endpoint discovery preserves initial config and updates through discovery and ACK",
   (discovery) =>
@@ -1082,7 +1086,10 @@ it.effect.each([
       const finishDirect = yield* Deferred.make<void>();
       const directStopped = yield* Deferred.make<void>();
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const mode =
+        discovery === "safe-mode" ? yield* startAfterCrashes() : yield* SafeMode.SafeMode;
       const configRpcServices = Layer.mergeAll(
+        Layer.succeed(SafeMode.SafeMode, mode),
         layerUnusedConfigRpcServices,
         Layer.mock(ExternalLauncher.ExternalLauncher)({
           resolveAvailableEditors: () =>
@@ -1251,6 +1258,52 @@ it.effect.each([
       }
       assert.isEmpty(expectedSettings);
       assert.isEmpty(expectedKeybindings);
+      if (discovery === "safe-mode") {
+        assert.isTrue(snapshot.config.safeMode?.active);
+        const client = Effect.fn("test.safeModeClient")(function* (scopes: AuthEnvironmentScope[]) {
+          const methods = [WS_METHODS.serverExitSafeMode, WS_METHODS.serverProbe] as const;
+          const group = WsRpcGroup.omit(
+            ...[...WsRpcGroup.requests.keys()].filter(
+              (
+                tag,
+              ): tag is Exclude<
+                keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+                (typeof methods)[number]
+              > => !(methods as readonly string[]).includes(tag),
+            ),
+          );
+          return yield* RpcTest.makeClient(group).pipe(
+            Effect.provide(
+              layerWsRpc(
+                {
+                  sessionId: AuthSessionId.make("remote"),
+                  subject: "remote",
+                  method: "browser-session-cookie",
+                  scopes,
+                },
+                yield* ServerBrowser.ServerBrowser,
+                () => Effect.void,
+                { secretReferences: true },
+              ).pipe(Layer.provide(configRpcServices), Layer.merge(RpcAuthorization.layer(scopes))),
+            ),
+          );
+        });
+        const reader = yield* client([AuthOrchestrationReadScope]);
+        assert.isString((yield* reader[WS_METHODS.serverProbe]({})).serverTime);
+        assert.equal(
+          (yield* reader[WS_METHODS.serverExitSafeMode]({}).pipe(Effect.flip)).requiredPermission,
+          AuthEnvironmentMaintainScope,
+        );
+        assert.isTrue(yield* mode.active);
+        const admin = yield* client([AuthEnvironmentMaintainScope]);
+        const resumed = yield* admin[WS_METHODS.serverExitSafeMode]({});
+        assert.deepEqual(resumed, { active: false, disabledFeatures: [] });
+        const updated = yield* Queue.take(responses);
+        if (updated.type !== "snapshot") return yield* Effect.die("Missing safe mode update");
+        assert.deepEqual(updated.config.safeMode, resumed);
+        assert.deepEqual(updated.config.keybindings, latestKeybindings.keybindings);
+        yield* acknowledge;
+      }
       if (discovery === "pending") {
         yield* Deferred.await(remoteDiscoveryStarted);
         yield* Deferred.succeed(finishRemoteDiscovery, undefined);

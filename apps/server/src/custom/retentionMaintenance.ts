@@ -1,5 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "../safeMode.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -51,6 +52,7 @@ export const layer = Layer.effectDiscard(
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const storage = yield* DatabaseStorage.DatabaseStorage;
+    const safeMode = yield* SafeMode.SafeMode;
     const run = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       yield* prunePeerDispatchHistory(now).pipe(
@@ -77,6 +79,7 @@ export const layer = Layer.effectDiscard(
     });
     yield* forkParked(
       Effect.sleep(INITIAL_DELAY).pipe(
+        Effect.andThen(safeMode.awaitExit),
         Effect.andThen(run.pipe(Effect.repeat(Schedule.spaced(INTERVAL)))),
       ),
     );

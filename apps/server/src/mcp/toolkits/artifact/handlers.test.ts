@@ -1,7 +1,10 @@
 // @effect-diagnostics preferSchemaOverJson:off - inspecting the MCP failure envelope in tests.
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId, type WallArtifact } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "../../../safeMode.ts";
+import { startAfterCrashes } from "../../../safeMode.testkit.ts";
 import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
 import * as ArtifactWall from "../../../artifacts/ArtifactWall.ts";
@@ -51,7 +54,11 @@ it.effect.each([true, false])(
   "artifact records require the caller's active thread: active=%s",
   (active) => {
     const recorded: string[] = [];
+    const modeLayer = Layer.effect(SafeMode.SafeMode, startAfterCrashes()).pipe(
+      Layer.provide(NodeServices.layer),
+    );
     const services = Layer.mergeAll(
+      modeLayer,
       Layer.mock(Threads.ThreadManagementService)({
         getThreadShell: (id) =>
           Effect.succeed(liveThreadShell(id, active ? {} : { activeRunId: null })),
@@ -79,6 +86,18 @@ it.effect.each([true, false])(
             Effect.provideService(McpSchema.McpServerClient, client),
           );
       if (active) {
+        const mode = yield* SafeMode.SafeMode;
+        const paused = yield* call("artifact_list", {});
+        expect(paused.structuredContent).toEqual({ artifacts: [], nextOffset: null });
+        const blocked = yield* call("artifact_record_check", {
+          path: "/fixture/result-0.pdf",
+          revision: "current",
+          label: "verify",
+          evidenceItemId: "command:check",
+        });
+        expect(blocked.isError).toBe(true);
+        expect(recorded).toEqual([]);
+        yield* mode.exit;
         const page = yield* call("artifact_list", { offset: 40, limit: 10 });
         expect(page.isError).not.toBe(true);
         expect(page.structuredContent).toMatchObject({
@@ -107,7 +126,7 @@ it.effect.each([true, false])(
       Effect.provide(
         McpHttpServer.layerArtifactToolkit.pipe(
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provide(services),
+          Layer.provideMerge(services),
         ),
       ),
     );

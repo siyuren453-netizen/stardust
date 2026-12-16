@@ -753,7 +753,25 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+export const ServerSafeMode = Schema.Union([
+  Schema.Struct({
+    active: Schema.Literal(false),
+    disabledFeatures: Schema.Array(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    active: Schema.Literal(true),
+    enteredAt: IsoDateTime,
+    reason: Schema.Literal("crash-loop"),
+    disabledFeatures: Schema.Array(TrimmedNonEmptyString),
+  }),
+]);
+export type ServerSafeMode = typeof ServerSafeMode.Type;
+
 export const ServerConfig = Schema.Struct({
+  safeMode: ServerSafeMode.pipe(
+    Schema.optional,
+    Schema.withDecodingDefault(Effect.succeed({ active: false as const, disabledFeatures: [] })),
+  ),
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
   cwd: TrimmedNonEmptyString,

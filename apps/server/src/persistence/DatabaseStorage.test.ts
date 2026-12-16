@@ -3,6 +3,8 @@ import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "../safeMode.ts";
+import { startAfterCrashes } from "../safeMode.testkit.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -93,6 +95,26 @@ const emptyCompaction = {
   purgedRowCount: 0,
   reclaimableBytes: 0,
 };
+
+it.effect("pauses scheduled history compaction in safe mode until manual exit", () =>
+  Effect.gen(function* () {
+    const mode = yield* startAfterCrashes();
+    const started = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      yield* TestClock.adjust("7 hours");
+      assert.isFalse(yield* Deferred.isDone(started));
+      yield* mode.exit;
+      yield* Deferred.await(started);
+    }).pipe(
+      Effect.provide(
+        compactionLayer(() =>
+          Deferred.succeed(started, undefined).pipe(Effect.as(emptyCompaction)),
+        ),
+      ),
+      Effect.provideService(SafeMode.SafeMode, mode),
+    );
+  }).pipe(Effect.provide(testConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
 
 it.effect("remembers completion only after the paced pass finishes", () =>
   Effect.gen(function* () {
