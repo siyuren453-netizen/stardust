@@ -457,6 +457,13 @@ describe("WorkspaceSidebarDrawer", () => {
       expect(container.querySelector('[data-testid="drawer-nav-more-toggle"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="drawer-settings-button"]')).not.toBeNull();
 
+      act(() =>
+        container.querySelector<HTMLButtonElement>('[data-testid="drawer-group-time"]')!.click(),
+      );
+      expect(
+        container.querySelector('[data-testid="drawer-thread-project-env-1:t-1"]')?.textContent,
+      ).toBe("stardust");
+
       for (const tab of ["fileTransfer", "usage", "aiGuard"]) {
         act(() =>
           (
@@ -528,66 +535,10 @@ describe("WorkspaceSidebarDrawer", () => {
     }
   });
 
-  it("labels projects and threads from both paired computers when one is offline", () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    mockEnvironmentsRef.current = [
-      {
-        environmentId: EnvironmentId.make("env-1"),
-        label: "Local PC",
-        relayManaged: false,
-        connection: { phase: "connected" },
-      },
-      {
-        environmentId: EnvironmentId.make("env-2"),
-        label: "rensiyu的Mac Mini",
-        relayManaged: true,
-        connection: { phase: "offline" },
-      },
-    ];
-    mockExtraThreadsRef.current = [
-      {
-        environmentId: EnvironmentId.make("env-2"),
-        id: ThreadId.make("t-remote"),
-        projectId: ProjectId.make("proj-2"),
-        title: "Build iOS screenshots",
-        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-        createdAt: "2026-12-09T10:30:00.000Z",
-        updatedAt: "2026-12-09T12:15:00.000Z",
-        archivedAt: null,
-        deletedAt: null,
-        hasPendingApprovals: false,
-        hasPendingUserInput: false,
-        pendingBackgroundTasks: [],
-        runtime: { status: "completed", providerName: "codex", lastError: null },
-        source: { lineage: { parentThreadId: null, relationshipToParent: null } },
-      },
-    ];
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    try {
-      act(() => {
-        root.render(
-          <WorkspaceDrawerProvider>
-            <WorkspaceSidebarContent mode="pinned" />
-          </WorkspaceDrawerProvider>,
-        );
-      });
-      const groupTag = container.querySelector(
-        '[data-testid="drawer-group-machine-project:env-1:proj-1"]',
-      );
-      expect(groupTag?.textContent).toBe("Local PC");
-      expect(
-        container.querySelector('[data-testid="drawer-group-machine-project:env-2:proj-2"]')
-          ?.textContent,
-      ).toBe("rensiyu的Mac Mini");
-      expect(
-        container.querySelector('[data-testid="drawer-thread-machine-env-1:t-1"]')?.textContent,
-      ).toBe("Local PC");
-      const remoteTag = container.querySelector(
-        '[data-testid="drawer-thread-machine-env-2:t-remote"]',
-      );
-      expect(remoteTag?.textContent).toBe("rensiyu的Mac Mini");
-    } finally {
+  it.each(["drawer", "pinned"] as const)(
+    "shows project and machine once in %s time groups, including offline sessions",
+    (mode) => {
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
       mockEnvironmentsRef.current = [
         {
           environmentId: EnvironmentId.make("env-1"),
@@ -595,12 +546,88 @@ describe("WorkspaceSidebarDrawer", () => {
           relayManaged: false,
           connection: { phase: "connected" },
         },
+        {
+          environmentId: EnvironmentId.make("env-2"),
+          label: "rensiyu的Mac Mini",
+          relayManaged: true,
+          connection: { phase: "offline" },
+        },
       ];
-      mockExtraThreadsRef.current = [];
-      act(() => root.unmount());
-      vi.unstubAllGlobals();
-    }
-  });
+      mockExtraThreadsRef.current = [
+        {
+          environmentId: EnvironmentId.make("env-2"),
+          id: ThreadId.make("t-remote"),
+          projectId: ProjectId.make("proj-2"),
+          title: "Build iOS screenshots",
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          createdAt: "2026-12-09T10:30:00.000Z",
+          updatedAt: "2026-12-09T12:15:00.000Z",
+          archivedAt: null,
+          deletedAt: null,
+          hasPendingApprovals: false,
+          hasPendingUserInput: false,
+          pendingBackgroundTasks: [],
+          runtime: { status: "completed", providerName: "codex", lastError: null },
+          source: { lineage: { parentThreadId: null, relationshipToParent: null } },
+        },
+      ];
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      try {
+        act(() => {
+          root.render(
+            <WorkspaceDrawerProvider>
+              <WorkspaceSidebarContent mode={mode} />
+            </WorkspaceDrawerProvider>,
+          );
+        });
+        const groupTag = container.querySelector(
+          '[data-testid="drawer-group-machine-project:env-1:proj-1"]',
+        );
+        expect(groupTag?.textContent).toBe("Local PC");
+        expect(
+          container.querySelector('[data-testid="drawer-group-machine-project:env-2:proj-2"]')
+            ?.textContent,
+        ).toBe("rensiyu的Mac Mini");
+        expect(
+          container.querySelector('[data-testid="drawer-thread-machine-env-1:t-1"]')?.textContent,
+        ).toBe("Local PC");
+        const remoteTag = container.querySelector(
+          '[data-testid="drawer-thread-machine-env-2:t-remote"]',
+        );
+        expect(remoteTag?.textContent).toBe("rensiyu的Mac Mini");
+        act(() =>
+          container.querySelector<HTMLButtonElement>('[data-testid="drawer-group-time"]')!.click(),
+        );
+        expect(
+          container.querySelector('[data-testid="drawer-thread-project-env-1:t-1"]')?.textContent,
+        ).toBe("stardust · Local PC");
+        expect(
+          container.querySelector('[data-testid="drawer-thread-project-env-2:t-remote"]')
+            ?.textContent,
+        ).toBe("stardust · rensiyu的Mac Mini");
+        expect(container.querySelector('[data-testid^="drawer-thread-machine-"]')).toBeNull();
+        act(() =>
+          container
+            .querySelector<HTMLButtonElement>('[data-testid="drawer-group-project"]')!
+            .click(),
+        );
+        expect(container.querySelector('[data-testid^="drawer-thread-project-"]')).toBeNull();
+      } finally {
+        mockEnvironmentsRef.current = [
+          {
+            environmentId: EnvironmentId.make("env-1"),
+            label: "Local PC",
+            relayManaged: false,
+            connection: { phase: "connected" },
+          },
+        ];
+        mockExtraThreadsRef.current = [];
+        act(() => root.unmount());
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });
 
 it("follows the route or calling thread without redirecting an unavailable host", () => {

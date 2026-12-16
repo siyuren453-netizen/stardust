@@ -519,6 +519,7 @@ export function WorkspaceSidebarContent(props: {
   });
 
   const drawerListExtraData = {
+    groupMode,
     activeThreadKey,
     themeAppearance,
     presentationsWithProviders,
@@ -643,17 +644,29 @@ export function WorkspaceSidebarContent(props: {
           }}
         >
           <NeutralStatusMark kind={item.statusKind} appearance={themeAppearance} />
-          <Text
-            numberOfLines={1}
-            style={{
-              flex: 1,
-              fontSize: 14.5,
-              fontWeight: selected ? "500" : "400",
-              color: tokens.t1,
-            }}
-          >
-            {displayThreadTitle(item.thread.title, m)}
-          </Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: 14.5,
+                fontWeight: selected ? "500" : "400",
+                color: tokens.t1,
+              }}
+            >
+              {displayThreadTitle(item.thread.title, m)}
+            </Text>
+            {groupMode === "time" ? (
+              <Text
+                testID={`drawer-thread-project-${item.key}`}
+                numberOfLines={1}
+                style={{ fontSize: 11.5, color: tokens.t3 }}
+              >
+                {machineLabel
+                  ? `${item.projectGroupTitle} · ${machineLabel}`
+                  : item.projectGroupTitle}
+              </Text>
+            ) : null}
+          </View>
         </View>
         <View
           style={{
@@ -664,7 +677,7 @@ export function WorkspaceSidebarContent(props: {
             maxWidth: 126,
           }}
         >
-          {machineLabel ? (
+          {groupMode === "project" && machineLabel ? (
             <Text
               testID={`drawer-thread-machine-${item.key}`}
               numberOfLines={1}
