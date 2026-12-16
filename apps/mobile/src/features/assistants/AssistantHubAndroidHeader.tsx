@@ -23,14 +23,14 @@ export function AssistantHubAndroidHeader(props: {
       style={{
         paddingHorizontal: 16,
         paddingTop: 4,
-        paddingBottom: 6,
+        paddingBottom: 8,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: 10,
+        gap: 8,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
         {props.showBackButton && props.onBack ? (
           <Pressable
             accessibilityRole="button"
@@ -40,8 +40,8 @@ export function AssistantHubAndroidHeader(props: {
               props.onBack?.();
             }}
             style={({ pressed }) => ({
-              width: 44,
-              height: 44,
+              width: 48,
+              height: 48,
               alignItems: "center",
               justifyContent: "center",
               opacity: pressed ? 0.72 : 1,
@@ -56,10 +56,9 @@ export function AssistantHubAndroidHeader(props: {
           accessibilityRole="header"
           numberOfLines={1}
           style={{
-            fontSize: 20,
-            lineHeight: 28,
-            fontWeight: "600",
-            letterSpacing: -0.44,
+            fontSize: 34,
+            lineHeight: 41,
+            fontWeight: "700",
             color: depthTokens.t1,
             flexShrink: 1,
           }}
@@ -73,8 +72,8 @@ export function AssistantHubAndroidHeader(props: {
           accessibilityLabel={gt("Search")}
           onPress={props.onToggleSearch}
           style={({ pressed }) => ({
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
             alignItems: "center",
             justifyContent: "center",
             opacity: pressed ? 0.72 : 1,
@@ -91,8 +90,8 @@ export function AssistantHubAndroidHeader(props: {
           accessibilityLabel={gt("Add a specialist assistant")}
           onPress={props.onOpenPresetPicker}
           style={({ pressed }) => ({
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
             alignItems: "center",
             justifyContent: "center",
             opacity: pressed ? 0.72 : 1,

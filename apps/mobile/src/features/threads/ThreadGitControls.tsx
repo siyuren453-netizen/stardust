@@ -77,7 +77,7 @@ function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageRe
     parts.push(`${shortLabel} #${gitStatus.pr.number}`);
   }
 
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 type QuickActionIcon =

@@ -115,7 +115,12 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(threadComposerSource).not.toContain("modelControlIconOnly");
     expect(threadComposerSource).not.toContain("showMicAction");
     expect(threadDetailSource).toContain('props.onSendCommand("/compact")');
-    expect(threadDetailSource).toContain('gt("Conversation tools")');
+    expect(threadDetailSource).toContain("conversationTools={conversationTools}");
+    const threadHeaderSource = NodeFS.readFileSync(
+      NodePath.resolve(threadsDir, "./ThreadHeader.tsx"),
+      "utf8",
+    );
+    expect(threadHeaderSource).toContain('gt("Conversation tools")');
     expect(threadDetailSource).not.toContain("<PixelPetStage");
     expect(threadComposerSource).toContain("{props.inlineTrailingAccessory}");
   });

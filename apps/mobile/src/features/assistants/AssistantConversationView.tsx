@@ -7,7 +7,7 @@ import { AssistantConversationComposer } from "./AssistantConversationComposer";
 import { AssistantConversationSheet } from "./AssistantConversationSheet";
 import { AssistantMessageAttachments } from "./AssistantMessageAttachments";
 
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId, type RunId } from "@t3tools/contracts";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
@@ -37,13 +37,14 @@ import { AssistantAvatarSvg } from "../../custom/AssistantHubPanel";
 
 import { cn } from "../../lib/cn";
 
-import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { ReplyActions } from "../threads/feed/MessageActionButtons";
+import { ReplyStepsSheet } from "../threads/feed/ReplyStepsSheet";
 
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useThreadShell } from "../../state/entities";
 
-import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import { useMessageMarkdownStyles } from "../threads/feed/useMessageMarkdownStyles";
 import { ThreadHtmlRender } from "../threads/HtmlRenderWebView";
 import { ThreadMcpApp } from "../threads/McpAppWebView";
 import { PendingApprovalCard } from "../threads/PendingApprovalCard";
@@ -133,11 +134,12 @@ export function AssistantConversationView({
   const locale = useLocale();
   const m = useMessages();
   const navigation = useNavigation();
-  const markdownStyles = useMarkdownPreviewStyles();
+  const markdownStyles = useMessageMarkdownStyles();
+  const [stepsRunId, setStepsRunId] = useState<RunId | null>(null);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(0);
   const contentWidth = Math.max(0, viewportWidth - CHAT_HORIZONTAL_PADDING * 2);
-  const iconColor = themeVariables?.["--color-icon-subtle"] ?? depthTokens.t3;
+  const iconColor = depthTokens.t2;
   const { environments } = useEnvironments();
 
   const { assistantThreadId, conversationThreadId, name } = props.chat;
@@ -152,6 +154,7 @@ export function AssistantConversationView({
       ? displayThreadTitle(activeThreadTitle, m)
       : gt("Conversation");
   const hostLabel =
+    conversation.projectTitle ||
     serverConfig?.environment.label?.trim() ||
     environments.find((environment) => environment.environmentId === environmentId)?.label ||
     null;
@@ -225,7 +228,7 @@ export function AssistantConversationView({
   return (
     <View
       collapsable={false}
-      className={cn("flex-1", props.isRainyWindow ? "bg-transparent" : "bg-screen")}
+      className={cn("flex-1", props.isRainyWindow ? "bg-transparent" : "bg-card")}
     >
       {props.isRainyWindow ? <RainyWindowBackground appearance={props.themeAppearance} /> : null}
 
@@ -254,6 +257,10 @@ export function AssistantConversationView({
             locale,
             lineColor: depthTokens.line,
             markdownStyles,
+            replyMetrics: conversation.replyMetrics,
+            activeRun: conversation.activeRunId,
+            sending: conversation.sending,
+            operateDenied,
             contentWidth,
             iconColor,
           }}
@@ -371,18 +378,18 @@ export function AssistantConversationView({
                     />
                     {hasUserText ? (
                       <View
-                        className="px-3.5 py-2.5"
+                        className="px-4 py-3"
                         style={{
                           borderTopLeftRadius: 20,
                           borderTopRightRadius: 20,
                           borderBottomLeftRadius: 20,
                           borderBottomRightRadius: 6,
-                          backgroundColor: depthTokens.isDark ? "#1E283A" : "#E6EDF6",
+                          backgroundColor: themeVariables["--color-user-bubble"],
                         }}
                       >
                         <SelectableMarkdownText
                           markdown={userMarkdown}
-                          textStyle={markdownStyles.userBubbleNativeTextStyle}
+                          textStyle={markdownStyles.user.nativeTextStyle}
                           preserveSoftBreaks
                         />
                       </View>
@@ -395,34 +402,27 @@ export function AssistantConversationView({
             const hasBodyText = bodyText.trim().length > 0;
             const assistantAttachments = entry.type === "message" ? entry.message.attachments : [];
             const timeLabel = formatMessageTime(entry.createdAt, locale);
+            const runId = entry.type === "message" ? entry.message.runId : null;
+            const metric = runId ? conversation.replyMetrics.get(runId) : undefined;
+            const showActions =
+              entry.type === "message" &&
+              !entry.message.streaming &&
+              runId &&
+              runId !== conversation.activeRunId &&
+              conversation.terminalReplies.has(entry.message.id);
             return (
-              <View style={{ gap: 8 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View className="gap-2">
+                <View className="flex-row items-center gap-2">
                   <AssistantAvatarSvg
                     preset={props.chat.preset}
-                    seed={props.chat.assistantThreadId}
                     appearance={props.themeAppearance}
-                    eyeColor={depthTokens.avatarEye}
-                    size={20}
-                    hideStatusDot
+                    size={22}
                   />
-                  <AppText
-                    style={{
-                      fontSize: 12.5,
-                      lineHeight: 16,
-                      fontWeight: "500",
-                      color: depthTokens.t1,
-                    }}
-                  >
+                  <AppText className="min-w-0 flex-1 font-t3-medium text-base" numberOfLines={1}>
                     {props.chat.name}
                   </AppText>
                   {timeLabel ? (
-                    <AppText
-                      style={[
-                        GLIMMER_TABULAR_NUM_STYLE,
-                        { fontSize: 12.5, lineHeight: 16, color: depthTokens.t3 },
-                      ]}
-                    >
+                    <AppText className="text-xs tabular-nums text-foreground-secondary">
                       {timeLabel}
                     </AppText>
                   ) : null}
@@ -439,8 +439,26 @@ export function AssistantConversationView({
                 {hasBodyText ? (
                   <SelectableMarkdownText
                     markdown={bodyText}
-                    textStyle={markdownStyles.nativeTextStyle}
+                    textStyle={markdownStyles.assistant.nativeTextStyle}
                     preserveSoftBreaks
+                  />
+                ) : null}
+                {showActions && runId ? (
+                  <ReplyActions
+                    text={bodyText}
+                    iconColor={iconColor}
+                    iconSize={20}
+                    buttonSize={Platform.OS === "android" ? 48 : 44}
+                    metric={metric}
+                    onOpen={metric?.stepCount ? () => setStepsRunId(runId) : undefined}
+                    busy={conversation.sending}
+                    onRetry={
+                      !operateDenied &&
+                      !conversation.runtimeActive &&
+                      conversation.retrySources.has(runId)
+                        ? () => void conversation.retryReply(runId)
+                        : undefined
+                    }
                   />
                 ) : null}
               </View>
@@ -472,11 +490,9 @@ export function AssistantConversationView({
                     }}
                     style={({ pressed }) => ({
                       backgroundColor: depthTokens.sheet,
-                      borderRadius: 18,
-                      borderWidth: 1,
-                      borderColor: depthTokens.line,
-                      paddingHorizontal: 14,
-                      paddingVertical: 11,
+                      borderRadius: 22,
+                      paddingHorizontal: 16,
+                      paddingVertical: 12,
                       flexDirection: "row",
                       alignItems: "center",
                       justifyContent: "space-between",
@@ -501,8 +517,8 @@ export function AssistantConversationView({
                       <AppText
                         numberOfLines={2}
                         style={{
-                          fontSize: 13.5,
-                          lineHeight: 19,
+                          fontSize: 15,
+                          lineHeight: 20,
                           fontWeight: "500",
                           color: depthTokens.t1,
                           flex: 1,
@@ -525,7 +541,7 @@ export function AssistantConversationView({
                 ) : null}
 
                 {activePendingUserInput ? (
-                  <View className="gap-3 rounded-[20px] border border-warning-border bg-card-alt p-4">
+                  <View className="gap-3 rounded-[22px] bg-card p-4">
                     <View className="gap-1">
                       <AppText
                         textRole="micro"
@@ -722,6 +738,13 @@ export function AssistantConversationView({
         <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
         <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
       </View>
+      {stepsRunId ? (
+        <ReplyStepsSheet
+          steps={conversation.steps}
+          runId={stepsRunId}
+          onClose={() => setStepsRunId(null)}
+        />
+      ) : null}
       {quotaOpen ? (
         <ThreadQuotaSheet
           environmentId={environmentId}

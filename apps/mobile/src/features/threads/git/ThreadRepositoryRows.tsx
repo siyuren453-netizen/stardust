@@ -53,7 +53,7 @@ function repositoryRowDescription(
   if (summary.changedFiles === 0) return resolve(msg("{branch} · Clean", { branch }));
   return resolve(
     msg(
-      "{branch} · {count, plural, one {{count} file} other {{count} files}} · +{insertions} −{deletions}",
+      "{branch} · {count, plural, one {{count} file} other {{count} files}}  +{insertions} −{deletions}",
       {
         branch,
         count: summary.changedFiles,

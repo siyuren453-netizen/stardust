@@ -87,7 +87,7 @@ export function AssistantPresetPicker({
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "space-between",
-              paddingHorizontal: 20,
+              paddingHorizontal: 16,
               paddingBottom: 4,
             }}
           >
@@ -117,8 +117,8 @@ export function AssistantPresetPicker({
           </View>
 
           {presets.length === 0 ? (
-            <View style={{ alignItems: "center", paddingHorizontal: 20, paddingVertical: 32 }}>
-              <AppText style={{ fontSize: 14, color: depthTokens.t2 }}>
+            <View style={{ alignItems: "center", paddingHorizontal: 16, paddingVertical: 32 }}>
+              <AppText style={{ fontSize: 15, color: depthTokens.t2 }}>
                 {gt("All built-in specialist assistants have been added")}
               </AppText>
             </View>
@@ -153,26 +153,23 @@ export function AssistantPresetPicker({
                         flexDirection: "row",
                         alignItems: "center",
                         gap: 12,
-                        paddingVertical: 10,
-                        paddingHorizontal: 20,
+                        paddingVertical: 12,
+                        paddingHorizontal: 16,
                         opacity: creatingPreset !== null && !isCreating ? 0.55 : pressed ? 0.6 : 1,
                       })}
                     >
                       <AssistantAvatarSvg
                         preset={card.preset}
-                        slotIndex={index}
                         appearance={themeAppearance}
-                        eyeColor={depthTokens.sheet}
-                        size={38}
-                        hideStatusDot
+                        size={24}
                       />
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <AppText
                           numberOfLines={2}
                           style={{
-                            fontSize: 16,
+                            fontSize: 17,
                             lineHeight: 22,
-                            fontWeight: "500",
+                            fontWeight: "600",
                             color: depthTokens.t1,
                             includeFontPadding: false,
                           }}
@@ -183,8 +180,8 @@ export function AssistantPresetPicker({
                           numberOfLines={2}
                           style={{
                             marginTop: 1,
-                            fontSize: 14,
-                            lineHeight: 18,
+                            fontSize: 15,
+                            lineHeight: 20,
                             fontWeight: "400",
                             color: depthTokens.t2,
                             includeFontPadding: false,
@@ -209,7 +206,7 @@ export function AssistantPresetPicker({
               style={{
                 flexDirection: "row",
                 gap: 8,
-                paddingHorizontal: 20,
+                paddingHorizontal: 16,
                 paddingTop: 6,
                 borderTopWidth: StyleSheet.hairlineWidth,
                 borderTopColor: depthTokens.line,
@@ -233,9 +230,9 @@ export function AssistantPresetPicker({
                 >
                   <AppText
                     style={{
-                      fontSize: 14,
+                      fontSize: 15,
                       textAlign: "center",
-                      fontWeight: "500",
+                      fontWeight: "600",
                       color: depthTokens.t1,
                     }}
                   >
@@ -261,9 +258,9 @@ export function AssistantPresetPicker({
                 >
                   <AppText
                     style={{
-                      fontSize: 14,
+                      fontSize: 15,
                       textAlign: "center",
-                      fontWeight: "500",
+                      fontWeight: "600",
                       color: depthTokens.t1,
                     }}
                   >
@@ -325,9 +322,9 @@ export function AssistantActionsMenu({
           <AppText
             numberOfLines={2}
             style={{
-              paddingHorizontal: 20,
+              paddingHorizontal: 16,
               paddingBottom: 10,
-              fontSize: 16,
+              fontSize: 17,
               lineHeight: 22,
               fontWeight: "600",
               color: depthTokens.t1,
@@ -357,7 +354,7 @@ export function AssistantActionsMenu({
                   }}
                   style={({ pressed }) => ({
                     minHeight: 50,
-                    paddingHorizontal: 20,
+                    paddingHorizontal: 16,
                     paddingVertical: 12,
                     flexDirection: "row",
                     alignItems: "center",
@@ -373,9 +370,9 @@ export function AssistantActionsMenu({
                   <AppText
                     style={{
                       flexShrink: 1,
-                      fontSize: 16,
+                      fontSize: 17,
                       lineHeight: 21,
-                      fontWeight: "500",
+                      fontWeight: "600",
                       color: option.destructive ? depthTokens.bad : depthTokens.t1,
                       includeFontPadding: false,
                     }}

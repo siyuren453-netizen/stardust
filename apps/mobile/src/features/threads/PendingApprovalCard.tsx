@@ -14,7 +14,7 @@ import {
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
@@ -80,7 +80,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           void props.onRespond(props.approval.requestId, option.decision);
         }}
         style={({ pressed }) => ({
-          minHeight: 44,
+          minHeight: Platform.OS === "android" ? 48 : 44,
           minWidth: 0,
           paddingHorizontal: 12,
           paddingVertical: 8,

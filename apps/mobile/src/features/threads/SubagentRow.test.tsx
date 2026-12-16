@@ -75,7 +75,7 @@ describe("SubagentRow", () => {
         modelLabel: "Claude Opus 4.6",
         effort: "High",
       }),
-    ).toBe("Claude · Opus 4.6 · High");
+    ).toBe("Claude Opus 4.6 · High");
 
     expect(
       formatSubagentMetadataLine({
@@ -83,7 +83,7 @@ describe("SubagentRow", () => {
         modelLabel: "Claude Opus 4.6",
         effort: "High",
       }),
-    ).toBe("Antigravity · Claude Opus 4.6 · High");
+    ).toBe("Antigravity Claude Opus 4.6 · High");
 
     expect(
       formatSubagentMetadataLine({
@@ -153,7 +153,7 @@ describe("SubagentRow", () => {
 
       expect(markup).toContain('data-provider-icon="claudeAgent"');
       expect(markup).toContain('data-icon-url="https://cdn.example.com/claude.svg"');
-      expect(markup).toContain("Claude · Opus 4.6 · High");
+      expect(markup).toContain("Claude Opus 4.6 · High");
       expect(markup).not.toContain("Claude · Claude Opus 4.6");
     } finally {
       mocks.serverConfig = null;

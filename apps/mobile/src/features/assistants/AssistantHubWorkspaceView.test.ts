@@ -151,6 +151,7 @@ vi.mock("./assistant-message", () => ({ prepareAssistantMessage: vi.fn() }));
 vi.mock("../../components/ui/Button", () => ({
   Button: () => null,
 }));
+vi.mock("../../components/ui/SegmentedControl", () => ({ SegmentedControl: () => null }));
 vi.mock("../../components/ui/Chip", () => ({
   Chip: () => null,
 }));
@@ -292,13 +293,12 @@ import {
   formatAssistantListTime,
   formatDelegatedTaskPreview,
   resolveAssistantThreadRunStartedAtMs,
-  resolveGlimmerAvatarVisual,
-  SPECIALIST_AVATAR_SLOTS,
+  assistantSymbols,
 } from "../../custom/AssistantHubPanel";
 import {
   buildMobileAssistantCards,
   createAssistantPresetDraft,
-  SPECIALIST_PRESETS,
+  ALL_ASSISTANT_PRESETS,
 } from "../../custom/assistantProfiles";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import {
@@ -306,7 +306,11 @@ import {
   deriveThreadFeedPresentation,
   type ThreadFeedEntry,
 } from "../../lib/threadActivity";
-import { buildAssistantCardMenu, buildAssistantHubLookupMaps } from "./assistantHubWorkspaceLogic";
+import {
+  buildAssistantCardMenu,
+  buildAssistantHubLookupMaps,
+  resolveAssistantHosts,
+} from "./assistantHubWorkspaceLogic";
 import { ThreadBotActions, useThreadBotActions } from "./ThreadBotActions";
 import {
   buildAssistantConversationItems,
@@ -871,48 +875,30 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     });
   });
 
-  it("maps butler and specialist avatars onto Fable 5.2 organic shapes and dual-theme palette tokens", () => {
-    const darkTokens = getGlimmerDepthTokens("dark");
-    const lightTokens = getGlimmerDepthTokens("light");
+  it("assigns each assistant role a distinct symbol", () => {
+    expect(new Set(ALL_ASSISTANT_PRESETS.map((preset) => assistantSymbols[preset])).size).toBe(
+      ALL_ASSISTANT_PRESETS.length,
+    );
+  });
 
-    const butlerDark = resolveGlimmerAvatarVisual({ preset: "butler", appearance: "dark" });
-    expect(butlerDark.shape.id).toBe("squircle");
-    expect(butlerDark.fillColor).toBe(darkTokens.avatarPalette.violet);
-    expect(butlerDark.eyeColor).toBe(darkTokens.bg);
-
-    const butlerSheetLight = resolveGlimmerAvatarVisual({
-      preset: "butler",
-      appearance: "light",
-      eyeColor: lightTokens.sheet,
+  it("ignores disabled hosts and keeps offline hosts that are still enabled", () => {
+    const mac = {
+      environmentId: EnvironmentId.make("mac"),
+      entry: { enabled: true },
+      connection: { phase: "disconnected" },
+    };
+    const windows = {
+      environmentId: EnvironmentId.make("windows"),
+      entry: { enabled: false },
+      connection: { phase: "disconnected" },
+    };
+    expect(resolveAssistantHosts([mac, windows], windows.environmentId)).toEqual({
+      hosts: [mac],
+      active: mac,
     });
-    expect(butlerSheetLight.fillColor).toBe(lightTokens.avatarPalette.violet);
-    expect(butlerSheetLight.eyeColor).toBe(lightTokens.sheet);
-
-    const specialistVisuals = SPECIALIST_PRESETS.map((preset) =>
-      resolveGlimmerAvatarVisual({ preset, appearance: "dark" }),
-    );
-    expect(specialistVisuals.map((item) => item.shape.id)).toEqual([
-      "hex",
-      "capsule",
-      "teardrop",
-      "star",
-      "cloud",
-      "clover",
-    ]);
-    expect(specialistVisuals.map((item) => item.fillColor)).toEqual([
-      darkTokens.avatarPalette.green,
-      darkTokens.avatarPalette.coral,
-      darkTokens.avatarPalette.rose,
-      darkTokens.avatarPalette.olive,
-      darkTokens.avatarPalette.teal,
-      darkTokens.avatarPalette.sky,
-    ]);
-
-    const indexedCustomVisuals = SPECIALIST_AVATAR_SLOTS.map((_, index) =>
-      resolveGlimmerAvatarVisual({ slotIndex: index, appearance: "light" }),
-    );
-    expect(new Set(indexedCustomVisuals.map((item) => item.shape.id)).size).toBe(6);
-    expect(new Set(indexedCustomVisuals.map((item) => item.fillColor)).size).toBe(6);
+    const both = [mac, { ...windows, entry: { enabled: true } }];
+    expect(resolveAssistantHosts(both, null)).toEqual({ hosts: both, active: null });
+    expect(resolveAssistantHosts([windows], null)).toEqual({ hosts: [], active: null });
   });
 
   it("resolves live running clock start timestamps and formats concise Chinese list activity time", () => {
@@ -1092,7 +1078,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
     expect(selected).not.toContain("DESKTOP-GKL51MT");
   });
 
-  it("puts assistant actions in the iOS conversation menu without rendering the floating action bar", () => {
+  it("puts assistant actions in the conversation menu without rendering the floating action bar", () => {
     const assistant = makeShell({ assistantProfile: createAssistantPresetDraft("butler").profile });
     const Probe = () => {
       const actions = useThreadBotActions(assistant);
@@ -1425,7 +1411,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
       'keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}',
     );
     expect(workspaceSource).toContain('<View className="items-end">');
-    expect(workspaceSource).toContain("<View style={{ gap: 8 }}>");
+    expect(workspaceSource).toContain('<View className="gap-2">');
   });
 
   it("supports switching, sorting, and deleting non-root assistant conversations across chat header, native Sheet, and hub long-press", () => {
@@ -1605,7 +1591,7 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
         environmentLabel: "Mac mini",
         replyText: "Checking narrow layout",
       }),
-    ).toBe("Running · stardust · Mac mini · Checking narrow layout");
+    ).toBe("Running · stardust\nMac mini\nChecking narrow layout");
 
     expect(
       formatDelegatedTaskPreview({

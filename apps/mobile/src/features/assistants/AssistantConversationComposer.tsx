@@ -81,7 +81,7 @@ export function AssistantConversationComposer({
     onOpenModelSettings,
   } = conversation;
   return (
-    <Animated.View className="px-3.5 pt-2" style={composerContainerStyle}>
+    <Animated.View className="px-4 pt-2" style={composerContainerStyle}>
       {showSlashCommandPopover ? (
         <View className="mb-2">
           <ComposerCommandPopover
@@ -98,12 +98,12 @@ export function AssistantConversationComposer({
           accessibilityRole="button"
           accessibilityLabel={gt("View {count} queued messages", { count: queuedRunCount })}
           onPress={() => props.onOpenFullThread()}
-          className="mb-1.5 flex-row items-center justify-between rounded-2xl border border-border-subtle/70 bg-card/85 px-3 py-1.5 active:opacity-75"
+          className="mb-2 flex-row items-center justify-between rounded-2xl border border-border-subtle/70 bg-card px-3 py-1.5 active:opacity-75"
           style={props.cardStyle}
         >
-          <View className="flex-row items-center gap-1.5">
+          <View className="flex-row items-center gap-2">
             <SymbolView name="list.number" size={12} tintColorClassName="accent-icon-muted" />
-            <AppText textRole="micro" className="text-foreground-secondary">
+            <AppText textRole="label" className="text-foreground-secondary">
               {gt("Queued · {count} messages waiting", { count: queuedRunCount })}
             </AppText>
           </View>
@@ -111,7 +111,7 @@ export function AssistantConversationComposer({
         </Pressable>
       ) : null}
       {runtimeActive && hasDraft ? (
-        <View className="mb-1.5 flex-row items-center gap-1.5 px-1">
+        <View className="mb-2 flex-row items-center gap-2 px-1">
           <Pressable
             accessibilityRole="button"
             accessibilityState={{
@@ -138,7 +138,7 @@ export function AssistantConversationComposer({
               tintColor={effectiveFollowUpMode === "steer" ? depthTokens.invInk : depthTokens.t2}
             />
             <AppText
-              textRole="micro"
+              textRole="label"
               style={{
                 color: effectiveFollowUpMode === "steer" ? depthTokens.invInk : depthTokens.t2,
                 fontWeight: effectiveFollowUpMode === "steer" ? "600" : "500",
@@ -166,7 +166,7 @@ export function AssistantConversationComposer({
               tintColor={effectiveFollowUpMode === "queue" ? depthTokens.invInk : depthTokens.t2}
             />
             <AppText
-              textRole="micro"
+              textRole="label"
               style={{
                 color: effectiveFollowUpMode === "queue" ? depthTokens.invInk : depthTokens.t2,
                 fontWeight: effectiveFollowUpMode === "queue" ? "600" : "500",

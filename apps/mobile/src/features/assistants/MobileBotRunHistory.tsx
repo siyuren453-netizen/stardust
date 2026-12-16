@@ -68,7 +68,7 @@ function RunRow({
           seconds === null ? null : gt("{count} sec", { count: seconds }),
         ]
           .filter(Boolean)
-          .join(" · ")}
+          .join("  ")}
       </AppText>
       {run.error || run.summary ? (
         <AppText className="text-sm text-foreground">{run.error ?? run.summary}</AppText>

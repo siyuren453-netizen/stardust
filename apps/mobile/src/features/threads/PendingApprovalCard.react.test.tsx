@@ -10,6 +10,7 @@ vi.mock("expo-haptics", () => ({
   impactAsync: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
   Pressable: (props: {
     testID?: string;
     accessibilityLabel?: string;

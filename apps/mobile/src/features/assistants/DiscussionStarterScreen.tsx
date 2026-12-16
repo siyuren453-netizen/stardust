@@ -105,7 +105,7 @@ export function DiscussionStarterScreen(props: {
     hostLabel,
     gt("Read-only"),
     gt("0/2 rounds"),
-  ].join(" · ");
+  ].join("  ");
 
   const handleStarterSend = () => {
     const trimmed = prompt.trim();

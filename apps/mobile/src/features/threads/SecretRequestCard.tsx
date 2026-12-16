@@ -37,6 +37,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
+import { DeclineRequestButton } from "./DeclineRequestButton";
 import { Chip } from "../../components/ui/Chip";
 import { CopyTextButton } from "./CopyTextButton";
 
@@ -173,7 +174,7 @@ function PendingSecretRequestForm(props: {
   );
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <View className="mb-3 gap-3 rounded-[22px] bg-card p-4">
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">{item.label}</Text>
         {item.reason.trim() ? (
@@ -326,9 +327,8 @@ function PendingSecretRequestForm(props: {
             {secretRequestPrivacyNote(item, m)}
           </Text>
         </View>
-        <Button
+        <DeclineRequestButton
           label={gt("Decline", { $context: "verb, refuses the secret request" })}
-          tone="text"
           disabled={submitting}
           onPress={() => void send({ type: "decline" })}
         />

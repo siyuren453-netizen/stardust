@@ -1,7 +1,7 @@
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { ProviderIcon } from "../components/ProviderIcon";
 import { ListSection } from "../components/ui/ListSection";
@@ -17,14 +17,10 @@ export function formatDelegatedTaskPreview(input: {
   readonly environmentLabel?: string | null | undefined;
   readonly replyText?: string | null | undefined;
 }): string {
-  return [
-    input.statusLabel.trim(),
-    input.projectTitle?.trim() || "",
-    input.environmentLabel?.trim() || "",
-    input.replyText?.trim() || "",
-  ]
+  const origin = [input.statusLabel.trim(), input.projectTitle?.trim()].filter(Boolean).join(" · ");
+  return [origin, input.environmentLabel?.trim(), input.replyText?.trim()]
     .filter(Boolean)
-    .join(" · ");
+    .join("\n");
 }
 
 export interface OpenDelegatedTaskPayload<T extends MobileAssistantThread = MobileAssistantThread> {
@@ -79,11 +75,14 @@ export function AssistantHubDelegatedSection<
             : undefined;
         const isApproval = task.status === "waiting" || task.status === "error";
         const stateKind = isApproval ? "approval" : task.status === "running" ? "running" : "done";
-        const stateLabel = isApproval
-          ? gt("Awaiting approval")
-          : task.status === "running"
-            ? gt("In progress")
-            : gt("Completed");
+        const stateLabel =
+          task.status === "error"
+            ? gt("Failed")
+            : isApproval
+              ? gt("Awaiting approval")
+              : task.status === "running"
+                ? gt("In progress")
+                : gt("Completed");
         const previewLine = formatDelegatedTaskPreview({
           statusLabel: task.assistant.title,
           projectTitle,
@@ -105,8 +104,8 @@ export function AssistantHubDelegatedSection<
             }
             style={({ pressed }) => ({
               minHeight: 64,
-              paddingHorizontal: 14,
-              paddingVertical: 10,
+              paddingHorizontal: 16,
+              paddingVertical: 12,
               flexDirection: "row",
               alignItems: "center",
               gap: 12,
@@ -119,15 +118,15 @@ export function AssistantHubDelegatedSection<
                 style={{
                   position: "absolute",
                   top: 0,
-                  start: 50,
+                  start: 52,
                   end: 0,
-                  height: StyleSheet.hairlineWidth,
+                  height: 0.5,
                   backgroundColor: tokens.line,
                 }}
               />
             ) : null}
             <ProviderIcon provider={task.thread.modelSelection?.provider} size={24} />
-            <View className="min-w-0 flex-1 gap-0.5">
+            <View className="min-w-0 flex-1 gap-1">
               <View className="flex-row items-center gap-2">
                 <AppText
                   numberOfLines={2}
@@ -142,15 +141,18 @@ export function AssistantHubDelegatedSection<
                     size={isApproval ? 13 : 12}
                   />
                   <AppText
-                    className="shrink text-2xs"
-                    style={{ color: isApproval ? tokens.t1 : tokens.t2 }}
+                    className="shrink text-xs"
+                    style={{
+                      color:
+                        task.status === "error" ? tokens.bad : isApproval ? tokens.warn : tokens.t2,
+                    }}
                   >
                     {stateLabel}
                   </AppText>
                 </View>
               </View>
               {previewLine ? (
-                <AppText numberOfLines={1} className="text-sm text-foreground-secondary">
+                <AppText numberOfLines={3} className="text-sm text-foreground-secondary">
                   {previewLine}
                 </AppText>
               ) : null}

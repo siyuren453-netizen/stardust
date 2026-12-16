@@ -1761,7 +1761,7 @@ function buildThreadSettingsCatalogItems(
     const providerQuotaCard = session.quotaOverview.byProviderKey.get(group.providerKey);
     const providerDetail =
       poolSummaryParts.length > 0
-        ? poolSummaryParts.join(" · ")
+        ? poolSummaryParts.join("  ")
         : providerQuotaCard
           ? formatCompactProviderQuotaDetail(providerQuotaCard, tPool)
           : null;

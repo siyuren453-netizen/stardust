@@ -25,6 +25,8 @@ import {
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
   ThreadId,
+  MessageId,
+  type RunId,
   isCodexQuotaPoolEligibleProvider,
   type ChatFileAttachment,
   type ProviderApprovalDecision,
@@ -57,6 +59,12 @@ import { m } from "../../i18n/messages";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { buildMobileFailureRetryTurnInput } from "../../custom/FailureDiagnosticCard";
+import { deriveReplyDetails } from "../threads/feed/replyDetails";
+import {
+  deriveRunMetricsByRunId,
+  resolveTerminalAssistantMessageIds,
+} from "../threads/feed/threadFeedDerivations";
 import { buildThreadFeed, createThreadFeedCache } from "../../lib/threadActivity";
 import { uuidv4 } from "../../lib/uuid";
 
@@ -347,6 +355,15 @@ export function useAssistantConversation(
       ? "text-warning-foreground"
       : "text-foreground-muted";
   const chatBubbles = selectAssistantChatBubbles(feed);
+  const terminalReplies = resolveTerminalAssistantMessageIds(chatBubbles);
+  const { runDurationMsByRunId, retrySources } = deriveReplyDetails(feed, projection?.runs);
+  const replyMetrics = deriveRunMetricsByRunId({
+    feed,
+    presentedFeed: [],
+    latestRun: null,
+    runDurationMsByRunId,
+  });
+  const steps = feed.flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []));
 
   const projectId = threadShell?.projectId ?? projection?.thread.projectId ?? null;
   const project = useProject(projectId === null ? null : scopeProjectRef(environmentId, projectId));
@@ -500,6 +517,38 @@ export function useAssistantConversation(
         sendingRef.current = false;
         setSending(false);
       });
+  };
+
+  const retryReply = async (runId: RunId) => {
+    const source = retrySources.get(runId);
+    if (!source || sendingRef.current || operateDenied || runtimeActive || !projection) return;
+    sendingRef.current = true;
+    setSending(true);
+    const result = await startTurn({
+      environmentId,
+      input: buildMobileFailureRetryTurnInput({
+        threadId,
+        messageId: MessageId.make(uuidv4()),
+        modelSelection: currentModelSelection,
+        runtimeMode: projection.thread.runtimeMode,
+        interactionMode: projection.thread.interactionMode,
+        sourceUserMessage: source,
+        fallbackText: gt("Retry the previous step."),
+      }),
+    });
+    sendingRef.current = false;
+    setSending(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(
+          gt("Could not retry thread"),
+          errorDisplayMessage(error, m) ?? gt("Try again."),
+        );
+      }
+      return;
+    }
+    scroll.followLatestMessage();
   };
 
   const handleRemoveAttachment = (id: Parameters<typeof removeComposerDraftAttachment>[1]) => {
@@ -928,6 +977,13 @@ export function useAssistantConversation(
     runtimeStatusIndicatorColor,
     runtimeStatusTextClassName,
     chatBubbles,
+    projectTitle:
+      project && !project.isScratch && project.title !== "No project" ? project.title : null,
+    terminalReplies,
+    retrySources,
+    replyMetrics,
+    retryReply,
+    steps,
     historyControls,
     composerMenu,
     showSlashCommandPopover,

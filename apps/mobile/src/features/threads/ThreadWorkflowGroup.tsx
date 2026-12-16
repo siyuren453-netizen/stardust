@@ -255,7 +255,7 @@ function WorkflowMemberRow(props: {
               numberOfLines={1}
               className="min-w-0 shrink text-foreground-muted"
             >
-              {labels.join(" · ")}
+              {labels.join("  ")}
               {labels.length > 0 && metadata.speed !== null ? " · " : ""}
             </Text>
             {metadata.fast ? (

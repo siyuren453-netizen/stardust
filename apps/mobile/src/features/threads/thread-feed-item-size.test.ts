@@ -126,8 +126,8 @@ describe("thread-feed-item-size", () => {
     ].join("\n");
     expect(feed).not.toMatch(/hasChangesSummaryCard|hideDuplicateFooterForChangesCard/);
     const replyFooter = feed.slice(feed.indexOf("{showAssistantMeta ? ("));
-    expect(replyFooter).toMatch(
-      /<AssistantShareButton[\s\S]+<AssistantForkButton[\s\S]+<AssistantRetryButton/,
-    );
+    expect(replyFooter).toContain("<ReplyActions");
+    expect(feed).toMatch(/<AssistantShareButton[\s\S]+<AssistantRetryButton/);
+    expect(feed).toContain("<AssistantForkMenu");
   });
 });

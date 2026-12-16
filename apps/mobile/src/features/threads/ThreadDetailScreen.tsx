@@ -6,9 +6,9 @@ import { ThreadHeader, type ThreadHeaderProps } from "./ThreadHeader";
 import { ThreadBotActions, useThreadBotActions } from "../assistants/ThreadBotActions";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { localizeReasoningEffortLabel } from "@t3tools/client-runtime/state/thread-execution";
-import { Sheet } from "../../components/ui/Sheet";
+import { ReplyStepsSheet } from "./feed/ReplyStepsSheet";
+import { deriveReplyDetails } from "./feed/replyDetails";
 import type { RecentPhotoItem } from "../../lib/recentPhotos";
-import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useMemo } from "react";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -52,7 +52,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import {
   deriveBottomControlInsets,
@@ -97,7 +97,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
-import * as DateTime from "effect/DateTime";
 import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -263,7 +262,6 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { RainyWindowBackground } from "./RainyWindowBackground";
-import { AppText } from "../../components/ui/AppText";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { CodexQuotaSwitchNoticeBanner } from "../../custom/CodexQuotaSwitchNoticeBanner";
@@ -271,7 +269,6 @@ import { ActiveWaitsBanner } from "../../custom/ActiveWaitsBanner";
 import { BuildProgressBanner } from "../../custom/BuildProgressBanner";
 import {
   buildMobileFailureRetryTurnInput,
-  findMobileRetrySourceUserMessage,
   formatMobileFallbackModelLabel,
   resolveMobileFallbackModelCandidate,
 } from "../../custom/FailureDiagnosticCard";
@@ -857,7 +854,7 @@ function ThreadDetailBody(
   );
   const extensionStatus = props.extensionStatuses?.length
     ? {
-        label: `Pi · ${props.extensionStatuses.map((status) => status.text).join(" · ")}`,
+        label: `Pi · ${props.extensionStatuses.map((status) => status.text).join(", ")}`,
         onPress: () =>
           Dialog.alert("Pi", props.extensionStatuses?.map((status) => status.text).join("\n\n")),
       }
@@ -1712,24 +1709,10 @@ function ThreadDetailBody(
               props.selectedThread.modelSelection.instanceId,
             ) ?? resolvedFallbackModel.label,
         };
-  const { retrySourceUserMessage, retrySources } = useMemo(() => {
-    const userMessages = selectedThreadFeed.flatMap((entry) =>
-      entry.type === "message" && entry.message.role === "user" ? [entry.message] : [],
-    );
-    const messagesById = new Map(userMessages.map((message) => [message.id, message]));
-    const retrySources = new Map<RunId, ThreadFeedMessage>();
-    for (const run of mobileProjection?.runs ?? []) {
-      const source = run.userMessageId ? messagesById.get(run.userMessageId) : undefined;
-      if (source && findMobileRetrySourceUserMessage([source])) retrySources.set(run.id, source);
-    }
-    return {
-      retrySources,
-      retrySourceUserMessage: findMobileRetrySourceUserMessage(
-        userMessages,
-        mobileProjection?.runs,
-      ),
-    };
-  }, [selectedThreadFeed, mobileProjection?.runs]);
+  const { retrySourceUserMessage, retrySources, runDurationMsByRunId } = useMemo(
+    () => deriveReplyDetails(selectedThreadFeed, mobileProjection?.runs),
+    [selectedThreadFeed, mobileProjection?.runs],
+  );
   const handleSwitchBackFallbackModel = (fromSelection: ModelSelection) => {
     if (!props.canOperateThread) return;
     selectThreadModel(
@@ -1864,19 +1847,6 @@ function ThreadDetailBody(
       }),
     [historicalRuns, historicalProviders, historicalProviderInstances, messages],
   );
-  const runDurationMsByRunId = useMemo(() => {
-    const map = new Map<RunId, number>();
-    for (const run of historicalRuns ?? []) {
-      if (run.completedAt === null) continue;
-      const start = run.workStartedAt ?? run.startedAt;
-      if (start === null) continue;
-      const elapsed = DateTime.toEpochMillis(run.completedAt) - DateTime.toEpochMillis(start);
-      if (Number.isFinite(elapsed) && elapsed >= 0) {
-        map.set(run.id, elapsed);
-      }
-    }
-    return map;
-  }, [historicalRuns]);
   const completedFileChanges = useMemo(() => {
     if (!mobileProjection) return null;
     const completedRun = mobileProjection.runs.reduce<
@@ -2840,49 +2810,13 @@ function ThreadDetailBody(
           onSelectPrompt={handleSelectQuickPrompt}
         />
       ) : null}
-      {stepsSheetTarget !== null
-        ? (() => {
-            const activeSteps =
-              stepsSheetTarget.kind === "run"
-                ? steps.filter((item) => {
-                    if (item.runId !== stepsSheetTarget.runId) return false;
-                    const itemType = item.projectedItem.item.type;
-                    return (
-                      itemType !== "compaction" &&
-                      itemType !== "handoff" &&
-                      itemType !== "fork" &&
-                      itemType !== "thread_created" &&
-                      itemType !== "run_interrupt_request" &&
-                      itemType !== "run_interrupt_result"
-                    );
-                  })
-                : steps;
-            return (
-              <Sheet
-                title={gt("{count} steps", { count: activeSteps.length })}
-                onClose={() => setStepsSheetTarget(null)}
-              >
-                <LegendList
-                  renderScrollComponent={NativeScrollView}
-                  estimatedItemSize={46}
-                  data={activeSteps}
-                  keyExtractor={(item) => item.id}
-                  contentContainerClassName="px-4 pb-8"
-                  renderItem={({ item, index }) => (
-                    <View className="flex-row gap-3 border-b border-border px-1 py-3">
-                      <AppText className="text-sm tabular-nums text-foreground-muted">
-                        {index + 1}
-                      </AppText>
-                      <AppText selectable className="flex-1 text-sm text-foreground">
-                        {item.summary}
-                      </AppText>
-                    </View>
-                  )}
-                />
-              </Sheet>
-            );
-          })()
-        : null}
+      {stepsSheetTarget ? (
+        <ReplyStepsSheet
+          steps={steps}
+          runId={stepsSheetTarget.kind === "run" ? stepsSheetTarget.runId : null}
+          onClose={() => setStepsSheetTarget(null)}
+        />
+      ) : null}
       {outlineOpen && !props.draftMode ? (
         <ConversationOutlineSheet
           items={outlineItems}

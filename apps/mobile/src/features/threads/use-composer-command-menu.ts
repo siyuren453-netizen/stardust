@@ -495,7 +495,7 @@ export function useComposerCommandMenu({
         description: `${entry.isDraft ? gt("Draft", { $context: "pull request state" }) : messages(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
           entry.repository.toLowerCase() === pullRequestRepository?.toLowerCase()
             ? ""
-            : `${entry.repository} · `
+            : `${entry.repository}  `
         }${entry.title}`,
       }));
     }

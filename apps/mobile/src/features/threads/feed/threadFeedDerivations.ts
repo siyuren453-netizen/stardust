@@ -14,6 +14,7 @@ import type {
   ThreadFeedLatestRun,
 } from "../../../lib/threadActivity";
 import type { ThreadFeedRow } from "../pending-thread-feed";
+import { isReplyStep } from "./replyDetails";
 import type { RunFooterMetric } from "./types";
 
 /** Leads with why T3 Code compacted, when it did so without being asked. */
@@ -118,18 +119,7 @@ export function deriveRunMetricsByRunId(input: {
     if (entry.type === "activity-group") {
       let count = stepCountByRun.get(runId) ?? 0;
       for (const activity of entry.activities) {
-        const itemType = activity.projectedItem.item.type;
-        if (
-          itemType === "compaction" ||
-          itemType === "handoff" ||
-          itemType === "fork" ||
-          itemType === "thread_created" ||
-          itemType === "run_interrupt_request" ||
-          itemType === "run_interrupt_result"
-        ) {
-          continue;
-        }
-        count += 1;
+        if (isReplyStep(activity)) count += 1;
       }
       stepCountByRun.set(runId, count);
     }

@@ -2,7 +2,7 @@ import {
   resolveEnvironmentMachineName,
   type EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
-import { resolveToolHost } from "../../lib/tool-host";
+import { isPhoneLocalEnvironmentId } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   AssistantPreset,
@@ -633,14 +633,20 @@ export function resolveAssistantHubSheetAppearance(input: {
   };
 }
 
-export function resolveActiveAssistantEnvironment<
+export function resolveAssistantHosts<
   T extends {
     readonly environmentId: EnvironmentId;
-    readonly connection: { readonly phase: string };
+    readonly entry: { readonly enabled: boolean };
   },
->(environments: ReadonlyArray<T>, selectedEnvironmentId: EnvironmentId | null): T | null {
-  const { selected, hosts } = resolveToolHost(environments, selectedEnvironmentId);
-  return selected ?? (hosts.length === 1 ? (hosts[0] ?? null) : null);
+>(environments: readonly T[], selectedEnvironmentId: EnvironmentId | null) {
+  const hosts = environments.filter(
+    (host) => host.entry.enabled && !isPhoneLocalEnvironmentId(host.environmentId),
+  );
+  const active =
+    hosts.length === 1
+      ? hosts[0]
+      : hosts.find((host) => host.environmentId === selectedEnvironmentId);
+  return { hosts, active: active ?? null };
 }
 
 export function formatPreparedConnectionKey(
