@@ -40,7 +40,6 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { PrismEffortSlider } from "./PrismEffortSlider";
 import { galaxyEffortStops } from "./galaxyEffortLevels";
-import { prismColorAtRatio } from "./prismEffortScene";
 import {
   composerFloatingLayerProps,
   takeOpenTarget,
@@ -110,26 +109,14 @@ function columnControls(
   return { effort, others: controls.filter((control) => control !== effort) };
 }
 
-/** A small glowing dot coloured like the optical prism slider at this level. */
-function CosmicLevelDot(props: { ratio: number }) {
-  const color = prismColorAtRatio(props.ratio);
-  return (
-    <span
-      aria-hidden="true"
-      data-cosmic-level-dot
-      style={{ background: color, boxShadow: `0 0 6px ${color}` }}
-    />
-  );
-}
-
 /** Translated tier label for the effort tier pill inside the model trigger. */
-function CosmicTierPill(props: { ratio: number | null; word: string; state?: "On" | "Off" }) {
+function CosmicTierPill(props: { word: string; state?: "On" | "Off" }) {
   const uiText = useUiText();
   const label = props.state ? `${uiText(props.word)} ${uiText(props.state)}` : uiText(props.word);
   return (
     <Tooltip>
       <TooltipTrigger render={<span data-v9-cosmic-tier-pill />}>
-        {props.ratio !== null ? <CosmicLevelDot ratio={props.ratio} /> : null}
+        <GaugeIcon className="size-3.5" aria-hidden />
         <span data-composer-control-label className="max-w-20 truncate">
           {label}
         </span>
@@ -202,19 +189,6 @@ export function describeComposerEffort(
       ? ("On" as const)
       : ("Off" as const)
     : undefined;
-  // Where the picker's cosmic slider sits for this level, so the chip's dot matches its colour.
-  const sliderRatio = (() => {
-    if (reasoning?.type !== "select" || ultrathink) return null;
-    const choices = selectableProviderOptionChoices(reasoning);
-    if (choices.length < 2) return null;
-    const current = getDescriptorStringValue(
-      reasoning,
-      modelSelection,
-      traits.reportedModelSelection,
-    );
-    const index = choices.findIndex((choice) => choice.id === current);
-    return index < 0 ? null : index / (choices.length - 1);
-  })();
   const level = (() => {
     if (!compactTrack || effortDisplay !== "bars" || reasoning?.type !== "select" || ultrathink) {
       return undefined;
@@ -239,7 +213,7 @@ export function describeComposerEffort(
       modelSelection,
       traits.reportedModelSelection,
     );
-  if (!word && !glyph && sliderRatio === null && !fast && !display.ultracode && !contextWindow)
+  if (!word && !glyph && !fast && !display.ultracode && !contextWindow)
     return { suffix: null, detail };
   return {
     detail,
@@ -252,18 +226,9 @@ export function describeComposerEffort(
         )}
       >
         {level !== undefined ? null : word ? (
-          <CosmicTierPill
-            ratio={sliderRatio}
-            word={word}
-            {...(wordState !== undefined ? { state: wordState } : {})}
-          />
+          <CosmicTierPill word={word} {...(wordState !== undefined ? { state: wordState } : {})} />
         ) : glyph ? (
-          <>
-            {sliderRatio !== null ? <CosmicLevelDot ratio={sliderRatio} /> : null}
-            <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
-          </>
-        ) : sliderRatio !== null ? (
-          <CosmicLevelDot ratio={sliderRatio} />
+          <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
         ) : null}
         {fast ? <FastBolt ultra={display.speedLabel === "Ultrafast"} /> : null}
         {display.ultracode ? (

@@ -1,3 +1,7 @@
+import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { useDiffPanelStore } from "../../diffPanelStore";
+import { FilesIcon, ChevronRightIcon } from "lucide-react";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useUiText } from "~/i18n/useUiText";
 import { mentionsInternalBrand } from "~/lib/mentionsInternalBrand";
@@ -76,7 +80,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
 
   return (
     <>
-      <div className="relative min-w-0 text-sm leading-relaxed [&_.chat-markdown]:text-sm [&_.chat-markdown]:leading-relaxed">
+      <div className="relative min-w-0 text-stardust-card leading-relaxed [&_.chat-markdown]:text-stardust-card [&_.chat-markdown]:leading-relaxed">
         <MessageAuthorHeading>{author}</MessageAuthorHeading>
         {ctx.assistantResponseAvatar ? (
           <div aria-hidden className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">
@@ -272,6 +276,42 @@ export function AssistantMetaTimelineRow({
   );
 }
 
+function ChangedFilesRow({ message }: { message: ChatMessage }) {
+  const { threadRef, changesByMessage } = use(TimelineRowCtx);
+  const gt = useGT();
+  const summary = changesByMessage?.get(message.id);
+  if (
+    !threadRef ||
+    !summary ||
+    message.streaming ||
+    (summary.status !== "ready" && !summary.repositories?.length)
+  )
+    return null;
+  const { totals } = turnChanges(summary);
+  if (!totals.count) return null;
+  return (
+    <button
+      type="button"
+      data-turn-changes=""
+      className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-xl bg-muted px-4 text-sm font-semibold tabular-nums hover:bg-accent"
+      onClick={() => {
+        useDiffPanelStore.getState().selectTurn(threadRef, summary.runId);
+        useRightPanelStore.getState().open(threadRef, "diff");
+      }}
+    >
+      <FilesIcon className="size-4 shrink-0" />
+      <span className="me-auto truncate">
+        {gt("{count, plural, one {Changed {count} file} other {Changed {count} files}}", {
+          count: totals.count,
+        })}
+      </span>
+      <span className="text-diff-addition-foreground">+{totals.additions}</span>
+      <span className="text-diff-deletion-foreground">−{totals.deletions}</span>
+      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+    </button>
+  );
+}
+
 function AssistantMessageMeta({
   className,
   projectedItem,
@@ -291,43 +331,52 @@ function AssistantMessageMeta({
   const m = useMessages();
 
   return (
-    <div
-      data-assistant-message-meta=""
-      className={cn(
-        "flex min-w-0 items-center gap-2 text-xs tabular-nums transition-opacity duration-200 max-sm:gap-1",
-        alwaysVisible
-          ? "opacity-100"
-          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
-        className,
-      )}
-    >
-      {projectedItem && projectedItem.item.status !== "completed" ? (
-        <AssistantStatusBadge status={projectedItem.item.status} />
-      ) : null}
-      <AssistantCopyButton
-        message={message}
-        showCopyButton={showCopyButton}
-        streaming={copyStreaming}
-      />
-      {projectedItem?.item.type === "assistant_message" ? (
-        <AssistantForkButton projectedItem={projectedItem} />
-      ) : null}
-      {!message.streaming && projectedItem ? (
-        <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
-      ) : null}
-      {!message.streaming && (
-        <SharedTooltipTrigger
-          side="bottom"
-          render={
-            <p className="shrink-0 whitespace-nowrap text-muted-foreground text-xs tabular-nums" />
-          }
-          label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
-        >
-          {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
-        </SharedTooltipTrigger>
-      )}
-      <CrossModelTurnFooter projectedItem={projectedItem} message={message} />
-    </div>
+    <>
+      <div
+        data-assistant-message-meta=""
+        className={cn(
+          "flex min-w-0 items-center gap-2 text-xs tabular-nums transition-opacity duration-200 max-sm:gap-1",
+          alwaysVisible
+            ? "opacity-100"
+            : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
+          className,
+        )}
+      >
+        {projectedItem && projectedItem.item.status !== "completed" ? (
+          <AssistantStatusBadge status={projectedItem.item.status} />
+        ) : null}
+        <AssistantCopyButton
+          message={message}
+          showCopyButton={showCopyButton}
+          streaming={copyStreaming}
+        />
+        {projectedItem?.item.type === "assistant_message" ? (
+          <AssistantForkButton projectedItem={projectedItem} />
+        ) : null}
+        {!message.streaming && projectedItem ? (
+          <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
+        ) : null}
+        {!message.streaming && (
+          <SharedTooltipTrigger
+            side="bottom"
+            render={
+              <p className="shrink-0 whitespace-nowrap text-muted-foreground text-xs tabular-nums" />
+            }
+            label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}
+          >
+            {formatDayAwareTimestamp(
+              message.updatedAt,
+              ctx.timestampFormat,
+              undefined,
+              undefined,
+              m,
+            )}
+          </SharedTooltipTrigger>
+        )}
+        <CrossModelTurnFooter projectedItem={projectedItem} message={message} />
+      </div>
+      <ChangedFilesRow message={message} />
+    </>
   );
 }
 

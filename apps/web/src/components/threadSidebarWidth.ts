@@ -1,6 +1,5 @@
-// v3: the 48px PrimaryActivityRail lives outside the resizable thread sidebar again.
 export const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width_v3";
-const THREAD_SIDEBAR_DEFAULT_WIDTH = 236;
+const THREAD_SIDEBAR_DEFAULT_WIDTH = 300;
 const THREAD_SIDEBAR_MIN_WIDTH = 208;
 export const THREAD_MAIN_CONTENT_MIN_WIDTH = 600;
 

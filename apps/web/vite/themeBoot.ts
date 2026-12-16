@@ -1,5 +1,5 @@
+import { DESKTOP_THEMES } from "../src/themes/nativePalette";
 import {
-  DESKTOP_THEMES,
   ENABLE_STARDUST_THEME_MIGRATION,
   LEGACY_DESKTOP_THEMES,
   HIDDEN_DESKTOP_THEMES,

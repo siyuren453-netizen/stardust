@@ -47,7 +47,6 @@ import { GuestPendingMessages } from "../GuestShareControls";
 import type { MessagesTimelineHistoryControls } from "../MessagesTimeline";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "../QueuedRunsControl";
 import { SendFeedback } from "../SendFeedback";
-import { StardustParticles } from "../StardustParticles";
 import { TaskPlanSummary } from "../TaskPlanSummary";
 import type { taskTrailDetails } from "../taskTrailModel";
 import { ThreadNow } from "../ThreadNow";
@@ -352,9 +351,6 @@ export function ChatViewTimelineSection({
           props.assistantConversation ? "bg-card" : "bg-background",
         )}
       >
-        {props.isDraftHeroState && !props.embedded && !props.assistantConversation ? (
-          <StardustParticles busy={props.isWorking || props.isHiddenThread} />
-        ) : null}
         {props.timelineEmpty && !props.threadDetailLoading
           ? props.assistantConversation?.greeting
           : null}

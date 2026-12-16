@@ -1,7 +1,4 @@
 html:root[data-platform="windows"] {
-  --font-sans:
-    "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui,
-    sans-serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;
 }
 

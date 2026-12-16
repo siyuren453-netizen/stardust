@@ -1,5 +1,4 @@
 import {
-  useEffect,
   useRef,
   type CSSProperties,
   type MouseEvent,
@@ -7,18 +6,10 @@ import {
   type WheelEvent,
 } from "react";
 import { useUiText } from "~/i18n/useUiText";
-import { useRenderedAppearance } from "../../hooks/useTheme";
-import { StardustMark } from "../sidebar/StardustMark";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { GALAXY_EFFORT_LABELS, namedGalaxyEffortLevel } from "./galaxyEffortLevels";
-import {
-  PRISM_THUMB_PAD,
-  mountPrismEffortMotion,
-  playPrismChime,
-  prismColorAtRatio,
-  prismGlowAtRatio,
-  type PrismMotionController,
-} from "./prismEffortScene";
+import { playPrismChime } from "./prismEffortChime";
+const PRISM_THUMB_PAD = 24;
 import "./prismEffort.css";
 
 export interface PrismEffortOption {
@@ -49,7 +40,6 @@ export function PrismEffortSlider({
   onChange: (id: string) => void;
 }) {
   const ui = useUiText();
-  const appearance = useRenderedAppearance();
   const foundIndex = options.findIndex((option) => option.id === value);
   const index = Math.max(
     0,
@@ -61,45 +51,7 @@ export function PrismEffortSlider({
   const text = resolvePrismEffortLabel(choice, ui);
   const label = ui("Reasoning effort");
 
-  const stageRef = useRef<HTMLDivElement>(null);
-  const motionRef = useRef<PrismMotionController | null>(null);
   const dragBoundsRef = useRef<DOMRect | null>(null);
-  const prevIndexRef = useRef(index);
-  const initialStateRef = useRef({ position, index, count });
-  const shiftTimerRef = useRef<number | null>(null);
-
-  function attachHost(host: HTMLDivElement | null) {
-    if (!host) return;
-    const init = initialStateRef.current;
-    const scene = mountPrismEffortMotion(host, init.position, init.index, init.count);
-    motionRef.current = scene;
-    return () => {
-      if (shiftTimerRef.current !== null) window.clearTimeout(shiftTimerRef.current);
-      scene.dispose();
-      motionRef.current = null;
-    };
-  }
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs external option updates into the imperative Canvas 2D scene
-  useEffect(() => {
-    const prev = prevIndexRef.current;
-    prevIndexRef.current = index;
-    if (!dragBoundsRef.current) {
-      motionRef.current?.move(position, false, index, count);
-    }
-    if (prev !== index) {
-      const up = index > prev;
-      motionRef.current?.triggerShift(up);
-      if (up && stageRef.current) {
-        stageRef.current.dataset.shiftPop = "";
-        if (shiftTimerRef.current !== null) window.clearTimeout(shiftTimerRef.current);
-        shiftTimerRef.current = window.setTimeout(() => {
-          if (stageRef.current) delete stageRef.current.dataset.shiftPop;
-          shiftTimerRef.current = null;
-        }, 110);
-      }
-    }
-  }, [position, index, count]);
 
   function select(next: number, withSound = true) {
     if (disabled) return;
@@ -122,7 +74,6 @@ export function PrismEffortSlider({
       Math.max(0, (event.clientX - rect.left - pad) / Math.max(1, rect.width - pad * 2)),
     );
     const nearest = Math.round(ratio * (count - 1));
-    motionRef.current?.move(ratio, true, nearest, count);
     select(nearest, true);
   }
 
@@ -135,39 +86,17 @@ export function PrismEffortSlider({
     select(index + (delta > 0 ? 1 : -1), true);
   }
 
-  const accentColor = prismColorAtRatio(position);
-  const accentGlow = prismGlowAtRatio(position, 0.8);
-
   return (
-    <div
-      data-pe="root"
-      data-mode={appearance}
-      ref={attachHost}
-      onPointerEnter={() => motionRef.current?.wake()}
-      onFocus={() => motionRef.current?.wake()}
-    >
+    <div data-pe="root">
       <div data-pe="head">
-        <span data-pe="title">
-          <StardustMark className="size-[11px] shrink-0 opacity-92" />
-          {label}
-        </span>
+        <span data-pe="title">{label}</span>
         {choice?.description ? (
           <SharedTooltipTrigger render={<span data-pe="pill" />} label={choice.description}>
-            <span
-              aria-hidden="true"
-              data-pe="dot"
-              style={{ background: accentColor, boxShadow: `0 0 8px ${accentGlow}` }}
-            />
             <span data-pe="val">{text}</span>
             {choice.isDefault ? <span data-pe="default-tag">{ui("Default")}</span> : null}
           </SharedTooltipTrigger>
         ) : (
           <span data-pe="pill">
-            <span
-              aria-hidden="true"
-              data-pe="dot"
-              style={{ background: accentColor, boxShadow: `0 0 8px ${accentGlow}` }}
-            />
             <span data-pe="val">{text}</span>
             {choice?.isDefault ? <span data-pe="default-tag">{ui("Default")}</span> : null}
           </span>
@@ -175,7 +104,6 @@ export function PrismEffortSlider({
       </div>
 
       <div
-        ref={stageRef}
         data-pe="stage"
         style={{ "--pe-pos": position } as CSSProperties}
         role="slider"
@@ -222,10 +150,11 @@ export function PrismEffortSlider({
         onLostPointerCapture={(event) => {
           delete event.currentTarget.dataset.dragging;
           dragBoundsRef.current = null;
-          motionRef.current?.move(position, false, index, count);
         }}
       >
-        <canvas data-pe="canvas" aria-hidden="true" />
+        <div data-pe="track" aria-hidden="true">
+          <span />
+        </div>
       </div>
 
       {options.length <= 6 ? (
@@ -248,12 +177,7 @@ export function PrismEffortSlider({
               onMouseDown: (event: MouseEvent<HTMLButtonElement>) => event.preventDefault(),
               onClick: () => select(i, true),
             };
-            const buttonContent = (
-              <>
-                {optionText}
-                {option.isDefault ? <span data-pe="def-dot" aria-hidden="true" /> : null}
-              </>
-            );
+            const buttonContent = <>{optionText}</>;
             if (!tooltip) {
               return (
                 <button key={option.id} {...buttonProps}>

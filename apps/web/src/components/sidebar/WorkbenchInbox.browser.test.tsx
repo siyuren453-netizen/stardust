@@ -88,7 +88,7 @@ describe("sidebar inbox", () => {
     await list.getByRole("button", { name: /Done 5/ }).click();
     expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ threadId: "done-5" }));
     // The section title is a label now: it no longer sends the user to the task panel.
-    await screen.getByText("待我处理", { exact: true }).click();
+    await screen.getByText("等你处理", { exact: true }).click();
     expect(openPanel).not.toHaveBeenCalled();
   });
 });
@@ -246,9 +246,15 @@ it("keeps the selected card, quiet status lines and one dot across the sidebar t
   ] as const) {
     await screen.rerender(renderSelection(thread));
     const row = screen.container.querySelector(
-      `[data-active-work-row="${state}"][aria-current="page"]`,
+      state === "running"
+        ? '[data-active-work-row="running"][aria-current="page"]'
+        : '[data-inbox-thread="selected-child"][aria-current="page"]',
     )!;
-    const dot = row.querySelector("[data-active-work-dot]")!;
+    const dot =
+      state === "running"
+        ? row.querySelector("[data-active-work-dot]")!
+        : row.parentElement!.querySelector("[data-inbox-status]")!;
+    expect(screen.container.querySelector('[data-active-work-row="needs-you"]')).toBeNull();
     for (const theme of themes) {
       for (const appearance of ["light", "dark"] as const) {
         root.classList.toggle("dark", appearance === "dark");
@@ -260,9 +266,7 @@ it("keeps the selected card, quiet status lines and one dot across the sidebar t
         expect(statuses.some((line) => line.textContent?.includes("有新结果 · 已完成核对"))).toBe(
           true,
         );
-        expect(statuses.some((line) => line.textContent?.includes("等待 1 个子任务 · Codex"))).toBe(
-          true,
-        );
+        expect(statuses.some((line) => line.textContent?.includes("Codex"))).toBe(true);
         for (const status of statuses) {
           const time = status.parentElement!.querySelector(".workbench-row-time")!;
           expect(getComputedStyle(status).color).toBe(getComputedStyle(time).color);

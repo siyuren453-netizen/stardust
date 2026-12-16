@@ -18,7 +18,7 @@ import type {
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
-import { T, Var, type useGT } from "gt-react";
+import { T, Var, type useGT, type useMessages } from "gt-react";
 import { BuildingIcon, ReplyIcon } from "lucide-react";
 import type { MouseEvent } from "react";
 import { m } from "~/i18n/messages";
@@ -37,7 +37,7 @@ import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachmen
 import { useRightPanelStore } from "~/rightPanelStore";
 import { readThreadShell } from "~/state/entities";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../../composerDraftStore";
-import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../../composerPlaceholder";
+import { DEFAULT_COMPOSER_PLACEHOLDER, FOLLOW_UP_PLACEHOLDER } from "../../../composerPlaceholder";
 import type { useAttachmentUploadStore } from "../../../lib/attachmentUploadQueue";
 import { assistantCitationNavigation } from "../../../lib/assistantCitationNavigation";
 import type { TerminalContextDraft } from "../../../lib/terminalContext";
@@ -377,7 +377,8 @@ export function deriveComposerPlaceholder(input: {
   readonly showProviderUnavailable: boolean;
   readonly assistantPlaceholder: string | undefined;
   readonly offeredPromptSuggestion: string | null;
-  readonly isMobileViewport: boolean;
+  readonly newThread: boolean;
+  readonly messages: ReturnType<typeof useMessages>;
   readonly gt: ReturnType<typeof useGT>;
   readonly uiText: ReturnType<typeof useUiText>;
 }): string {
@@ -401,8 +402,6 @@ export function deriveComposerPlaceholder(input: {
   return (
     input.assistantPlaceholder ??
     input.offeredPromptSuggestion ??
-    (input.isMobileViewport
-      ? gt("Tell Stardust your idea...")
-      : uiText(DEFAULT_COMPOSER_PLACEHOLDER))
+    input.messages(input.newThread ? DEFAULT_COMPOSER_PLACEHOLDER : FOLLOW_UP_PLACEHOLDER)
   );
 }

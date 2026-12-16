@@ -1119,9 +1119,7 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
                 onRefresh={noop}
                 onOpenUsage={noop}
               />
-              <span className="shell-host-cpu" style={{ width: 210 }}>
-                CPU 18% · 内存 62%
-              </span>
+              <span style={{ width: 210 }}>CPU 18% · 内存 62%</span>
             </footer>
           );
         }
@@ -1254,7 +1252,7 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
             onRefresh={onRefresh}
             onOpenUsage={noop}
           />
-          <span className="shell-host-cpu">
+          <span>
             <span aria-hidden className="size-1.5" />
             <span>Host</span>
             <span data-slot="sidebar-host-metrics">CPU 24% · Memory 90%</span>
@@ -1268,7 +1266,7 @@ describe("sidebar quota card & auto-cached custom API relay balance", () => {
       "[data-sidebar-quota-trigger]",
     )!;
     const first = trigger.querySelector<HTMLElement>("[data-shell-quota-service]")!;
-    expect(first.innerText).toContain("Magpie 智能");
+    expect(first.innerText).toContain("Codex 账号池");
     expect(first.innerText).toContain("上次");
     expect(first.innerText).toContain("72%");
     expect(first.innerText).toContain("62%");

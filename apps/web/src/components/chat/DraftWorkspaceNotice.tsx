@@ -56,6 +56,7 @@ export function DraftWorkspaceNotice({
   project,
   workspacePath,
   canChange,
+  compact,
   workspaceControl,
   environmentControl,
 }: {
@@ -63,6 +64,7 @@ export function DraftWorkspaceNotice({
   project: Project;
   workspacePath: string;
   canChange: () => boolean;
+  compact?: boolean;
   workspaceControl?: ReactNode;
   environmentControl?: ReactNode;
 }) {
@@ -237,12 +239,14 @@ export function DraftWorkspaceNotice({
           }
         >
           <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.6} />
-          <span className="max-w-56 truncate">
-            {categoryLabel ? (
-              <span className="text-muted-foreground">{categoryLabel} · </span>
-            ) : null}
-            {folderName}
-          </span>
+          {(!compact || categoryLabel) && (
+            <span className="max-w-56 truncate">
+              {categoryLabel ? (
+                <span className="text-muted-foreground">{categoryLabel} · </span>
+              ) : null}
+              {folderName}
+            </span>
+          )}
           <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
         </PopoverTrigger>
         <PopoverPopup

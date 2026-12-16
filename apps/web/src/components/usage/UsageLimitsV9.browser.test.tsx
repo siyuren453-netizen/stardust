@@ -266,11 +266,16 @@ it("shows the available Magpie quota without an empty hero or a disabled login p
   await using screen = await render(
     <UsageLimitsPooled presentations={presentations as never} now={now} />,
   );
-  expect(screen.container.textContent).toContain("Magpie 智能");
-  expect(screen.container.textContent).toContain("8/12 个账号有额度");
+  expect(screen.container.textContent).not.toContain("Magpie 智能");
+  expect(screen.container.querySelector('[data-lv9="risk-hero"]')).toBeNull();
+  expect(screen.container.textContent).toContain("Codex 账号池");
+  expect(screen.container.textContent).toContain("12 个账号，8 个可用");
   expect(screen.container.textContent).toContain("40%");
   expect(screen.container.textContent).not.toContain("暂时读不到额度");
   expect(screen.container.querySelector("[data-usage-cursor-notice]")).toBeNull();
+  await userEvent.click(
+    screen.container.querySelector<HTMLButtonElement>("[data-quota-accounts-toggle]")!,
+  );
   expect(screen.container.querySelector<HTMLTimeElement>("[data-usage-card] time")?.dateTime).toBe(
     at(0),
   );
@@ -306,9 +311,9 @@ it("renders V11 sorted cards, health hero chip flash, V13 pace meters, tray live
   ).toBe(true);
 
   // 3. V13: each window is one meter with a time mark; the card flips 180° to its burn curve and back.
-  const meters = screen.container.querySelectorAll('#usage-limit-codex [data-lv9~="v13-meter"]');
+  const meters = screen.container.querySelectorAll("#usage-limit-codex [data-quota-meter]");
   expect(meters).toHaveLength(2);
-  expect(meters[0]!.querySelector('[data-lv9~="v13-fill"]')).not.toBeNull();
+  expect(meters[0]!.querySelector("[data-quota-fill]")).not.toBeNull();
   expect(meters[0]!.querySelector("[data-usage-pace]")).not.toBeNull();
   const flipBtn = screen.container.querySelector<HTMLButtonElement>(
     '#usage-limit-codex [data-lv9~="flip-icon-btn"]',
@@ -332,7 +337,7 @@ it("renders V11 sorted cards, health hero chip flash, V13 pace meters, tray live
   const trayShell = screen.container.querySelector("[data-usage-reset-tray-shell]")!;
   expect(trayShell.hasAttribute("data-open")).toBe(true);
   expect(
-    screen.container.querySelectorAll('#usage-limit-codex [data-lv9~="v13-preview"]').length,
+    screen.container.querySelectorAll("#usage-limit-codex [data-quota-preview]").length,
   ).toBeGreaterThan(0);
   expect(screen.container.querySelector("[data-timeline-gap-preview]")).not.toBeNull();
 
@@ -456,10 +461,10 @@ it("V14 caps cards at two windows, reorders from the keyboard, remembers it and 
       );
     // The unused shared pool leaves the card; the footer counts it instead.
     const agyCard = screen.container.querySelector("#usage-limit-antigravity")!;
-    expect(agyCard.querySelectorAll('[data-lv9~="v13-row"]')).toHaveLength(2);
+    expect(agyCard.querySelectorAll("[data-quota-reading]")).toHaveLength(2);
     expect(agyCard.querySelector('[data-lv9~="more-windows"]')?.textContent).toBe("另有 1 个窗口");
     for (const card of screen.container.querySelectorAll("[data-usage-card]"))
-      expect(card.querySelectorAll('[data-lv9~="v13-row"]').length).toBeLessThanOrEqual(2);
+      expect(card.querySelectorAll("[data-quota-reading]").length).toBeLessThanOrEqual(2);
 
     const auto = order();
     expect(auto).toEqual(["antigravity", "claudeAgent", "codex"]);
@@ -496,7 +501,7 @@ it.each(["light", "dark"] as const)(
   async (appearance) => {
     using _locale = testUiLocale("zh-CN");
     using _theme = appleLightTheme();
-    applyThemePalette("apple", appearance);
+    applyThemePalette("stardust", appearance);
     const presentations = fixturePresentations() as never;
     await using screen = await render(
       <UsageLimitsPooled presentations={presentations} now={now} />,
@@ -504,16 +509,22 @@ it.each(["light", "dark"] as const)(
     for (const width of [360, 393, 430, 768, 1280]) {
       await page.viewport(width, 900);
       const cards = screen.container.querySelectorAll("[data-quota-vessel]");
+      const group = screen.container.querySelector<HTMLElement>("[data-quota-group]")!;
+      const columns = getComputedStyle(group).gridTemplateColumns.split(" ");
+      expect(columns).toHaveLength(group.clientWidth >= 720 ? 2 : 1);
+      expect(group.scrollWidth).toBeLessThanOrEqual(group.clientWidth + 1);
       expect(cards.length).toBeGreaterThan(1);
       for (const card of cards) {
         const header = card.querySelector("[data-usage-limit-header]")!.getBoundingClientRect();
-        const figure = card.querySelector('[data-lv9~="v13-figure"]')!.getBoundingClientRect();
-        const verdict = card.querySelector("[data-usage-verdict]")!.getBoundingClientRect();
         const rows = card.querySelector("[data-usage-limit-windows]")!.getBoundingClientRect();
         expect(header.top - card.getBoundingClientRect().top).toBeLessThan(30);
-        expect(figure.top).toBeGreaterThanOrEqual(header.bottom);
-        expect(verdict.top).toBeGreaterThanOrEqual(figure.bottom);
-        expect(rows.top).toBeGreaterThanOrEqual(verdict.bottom);
+        expect(rows.top).toBeGreaterThanOrEqual(header.bottom);
+        for (const figure of card.querySelectorAll("[data-usage-figure]")) {
+          const box = figure.getBoundingClientRect();
+          expect(box.top).toBeGreaterThanOrEqual(rows.top);
+          expect(box.bottom).toBeLessThanOrEqual(rows.bottom);
+        }
+        expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
         expect(rows.bottom).toBeLessThanOrEqual(card.getBoundingClientRect().bottom);
       }
     }

@@ -1,7 +1,8 @@
+import { DESKTOP_THEMES } from "./themes/nativePalette";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import indexHtml from "../index.html?raw";
-import { DESKTOP_THEMES, HIDDEN_DESKTOP_THEMES } from "@t3tools/shared/themePalettes";
+import { HIDDEN_DESKTOP_THEMES } from "@t3tools/shared/themePalettes";
 import { injectThemeBootData } from "../vite/themeBoot";
 import {
   CUSTOM_THEMES_STORAGE_KEY,

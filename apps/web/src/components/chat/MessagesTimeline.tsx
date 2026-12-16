@@ -1276,6 +1276,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timestampFormat,
     routeThreadKey,
     threadRef: citationThreadRef,
+    changesByMessage: new Map(
+      turnDiffSummaries.flatMap((summary) =>
+        summary.assistantMessageId ? [[summary.assistantMessageId, summary] as const] : [],
+      ),
+    ),
     markdownCwd,
     resolvedTheme,
     workspaceRoot,

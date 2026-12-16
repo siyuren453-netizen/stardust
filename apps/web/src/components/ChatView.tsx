@@ -1142,6 +1142,7 @@ export default function ChatView(props: ChatViewProps) {
           onOpenRelatedThread={runs.lifecycle.onOpenRelatedThreadStable}
           onNewThreadInProject={viewActions.handleNewThreadInActiveProjectStable}
           activeDraftLogicalProjectKey={activeDraftLogicalProjectKey}
+          onOpenFiles={workspace.rightPanelActions.addFilesSurfaceStable}
           onOpenDraftProjectSettings={viewActions.handleOpenDraftProjectSettingsStable}
           threadFindEnabled={runs.threadFindEnabled}
           onFindInThread={runs.openThreadFindStable}

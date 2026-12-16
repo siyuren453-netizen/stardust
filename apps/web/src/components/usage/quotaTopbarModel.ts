@@ -1049,7 +1049,7 @@ function summarizeHttpQuotaSource(
 ): SidebarHttpQuotaCardItem {
   const quotaAccountsList = source.quotaAccounts ?? [];
   const magpie = magpieQuotaSummary(source);
-  const name = magpie?.name ?? source.label;
+  const name = magpie ? quotaPanelText("Codex account pool") : source.label;
   let resetPassed = false;
   const groups = new Map<
     string,
@@ -1262,7 +1262,7 @@ export function buildSidebarQuotaSummaryRows(input: {
       ...(source.error !== undefined ? { statusMessage: source.error } : {}),
       tooltip: formatSummaryTooltip({
         label: source.magpieSummary
-          ? `Codex · ${source.label} · ${source.magpieSummary}`
+          ? `${quotaPanelText("Codex account pool")} · ${source.magpieSummary}`
           : source.label,
         accountCount,
         remainingPercent: remaining,

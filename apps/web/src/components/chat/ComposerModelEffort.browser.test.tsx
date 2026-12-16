@@ -113,10 +113,10 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
 
   const slider = screen.getByRole("slider", { name: "Reasoning effort" });
   await expect.element(slider).toHaveAttribute("aria-valuemax", "2");
-  const canvas = slider.element().querySelector('[data-pe="canvas"]')!;
+  expect(slider.element().querySelector("canvas")).toBeNull();
   const block = slider.element().closest('[data-pe="root"]')!;
-  expect(slider.element().getBoundingClientRect().height).toBe(46);
-  expect(canvas.getBoundingClientRect().width).toBeGreaterThan(
+  expect(slider.element().getBoundingClientRect().height).toBe(44);
+  expect(slider.element().getBoundingClientRect().width).toBeGreaterThan(
     block.getBoundingClientRect().width * 0.9,
   );
   await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeInTheDocument();

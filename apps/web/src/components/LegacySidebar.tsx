@@ -818,9 +818,6 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
                     <ThreadProviderEntriesContext.Provider value={providerEntriesByEnv}>
                       <ThreadSubagentSummaryContext.Provider value={subagentSummaryByKey}>
                         <SidebarProjectsContent
-                          threadCount={
-                            activeFilteredThreads.filter((thread) => !thread.archivedAt).length
-                          }
                           attachInteraction={categoryOrder.attachInteraction}
                           workbenchInbox={
                             <WorkbenchInbox
@@ -828,6 +825,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
                               projects={allProviderSortedProjects}
                               activeKey={routeThreadKey}
                               navigate={navigateFromOverview}
+                              showRecent={!activeOnlyFilter}
                               collapsibleActiveWork
                             />
                           }

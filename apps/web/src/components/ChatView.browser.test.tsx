@@ -614,7 +614,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it("greets a new draft in Stardust's own words, with the project name in the sentence", async () => {
+it("keeps the project picker on a new draft without a greeting or hero artwork", async () => {
   using _style = captureWorkbenchStyle();
   await page.viewport(1280, 800);
   using _environment = installFakeEnvironment([]);
@@ -632,12 +632,11 @@ it("greets a new draft in Stardust's own words, with the project name in the sen
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
 
-  const heading = page.getByRole("heading", { level: 1 });
-  await expect.element(heading).toBeVisible();
   await vi.waitFor(() => {
-    const text = heading.element().textContent ?? "";
-    expect(JSON.stringify(text)).toMatch(/微光已就位。今天在render点亮什么？/);
+    expect(document.querySelector("[data-draft-project-trigger]")?.textContent).toContain("render");
   });
+  expect(document.querySelector("[data-stardust-heading], [data-stardust-sky]")).toBeNull();
+  await expect.element(page.getByText(/微光已就位/)).not.toBeInTheDocument();
   await expect.element(page.getByText("把想法交给微光，慢慢聚成星系。")).not.toBeInTheDocument();
 });
 
@@ -1590,7 +1589,11 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await userEvent.click(mainEditor);
   await userEvent.keyboard("main draft");
 
-  await userEvent.click(screen.getByRole("button", { name: otherSide.title, exact: true }));
+  await userEvent.click(
+    screen
+      .getByRole("region", { name: "Workspace panel: Thread" })
+      .getByRole("button", { name: otherSide.title, exact: true }),
+  );
   const otherEditor = screen.getByRole("textbox", {
     name: `Message ${otherSide.title}`,
     exact: true,
@@ -1599,7 +1602,11 @@ it("selecting a side-chat tab focuses that side chat's composer", async () => {
   await userEvent.keyboard("other draft");
   await expect.element(otherEditor).toHaveTextContent("other draft");
 
-  await userEvent.click(screen.getByRole("button", { name: side.title, exact: true }));
+  await userEvent.click(
+    screen
+      .getByRole("region", { name: "Workspace panel: Thread" })
+      .getByRole("button", { name: side.title, exact: true }),
+  );
   await expect.element(sideEditor).toHaveFocus();
   await expect.element(mainEditor).toHaveTextContent("main draft");
 });
@@ -1678,7 +1685,9 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     await expect.element(image).not.toBeInTheDocument();
   };
   // The tab opens once the start finished; until then `/side` refuses another side chat.
-  const sideChatTabs = page.getByRole("button", { name: "Side chat", exact: true });
+  const sideChatTabs = page
+    .getByRole("region", { name: "Workspace panel: Thread" })
+    .getByRole("button", { name: "Side chat", exact: true });
   const sentMessage = async (fields: Record<string, unknown>, openTabs: number) => {
     await vi.waitFor(() =>
       expect(dispatchedCommands()).toContainEqual(

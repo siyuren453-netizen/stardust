@@ -1,3 +1,6 @@
+import { ChevronRightIcon } from "lucide-react";
+import { AccountCount, QuotaReading } from "./QuotaReadings";
+import { formatQuotaResetCountdown } from "./quotaPanelPresentation";
 import { QuotaNextRefill } from "./QuotaNextRefill";
 import "./limitsV9.css";
 import { CornerUpLeftIcon, RotateCwIcon } from "lucide-react";
@@ -31,7 +34,6 @@ import {
 } from "./usageQuotaPresentation";
 
 const formatNumber = (n: number) => String(Math.round(n));
-const formatPercent = (n: number) => `${Math.round(n)}%`;
 export const quotaStateText = {
   early: "Runs out early",
   tight: "Running low",
@@ -108,6 +110,8 @@ export function UsageLimitRings({
   now,
   label,
   fullLabel = label,
+  totalAccounts = pool.accounts.length,
+  availableAccounts,
   poolId,
   flashHighlighted = false,
   runsOutToday = false,
@@ -122,6 +126,8 @@ export function UsageLimitRings({
   readonly now: number;
   readonly label: string;
   /** The name with its driver, shown on hover when the label is cut short. */
+  readonly totalAccounts?: number;
+  readonly availableAccounts?: number;
   readonly fullLabel?: string | undefined;
   readonly poolId?: string | undefined;
   readonly flashHighlighted?: boolean | undefined;
@@ -246,13 +252,6 @@ export function UsageLimitRings({
     if (tone === null) return text("Forecast unavailable");
     return tone === "ok" ? text("Lasts until reset") : qt("Running low");
   })();
-  const tightestLabel = tightest
-    ? summaryQuotaWindowLabel(
-        { ...tightest, windowDurationMins: tightestWindow?.windowDurationMins },
-        qt,
-      )
-    : null;
-
   return (
     <div
       data-lv9-root=""
@@ -268,7 +267,6 @@ export function UsageLimitRings({
       <div data-lv9="vessel-tilt">
         <div data-lv9="vessel-flip">
           <div data-lv9="vessel-face" aria-hidden={flipped || undefined}>
-            <div data-lv9="vessel-sheen" aria-hidden="true" />
             <div data-lv9="vessel-content">
               <button
                 type="button"
@@ -277,143 +275,63 @@ export function UsageLimitRings({
                 aria-label={copy("View all {provider} quota windows", { provider: label })}
                 onClick={() => setOpen(true)}
               />
-              <div data-lv9="v-head" data-usage-limit-header>
-                <span data-lv9="logo-slot">
-                  <ProviderInstanceIcon
-                    driverKind={pool.driver}
-                    displayName={label}
-                    className="size-3.5"
-                    iconClassName="size-3.5"
-                  />
-                </span>
-                <div data-lv9="v-title-col">
-                  <div data-lv9="v-title">
-                    <Tooltip>
-                      <TooltipTrigger render={<span className="usage-limit-brand-name" />}>
-                        {label}
-                      </TooltipTrigger>
-                      <TooltipPopup data-usage-portal side="top">
-                        {fullLabel}
-                      </TooltipPopup>
-                    </Tooltip>
-                  </div>
+              <div data-quota-provider-heading="" data-usage-limit-header>
+                <ProviderInstanceIcon
+                  driverKind={pool.driver}
+                  displayName={label}
+                  className="size-5"
+                  iconClassName="size-5"
+                />
+                <div className="min-w-0 flex-1">
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="block truncate" />}>
+                      {label}
+                    </TooltipTrigger>
+                    <TooltipPopup data-usage-portal side="top">
+                      {fullLabel}
+                    </TooltipPopup>
+                  </Tooltip>
+                  <AccountCount total={totalAccounts} available={availableAccounts} />
                 </div>
+                <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               </div>
-              <button
-                type="button"
-                data-lv9="v13-figure"
-                data-tone={tone ?? undefined}
-                data-state={state}
-                tabIndex={flipped ? -1 : 0}
-                aria-label={copy("{provider} quota forecast", { provider: label })}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setOpen(true);
-                }}
-              >
-                <b data-lv9="num" data-usage-figure>
-                  {hasOnlyBlockedAccounts ? null : remaining === null ? (
-                    "?"
-                  ) : (
-                    <UsageCount value={remaining} format={formatPercent} />
-                  )}
-                </b>
-                {tightestLabel ? (
-                  <span>{qt("{window} remaining", { window: tightestLabel })}</span>
-                ) : null}
-              </button>
-              <div data-lv9="v13-verdict" data-tone={tone ?? undefined} data-usage-verdict>
-                {verdict}
-              </div>
-              <div data-lv9="v13-rows" data-usage-limit-windows>
-                {blockedAccounts ? (
-                  <div className="relative z-4 max-h-20 overflow-y-auto">{blockedAccounts}</div>
-                ) : null}
+              <div data-usage-limit-windows>
                 {cardRows.map((w) => {
-                  const pct = Math.round(w.remainingPercent);
-                  const isUnused = pool.driver === "antigravity" && !w.id.startsWith("gemini-");
                   const memberWindow = w.members[0]?.window;
-                  const winRunOutAt =
-                    memberWindow && !staleLabel && !isUnused
-                      ? (quotaEarlyRunout(memberWindow, now)?.runOutAt ?? null)
-                      : null;
-                  const winGapMs =
-                    winRunOutAt === null
-                      ? null
-                      : Date.parse(memberWindow?.resetsAt ?? "") - Math.max(now, winRunOutAt);
-                  const winTone =
-                    isUnused || staleLabel || !memberWindow ? null : windowTone(memberWindow, now);
-                  const isPreviewRefill = Boolean(previewAffectedWindowIds?.has(w.id)) && pct < 100;
-                  const paceLeft =
-                    memberWindow && !isUnused && !staleLabel
-                      ? paceRemainingPercent(memberWindow, now)
-                      : null;
+                  const reset = memberWindow
+                    ? formatQuotaResetCountdown(memberWindow, now, qt, "header")
+                    : null;
                   return (
-                    <div
-                      key={`${w.kind}:${w.id}`}
-                      data-lv9="v13-row"
-                      data-t3-unused={isUnused || undefined}
-                      data-tone={winTone ?? undefined}
-                    >
-                      <div data-lv9="cap-row-head">
-                        <span data-lv9="cap-row-name">
-                          {summaryQuotaWindowLabel(
-                            { ...w, windowDurationMins: memberWindow?.windowDurationMins },
-                            qt,
-                          )}
-                          {isUnused ? (
-                            <span data-lv9="cap-row-reset">
-                              {" · "}
-                              {text("Stardust does not use this")}
-                            </span>
-                          ) : winGapMs !== null ? (
-                            <span data-lv9="cap-row-reset">
-                              {" · "}
-                              {gapText(qt, winGapMs)}
-                            </span>
-                          ) : null}
-                        </span>
-                        <span data-lv9="cap-row-val num">
-                          {pct}%
-                          {isPreviewRefill ? <span data-lv9="cap-row-next"> → 100%</span> : null}
-                        </span>
-                      </div>
-                      <div data-lv9="v13-meter" aria-hidden="true">
-                        <span
-                          data-lv9="v13-fill"
-                          style={{
-                            width: `${Math.max(0, Math.min(100, pct))}%`,
-                            background: winTone === null ? "var(--fg-3)" : TONE_COLOR[winTone],
-                          }}
-                        />
-                        {isPreviewRefill ? (
-                          <span
-                            data-lv9="v13-preview"
-                            style={{ left: `${pct}%`, width: `${100 - pct}%` }}
-                          />
-                        ) : null}
-                        {paceLeft !== null ? (
-                          <span
-                            data-lv9="v13-tick"
-                            data-usage-pace
-                            style={{ left: `${Math.max(1, Math.min(99, paceLeft))}%` }}
-                          />
-                        ) : null}
-                      </div>
-                    </div>
+                    <QuotaReading
+                      key={w.kind + ":" + w.id}
+                      label={summaryQuotaWindowLabel(
+                        { ...w, windowDurationMins: memberWindow?.windowDurationMins },
+                        qt,
+                      )}
+                      remaining={w.remainingPercent}
+                      reset={<QuotaNextRefill window={w} now={now} fallback={reset} />}
+                      pace={
+                        memberWindow && !staleLabel ? paceRemainingPercent(memberWindow, now) : null
+                      }
+                      preview={
+                        Boolean(previewAffectedWindowIds?.has(w.id)) && w.remainingPercent < 100
+                      }
+                    />
                   );
                 })}
+                {!hasOnlyBlockedAccounts && remaining === null ? (
+                  <strong data-usage-figure>?</strong>
+                ) : null}
               </div>
+              {verdict && (tone !== "ok" || staleLabel || runsOutToday || gapMs !== null) ? (
+                <p data-usage-verdict className="text-xs text-warning-foreground">
+                  {verdict}
+                </p>
+              ) : null}
+              {blockedAccounts ? (
+                <div className="max-h-20 overflow-y-auto">{blockedAccounts}</div>
+              ) : null}
               <div data-lv9="cap-foot" className="usage-limit-action-slot">
-                <span data-limit-countdown>
-                  <QuotaNextRefill
-                    window={tightest}
-                    now={now}
-                    fallback={
-                      primaryResetShort ? text("Resets {time}", { time: primaryResetShort }) : null
-                    }
-                  />
-                </span>
                 {hiddenRows > 0 ? (
                   <span data-lv9="more-windows">
                     {text(hiddenRows === 1 ? "{count} more window" : "{count} more windows", {
@@ -452,7 +370,6 @@ export function UsageLimitRings({
           </div>
 
           <div data-lv9="vessel-face back" aria-hidden={!flipped || undefined}>
-            <div data-lv9="vessel-sheen" aria-hidden="true" />
             <div data-lv9="vessel-content">
               <div data-lv9="v-head" style={{ marginBottom: 8 }}>
                 <span data-lv9="logo-slot">
@@ -536,6 +453,11 @@ export function UsageLimitRings({
               className="usage-analysis-panel"
               key={`${member.account.key}:${member.window.kind}:${member.window.id}`}
             >
+              {member.account.displayName || member.account.email ? (
+                <h3 className="mb-2 text-sm font-semibold wrap-anywhere">
+                  {member.account.displayName ?? member.account.email}
+                </h3>
+              ) : null}
               {pool.driver === "antigravity" && !group.id.startsWith("gemini-") ? (
                 <div data-t3-unused className="text-muted-foreground">
                   <h3>{text("Claude/GPT-OSS shared")}</h3>

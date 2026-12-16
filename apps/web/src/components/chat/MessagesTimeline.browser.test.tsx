@@ -2122,6 +2122,32 @@ describe("MessagesTimeline automation prompts", () => {
     );
   });
 
+  it("summarizes changed files once below the matching reply", async () => {
+    setup();
+    const runId = RunId.make("run-with-files");
+    await using screen = await renderTimeline(
+      [
+        message("Done", { role: "assistant", runId }, "answer"),
+        message("Other reply", { role: "assistant" }, "other-answer"),
+      ],
+      {
+        turnDiffSummaries: [
+          {
+            runId,
+            checkpointTurnCount: 1,
+            checkpointRef: "checkpoint" as never,
+            status: "ready",
+            files: [{ path: "index.ts", kind: "modified", additions: 3, deletions: 1 }],
+            assistantMessageId: MessageId.make("answer"),
+            completedAt: CREATED_AT,
+          },
+        ],
+      },
+    );
+    expect(screen.buttons(/^Changed 1 file/)).toHaveLength(1);
+    expect(screen.button(/^Changed 1 file/).textContent).toContain("+3−1");
+  });
+
   it("shows edit-from-here once an automation prompt is expanded", async () => {
     setup();
     const runId = RunId.make("run-1");

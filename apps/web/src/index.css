@@ -167,7 +167,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-titlebar-controls-shield: 7rem;
   --workspace-titlebar-control-gap: 0.75rem;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
-  --chat-content-max-width: 46rem;
+  --chat-content-max-width: 720px;
   --html-preview-max-width: var(--chat-content-max-width);
   --thread-details-panel-width: 17.5rem;
   /* The prompt on phones: iOS zooms into any input under 16px on focus. */
@@ -260,21 +260,24 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    the variables and Settings -> Appearance can override them at runtime. The
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
+  --radius-group: 22px;
+  --shadow-running: 0 0 6px rgb(255 182 41 / 40%);
+  --shadow-composer: 0 4px 16px rgb(0 0 0 / 6%);
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", "PingFang SC",
-    "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI",
+    "Microsoft YaHei", sans-serif;
   --font-mono:
     ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 @theme inline {
-  --text-stardust-title: 1.75rem;
+  --text-stardust-title: 1.625rem;
   --text-stardust-title--line-height: 1.2;
-  --text-stardust-section: 1.0625rem;
+  --text-stardust-section: 0.9375rem;
   --text-stardust-section--line-height: 1.4;
   --text-stardust-card: 0.9375rem;
   --text-stardust-card--line-height: 1.4;
-  --text-stardust-body: 0.8125rem;
+  --text-stardust-body: 0.875rem;
   --text-stardust-body--line-height: 1.5;
   --radius-composer-control: 0.4375rem;
   --radius-rail-item: 0.5625rem;
@@ -2187,7 +2190,9 @@ code {
    where macOS would otherwise force a 15px legacy gutter). */
 html[data-platform="mac"] {
   --app-scrollbar-width: 9px;
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI",
+    "Microsoft YaHei", sans-serif;
 }
 
 html[data-platform="mac"] :where(:not(iframe))::-webkit-scrollbar {
@@ -3296,39 +3301,9 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   outline: none;
 }
 
-.stardust-nebula {
-  background:
-    radial-gradient(ellipse at 35% 40%, rgba(91, 140, 255, 0.1), transparent 48%),
-    radial-gradient(ellipse at 65% 45%, rgba(155, 123, 255, 0.09), transparent 48%);
-}
-.stardust-project-name {
-  color: var(--foreground);
-}
-.stardust-project-name [data-draft-project-trigger] {
-  color: inherit;
-  border: 0;
-}
 [data-stardust-newchat] [data-testid="composer-editor"] {
   min-height: 64px;
 }
-[data-stardust-heading] svg {
-  stroke-width: 1.6;
-}
-.stardust-resume-tile {
-  transition: transform 0.2s cubic-bezier(0.3, 0.7, 0.2, 1);
-}
-.stardust-resume-tile:hover {
-  transform: translateY(-2px);
-}
-[data-theme-id="apple"] .stardust-resume-tile {
-  box-shadow: var(--apple-card-shadow);
-}
-@media (prefers-reduced-motion: reduce) {
-  .stardust-resume-tile {
-    transition: none;
-  }
-}
-
 @utility usage-grow {
   transform-origin: left;
 }
@@ -3509,10 +3484,7 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   --glimmer-inv-ink2: color-mix(in srgb, var(--background) 74%, transparent);
   --glimmer-inv-tint: color-mix(in srgb, var(--background) 14%, transparent);
   --glimmer-bad: var(--destructive);
-  --glimmer-font-num:
-    "SF Pro Rounded", ui-rounded, "SF Pro Text", -apple-system, BlinkMacSystemFont,
-    "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "MiSans", "Microsoft YaHei UI",
-    "Microsoft YaHei", system-ui, sans-serif;
+  --glimmer-font-num: var(--font-sans);
 
   @variant dark {
     --glimmer-line-strong: color-mix(in srgb, var(--foreground) 20%, transparent);
@@ -3540,11 +3512,7 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   display: inline-block;
   flex: none;
   border-radius: 9999px;
-  background: radial-gradient(
-    circle at 35% 30%,
-    color-mix(in srgb, #fff 32%, var(--glimmer-accent)),
-    var(--glimmer-accent) 72%
-  );
+  background: var(--glimmer-accent);
   box-shadow: none;
 }
 

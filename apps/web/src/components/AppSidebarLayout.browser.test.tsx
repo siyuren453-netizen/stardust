@@ -218,7 +218,7 @@ describe("native fullscreen layout", () => {
 });
 
 describe("shared desktop shell", () => {
-  it("keeps the 48px activity rail, auto-hides the session sidebar on utility pages, and keeps a full-width status bar", async () => {
+  it("keeps labeled sidebar navigation available on every utility page and restores it after collapse", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
     await page.viewport(906, 812);
     await using screen = await render(
@@ -227,29 +227,21 @@ describe("shared desktop shell", () => {
       </AppSidebarLayout>,
     );
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-    const rail = wrapper.querySelector<HTMLElement>("[data-primary-activity-rail]")!;
+    expect(wrapper.querySelector("[data-primary-activity-rail]")).toBeNull();
     const sidebar = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
     const footer = wrapper.querySelector<HTMLElement>(".shell-status-bar")!;
     const router = screen.router!;
 
     await act(() => router.navigate({ to: "/" }));
-    expect(rail.getBoundingClientRect().left).toBe(0);
-    expect(rail.getBoundingClientRect().width).toBe(48);
-    expect(rail.getBoundingClientRect().bottom).toBe(footer.getBoundingClientRect().top);
-    expect(sidebar.getBoundingClientRect().left).toBe(48);
-    expect(sidebar.getBoundingClientRect().width).toBe(236);
-    expect(rail.querySelectorAll("nav a, nav button")).toHaveLength(9);
-    expect(rail.querySelector('[data-activity-rail-item="guard"]')?.getAttribute("href")).toBe(
-      "/guard",
-    );
+    expect(sidebar.getBoundingClientRect().left).toBe(0);
+    expect(sidebar.getBoundingClientRect().width).toBe(300);
+    expect(sidebar.querySelectorAll("nav [data-activity-rail-item]")).toHaveLength(4);
     expect(footer.getBoundingClientRect().width).toBe(906);
     expect(footer.getBoundingClientRect().top).toBe(782);
 
     for (const path of ["/overview", "/transfer", "/metrics", "/usage", "/guard"]) {
       await act(() => router.navigate({ to: path as never }));
-      expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
-      expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
-      expect(rail.getBoundingClientRect().width).toBe(48);
+      expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
       expect(footer.getBoundingClientRect().width).toBe(906);
     }
 
@@ -257,8 +249,8 @@ describe("shared desktop shell", () => {
       await act(() => router.navigate({ to: path as never }));
       expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
       expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-      expect(sidebar.getBoundingClientRect().left).toBe(48);
-      expect(sidebar.getBoundingClientRect().width).toBe(236);
+      expect(sidebar.getBoundingClientRect().left).toBe(0);
+      expect(sidebar.getBoundingClientRect().width).toBe(300);
     }
 
     await act(() => router.navigate({ to: "/" }));
@@ -270,7 +262,7 @@ describe("shared desktop shell", () => {
     );
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
     await userEvent.click(
-      rail.querySelector<HTMLButtonElement>('[data-activity-rail-item="expand-sidebar"]')!,
+      wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!,
     );
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
 
@@ -281,6 +273,7 @@ describe("shared desktop shell", () => {
     await userEvent.click(
       wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!,
     );
+    await page.getByRole("button", { name: "More", exact: true }).click();
     await expect
       .element(page.getByRole("link", { name: /File transfer|File exchange|互传|文件互传/i }))
       .toBeVisible();
@@ -327,9 +320,7 @@ describe("shared desktop shell", () => {
     });
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
 
-    const expandButton = wrapper.querySelector<HTMLButtonElement>(
-      '[data-activity-rail-item="expand-sidebar"]',
-    )!;
+    const expandButton = wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!;
     await userEvent.click(expandButton);
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
 
@@ -399,29 +390,27 @@ describe("shared desktop shell", () => {
     expect(pageHeader.getAttribute("data-utility-page-header")).toBeNull();
     expect(pageHeader.className).toContain("drag-region");
 
-    // Usage auto-hides the session sidebar so the utility workspace uses the full width beside the 48px rail.
     await page.viewport(906, 812);
     await act(async () => {
       await router.navigate({ to: "/usage" as never });
     });
-    await expect.element(page.getByRole("heading", { name: "Usage" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Quota" })).toBeVisible();
     await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
     const usagePage = wrapper.querySelector<HTMLElement>("[data-usage-page]")!;
-    expect(usagePage.textContent).toContain("Limits");
+    expect(usagePage.textContent).toContain("Quota");
     await expect.element(page.getByRole("button", { name: "Refresh limits" })).toBeVisible();
     await userEvent.keyboard("t");
     await expect.element(page.getByRole("button", { name: "Refresh usage" })).toBeVisible();
     await userEvent.keyboard("l");
     await expect.element(page.getByRole("button", { name: "Refresh limits" })).toBeVisible();
     expect(router.state.location.pathname).toBe("/usage");
-    expect(usagePage.getBoundingClientRect().width).toBe(858);
+    expect(usagePage.getBoundingClientRect().width).toBe(606);
     expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(780);
     await act(async () => {
       await router.navigate({ to: "/metrics" as never });
     });
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/metrics"));
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBe("true");
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
 

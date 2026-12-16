@@ -47,7 +47,7 @@ import { NativeChildWorkDialog } from "../NativeChildWorkDialog";
 import { ProviderSubagentBar } from "../ProviderSubagentBar";
 import { draftRuntimeModeLimitsInstance, draftSupportedRuntimeModes } from "../runtimeModeConfig";
 import { SimilarThreadsHint } from "../SimilarThreadsHint";
-import { StardustSky, StardustStart } from "../StardustStart";
+import { StardustStart } from "../StardustStart";
 import { ThreadNowLine } from "../ThreadNow";
 
 type LogicalProjectEnvironmentOption = ReturnType<typeof useLogicalProjectEnvironments>[number];
@@ -187,6 +187,7 @@ export function ChatViewComposerDock({
     props.draftId && props.activeProject ? (
       <DraftWorkspaceNotice
         draftId={props.draftId}
+        compact={props.isDraftHeroState}
         project={props.activeProject}
         workspacePath={props.activeWorkspaceRoot ?? props.activeProject.workspaceRoot}
         canChange={() => !props.envLocked && !sendInFlightRef.current}
@@ -256,7 +257,6 @@ export function ChatViewComposerDock({
           : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
       )}
     >
-      {props.isDraftHeroState ? <StardustSky /> : null}
       <div
         ref={draftHeroTransitionGroupRef}
         className={cn("chat-composer-lane my-auto w-full", !props.isDraftHeroState && "sm:px-5.5")}
@@ -266,24 +266,6 @@ export function ChatViewComposerDock({
           className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
         >
           {props.assistantCommands}
-          {props.isDraftHeroState ? (
-            <div className="relative mb-2 sm:mb-3">
-              <div
-                className="pb-3 sm:pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0"
-                style={
-                  props.forceExpandedMobileComposer
-                    ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }
-                    : undefined
-                }
-              >
-                <DraftHeroHeadline
-                  draftId={props.draftId}
-                  activeProjectRef={activeProjectRef}
-                  activeProjectTitle={props.activeProject?.title ?? null}
-                />
-              </div>
-            </div>
-          ) : null}
           <div
             ref={draftHeroComposerAnchorRef}
             className="relative z-10"
@@ -531,16 +513,27 @@ export function ChatViewComposerDock({
                   </div>
                 </div>
               </ComposerSurface.Shell>
-              {props.isDraftHeroState && draftWorkspaceNotice ? (
-                <div className="relative" data-v10-home-chips>
-                  {draftWorkspaceNotice}
-                </div>
-              ) : null}
               {props.isDraftHeroState ? (
-                <StardustStart
-                  project={activeProjectRef}
-                  target={composerProps.composerDraftTarget}
-                />
+                <div
+                  className="relative flex-wrap items-center gap-2"
+                  data-v10-home-chips
+                  style={
+                    props.forceExpandedMobileComposer
+                      ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }
+                      : undefined
+                  }
+                >
+                  <DraftHeroHeadline
+                    draftId={props.draftId}
+                    activeProjectRef={activeProjectRef}
+                    activeProjectTitle={props.activeProject?.title ?? null}
+                  />
+                  {draftWorkspaceNotice}
+                  <StardustStart
+                    project={activeProjectRef}
+                    target={composerProps.composerDraftTarget}
+                  />
+                </div>
               ) : null}
               {props.isDraftHeroState && props.composerBannerItems.length > 0 ? (
                 <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
