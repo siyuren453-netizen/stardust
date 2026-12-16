@@ -136,9 +136,44 @@ describe("mobile connection storage", () => {
     await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 18, workspaceTabOrder });
   });
 
+  it.each([
+    {
+      workspaceTabOrder: ["issues", "fileTransfer", "usage", "aiGuard"],
+      hiddenWorkspaceTabs: ["usage", "aiGuard", "systemMetrics"],
+    },
+    { hiddenWorkspaceTabs: ["threads", "assistants"] },
+    { workspaceTabOrder: ["pullRequests", "issues", "fileTransfer", "threads"] },
+  ])(
+    "writes the primary layout once for $workspaceTabOrder / $hiddenWorkspaceTabs",
+    async (saved) => {
+      mocks.setPreferencesJson(JSON.stringify({ ...saved, baseFontSize: 19 }), 1);
+      const primary = ["threads", "assistants", "usage", "aiGuard"];
+      const migrated = await loadPreferences();
+      expect(
+        migrated.workspaceTabOrder?.slice(0, 4),
+        "Core entries must not move into More or Me. Optional entries must follow their switches.",
+      ).toEqual(primary);
+      expect(migrated.hiddenWorkspaceTabs?.some((tab) => primary.includes(tab))).not.toBe(true);
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({
+        ...migrated,
+        navigationMigrationVersion: 1,
+      });
+      const count = mocks.database.runAsync.mock.calls.length;
+      await expect(loadPreferences()).resolves.toEqual(migrated);
+      expect(mocks.database.runAsync.mock.calls).toHaveLength(count);
+      const custom = {
+        workspaceTabOrder: ["usage", "fileTransfer", "assistants", "threads"],
+        hiddenWorkspaceTabs: ["aiGuard"],
+      };
+      await savePreferencesPatch(custom);
+      await expect(loadPreferences()).resolves.toEqual({ ...custom, baseFontSize: 19 });
+    },
+  );
+
   it("filters invalid navigation-tab entries without dropping other saved preferences", async () => {
     mocks.setPreferencesJson(
       JSON.stringify({
+        navigationMigrationVersion: 1,
         workspaceTabOrder: ["usage", null, 4, "threads"],
         hiddenWorkspaceTabs: ["home", null],
         baseFontSize: 18,

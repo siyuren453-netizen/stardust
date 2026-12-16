@@ -103,7 +103,7 @@ export function resolveStoredHiddenNavigationTabs(
 ): readonly NavigationTab[] {
   return saved === undefined
     ? [...DEFAULT_HIDDEN_NAVIGATION_TABS]
-    : resolveHiddenNavigationTabs(saved).filter((tab) => tab !== "aiGuard");
+    : resolveHiddenNavigationTabs(saved);
 }
 
 export function toggleNavigationTabVisibility(
