@@ -28,6 +28,7 @@ interface AttentionProps {
   readonly thread: EnvironmentThreadShell;
   readonly model: string;
   readonly project?: string;
+  readonly machineLabel?: string;
   readonly nowMs: number;
   readonly onOpen: () => void;
 }
@@ -148,7 +149,7 @@ function RequestCard(
       </View>
       {props.project ? (
         <AppText className="text-sm text-foreground-secondary" numberOfLines={1}>
-          {props.project}
+          {props.machineLabel ? `${props.project} · ${props.machineLabel}` : props.project}
         </AppText>
       ) : null}
       <View className="flex-row flex-wrap items-center gap-1">

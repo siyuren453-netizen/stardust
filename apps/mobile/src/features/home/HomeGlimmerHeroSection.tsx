@@ -180,6 +180,7 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
               thread={thread}
               model={props.getModel(thread)}
               project={props.getProject(thread)}
+              machineLabel={props.getMachineLabel(thread)}
               nowMs={props.nowMs}
               onOpen={() => props.onSelectThread(thread)}
             />
