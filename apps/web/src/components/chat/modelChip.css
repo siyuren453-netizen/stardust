@@ -36,7 +36,8 @@ html:root [data-v9-unified-model-btn][data-stardust-model-chip][data-popup-open]
   height: 15px;
 }
 [data-stardust-model-chip] [data-composer-control-chevron] {
-  display: none;
+  color: var(--muted-foreground);
+  margin-inline-start: 4px;
 }
 [data-stardust-model-chip] [data-model-account-number] {
   position: absolute;

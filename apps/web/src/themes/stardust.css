@@ -891,8 +891,8 @@ html:root[data-theme-id="stardust"] {
   }
 
   [data-message-role="assistant"] .chat-markdown {
-    font-size: 14px;
-    line-height: 23px;
+    font-size: 0.9375rem;
+    line-height: 1.6;
     text-wrap: pretty;
   }
 

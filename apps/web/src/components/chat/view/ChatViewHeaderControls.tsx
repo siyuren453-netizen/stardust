@@ -67,6 +67,7 @@ export interface ChatViewHeaderControlsProps {
   readonly onOpenRelatedThread: Parameters<typeof ChatHeader>[0]["onOpenThread"];
   readonly onNewThreadInProject: () => void;
   readonly activeDraftLogicalProjectKey: string | undefined;
+  readonly onOpenFiles: () => void;
   readonly onOpenDraftProjectSettings: () => void;
   readonly threadFindEnabled: boolean;
   readonly onFindInThread: (threadRef: ScopedThreadRef) => void;
@@ -282,6 +283,7 @@ export function ChatViewColumnHeader({
   onOpenRelatedThread,
   onNewThreadInProject,
   activeDraftLogicalProjectKey,
+  onOpenFiles,
   onOpenDraftProjectSettings,
   threadFindEnabled,
   onFindInThread,
@@ -361,6 +363,7 @@ export function ChatViewColumnHeader({
         parentThreadLink={headerParentThreadLink}
         onOpenThread={onOpenRelatedThread}
         rightPanelOpen={inlineRightPanelOwnsTitleBar}
+        onOpenFiles={onOpenFiles}
         onNewThreadInProject={onNewThreadInProject}
         subagentsControl={
           !isMobile &&

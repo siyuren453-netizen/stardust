@@ -207,7 +207,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     : props.model === ANTIGRAVITY_DEFAULT_MODEL
       ? uiText("Choose model")
       : props.model
-        ? formatModelChoiceLabel(props.model)
+        ? formatModelChoiceLabel(humanizeModelSlug(props.model) ?? props.model)
         : uiText("Choose model");
   const triggerLabel = selectedModel
     ? selectedModel.isUnavailable
