@@ -1,4 +1,4 @@
-import { useGT, useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import {
   ChevronDownIcon,
@@ -348,7 +348,7 @@ function ProviderSection({ id, c, data, state }: Controls & { id: GuardAccount["
 }
 function Accounts({ c, data, state }: Controls) {
   const text = guardText(useLocale());
-  const summary = guardSummary(data, state.statusStale);
+  const summary = guardSummary(data, state.statusStale, state.displayTime, useMessages());
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className={line + " flex-wrap gap-y-1"}>

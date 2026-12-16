@@ -686,6 +686,7 @@ function GuardClient({
             <GuardQuotaOverview
               data={props.data}
               stale={state.statusStale}
+              displayTime={state.displayTime}
               refreshing={state.refreshingQuotas}
               busy={state.busy}
               onRefresh={c.manualRefresh}

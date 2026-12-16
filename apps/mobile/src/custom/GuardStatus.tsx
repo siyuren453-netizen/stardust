@@ -1,4 +1,4 @@
-import { useLocale } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import {
   guardText,
   guardSummary,
@@ -7,7 +7,8 @@ import {
   guardLogResult,
   guardLogTime,
   guardMetrics,
-  guardSlotLabel,
+  guardSlotDisplay,
+  type GuardSlot,
   slotDetails,
 } from "@t3tools/shared/custom/guard";
 import { Pressable, View, StyleSheet } from "react-native";
@@ -20,13 +21,17 @@ import { type Controls, row, space, Card, Link, DetailRows } from "./GuardLayout
 
 export function GuardStatus({ c, state, data }: Controls) {
   const text = guardText(useLocale());
+  const gt = useGT();
+  const resolve = useMessages();
+  const summary = guardSummary(data, state.statusStale, state.displayTime, resolve);
   const t = useGlimmerDepthTokens();
   const g = data.guards.find((x) => x.id === state.selected);
   const channels =
     state.selected === "codex"
       ? (["connections", "blocked", "events"] as const)
       : (["connections", "blocked", "checks", "incidents"] as const);
-  const healthy = guardSummary(data, state.statusStale).ok;
+  const standby = g?.slots.filter((s) => s.standby) ?? [];
+  const slots = g?.slots.filter((s) => !s.standby) ?? [];
   const stale = state.statusStale || !g?.online;
   const online = data.guards.filter((guard) => guard.online).length;
   const subtitle = [
@@ -35,16 +40,110 @@ export function GuardStatus({ c, state, data }: Controls) {
   ].join(" · ");
   const heading = { color: t.t1, fontSize: 19, fontWeight: "700" } as const;
   const divider = { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.hairlineStrong };
+  function renderSlot(s: GuardSlot, index: number) {
+    const open = state.expanded === String(s.id);
+    const multi = state.selected === "codex";
+    const display = guardSlotDisplay(s, stale || !data.gateway, state.displayTime, text, resolve);
+    const statusColor = { muted: t.t2, ok: t.ok, warn: t.statusWarnColor, bad: t.bad }[
+      display.tone
+    ];
+    return (
+      <View key={s.id} style={index ? divider : undefined}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          style={{ gap: 5, paddingVertical: 14 }}
+          onPress={() => c.expand(String(s.id))}
+        >
+          <View style={{ ...row, flexWrap: "wrap", gap: 7 }}>
+            {multi && (
+              <Text style={{ color: t.t2, fontSize: 13 }}>{text("Slot {id}", { id: s.id })}</Text>
+            )}
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: statusColor }} />
+            <Text style={{ color: statusColor, flexShrink: 1, fontSize: 13, fontWeight: "500" }}>
+              {display.label}
+            </Text>
+            <View style={{ flex: 1 }} />
+            {!stale && !!s.browserGrants?.length && (
+              <Text style={{ fontSize: 12, color: t.warn, flexShrink: 1 }}>
+                {text("Check permissions")}
+              </Text>
+            )}
+            <SymbolView
+              name={open ? "chevron.up" : "chevron.down"}
+              size={12}
+              tintColorClassName="accent-icon-muted"
+            />
+          </View>
+          {display.time ? <Text style={{ color: t.t2, fontSize: 12 }}>{display.time}</Text> : null}
+          {display.expiry ? (
+            <Text style={{ color: t.statusWarnColor, fontSize: 12 }}>{display.expiry}</Text>
+          ) : null}
+          {display.exit ? (
+            <Text style={{ fontSize: 15, fontWeight: "600", color: t.t1 }}>{display.exit}</Text>
+          ) : null}
+          {display.risk ? <Text style={{ color: t.t2, fontSize: 13 }}>{display.risk}</Text> : null}
+          {display.reason ? (
+            <Text style={{ color: statusColor, fontSize: 15 }}>{display.reason}</Text>
+          ) : null}
+          <Text style={{ color: statusColor, fontSize: 13 }}>{display.action}</Text>
+          {(!multi || open) && (
+            <View style={{ ...row, gap: 8, paddingTop: 3 }}>
+              {guardMetrics(
+                { ...s, blocked: s.blocked ?? (!multi ? g?.blocked : null) ?? NaN },
+                text,
+              ).map(([name, value]) => (
+                <View key={name} style={{ flex: 1, gap: 3 }}>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    style={{ fontSize: 12, color: t.t2 }}
+                  >
+                    {name}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    className="tabular-nums"
+                    style={{ fontSize: 18, fontWeight: "600", color: t.t1 }}
+                  >
+                    {stale ? "–" : value}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </Pressable>
+        {open ? (
+          <>
+            <DetailRows rows={slotDetails(s, stale)} />
+            <View style={{ ...space, flexWrap: "wrap", rowGap: 0 }}>
+              <Link
+                label={text("Isolated browser")}
+                disabled={stale || !s.ready || s.standby || state.busy}
+                onPress={() => c.browser(s)}
+              />
+              <Link
+                label={text("Use this exit")}
+                disabled={stale || !s.ip || state.busy}
+                onPress={() => c.form({ kind: "adopt", slot: s })}
+              />
+              <Link label={text("Edit policy")} onPress={() => c.form({ kind: "edit", slot: s })} />
+            </View>
+          </>
+        ) : null}
+      </View>
+    );
+  }
   return (
     <>
       <View style={{ ...space, minHeight: 44 }}>
         <View style={{ flex: 1, gap: 3 }}>
-          <Text accessibilityRole="header" style={heading}>
-            {state.statusStale
-              ? text("Status unavailable")
-              : healthy
-                ? text("Running normally")
-                : text("Needs attention")}
+          <Text
+            accessibilityRole="header"
+            style={{ ...heading, color: summary.ok ? t.ok : t.statusWarnColor }}
+          >
+            {summary.text}
           </Text>
           {!state.statusStale && <Text style={{ color: t.t2, fontSize: 12 }}>{subtitle}</Text>}
         </View>
@@ -94,7 +193,9 @@ export function GuardStatus({ c, state, data }: Controls) {
           })}
         </View>
         {!state.statusStale && !g?.online ? (
-          <Text style={{ color: t.bad, paddingVertical: 12 }}>{text("Guard offline")}</Text>
+          <Text style={{ color: t.bad, paddingVertical: 12 }}>
+            {text("Guard offline")} · {text("Wait for reconnection")}
+          </Text>
         ) : null}
         {g?.online && state.selected === "codex" && !stale ? (
           <Text style={{ color: t.t2, fontSize: 12, paddingTop: 10 }}>
@@ -103,119 +204,26 @@ export function GuardStatus({ c, state, data }: Controls) {
               : text("Blocked {count}", { count: g.blocked })}
           </Text>
         ) : null}
-        {g?.slots.length ? (
-          g.slots.map((s, index) => {
-            const open = state.expanded === String(s.id);
-            const multi = state.selected === "codex";
-            const statusColor =
-              stale || s.standby
-                ? t.t2
-                : !s.ready
-                  ? t.bad
-                  : s.rechecking || s.restartRequired || s.pathMismatch
-                    ? t.warn
-                    : t.ok;
-            return (
-              <View key={s.id} style={index ? divider : undefined}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: open }}
-                  style={{ gap: 10, paddingVertical: 14 }}
-                  onPress={() => c.expand(String(s.id))}
-                >
-                  <View style={{ ...row, gap: 7 }}>
-                    {multi && (
-                      <Text style={{ color: t.t2, fontSize: 13 }}>
-                        {text("Slot {id}", { id: s.id })}
-                      </Text>
-                    )}
-                    <View
-                      style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: statusColor }}
-                    />
-                    <Text style={{ color: statusColor, fontSize: 13, fontWeight: "500" }}>
-                      {guardSlotLabel(s, stale, text)}
-                    </Text>
-                    <View style={{ flex: 1 }} />
-                    {!stale && !!s.browserGrants?.length && (
-                      <Text style={{ fontSize: 12, color: t.warn, flexShrink: 1 }}>
-                        {text("Check permissions")}
-                      </Text>
-                    )}
-                    <SymbolView
-                      name={open ? "chevron.up" : "chevron.down"}
-                      size={12}
-                      tintColorClassName="accent-icon-muted"
-                    />
-                  </View>
-                  <Text
-                    style={{ fontSize: multi ? 15 : 17, fontWeight: "600", color: t.t1 }}
-                    numberOfLines={open ? undefined : 1}
-                    ellipsizeMode="middle"
-                  >
-                    {s.node || text("Not verified")}
-                  </Text>
-                  {(!multi || open) && (
-                    <View style={{ ...row, gap: 8, paddingTop: 3 }}>
-                      {guardMetrics(
-                        { ...s, blocked: s.blocked ?? (!multi ? g.blocked : null) ?? NaN },
-                        text,
-                      ).map(([name, value]) => (
-                        <View key={name} style={{ flex: 1, gap: 3 }}>
-                          <Text
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                            style={{ fontSize: 12, color: t.t2 }}
-                          >
-                            {name}
-                          </Text>
-                          <Text
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                            className="tabular-nums"
-                            style={{ fontSize: 18, fontWeight: "600", color: t.t1 }}
-                          >
-                            {stale ? "–" : value}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-                </Pressable>
-                {open ? (
-                  <>
-                    <DetailRows
-                      rows={[
-                        [
-                          text("Current exit"),
-                          stale
-                            ? text("Check pending")
-                            : [s.ip || text("Not verified"), s.country].filter(Boolean).join(" · "),
-                        ],
-                        ...slotDetails(s, stale),
-                      ]}
-                    />
-                    <View style={{ ...space, flexWrap: "wrap", rowGap: 0 }}>
-                      <Link
-                        label={text("Isolated browser")}
-                        disabled={stale || !s.ready || s.standby || state.busy}
-                        onPress={() => c.browser(s)}
-                      />
-                      <Link
-                        label={text("Use this exit")}
-                        disabled={stale || !s.ip || state.busy}
-                        onPress={() => c.form({ kind: "adopt", slot: s })}
-                      />
-                      <Link
-                        label={text("Edit policy")}
-                        onPress={() => c.form({ kind: "edit", slot: s })}
-                      />
-                    </View>
-                  </>
-                ) : null}
-              </View>
-            );
-          })
-        ) : (
+        {slots.map(renderSlot)}
+        {standby.length ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: state.showStandby }}
+            onPress={c.toggleStandby}
+            style={{ ...space, ...divider, minHeight: 44 }}
+          >
+            <Text style={{ color: t.t2, fontSize: 13 }}>
+              {gt("Standby slots ({count})", { count: standby.length })}
+            </Text>
+            <SymbolView
+              name={state.showStandby ? "chevron.up" : "chevron.down"}
+              size={12}
+              tintColorClassName="accent-icon-muted"
+            />
+          </Pressable>
+        ) : null}
+        {state.showStandby && standby.map(renderSlot)}
+        {g?.online && !g.slots.length && !state.statusStale && (
           <Text style={{ color: t.t2, paddingVertical: 16 }}>{text("No slots")}</Text>
         )}
       </Card>

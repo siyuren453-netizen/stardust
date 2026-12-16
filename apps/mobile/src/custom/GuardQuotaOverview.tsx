@@ -6,7 +6,7 @@ import {
   type GuardAccount,
   type GuardOverview,
 } from "@t3tools/shared/custom/guard";
-import { useLocale } from "gt-react-native";
+import { useLocale, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
@@ -20,6 +20,7 @@ const row = { flexDirection: "row", alignItems: "center", gap: 6 } as const;
 type Props = {
   data: GuardOverview;
   stale: boolean;
+  displayTime: number;
   refreshing: boolean;
   busy: boolean;
   onRefresh: () => void;
@@ -36,6 +37,7 @@ type Props = {
 export function GuardQuotaOverview({
   data,
   stale,
+  displayTime,
   refreshing,
   busy,
   onRefresh,
@@ -48,7 +50,7 @@ export function GuardQuotaOverview({
   const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
   const now = useGuardQuotaTime(data.accounts);
-  const summary = guardSummary(data, stale);
+  const summary = guardSummary(data, stale, displayTime, useMessages());
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
   const matchingAccounts = query
@@ -97,13 +99,13 @@ export function GuardQuotaOverview({
                 width: 7,
                 height: 7,
                 borderRadius: 4,
-                backgroundColor: summary.ok && data.guards.length ? t.ok : t.warn,
+                backgroundColor: summary.ok ? t.ok : t.warn,
               }}
             />
             <Text
               style={{ flexShrink: 1, color: summary.ok ? t.t2 : t.statusWarnColor, fontSize: 13 }}
             >
-              {stale || data.guards.length ? summary.text : text("No guards")}
+              {summary.text}
             </Text>
             <SymbolView name="chevron.right" size={11} tintColor={t.accentText} />
           </Pressable>

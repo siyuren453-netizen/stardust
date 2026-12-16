@@ -4,6 +4,8 @@ import {
   guardIssue,
   guardText,
   guardMetrics,
+  guardSummary,
+  guardSlotDisplay,
   slotDetails,
   type GuardAccount,
   type GuardSlot,
@@ -122,4 +124,83 @@ it("lets a slow log read complete without a later timer replacing it", async () 
     stop();
     vi.useRealTimers();
   }
+});
+
+it("keeps stale or exceptional exits out of the available state at each verification deadline", () => {
+  const now = 1_700_000_000_000;
+  const slot: GuardSlot = {
+    id: 1,
+    guard: "codex",
+    node: "test",
+    mode: "fixed",
+    port: 1,
+    ready: true,
+    active: 0,
+    total: 0,
+    blocked: 0,
+    verified: now,
+  };
+  const display = (change: Partial<GuardSlot>, stale = false) =>
+    guardSlotDisplay({ ...slot, ...change }, stale, now, guardText("en"));
+  expect(display({ verified: now - 44_999 })).toMatchObject({
+    tone: "ok",
+    action: "Available now",
+    risk: "",
+  });
+  for (const [guard, lifetime] of [
+    ["claude1", 30_000],
+    ["claude2", 30_000],
+    ["codex", 45_000],
+  ] as const) {
+    expect(display({ guard, verified: now - lifetime })).toMatchObject({
+      tone: "warn",
+      label: "Verification expired",
+      action: "Verify the exit again",
+    });
+  }
+  expect(display({ standby: true, verified: now - 119_999 }).expiry).toBe("");
+  expect(display({ standby: true, verified: now - 120_000 })).toMatchObject({
+    tone: "muted",
+    expiry: "Verification expired",
+  });
+  for (const verified of [0, NaN, Infinity, now + 6000]) {
+    expect(display({ verified })).toMatchObject({
+      label: "Check pending",
+      action: "Verify the exit again",
+    });
+  }
+  expect(display({ ready: false, reason: "guard: upstream down" })).toMatchObject({
+    tone: "bad",
+    reason: "upstream down",
+    action: "Check the exit and upstream node",
+  });
+  expect(display({ ready: false })).toMatchObject({ tone: "bad", action: "Verify the exit again" });
+  expect(display({ restartRequired: true }).action).toBe("Restart Claude");
+  expect(display({ pathMismatch: true }).action).toBe("Check app path");
+  expect(display({ rechecking: true }).action).toBe("Wait for the check to finish");
+  expect(display({ ready: false, reason: "old" }, true)).toMatchObject({
+    tone: "muted",
+    reason: "",
+    exit: "",
+    action: "Wait for reconnection",
+  });
+
+  const live = { id: slot.guard, name: "Codex", online: true, slots: [slot], blocked: null };
+  const offline = {
+    id: "claude1" as const,
+    name: "Claude 1",
+    online: false,
+    slots: [],
+    blocked: null,
+  };
+  const data = { gateway: true, guards: [live, offline] };
+  expect(guardSummary(data, false, now).text).toBe("Partially blocked");
+  expect(guardSummary(data, true, now).text).toBe("Verification pending");
+  expect(guardSummary({ ...data, gateway: false }, false, now).text).toBe("Verification pending");
+  expect(guardSummary({ gateway: true, guards: [offline] }, false, now).text).toBe(
+    "Verification pending",
+  );
+  expect(guardSummary({ gateway: true, guards: [live] }, false, now + 45_000).text).toBe(
+    "Verification pending",
+  );
 });
