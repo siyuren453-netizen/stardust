@@ -42,8 +42,39 @@ export function LabsSettingsPanel() {
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
+      </SettingsSection>
+      <SettingsSection id="optional-features" title={gt("Optional features")}>
+        <p className="px-1 pb-2 text-sm text-muted-foreground">
+          {gt(
+            "Off by default. Turning one on brings its entries back; turning it off only hides them and keeps your data.",
+          )}
+        </p>
+        <OptionalFeatureRow
+          settingKey="pullRequestsEnabled"
+          searchKey="optional-pull-requests"
+          label={gt("Pull requests")}
+          description={gt(
+            "Show pull request lists, reviews and status. While off, this computer also stops checking pull requests in the background.",
+          )}
+        />
+        <OptionalFeatureRow
+          settingKey="issuesEnabled"
+          searchKey="optional-issues"
+          label={gt("Issues")}
+          description={gt(
+            "Show issue lists and links from your issue trackers. While off, this computer also stops syncing issues.",
+          )}
+        />
+        <OptionalFeatureRow
+          settingKey="scheduledTasksEnabled"
+          searchKey="optional-scheduled-tasks"
+          label={gt("Scheduled tasks")}
+          description={gt("Show scheduled tasks. While off, existing tasks are paused and kept.")}
+        />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+      </SettingsSection>
+      <SettingsSection id="beta" title={gt("Beta")}>
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
@@ -206,6 +237,40 @@ function LinkedEnvironmentsRow() {
         />
       }
     />
+  );
+}
+
+function OptionalFeatureRow({
+  settingKey,
+  searchKey,
+  label,
+  description,
+}: {
+  settingKey: "pullRequestsEnabled" | "issuesEnabled" | "scheduledTasksEnabled";
+  searchKey: Parameters<ReturnType<typeof useSearchableSetting>>[0];
+  label: string;
+  description: string;
+}) {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting(searchKey)}
+      settingKeys={[settingKey]}
+      description={description}
+      control={
+        <ScopedSwitch
+          settingKeys={[settingKey]}
+          checked={settings[settingKey]}
+          onCheckedChange={(checked) => updateSettings({ [settingKey]: Boolean(checked) })}
+          aria-label={label}
+        />
+      }
+    >
+      {label}
+    </SettingsRow>
   );
 }
 

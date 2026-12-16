@@ -6,8 +6,18 @@ import { type PullRequestListSort } from "../components/pullRequest/pullRequestL
 import { SORT_OPTIONS } from "../components/pullRequest/pullRequestListOptions";
 import { type PullRequestsSearch } from "../components/pullRequest/usePullRequestListView";
 import { PullRequestsPage } from "../components/pullRequest/PullRequestsPage";
+import { OptionalFeatureOffPage } from "../components/OptionalFeatureOffPage";
+import { useOptionalFeatureEnabled } from "../components/optionalFeatures";
 
 const MAX_SEARCH_LABEL_CANDIDATES = 100;
+
+function PullRequestsRoutePage() {
+  return useOptionalFeatureEnabled("pullRequests") ? (
+    <PullRequestsPage />
+  ) : (
+    <OptionalFeatureOffPage feature="Pull requests" />
+  );
+}
 
 function sliceSearchText(value: string) {
   return value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
@@ -78,5 +88,5 @@ export const Route = createFileRoute("/_chat/pull-requests")({
       typeof raw.author === "string" ? sliceSearchText(raw.author.trim()) || undefined : undefined,
     labels: pullRequestSearchLabels(raw.labels),
   }),
-  component: PullRequestsPage,
+  component: PullRequestsRoutePage,
 });

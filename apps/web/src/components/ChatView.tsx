@@ -1765,7 +1765,9 @@ export default function ChatView(props: ChatViewProps) {
         linkedThreadPullRequest={workspace.linkedThreadPullRequest}
         pullRequestsSurfaceAvailable={workspace.pullRequestsSurfaceAvailable}
         visiblePullRequestCount={workspace.visiblePullRequestCount}
-        issuesSupported={data.serverConfig?.environment.capabilities.issues === true}
+        issuesSupported={
+          data.serverConfig?.environment.capabilities.issues === true && data.settings.issuesEnabled
+        }
         activeProject={data.activeProject ?? null}
         activeWorkspaceRoot={workspace.activeWorkspaceRoot}
         availableEditors={workspace.availableEditors}

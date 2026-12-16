@@ -62,6 +62,7 @@ import {
   usePersonalPreferences,
 } from "../../custom/personalPreferences";
 import { setPixelPetEnabled, usePetPreferences } from "../../custom/pet/petPreferences";
+import { useOptionalFeatureEnabled } from "../optionalFeatures";
 
 export { SidebarChromeHeader } from "./SidebarChromeHeader";
 function SidebarUtilityItem({
@@ -105,12 +106,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const navigate = useNavigate();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebar();
-  const pullRequestsSupported = usePullRequestsSupported();
+  const pullRequestsCapability = usePullRequestsSupported();
+  const pullRequestsEnabled = useOptionalFeatureEnabled("pullRequests");
+  const pullRequestsSupported = pullRequestsCapability && pullRequestsEnabled;
   const { compactSidebar, showSidebarQuickBar } = usePersonalPreferences();
   const petPreferences = usePetPreferences();
   const [moreOpen, setMoreOpen] = useState(false);
   useMemoryProposalNotification();
-  const issuesSupported = useIssuesSupported();
+  const issuesCapability = useIssuesSupported();
+  const issuesEnabled = useOptionalFeatureEnabled("issues");
+  const issuesSupported = issuesCapability && issuesEnabled;
 
   const hasUpdateNotice = updateControl.hasActiveNotice;
   const hasProviderNotice = providerUpdatePill.displayedView !== null;

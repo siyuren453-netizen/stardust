@@ -654,6 +654,27 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "optional-pull-requests",
+    title: msg("Pull requests"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("optional pull requests reviews status background")],
+  },
+  {
+    id: "optional-issues",
+    title: msg("Issues"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("optional issues tracker links syncing background")],
+  },
+  {
+    id: "optional-scheduled-tasks",
+    title: msg("Scheduled tasks"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("optional scheduled tasks pause keep")],
+  },
+  {
     id: "workflow-skipped-runs",
     title: msg("Skipped runs kept"),
     to: "/settings/labs",

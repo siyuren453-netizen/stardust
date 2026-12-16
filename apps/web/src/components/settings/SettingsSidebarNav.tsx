@@ -62,6 +62,7 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { useEnvironments } from "../../state/environments";
+import { useOptionalFeatureEnabled } from "../optionalFeatures";
 
 const NAV_ITEM_CLASS =
   "group/section flex min-h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 text-stardust-body text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--shell-selected-row) aria-[current=page]:font-medium";
@@ -160,6 +161,15 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     0,
   );
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const scheduledTasksEnabled = useOptionalFeatureEnabled("scheduledTasks");
+  const visibleNavGroups = navGroups
+    .map((group) => ({
+      ...group,
+      paths: group.paths.filter(
+        (path) => scheduledTasksEnabled || path !== "/settings/scheduled-tasks",
+      ),
+    }))
+    .filter((group) => group.paths.length > 0);
   const isActive = (to: SettingsPath) => activePath === to || activePath.startsWith(`${to}/`);
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
@@ -391,7 +401,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
           </ul>
         ) : (
           <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
-            {navGroups.map((group, index) => (
+            {visibleNavGroups.map((group, index) => (
               <div key={group.heading} className="flex flex-col gap-0.5">
                 <h3
                   id={`settings-nav-group-${index}`}

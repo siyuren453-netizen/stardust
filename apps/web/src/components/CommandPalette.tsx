@@ -185,6 +185,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { useOptionalFeatureEnabled } from "./optionalFeatures";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -584,6 +585,8 @@ function OpenCommandPaletteDialog(props: {
         : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const pullRequestsReachable = useOptionalFeatureEnabled("pullRequests");
+  const issuesReachable = useOptionalFeatureEnabled("issues");
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
@@ -1870,7 +1873,10 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push(changeAppearanceItem);
   actionItems.push(themeEditorItem);
 
-  if (environments.some((environment) => environment.serverConfig !== null)) {
+  if (
+    pullRequestsReachable &&
+    environments.some((environment) => environment.serverConfig !== null)
+  ) {
     actionItems.push({
       kind: "action",
       value: "action:pull-requests",
@@ -1899,6 +1905,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (
+    issuesReachable &&
     environments.some(
       (environment) => environment.serverConfig?.environment.capabilities.issues === true,
     )

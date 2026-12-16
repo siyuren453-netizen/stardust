@@ -101,7 +101,7 @@ describe("sidebar brand", () => {
 
 describe("shell navigation", () => {
   it.for([906, 1440])(
-    "shows four labeled destinations and additional tools in More at %i px",
+    "keeps core destinations in the main rail and optional tools in More at %i px",
     async (width) => {
       await page.viewport(width, 812);
       using _locale = testUiLocale("zh-CN");
@@ -111,15 +111,37 @@ describe("shell navigation", () => {
         </SidebarProvider>,
         { router: "/overview" },
       );
-      const navItems = Array.from(screen.container.querySelectorAll("nav a, nav button"));
-      expect(navItems.map((item) => item.textContent)).toEqual(["会话", "助手", "额度", "我的"]);
-      expect(navItems.every((item) => item.getBoundingClientRect().height >= 44)).toBe(true);
+      const mainItems = Array.from(
+        screen.container.querySelectorAll(
+          '[data-primary-nav-section="main"] a, [data-primary-nav-section="main"] button',
+        ),
+      );
+      const footerItems = Array.from(
+        screen.container.querySelectorAll(
+          '[data-primary-nav-section="footer"] a, [data-primary-nav-section="footer"] button',
+        ),
+      );
+      expect(mainItems.map((item) => item.textContent)).toEqual(["会话", "助手", "互传", "额度"]);
+      expect(footerItems.map((item) => item.textContent)).toEqual(["我的", "更多"]);
+      expect(mainItems.every((item) => item.getBoundingClientRect().height >= 44)).toBe(true);
+      expect(
+        screen.container.querySelector(
+          '[data-primary-nav-section="main"] [data-activity-rail-item="more"]',
+        ),
+        "核心入口不能收进「更多」",
+      ).toBeNull();
       await screen.getByRole("button", { name: "更多" }).click();
-      for (const path of ["overview", "board", "transfer", "schedule", "metrics"]) {
+      for (const path of ["overview", "board", "metrics"]) {
         const link = document.querySelector('[data-activity-rail-item="' + path + '"]');
         expect(link?.getAttribute("href")).toBe("/" + path);
         expect(link?.getAttribute("aria-current")).toBe(path === "overview" ? "page" : null);
       }
+      expect(
+        document
+          .querySelector('[data-activity-rail-item="transfer"]')
+          ?.closest('[data-primary-nav-section="footer"]'),
+      ).toBeNull();
+      expect(document.querySelector('[data-activity-rail-item="schedule"]')).toBeNull();
     },
   );
 
@@ -133,7 +155,6 @@ describe("shell navigation", () => {
       { router: "/schedule" },
     );
     await screen.getByRole("button", { name: "更多" }).click();
-    const scheduleLink = document.querySelector('[data-activity-rail-item="schedule"]');
-    expect(scheduleLink?.getAttribute("aria-current")).toBe("page");
+    expect(document.querySelector('[data-activity-rail-item="schedule"]')).toBeNull();
   });
 });

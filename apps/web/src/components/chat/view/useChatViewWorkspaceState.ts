@@ -198,7 +198,7 @@ export function useChatViewWorkspaceState(input: {
     });
 
   const pullRequestsCapabilityKnown = data.serverConfig !== null;
-  const supportsPullRequests = data.serverConfig !== null;
+  const supportsPullRequests = data.serverConfig !== null && data.settings.pullRequestsEnabled;
   const attachmentEnvironmentConfig =
     data.environmentById.get(input.environmentId)?.serverConfig ?? null;
   const attachmentUploadsCapabilityKnown = attachmentEnvironmentConfig !== null;
@@ -610,7 +610,8 @@ export function useChatViewWorkspaceState(input: {
     settings: data.settings,
   });
 
-  const supportsThreadPullRequests = data.serverConfig !== null;
+  const supportsThreadPullRequests =
+    data.serverConfig !== null && data.settings.pullRequestsEnabled;
   const visiblePullRequests = visibleThreadPullRequests(
     (data.activeThreadShell ?? data.activeThread)?.pullRequests ?? [],
   );
@@ -619,7 +620,9 @@ export function useChatViewWorkspaceState(input: {
     data.isServerThread && supportsThreadPullRequests && visiblePullRequestCount > 0;
   const linkedItemsSurfaceAvailable =
     pullRequestsSurfaceAvailable ||
-    (data.isServerThread && (data.activeThreadShell?.issues?.length ?? 0) > 0);
+    (data.isServerThread &&
+      data.settings.issuesEnabled &&
+      (data.activeThreadShell?.issues?.length ?? 0) > 0);
   const { state: deviceState, loaded: deviceStateLoaded } = useDeviceState(
     data.activeThreadRef?.environmentId ?? null,
   );
