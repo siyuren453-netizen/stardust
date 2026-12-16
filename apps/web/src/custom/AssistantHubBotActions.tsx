@@ -17,17 +17,15 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
-import { toastManager } from "../components/ui/toast";
 import { cn } from "../lib/utils";
-import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
+import { AssistantAvatar } from "./AssistantAvatar";
 import { AssistantProfileForm } from "./AssistantSettingsDialog";
 import { botThreadParams, useDeleteBot, type useCreateBotThread } from "./botConversations";
-import { botHomeClient } from "./botHomeClient";
 import { useAssistantText } from "./i18n/assistantText";
 
 const ASSISTANT_SHORTCUT_CLASS =
@@ -144,19 +142,11 @@ export function QuickAddPresetRow({
   onAdd: (preset: AssistantPreset) => void;
 }) {
   const t = useAssistantText();
-  const rowRef = useRef<HTMLButtonElement | null>(null);
   return (
     <button
-      ref={rowRef}
       type="button"
       disabled={disabled}
       onClick={() => onAdd(preset)}
-      onPointerMove={(event) => {
-        if (!disabled) {
-          updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY);
-        }
-      }}
-      onPointerLeave={() => clearBotGaze(rowRef.current)}
       className={cn(
         "group/preset flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-2 text-start outline-none transition-colors duration-(--motion-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         disabled
@@ -164,7 +154,7 @@ export function QuickAddPresetRow({
           : "cursor-pointer text-foreground/90 hover:bg-(--glimmer-hover) hover:text-foreground",
       )}
     >
-      <AssistantAvatar preset={preset} size="sm" hideStatusDot />
+      <AssistantAvatar preset={preset} size="sm" />
       <span className="min-w-0 flex-1 space-y-0.5">
         <span className="block truncate text-stardust-body leading-snug font-medium">{name}</span>
         <span className="block truncate text-xs leading-normal text-muted-foreground">{role}</span>
@@ -362,22 +352,11 @@ export function AssistantHubCreateDialog({
           key={environmentId}
           environmentId={environmentId}
           canCreateButler={canCreateButler}
-          pickMascot
           canSave
           onClose={onClose}
           onSave={async (draft) => {
             const ref = await createAssistant(environmentId, draft, runtimeMode);
-            if (!ref) return;
-            if (draft.avatar) {
-              const api = botHomeClient(environmentId);
-              try {
-                const bot = await api.byThread(ref.threadId);
-                if (bot) await api.save(bot.id, { avatar: draft.avatar });
-              } catch {
-                toastManager.add({ type: "error", title: t("Could not save Bot Home") });
-              }
-            }
-            onCreated(ref);
+            if (ref) onCreated(ref);
           }}
         />
       </DialogPopup>

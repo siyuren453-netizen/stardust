@@ -1,4 +1,5 @@
 import { toastManager } from "../components/ui/toast";
+import { assistantAvatarPreset } from "./AssistantAvatar";
 import { BotGroupFaceCluster, BotGroupMemberAvatar } from "./BotGroupFaceCluster";
 import type {
   EnvironmentProject,
@@ -333,10 +334,8 @@ export function GroupRoomsSidebarList() {
     const ref = member?.assistantRef;
     return ref ? threadShellByKey.get(`${ref.environmentId}:${ref.threadId}`) : undefined;
   };
-  const roomMemberAvatar = (member: GroupRoomParticipant | undefined) => {
-    const profile = assistantForMember(member)?.assistantProfile;
-    return profile?.avatarPreset ?? profile?.preset;
-  };
+  const roomMemberAvatar = (member: GroupRoomParticipant | undefined) =>
+    assistantAvatarPreset(assistantForMember(member)?.assistantProfile);
   const roomHost = activeRoom?.participants.find(
     (member) => assistantForMember(member)?.assistantProfile?.kind === "butler",
   );
@@ -532,7 +531,6 @@ export function GroupRoomsSidebarList() {
                       | undefined
                   }
                   preset={roomMemberAvatar(member)}
-                  seed={member.id}
                   size="sm"
                   statusRing={speakingParticipants.has(member.id) ? "running" : "idle"}
                   className="size-5.5"

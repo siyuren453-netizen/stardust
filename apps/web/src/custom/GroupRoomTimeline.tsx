@@ -403,7 +403,6 @@ export function GroupRoomTimeline({
                       preset={roomMemberAvatar(
                         activeRoom.participants.find(({ id }) => id === message.participantId),
                       )}
-                      seed={message.participantId ?? message.authorName}
                       size="sm"
                       className="size-5"
                     />
@@ -444,7 +443,6 @@ export function GroupRoomTimeline({
                       preset={roomMemberAvatar(
                         activeRoom.participants.find(({ id }) => id === message.participantId),
                       )}
-                      seed={message.participantId ?? message.authorName}
                       size="sm"
                       mood={
                         message.status === "streaming"

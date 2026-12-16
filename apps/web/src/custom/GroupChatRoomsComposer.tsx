@@ -217,7 +217,6 @@ export function GroupChatRoomsComposer({
                       member={option.member}
                       environmentId={activeEnvironmentId ?? undefined}
                       preset={roomMemberAvatar(option.member)}
-                      seed={option.member.id}
                       size="sm"
                       className="size-5"
                     />

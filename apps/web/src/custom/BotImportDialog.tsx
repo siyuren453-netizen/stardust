@@ -132,9 +132,6 @@ export function BotImportDialog({
                       {t("Included skills")} · {plan.comesOver.skills.join(", ")}
                     </p>
                   )}
-                  {plan.comesOver.avatar && (
-                    <p className="text-xs text-muted-foreground">{t("Bot avatar")}</p>
-                  )}
                 </section>
 
                 <section className="grid gap-1.5 rounded-xl border border-border/60 bg-background/60 p-3">

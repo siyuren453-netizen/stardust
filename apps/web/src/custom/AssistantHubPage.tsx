@@ -63,7 +63,7 @@ import {
   ASSISTANT_FILTER_ITEM,
   SecondaryFilter,
 } from "../components/shell/secondary/SecondaryFilter";
-import { AssistantAvatar, clearBotGaze, updateBotGazeFromPointer } from "./AssistantAvatar";
+import { AssistantAvatar, assistantAvatarPreset } from "./AssistantAvatar";
 import { AssistantConversation } from "./AssistantConversation";
 import {
   AssistantHubBotLibrary,
@@ -348,14 +348,12 @@ function AssistantRow({
 }) {
   const t = useAssistantText();
   const locale = useAssistantLocale();
-  const rowRef = useRef<HTMLButtonElement | null>(null);
   const { assistant, history, latestActivityAt } = group;
   const avatarUrl = useBotAvatarUrl(assistant.environmentId, bot);
   const timestampFormat = useEnvironmentSettings(
     assistant.environmentId,
     (settings) => settings.timestampFormat,
   );
-  const butler = assistant.assistantProfile?.kind === "butler";
   const subtitle = pinned
     ? t("Butler purpose")
     : (latestAssistantReplyPreview(history) ?? assistant.assistantProfile?.role);
@@ -369,22 +367,13 @@ function AssistantRow({
       )}
     >
       <button
-        ref={rowRef}
         type="button"
         onClick={onOpen}
-        onPointerMove={(event) =>
-          updateBotGazeFromPointer(rowRef.current, event.clientX, event.clientY)
-        }
-        onPointerLeave={() => clearBotGaze(rowRef.current)}
         aria-current={selected ? "true" : undefined}
-        className="group/assistant-card relative grid min-w-0 flex-1 cursor-pointer grid-cols-[22px_minmax(0,1fr)] items-center gap-x-2 rounded-lg py-1.5 ps-2 pe-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="relative grid min-w-0 flex-1 cursor-pointer grid-cols-[22px_minmax(0,1fr)] items-center gap-x-2 rounded-lg py-1.5 ps-2 pe-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <AssistantAvatar
-          preset={
-            assistant.assistantProfile?.avatarPreset ??
-            (butler ? "butler" : assistant.assistantProfile?.preset)
-          }
-          seed={assistant.id}
+          preset={assistantAvatarPreset(assistant.assistantProfile)}
           botAvatar={bot?.avatar}
           avatarUrl={avatarUrl}
           size="sm"

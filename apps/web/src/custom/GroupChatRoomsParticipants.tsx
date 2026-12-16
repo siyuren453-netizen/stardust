@@ -148,7 +148,6 @@ export function GroupChatRoomsParticipants({
                     member={{ id: bot.id, botId: bot.id, botAvatar: bot.avatar }}
                     environmentId={activeEnvironmentId}
                     size="sm"
-                    seed={bot.id}
                     className="size-4"
                   />
                   {bot.name}

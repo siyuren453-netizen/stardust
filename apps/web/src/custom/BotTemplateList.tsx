@@ -1,4 +1,3 @@
-import { mascotAvatar } from "@t3tools/shared/custom/orca-bot-mascots";
 import type { BotTemplate } from "@t3tools/shared/custom/orca-bot-templates";
 import { AssistantAvatar } from "./AssistantAvatar";
 import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
@@ -55,7 +54,7 @@ export function BotTemplateList({
           onClick={() => onSelect(entry)}
           className="flex min-w-0 cursor-pointer items-start gap-2.5 rounded-xl p-2.5 text-start outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <AssistantAvatar botAvatar={mascotAvatar(entry.mascot)} size="sm" hideStatusDot />
+          <AssistantAvatar size="sm" />
           <span className="grid min-w-0 flex-1 gap-1">
             <span className="truncate text-stardust-body font-medium text-foreground">
               {zh ? entry.nameZh : entry.name}

@@ -70,7 +70,6 @@ export function GroupRoomParticipantList({
                 <BotGroupMemberAvatar
                   member={member}
                   environmentId={projectEnvironment}
-                  seed={member.id}
                   size="sm"
                 />
                 <div className="min-w-0">

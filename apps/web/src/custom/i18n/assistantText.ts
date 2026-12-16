@@ -7,7 +7,6 @@ const chinese = {
   "Close Bot Home": "关闭助手主页",
   "Bot Home sections": "助手主页分区",
   "Bot avatar": "Bot 头像",
-  "Mascot {id}": "吉祥物 {id}",
   "Upload a photo": "上传照片",
   "Use uploaded photo": "使用上传的照片",
   "Choose an image up to 5 MB": "请选择不超过 5 MB 的图片",
@@ -139,7 +138,6 @@ const chinese = {
   "Reset defaults": "重置默认",
   "Save changes": "保存更改",
   "Assistant name": "助手名称",
-  "Character appearance": "角色造型（柔和低饱和配色）",
   "Choose the agent first, then the model and reasoning effort": "先选智能体，再选模型与思考强度",
   "1. Agent and account": "1. 智能体与账号",
   "2. Model and reasoning effort": "2. 模型与推理强度",
@@ -247,7 +245,6 @@ const chinese = {
   "Update the environment to enable assistant settings and new conversations.":
     "更新此环境后即可编辑助手设定和新开对话。",
   Save: "保存",
-  "Poke assistant": "戳一下助手",
   "Hi, I'm {name}. Here's what I can help with: {role}": "你好，我是{name}。我会负责{role}。",
   Running: "运行中",
   Waiting: "待确认",

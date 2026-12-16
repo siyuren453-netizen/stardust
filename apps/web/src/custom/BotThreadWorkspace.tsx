@@ -20,7 +20,7 @@ import { cn } from "../lib/utils";
 import { useThreadShell, useThreadShells } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { displayThreadTitle } from "../i18n";
-import { AssistantAvatar } from "./AssistantAvatar";
+import { AssistantAvatar, assistantAvatarPreset } from "./AssistantAvatar";
 import { assistantThreadKey, summarizeAssistantHubStatus } from "./assistantHub.logic";
 import {
   botThreadParams,
@@ -96,10 +96,7 @@ export function BotThreadWorkspace({
             <div className="flex min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
               <AssistantAvatar
                 size="sm"
-                seed={assistant.id}
-                preset={
-                  assistant.assistantProfile?.avatarPreset ?? assistant.assistantProfile?.preset
-                }
+                preset={assistantAvatarPreset(assistant.assistantProfile)}
                 botAvatar={bot?.avatar}
                 avatarUrl={avatarUrl}
               />

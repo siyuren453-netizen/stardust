@@ -5,7 +5,6 @@ import { mascotAvatar } from "@t3tools/shared/custom/orca-bot-mascots";
 import { BOT_TEMPLATES, type BotTemplate } from "@t3tools/shared/custom/orca-bot-templates";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../components/ui/dialog";
-import { cn } from "../lib/utils";
 import { AssistantAvatar } from "./AssistantAvatar";
 import { BOT_TEMPLATE_CATEGORIES, BotTemplateFilters, BotTemplateList } from "./BotTemplateList";
 import { BotSetupForm, saveTemplateBot } from "./BotSetupForm";
@@ -14,8 +13,6 @@ import { useAssistantLocale, useAssistantText } from "./i18n/assistantText";
 const BotImportDialog = lazy(() =>
   import("./BotImportDialog").then(({ BotImportDialog }) => ({ default: BotImportDialog })),
 );
-
-const HERO_MASCOTS = ["A1", "J1", "G1", "L2", "Q1"] as const;
 
 export function BotHubWelcomeGallery({
   environmentId,
@@ -48,19 +45,7 @@ export function BotHubWelcomeGallery({
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-8 scrollbar-gutter-both sm:px-6">
       <div className="mx-auto grid w-full max-w-3xl grid-cols-1 gap-8">
         <section className="grid grid-cols-1 justify-items-center gap-4 text-center">
-          <div className="flex items-center justify-center -space-x-2">
-            {HERO_MASCOTS.map((code, index) => (
-              <span
-                key={code}
-                className={cn(
-                  "rounded-full bg-card p-1 ring-2 ring-background",
-                  index === 2 && "z-10 scale-110",
-                )}
-              >
-                <AssistantAvatar botAvatar={mascotAvatar(code)} size="md" hideStatusDot />
-              </span>
-            ))}
-          </div>
+          <AssistantAvatar size="lg" className="text-muted-foreground" />
           <div className="space-y-1.5">
             <h2 className="text-xl font-semibold tracking-tight text-foreground">
               {t("No assistants yet")}
