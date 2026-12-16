@@ -66,7 +66,12 @@ function QuotaReading({
   const locale = useFormattingLocale();
   const tokens = useGlimmerDepthTokens();
   const left = reading?.left;
-  const value = left == null ? "–" : left > 0 && left < 1 ? "<1%" : `${Math.round(left)}%`;
+  const value =
+    left == null
+      ? reading?.reset
+        ? gt("Reset, no data")
+        : gt("Awaiting data")
+      : gt("{percent}% left", { percent: left > 0 && left < 1 ? "<1" : Math.round(left) });
   const reset =
     reading && !reading.reset && Number.isFinite(reading.at)
       ? new Date(reading.at).toLocaleString(locale, {
@@ -123,7 +128,7 @@ export function MagpieQuotaDetailScreen({ sourceKey }: { readonly sourceKey: str
               {source.quotaAccounts?.[0]?.windows.map((window) => (
                 <Text key={window.id} className="flex-1 text-sm tabular-nums text-foreground-muted">
                   {window.kind === "session" ? gt("5 hours") : gt("This week")}{" "}
-                  {Math.round(100 - window.usedPercent)}%
+                  {gt("{percent}% left", { percent: Math.round(100 - window.usedPercent) })}
                 </Text>
               ))}
             </View>
