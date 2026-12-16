@@ -110,6 +110,7 @@ const CUSTOM_ZH_CN = {
 
   // Sidebar footer more menu
   "More tools": "更多工具",
+  Guard: "守卫",
   "AI Guard": "AI 守卫",
   "Connecting to AI Guard…": "正在连接守卫…",
   "Open Magpie on this computer and enable AI Guard.": "请在这台电脑上打开 Magpie 并启用 AI 守卫。",

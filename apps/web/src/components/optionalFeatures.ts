@@ -16,6 +16,16 @@ export const CORE_ENTRY_IDS = [
   "connections",
 ] as const;
 
+export const CORE_PRIMARY_ENTRY_IDS = [
+  "threads",
+  "assistant",
+  "transfer",
+  "quota",
+  "guard",
+] as const;
+export const CORE_FOOTER_ENTRY_IDS = ["settings"] as const;
+export const MORE_ENTRY_IDS = ["overview", "board", "metrics"] as const;
+
 export const OPTIONAL_ENTRY_IDS = [
   "pull-requests",
   "issues",

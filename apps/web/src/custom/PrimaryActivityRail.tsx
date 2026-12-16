@@ -70,6 +70,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
   };
   const account = gt("Me", { $context: "personal settings navigation" });
   const quota = gt("Quota");
+  const guard = customT("Guard");
   const scheduledTasksEnabled = useOptionalFeatureEnabled("scheduledTasks");
   return (
     <>
@@ -96,6 +97,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
       </div>
       <nav
         aria-label={uiText("Navigation")}
+        data-primary-nav-section="main"
         className="shell-primary-nav mx-3 max-h-[30dvh] shrink-0 overflow-y-auto"
       >
         <SharedTooltipTrigger
@@ -149,6 +151,55 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         </SharedTooltipTrigger>
         <SharedTooltipTrigger
           side="right"
+          label={uiText("File exchange")}
+          render={
+            <Link
+              to="/transfer"
+              draggable={false}
+              onClick={closeDrawer}
+              aria-label={uiText("File exchange")}
+              aria-current={nav.isTransfer ? "page" : undefined}
+              data-activity-rail-item="transfer"
+              data-mode-dock-item="transfer"
+            />
+          }
+        >
+          <ArrowUpDownIcon aria-hidden="true" />
+          <span className="truncate">{uiText("File exchange")}</span>
+          {nav.transferActiveCount > 0 ? (
+            <>
+              <span
+                aria-hidden="true"
+                data-sidebar-transfer-badge="active"
+                className="shell-rail-badge"
+              >
+                {nav.transferCountLabel}
+              </span>
+              {nav.transferProgressPercent !== null ? (
+                <span
+                  aria-hidden="true"
+                  data-sidebar-transfer-progress={String(nav.transferProgressPercent)}
+                  className="pointer-events-none absolute inset-x-1.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-(--glimmer-seg-on)"
+                >
+                  <span
+                    className="block h-full rounded-full bg-(--glimmer-accent) transition-[width] duration-150"
+                    style={{ width: `${nav.transferProgressPercent}%` }}
+                  />
+                </span>
+              ) : null}
+            </>
+          ) : nav.transferHasError ? (
+            <span
+              aria-hidden="true"
+              data-sidebar-transfer-badge="error"
+              className="shell-rail-status-mark"
+            >
+              <SidebarStatusGlyph status="error" />
+            </span>
+          ) : null}
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
+          side="right"
           label={quota}
           render={
             <Link
@@ -165,12 +216,38 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
           <ChartNoAxesColumnIcon aria-hidden="true" />
           <span className="truncate">{quota}</span>
         </SharedTooltipTrigger>
+        {isGuardHost() ? (
+          <SharedTooltipTrigger
+            side="right"
+            label={guard}
+            render={
+              <Link
+                to="/guard"
+                draggable={false}
+                onClick={closeDrawer}
+                aria-label={guard}
+                data-activity-rail-item="guard"
+                data-mode-dock-item="guard"
+              />
+            }
+          >
+            <ShieldCheckIcon aria-hidden="true" />
+            <span className="truncate">{guard}</span>
+          </SharedTooltipTrigger>
+        ) : null}
+      </nav>
+      {children}
+      <div
+        data-primary-nav-section="footer"
+        className="mx-3 mb-1 flex shrink-0 items-center gap-1 shell-primary-nav"
+      >
         <Link
           to="/settings"
           draggable={false}
           onClick={closeDrawer}
           aria-current={nav.isSettings ? "page" : undefined}
           data-activity-rail-item="settings"
+          className="min-w-0 flex-1"
           aria-label={
             hasPendingMemoryProposal
               ? account + " · " + uiText("Pending memory proposals")
@@ -185,14 +262,15 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
             </span>
           ) : null}
         </Link>
-      </nav>
-      {children}
-      <div className="mx-3 mb-1 shrink-0 shell-primary-nav">
         <Popover open={moreOpen} onOpenChange={setMoreOpen}>
           <PopoverTrigger
+            className="min-w-0 flex-1"
             data-activity-rail-item="more"
             aria-current={
-              nav.isOverview || nav.isBoard || nav.isMetrics || nav.isSchedule || nav.isTransfer
+              nav.isOverview ||
+              nav.isBoard ||
+              nav.isMetrics ||
+              (scheduledTasksEnabled && nav.isSchedule)
                 ? "page"
                 : undefined
             }
@@ -204,7 +282,11 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
             ) : null}
           </PopoverTrigger>
           <PopoverPopup side="top" align="start" width="sm" padding="compact">
-            <nav className="shell-primary-nav" aria-label={gt("More")}>
+            <nav
+              data-primary-nav-section="more"
+              className="shell-primary-nav"
+              aria-label={gt("More")}
+            >
               <SharedTooltipTrigger
                 side="right"
                 label={nav.overviewTooltip}
@@ -267,55 +349,6 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
                   </span>
                 ) : null}
               </SharedTooltipTrigger>
-              <SharedTooltipTrigger
-                side="right"
-                label={nav.transferTooltip}
-                render={
-                  <Link
-                    to="/transfer"
-                    draggable={false}
-                    onClick={closeDrawer}
-                    aria-label={nav.transferTooltip}
-                    aria-current={nav.isTransfer ? "page" : undefined}
-                    data-activity-rail-item="transfer"
-                    data-mode-dock-item="transfer"
-                  />
-                }
-              >
-                <ArrowUpDownIcon aria-hidden="true" />
-                <span className="truncate">{uiText("File exchange")}</span>
-                {nav.transferActiveCount > 0 ? (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      data-sidebar-transfer-badge="active"
-                      className="shell-rail-badge"
-                    >
-                      {nav.transferCountLabel}
-                    </span>
-                    {nav.transferProgressPercent !== null ? (
-                      <span
-                        aria-hidden="true"
-                        data-sidebar-transfer-progress={String(nav.transferProgressPercent)}
-                        className="pointer-events-none absolute inset-x-1.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-(--glimmer-seg-on)"
-                      >
-                        <span
-                          className="block h-full rounded-full bg-(--glimmer-accent) transition-[width] duration-150"
-                          style={{ width: `${nav.transferProgressPercent}%` }}
-                        />
-                      </span>
-                    ) : null}
-                  </>
-                ) : nav.transferHasError ? (
-                  <span
-                    aria-hidden="true"
-                    data-sidebar-transfer-badge="error"
-                    className="shell-rail-status-mark"
-                  >
-                    <SidebarStatusGlyph status="error" />
-                  </span>
-                ) : null}
-              </SharedTooltipTrigger>
               {scheduledTasksEnabled ? (
                 <SharedTooltipTrigger
                   side="right"
@@ -354,25 +387,6 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
                 <ActivityIcon aria-hidden="true" />
                 <span className="truncate">{nav.metricsShortLabel}</span>
               </SharedTooltipTrigger>
-              {isGuardHost() ? (
-                <SharedTooltipTrigger
-                  side="right"
-                  label={customT("AI Guard")}
-                  render={
-                    <Link
-                      to="/guard"
-                      draggable={false}
-                      onClick={closeDrawer}
-                      aria-label={customT("AI Guard")}
-                      data-activity-rail-item="guard"
-                      data-mode-dock-item="guard"
-                    />
-                  }
-                >
-                  <ShieldCheckIcon aria-hidden="true" />
-                  <span className="truncate">{customT("AI Guard")}</span>
-                </SharedTooltipTrigger>
-              ) : null}
             </nav>
           </PopoverPopup>
         </Popover>
