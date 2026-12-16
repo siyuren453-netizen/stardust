@@ -1,3 +1,4 @@
+import * as OptionalFeatures from "../optionalFeatures.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of the ref snapshot already in memory.
 import * as NodeCrypto from "node:crypto";
 
@@ -261,6 +262,7 @@ const normalizeCwd = (cwd: string) =>
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   const autoPullPolicy = yield* VcsAutoPullPolicy;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
@@ -855,6 +857,7 @@ export const make = Effect.gen(function* () {
 
   const refreshPullRequestStatus: VcsStatusBroadcaster["Service"]["refreshPullRequestStatus"] =
     Effect.fn("VcsStatusBroadcaster.refreshPullRequestStatus")(function* (rawCwd) {
+      if (!(yield* OptionalFeatures.enabled(settings, "pullRequestsEnabled"))) return null;
       const cwd = yield* resolveStatusCwd(rawCwd);
       return yield* withRemoteWriteLock(
         cwd,

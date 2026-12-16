@@ -70,6 +70,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as Logger from "effect/Logger";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitManager from "./GitManager.ts";
 
@@ -681,7 +682,10 @@ function makeManager(input?: {
     prefix: "t3-git-manager-test-",
   });
 
-  const layerServerSettings = ServerSettings.ServerSettingsService.layerTest(input?.serverSettings);
+  const layerServerSettings = ServerSettings.ServerSettingsService.layerTest({
+    pullRequestsEnabled: true,
+    ...input?.serverSettings,
+  });
 
   const gitCommands = input?.gitCommands;
   const gitSpawnGate = input?.gitSpawnGate;
@@ -832,6 +836,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const { manager } = yield* makeManager({ providerScenario });
         const context = yield* Layer.build(
           VcsStatusBroadcaster.layer.pipe(
+            Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
             Layer.provide(
               GitWorkflowService.layer.pipe(
                 Layer.provide(Layer.succeed(GitManager.GitManager, manager)),
@@ -1116,6 +1121,39 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(afterRemote.hasPrimaryRemote).toBe(true);
       expect(afterRemote.sourceControlProvider?.kind).toBe("github");
     }),
+  );
+
+  it.effect(
+    "keeps Git status without a host lookup or warning when pull requests are disabled",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/disabled"]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "feature/disabled"]);
+        const warnings: string[] = [];
+        const logger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(JSON.stringify(message));
+        });
+        const { manager, providerCalls } = yield* makeManager({
+          serverSettings: { pullRequestsEnabled: false },
+          providerScenario: { failWith: "signed out" },
+        });
+        const state = yield* manager
+          .status({ cwd: repoDir })
+          .pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+        expect(state).toMatchObject({
+          refName: "feature/disabled",
+          hasUpstream: true,
+          aheadCount: 0,
+          behindCount: 0,
+          pr: null,
+        });
+        expect(listed(providerCalls)).toEqual([]);
+        expect(warnings).toEqual([]);
+      }),
   );
 
   it.effect("a turn-end status refresh reads the branch remote and remote URL once", () =>

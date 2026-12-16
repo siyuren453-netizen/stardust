@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import { ScheduledTaskUpsertInput } from "@t3tools/contracts";
@@ -23,6 +24,7 @@ afterEach(() => vi.unstubAllEnvs());
 const dependencies = Layer.mergeAll(
   NodeCrypto.layer,
   Scheduler.layer,
+  ServerSettings.layerTest({ scheduledTasksEnabled: true }),
   ManagedPolicy.layerTest(),
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({
     launch: () => Effect.die("synthetic dispatch failure"),
@@ -48,6 +50,39 @@ const input = {
   runtimeMode: "full-access",
   interactionMode: "default",
 };
+
+it.effect("enables on create, pauses existing tasks and resumes on the next tick", () =>
+  Effect.gen(function* () {
+    const service = yield* ScheduledTaskService.ScheduledTaskService;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const decoded = yield* decodeInput({
+      ...input,
+      schedule: { type: "interval", everyMs: 60_000 },
+    });
+    expect((yield* settings.getSettings).scheduledTasksEnabled).toBe(false);
+    const { task } = yield* service.upsert(decoded);
+    expect((yield* settings.getSettings).scheduledTasksEnabled).toBe(true);
+    yield* settings.updateSettings({ scheduledTasksEnabled: false });
+    yield* service.upsert({ ...decoded, title: "Edited" });
+    yield* TestClock.adjust("1 minute");
+    expect((yield* service.list()).tasks[0]).toMatchObject({
+      id: task.id,
+      enabled: true,
+      runCount: 0,
+      nextRunAt: task.nextRunAt,
+    });
+    yield* settings.updateSettings({ scheduledTasksEnabled: true });
+    yield* TestClock.adjust("5 seconds");
+    expect((yield* service.list()).tasks[0]?.runCount).toBe(1);
+  }).pipe(
+    Effect.provide(
+      ScheduledTaskService.layer.pipe(
+        Layer.provideMerge(Layer.merge(dependencies, ServerSettings.layerTest())),
+      ),
+    ),
+    Effect.provide(SqlitePersistence.layerMemory),
+  ),
+);
 
 it.effect.each([
   {

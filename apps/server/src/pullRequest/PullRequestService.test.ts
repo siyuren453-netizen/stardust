@@ -333,7 +333,9 @@ function makeService(input: {
     Layer.build(
       Layer.mergeAll(
         Layer.mock(ServerSettingsService.ServerSettingsService)({
-          getSettings: Effect.succeed(input.settings ?? DEFAULT_SERVER_SETTINGS),
+          getSettings: Effect.succeed(
+            input.settings ?? { ...DEFAULT_SERVER_SETTINGS, pullRequestsEnabled: true },
+          ),
         }),
         Layer.succeed(
           PullRequestProviderRegistry.PullRequestProviderRegistry,

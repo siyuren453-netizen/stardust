@@ -1,3 +1,5 @@
+import * as OptionalFeatures from "../optionalFeatures.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   CommandId,
   type OrchestrationProjectShell,
@@ -121,6 +123,7 @@ interface RefreshRequest {
 }
 
 export const make = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const git = yield* GitManager.GitManager;
@@ -225,6 +228,7 @@ export const make = Effect.gen(function* () {
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
+    if (!(yield* OptionalFeatures.enabled(settings, "pullRequestsEnabled"))) return;
     const discoveryByHost = new Map<string, Effect.Effect<boolean>>();
     const [threadSnapshot, projectShells] = yield* Effect.all([
       readThreadSnapshot(request),
@@ -590,14 +594,19 @@ export const make = Effect.gen(function* () {
     Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event));
 
   const refreshForEvent = (event: OrchestrationV2DomainEvent) => {
+    const pullRequestsOn = OptionalFeatures.enabled(settings, "pullRequestsEnabled");
     switch (event.type) {
       case "thread.created":
       case "thread.unarchived":
       case "thread.metadata-updated":
-        return enqueueThread(event.threadId, false);
+        return Effect.flatMap(pullRequestsOn, (on) =>
+          on ? enqueueThread(event.threadId, false) : Effect.void,
+        );
       case "thread.unsettled":
       case "checkpoint.captured":
-        return enqueueThread(event.threadId, true);
+        return Effect.flatMap(pullRequestsOn, (on) =>
+          on ? enqueueThread(event.threadId, true) : Effect.void,
+        );
       case "run.updated":
         if (
           event.payload.status === "completed" ||
@@ -605,7 +614,9 @@ export const make = Effect.gen(function* () {
           event.payload.status === "cancelled" ||
           event.payload.status === "interrupted"
         ) {
-          return enqueueThread(event.threadId, true);
+          return Effect.flatMap(pullRequestsOn, (on) =>
+            on ? enqueueThread(event.threadId, true) : Effect.void,
+          );
         }
         break;
     }
@@ -638,5 +649,13 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return { start, drain: worker.drain } satisfies ThreadPullRequestServiceV2["Service"];
+  return {
+    start: () =>
+      OptionalFeatures.startWhile(
+        settings,
+        (current) => current.pullRequestsEnabled || current.issuesEnabled,
+        start(),
+      ),
+    drain: worker.drain,
+  } satisfies ThreadPullRequestServiceV2["Service"];
 });

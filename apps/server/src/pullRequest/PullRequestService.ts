@@ -1,3 +1,4 @@
+import * as OptionalFeatures from "../optionalFeatures.ts";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
 import * as Cache from "effect/Cache";
@@ -3900,6 +3901,11 @@ export const make = Effect.gen(function* () {
   const refreshAfterTurn: PullRequestService["Service"]["refreshAfterTurn"] = Effect.fn(
     "PullRequestService.refreshAfterTurn",
   )(function* (projectId, options) {
+    if (
+      options?.pushed &&
+      !(yield* OptionalFeatures.enabled(serverSettings, "pullRequestsEnabled"))
+    )
+      return;
     // Everything the provider holds, not just the project's repository: a turn can touch a
     // change request reached through another repository, and no epoch may move until those
     // reads are gone, or a reader in between keeps the old one under the new epoch.

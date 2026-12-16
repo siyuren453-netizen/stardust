@@ -358,6 +358,7 @@ const cleanupFixture = (
     yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
     let settings: import("@t3tools/contracts").ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
+      pullRequestsEnabled: true,
       storageCleanup,
     };
     let threads = [shell({ branch: "feature", worktreePath: worktree })];

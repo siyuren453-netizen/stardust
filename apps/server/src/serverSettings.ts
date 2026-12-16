@@ -1,3 +1,5 @@
+import { LINEAR_KIND } from "@t3tools/issue-tracker-linear/shared/issueUrl";
+import { issueTrackerSecretName } from "./issue/IssueTrackerHostLive.ts";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { applyMemoryMutation, type MemoryMutation } from "./memory/memory.ts";
@@ -344,6 +346,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ? { providerHealthRefreshInterval: providerHealthRefreshInterval as Duration.Duration }
       : {}),
   });
+  const changes = yield* PubSub.unbounded<ServerSettings>();
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
   const writeSemaphore = yield* Semaphore.make(1);
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(resolveTextGenerationProvider));
@@ -357,6 +360,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         Effect.flatMap(normalizeServerSettings),
         Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
         Effect.map(resolveTextGenerationProvider),
+        Effect.tap((next) => PubSub.publish(changes, next)),
       ),
     );
 
@@ -383,8 +387,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
-    streamChanges: Stream.empty,
-    subscribeChanges: Effect.succeed(Stream.empty),
+    streamChanges: Stream.fromPubSub(changes),
+    subscribeChanges: PubSub.subscribe(changes).pipe(
+      Effect.map((subscription) => Stream.fromSubscription(subscription)),
+    ),
   } satisfies ServerSettingsService["Service"];
 });
 
@@ -866,6 +872,44 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const seedOptionalFeatures = Effect.fn("serverSettings.seedOptionalFeatures")(
+    function* (settings: ServerSettings) {
+      if (settings.optionalFeaturesSeeded) return settings;
+      const [used] = yield* sql<{ prs: number; issues: number; tasks: number }>`
+      SELECT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads t
+        JOIN json_each(t.payload_json, '$.pullRequests') link
+        WHERE t.deleted_at IS NULL AND json_valid(t.payload_json)
+          AND json_extract(link.value, '$.source') IS NOT 'stack-dismissed'
+      ) AS prs,
+      (EXISTS (SELECT 1 FROM issue_tracker_accounts)
+        OR EXISTS (SELECT 1 FROM issue_tracker_bindings)
+        OR EXISTS (SELECT 1 FROM orchestration_v2_projection_threads
+          WHERE deleted_at IS NULL AND json_valid(payload_json) AND json_array_length(payload_json, '$.issues') > 0)
+      ) AS issues,
+      EXISTS (SELECT 1 FROM scheduled_tasks) AS tasks
+    `.pipe(NodeSqliteClient.readOnly);
+      // The first Linear account predates account rows and lives only in the secret store.
+      const issuesEnabled =
+        settings.issuesEnabled ||
+        Boolean(used?.issues) ||
+        Option.isSome(yield* secretStore.get(issueTrackerSecretName(LINEAR_KIND)));
+      return {
+        ...settings,
+        optionalFeaturesSeeded: true,
+        pullRequestsEnabled: settings.pullRequestsEnabled || Boolean(used?.prs),
+        issuesEnabled,
+        scheduledTasksEnabled: settings.scheduledTasksEnabled || Boolean(used?.tasks),
+      };
+    },
+    (effect, settings) =>
+      effect.pipe(
+        Effect.catch(() =>
+          Effect.logWarning("Could not check saved optional features").pipe(Effect.as(settings)),
+        ),
+      ),
+  );
+
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
@@ -952,7 +996,7 @@ const make = Effect.gen(function* () {
         : migrateLegacyProviderSettings(settings, legacyProviders, providerHistory),
     );
     const folded = settingsFileTrusted
-      ? foldLegacyProjectSettings(loaded, legacyProjectRows)
+      ? yield* seedOptionalFeatures(foldLegacyProjectSettings(loaded, legacyProjectRows))
       : loaded;
     // Remove retired keys only after copying secrets and writing the new file; failures retry on next load.
     const legacySecretsCopied = yield* Effect.forEach(
@@ -1336,7 +1380,9 @@ const make = Effect.gen(function* () {
 
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
+      const previous = yield* getSettingsFromCache;
       const { settings } = yield* reloadSettings;
+      if (Equal.equals(previous, settings)) return;
       yield* emitChange(settings);
     }),
   );

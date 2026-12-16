@@ -1,3 +1,5 @@
+import * as ServerSettings from "../serverSettings.ts";
+import * as OptionalFeatures from "../optionalFeatures.ts";
 import {
   CommandId,
   MessageId,
@@ -534,6 +536,8 @@ export const layer = Layer.effect(
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const enabled = OptionalFeatures.enabled(settings, "scheduledTasksEnabled");
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
@@ -1571,16 +1575,17 @@ export const layer = Layer.effect(
         yield* Effect.forEach(
           due,
           ({ task, dueAt }) =>
-            Effect.suspend(() =>
-              isMissedFixedTimeRun(task.schedule, dueAt, now)
+            Effect.gen(function* () {
+              if (!(yield* enabled)) return;
+              return yield* isMissedFixedTimeRun(task.schedule, dueAt, now)
                 ? rescheduleMissedRun(
                     task,
                     now,
                     "missed",
                     "Missed a scheduled run because the server was not running at that time.",
                   )
-                : runTask(task, "scheduled"),
-            ).pipe(
+                : runTask(task, "scheduled");
+            }).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
               ),
@@ -1645,7 +1650,7 @@ export const layer = Layer.effect(
         ),
       ),
     );
-    let legacyRecoveryNeeded = yield* recoverLegacyRuns();
+    let legacyRecoveryNeeded = !(yield* enabled) || (yield* recoverLegacyRuns());
 
     const list: ScheduledTaskService["Service"]["list"] = () =>
       listRows().pipe(
@@ -1859,6 +1864,7 @@ export const layer = Layer.effect(
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
       );
+      if (existingTask === null) yield* OptionalFeatures.enable(settings, "scheduledTasksEnabled");
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
@@ -2542,7 +2548,7 @@ export const layer = Layer.effect(
           yield* observe("rate_limited");
           return yield* releaseClaim({ _tag: "rate_limited", outcome: "rate_limited" } as const);
         }
-        if (!task.enabled) {
+        if (!task.enabled || !(yield* enabled)) {
           yield* log("disabled");
           yield* observe("disabled");
           return { _tag: "disabled" as const };
@@ -2792,6 +2798,7 @@ export const layer = Layer.effect(
     const dispatchPending = Effect.fn("ScheduledTaskService.dispatchPendingWebhooks", {
       attributes: routineSpan,
     })(function* () {
+      if (!(yield* enabled)) return;
       const now = DateTime.toEpochMillis(yield* localNow);
       if (yield* pendingWebhooks.isIdle(now)) return;
       const readVersion = yield* pendingWebhooks.version;
@@ -2813,7 +2820,7 @@ export const layer = Layer.effect(
           // One worker per task waits on its permit, then drains persisted rows in order.
           // Other tasks remain independent and ticks never reload an active task's payloads.
           const dispatch = Effect.gen(function* () {
-            while (true) {
+            while (yield* enabled) {
               const [entry] = yield* sql<{
                 delivery_id: string;
                 task_json: string;
@@ -2950,6 +2957,7 @@ export const layer = Layer.effect(
       );
     });
     const runScheduledTasks = Effect.gen(function* () {
+      if (!(yield* enabled)) return;
       const now = DateTime.toEpochMillis(yield* localNow);
       if (!(yield* runRecovery.isIdle(now))) {
         const version = yield* runRecovery.version;

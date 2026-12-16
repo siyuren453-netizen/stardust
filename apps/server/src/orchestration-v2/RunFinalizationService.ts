@@ -1,3 +1,5 @@
+import * as ServerSettings from "../serverSettings.ts";
+import * as OptionalFeatures from "../optionalFeatures.ts";
 import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -122,6 +124,7 @@ export const layer = Layer.effect(RunFinalizationService, make);
 export const layerObserver = Layer.effect(
   RunFinalizationObserver,
   Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
     const vcsStatus = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -154,7 +157,10 @@ export const layerObserver = Layer.effect(
         ),
     );
     return {
-      refreshAfterTurn: pullRequests.refreshAfterTurn,
+      refreshAfterTurn: (projectId: ProjectId) =>
+        Effect.flatMap(OptionalFeatures.enabled(settings, "pullRequestsEnabled"), (on) =>
+          on ? pullRequests.refreshAfterTurn(projectId) : Effect.void,
+        ),
       // A project can track dozens of repositories, so the next turn must not wait for them all.
       // A newer turn's refresh replaces a running one.
       refreshRepositories: Effect.fn("RunFinalizationService.refreshRepositories")(function* ({
@@ -188,6 +194,7 @@ export const layerObserver = Layer.effect(
           yield* refreshMissingRepositoryIdentity(thread.projectId).pipe(
             FiberMap.run(identityRefreshes, thread.projectId),
           );
+          if (!(yield* OptionalFeatures.enabled(settings, "pullRequestsEnabled"))) return;
           if (local.refName === null || local.isDefaultRef) return;
           if (thread.branch !== local.refName) return;
           if (thread.activeRunId !== null && thread.activeRunId !== runId) return;

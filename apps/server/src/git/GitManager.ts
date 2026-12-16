@@ -1,3 +1,4 @@
+import * as OptionalFeatures from "../optionalFeatures.ts";
 import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -1769,7 +1770,9 @@ export const make = Effect.gen(function* () {
     }
 
     const { pr, headSha } =
-      details.branch !== null && details.hasPrimaryRemote
+      details.branch !== null &&
+      details.hasPrimaryRemote &&
+      (yield* OptionalFeatures.enabled(serverSettingsService, "pullRequestsEnabled"))
         ? yield* lookupStatusPr(
             cwd,
             {
