@@ -14,6 +14,7 @@ import {
   useNavigationTabOrder,
   usePrimaryWorkspaceTabs,
   useHiddenNavigationTabs,
+  useEnabledNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
@@ -484,9 +485,14 @@ function useOverflowRows(): SettingsListRow[] {
   const m = useMessages();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
+  const enabled = useEnabledNavigationTabs();
   const tabs = overflowNavigationTabs(order, hidden).filter(
     (tab) =>
-      tab !== "aiGuard" && tab !== "fileTransfer" && tab !== "systemMetrics" && tab !== "usage",
+      enabled.includes(tab) &&
+      tab !== "aiGuard" &&
+      tab !== "fileTransfer" &&
+      tab !== "systemMetrics" &&
+      tab !== "usage",
   );
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
