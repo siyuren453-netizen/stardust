@@ -50,6 +50,14 @@ export function resolveHomeProjectLabel(
   return project!.title.trim();
 }
 
+export function formatHomeProjectMachineLabel(
+  project: string,
+  machine: string | null | undefined,
+): string {
+  const label = machine?.trim();
+  return label && !project.includes("·") ? `${project} · ${label}` : project;
+}
+
 function readEnvironmentLabel(
   environmentLabelById:
     | ReadonlyMap<string, string>

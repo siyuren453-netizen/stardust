@@ -15,6 +15,7 @@ import { Pressable, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import { relativeTime } from "../../lib/time";
+import { formatHomeProjectMachineLabel } from "./glimmerHomeHero";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { useEnvironmentScope } from "../../state/session";
 import {
@@ -27,6 +28,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 interface AttentionProps {
   readonly thread: EnvironmentThreadShell;
   readonly model: string;
+  readonly project?: string;
+  readonly machineLabel?: string;
   readonly nowMs: number;
   readonly onOpen: () => void;
 }
@@ -145,6 +148,11 @@ function RequestCard(
           )}
         </AppText>
       </View>
+      {props.project ? (
+        <AppText className="text-sm text-foreground-secondary" numberOfLines={1}>
+          {formatHomeProjectMachineLabel(props.project, props.machineLabel)}
+        </AppText>
+      ) : null}
       <View className="flex-row flex-wrap items-center gap-1">
         <AppText className="max-w-full text-base">{summary}</AppText>
         {detail ? (

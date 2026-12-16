@@ -91,6 +91,7 @@ import {
   threadListV2RowAccessibilityLabel,
   type ThreadListV2Status,
 } from "./threadListV2";
+import { formatHomeProjectMachineLabel } from "../home/glimmerHomeHero";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
@@ -1466,7 +1467,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ) : null}
       <View className="mt-1 flex-row flex-wrap items-center gap-2">
         <Text className={cn("min-w-0 flex-1 text-sm", muted)} numberOfLines={1}>
-          {projectLabel}
+          {formatHomeProjectMachineLabel(projectLabel, props.environmentLabel)}
         </Text>
         {statusLabel?.label && !snoozedRow ? (
           <View className="max-w-[45%] flex-row items-center gap-1">

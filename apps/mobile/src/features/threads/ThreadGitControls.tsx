@@ -31,6 +31,8 @@ import {
 } from "../terminal/terminalMenu";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { compactMenuBranchLabel } from "./ThreadGitControls.logic";
+import { useThreadOptionalFeature } from "./thread-optional-features";
+import { isPullRequestActionAllowed } from "./thread-optional-feature-gate";
 
 function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageResolver): string {
   if (!gitStatus) {
@@ -119,6 +121,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const messages = useMessages();
   const openPullRequest = useOpenPullRequest();
   const environmentId = props.environmentId;
+  const pullRequestsEnabled = useThreadOptionalFeature(environmentId, "pullRequestsEnabled");
   const canWriteSourceControl = useEnvironmentScope(
     environmentId ? EnvironmentId.make(String(environmentId)) : null,
     AuthSourceControlWriteScope,
@@ -150,9 +153,22 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
         }
       : action;
   })();
+  const isPullRequestAction =
+    quickAction.kind === "open_pr"
+      ? "open_pr"
+      : quickAction.kind === "run_action" && quickAction.action === "create_pr"
+        ? "create_pr"
+        : quickAction.kind === "run_action" && quickAction.action === "commit_push_pr"
+          ? "commit_push_pr"
+          : null;
+  const gatedQuickAction =
+    isPullRequestAction !== null &&
+    !isPullRequestActionAllowed(pullRequestsEnabled, isPullRequestAction)
+      ? { ...quickAction, disabled: true, hint: gt("Pull requests are disabled on this computer.") }
+      : quickAction;
 
-  const quickActionHint = quickAction.disabled
-    ? (quickAction.hint ?? gt("This action is unavailable."))
+  const quickActionHint = gatedQuickAction.disabled
+    ? (gatedQuickAction.hint ?? gt("This action is unavailable."))
     : null;
 
   const quickActionIcon: QuickActionIcon = (() => {
@@ -232,17 +248,17 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   };
 
   const runQuickAction = async () => {
-    if (quickAction.disabled) return;
-    if (quickAction.kind === "open_pr") {
+    if (gatedQuickAction.disabled) return;
+    if (gatedQuickAction.kind === "open_pr") {
       await openExistingPr();
       return;
     }
-    if (quickAction.kind === "run_pull") {
+    if (gatedQuickAction.kind === "run_pull") {
       await onPull();
       return;
     }
-    if (quickAction.kind === "run_action" && quickAction.action) {
-      await runActionWithPrompt({ action: quickAction.action });
+    if (gatedQuickAction.kind === "run_action" && gatedQuickAction.action) {
+      await runActionWithPrompt({ action: gatedQuickAction.action });
     }
   };
 
@@ -269,7 +285,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     isRepo,
     openGitInspector,
     openReview,
-    quickAction,
+    quickAction: gatedQuickAction,
     quickActionHint,
     quickActionIcon,
     runQuickAction,

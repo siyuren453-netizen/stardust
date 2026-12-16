@@ -74,3 +74,20 @@ it("includes a runtime outside the paired list and a pending task on the phone",
   expect(resolveSingleMachineLabel({ environmentId, context }, m)).toBe("Mac");
   expect(resolveSingleMachineLabel({ environmentId: phone, context }, m)).toBe("Phone Local");
 });
+
+import { formatHomeProjectMachineLabel } from "./glimmerHomeHero";
+
+it("formats the three home row labels with one optional computer name", () => {
+  expect(
+    formatHomeProjectMachineLabel("毕设", "Mac Mini"),
+    "核心入口不能删，可选入口必须受开关控制",
+  ).toBe("毕设 · Mac Mini");
+  expect(
+    formatHomeProjectMachineLabel("No project", null),
+    "核心入口不能删，可选入口必须受开关控制",
+  ).toBe("No project");
+  expect(
+    formatHomeProjectMachineLabel("毕设 · 分支", "Mac Mini"),
+    "核心入口不能删，可选入口必须受开关控制",
+  ).toBe("毕设 · 分支");
+});

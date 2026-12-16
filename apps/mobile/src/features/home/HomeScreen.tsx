@@ -1047,6 +1047,7 @@ export function HomeScreen(props: HomeScreenProps) {
               m,
             )
           }
+          getMachineLabel={(thread) => listMachineLabel(thread.environmentId) ?? ""}
           onSelectThread={selectThread}
           onQuickReplyThread={props.onQuickReplyThread}
         />

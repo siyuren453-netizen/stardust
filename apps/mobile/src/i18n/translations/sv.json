@@ -5694,6 +5694,7 @@
   "935063ec633eff46": "Git är inte tillgängligt",
   "28d3112da0785293": "Arbetsytan är inte ett Git-repo.",
   "79394c44f351f604": "Den här anslutningen kan inte ändra versionshantering.",
+  "757721432c3abe05": "Pull requests are disabled on this computer.",
   "bedb49730cda1f7e": "Åtgärden är inte tillgänglig.",
   "97bd320d33b46652": "{term, select, mr {Ingen öppen MR} cr {Ingen öppen ändringsbegäran} other {Ingen öppen PR}}",
   "80c33764f2eb8799": "{term, select, mr {Den här grenen har ingen öppen merge request.} cr {Den här grenen har ingen öppen ändringsbegäran.} other {Den här grenen har ingen öppen pull request.}}",

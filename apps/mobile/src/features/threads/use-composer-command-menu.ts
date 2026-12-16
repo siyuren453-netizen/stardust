@@ -372,6 +372,7 @@ export function useComposerCommandMenu({
   modelProviders,
   onFreshSession,
   offersSideChat = false,
+  pullRequestsEnabled = false,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -399,6 +400,7 @@ export function useComposerCommandMenu({
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
+  readonly pullRequestsEnabled?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -453,7 +455,12 @@ export function useComposerCommandMenu({
     if (!enabled || selection.start !== selection.end) {
       return null;
     }
-    return detectMobileComposerTrigger(draftMessage, selection.end, providerSlashCommandNames);
+    const match = detectMobileComposerTrigger(
+      draftMessage,
+      selection.end,
+      providerSlashCommandNames,
+    );
+    return match?.kind === "pull-request" && !pullRequestsEnabled ? null : match;
   })();
   const pathSearch = useComposerPathSearch({
     environmentId,
@@ -468,7 +475,7 @@ export function useComposerCommandMenu({
     { titlesOnly: true },
   );
   const pullRequestSearch = useComposerPullRequestSearch({
-    environmentId,
+    environmentId: pullRequestsEnabled ? environmentId : null,
     projectId: pullRequestProjectId,
     repository: pullRequestRepository,
     threadPullRequests,

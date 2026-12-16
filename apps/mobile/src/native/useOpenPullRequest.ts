@@ -44,6 +44,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
       const environmentId = context && EnvironmentId.make(context.environmentId);
       const issuesEnabled =
         environmentId !== null &&
+        serverConfigs.get(environmentId)?.settings.issuesEnabled === true &&
         serverConfigs.get(environmentId)?.environment.capabilities.issues === true;
       // Only a standalone tracker's link needs the bindings, whose read probes the tracker.
       const connections =
