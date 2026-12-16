@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
@@ -46,6 +47,7 @@ it.effect("records a scheduled Bot conversation through its terminal run", () =>
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
+      ServerSettings.layerTest({ scheduledTasksEnabled: true }),
       ManagedPolicy.layerTest(),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
@@ -131,6 +133,7 @@ it.effect("rejects a stale form save after deletion while preserving explicit-id
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Scheduler.layer,
+      ServerSettings.layerTest({ scheduledTasksEnabled: true }),
       ManagedPolicy.layerTest(),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
@@ -179,6 +182,7 @@ it.effect("preserves a due run when a save only pads the scheduled hour", () =>
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Scheduler.layer,
+      ServerSettings.layerTest({ scheduledTasksEnabled: true }),
       ManagedPolicy.layerTest(),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
@@ -234,6 +238,7 @@ it.effect("keeps the task list order when a toggle or edit rewrites updated_at",
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Scheduler.layer,
+      ServerSettings.layerTest({ scheduledTasksEnabled: true }),
       ManagedPolicy.layerTest(),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
@@ -299,6 +304,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
     const outcomeDuringLookup = yield* Ref.make(false);
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
+      ServerSettings.layerTest({ scheduledTasksEnabled: true }),
       ManagedPolicy.layerTest(),
       // Capture the poll pass so the test drives each due interval directly.
       Layer.mock(Scheduler.Scheduler)({
@@ -492,6 +498,7 @@ it.effect(
       const layerDependencies = Layer.mergeAll(
         NodeCrypto.layer,
         Scheduler.layer,
+        ServerSettings.layerTest({ scheduledTasksEnabled: true }),
         ManagedPolicy.layerTest(),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: (input) =>
@@ -557,6 +564,7 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Scheduler.layer,
+      ServerSettings.layerTest({ scheduledTasksEnabled: true }),
       ManagedPolicy.layerTest(),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
         launch: () =>
@@ -634,6 +642,7 @@ it.effect(
       const layerDependencies = Layer.mergeAll(
         NodeCrypto.layer,
         Scheduler.layer,
+        ServerSettings.layerTest({ scheduledTasksEnabled: true }),
         ManagedPolicy.layerTest(),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: (input) =>

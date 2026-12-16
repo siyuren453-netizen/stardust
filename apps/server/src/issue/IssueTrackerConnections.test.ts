@@ -1,4 +1,5 @@
-import { describe, expect, it } from "@effect/vitest";
+import * as ServerSettings from "../serverSettings.ts";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -51,6 +52,7 @@ describe("IssueTrackerConnections", () => {
       Layer.provideMerge(
         Layer.mergeAll(
           SqlitePersistence.layerMemory,
+          ServerSettings.layerTest(),
           Layer.succeed(
             IssueTrackerRegistry.IssueTrackerRegistry,
             IssueTrackerRegistry.fromTrackers([tracker]),
@@ -75,7 +77,10 @@ describe("IssueTrackerConnections", () => {
     );
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      assert.isFalse((yield* settings.getSettings).issuesEnabled);
       yield* connections.connect({ tracker: LINEAR, token: "work" });
+      assert.isTrue((yield* settings.getSettings).issuesEnabled);
       const { accountId } = yield* connections.connect({
         tracker: LINEAR,
         token: "home",
@@ -87,10 +92,12 @@ describe("IssueTrackerConnections", () => {
         "issue-tracker-bGluZWFy-token": "work",
         [`issue-tracker-bGluZWFy-account-${accountId}-token`]: "home",
       });
+      yield* settings.updateSettings({ issuesEnabled: false });
       yield* connections.bindProject({
         projectId: "work" as ProjectId,
         binding: { tracker: LINEAR, scope: "ENG" },
       });
+      assert.isTrue((yield* settings.getSettings).issuesEnabled);
       yield* connections.bindProject({
         projectId: "home" as ProjectId,
         binding: { tracker: LINEAR, accountId, scope: "ENG" },

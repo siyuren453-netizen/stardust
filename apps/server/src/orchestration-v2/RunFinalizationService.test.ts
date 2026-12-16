@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -160,6 +161,14 @@ it.effect.each(
         expected: ["/repo"],
       },
       {
+        label: "skips the completed run's branch when PRs are off",
+        disabled: true,
+        branch: "feature",
+        checkedOut: "feature",
+        activeRun: null,
+        expected: [],
+      },
+      {
         label: "leaves the default branch's PR cache alone",
         branch: "main",
         checkedOut: "main",
@@ -188,6 +197,7 @@ it.effect.each(
   const threadId = ThreadId.make("thread-pr-refresh");
   const runId = RunId.make("completed-run");
   const layer = RunFinalization.layerObserver.pipe(
+    Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: !("disabled" in scenario) })),
     Layer.provide(
       Layer.mergeAll(
         layerNoProject,
@@ -236,6 +246,7 @@ it.effect("returns from the post-turn refresh without waiting for the PR lookup"
   const threadId = ThreadId.make("thread-slow-forge");
   const runId = RunId.make("completed-run");
   const layer = RunFinalization.layerObserver.pipe(
+    Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
     Layer.provide(
       Layer.mergeAll(
         layerNoProject,
@@ -287,6 +298,7 @@ it.effect("replaces a still-running PR lookup when a newer turn finishes", () =>
   const secondLookedUp = Deferred.makeUnsafe<void>();
   let lookups = 0;
   const layer = RunFinalization.layerObserver.pipe(
+    Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
     Layer.provide(
       Layer.mergeAll(
         layerNoProject,
@@ -341,6 +353,7 @@ const layerIdentityRefresh = <R>(
   resolver: Layer.Layer<RepositoryIdentityResolver.RepositoryIdentityResolver, never, R>,
 ) =>
   RunFinalization.layerObserver.pipe(
+    Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.effect(ProjectEnrichment.ProjectEnrichmentService, ProjectEnrichment.make()).pipe(

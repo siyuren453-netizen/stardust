@@ -1,3 +1,4 @@
+import * as OptionalFeatures from "../optionalFeatures.ts";
 // The workflow service on Effect's workflow engine. Loaded only when workflows are enabled: the
 // engine's modules are not worth their load time on a server that registers none.
 import * as Cause from "effect/Cause";
@@ -450,10 +451,20 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
    * look only notes the time, so a workflow never starts on everything that was already there.
    */
   const fireOpened = Effect.gen(function* () {
+    const current = Option.isSome(settings)
+      ? yield* settings.value.getSettings.pipe(
+          Effect.orElseSucceed(() => ({ issuesEnabled: false, pullRequestsEnabled: false })),
+        )
+      : undefined;
     const now = yield* DateTime.now;
     for (const definition of latestDefinitions) {
       for (const trigger of definition.triggers) {
         if (trigger.kind !== "issues" && trigger.kind !== "pullRequests") continue;
+        if (
+          current &&
+          !(trigger.kind === "issues" ? current.issuesEnabled : current.pullRequestsEnabled)
+        )
+          continue;
         const id = stateId(definition, trigger);
         const since = yield* store.triggerNext(id);
         if (since === undefined) {
@@ -555,6 +566,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         yield* seeTurn(wait);
         continue;
       }
+      if (
+        Option.isSome(settings) &&
+        !(yield* OptionalFeatures.enabled(settings.value, "pullRequestsEnabled"))
+      )
+        continue;
       const id = `watch:${wait.run_id}/${wait.name}`;
       const last = lookedAt.get(id);
       if (last !== undefined && now - last < Duration.toMillis(LOOK_EVERY)) continue;

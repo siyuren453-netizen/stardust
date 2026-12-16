@@ -1,3 +1,5 @@
+import * as OptionalFeatures from "../optionalFeatures.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -244,6 +246,7 @@ export class PullRequestWatchReactor extends Context.Service<
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
@@ -780,6 +783,7 @@ export const make = Effect.gen(function* () {
   /** Every watch, or with `changed`, only that pull request's after its host reported a change. */
   // The sweep and change reads each name their own span.
   const pass = Effect.fnUntraced(function* (changed: string | undefined) {
+    if (!(yield* OptionalFeatures.enabled(settings, "pullRequestsEnabled"))) return;
     held = [];
     const threads = yield* projections.getThreadsWithPullRequests();
     const targets = threads.flatMap((thread) =>
@@ -1002,7 +1006,10 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return { start, sweep } satisfies PullRequestWatchReactor["Service"];
+  return {
+    start: () => OptionalFeatures.startWhileEnabled(settings, "pullRequestsEnabled", start()),
+    sweep,
+  } satisfies PullRequestWatchReactor["Service"];
 });
 
 export const layer = Layer.effect(PullRequestWatchReactor, make);

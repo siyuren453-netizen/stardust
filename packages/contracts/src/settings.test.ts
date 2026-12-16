@@ -43,6 +43,21 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
+it("defaults optional features off and keeps the seed marker out of client patches", () => {
+  const off = { pullRequestsEnabled: false, issuesEnabled: false, scheduledTasksEnabled: false };
+  const on = { pullRequestsEnabled: true, issuesEnabled: true, scheduledTasksEnabled: true };
+  expect(decodeServerSettings({})).toMatchObject({ ...off, optionalFeaturesSeeded: false });
+  for (const patch of [off, on]) {
+    expect(decodeClientServerSettingsPatch({ ...patch, optionalFeaturesSeeded: true })).toEqual(
+      patch,
+    );
+    expect(decodeServerSettingsPatch(encodeServerSettingsPatch(patch))).toEqual(patch);
+    expect(
+      decodeServerSettings(encodeServerSettings({ ...DEFAULT_SERVER_SETTINGS, ...patch })),
+    ).toMatchObject(patch);
+  }
+});
+
 it("drops theme defaults from a client's settings patch", () => {
   expect(
     decodeClientServerSettingsPatch({

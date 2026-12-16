@@ -605,7 +605,10 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
   const snapshotReadCount = yield* Ref.make(0);
   const snapshotReads = yield* Queue.unbounded<number>();
   const candidateReads = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
-  const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
+  const settings = yield* Ref.make({
+    ...(options.settings ?? DEFAULT_SERVER_SETTINGS),
+    pullRequestsEnabled: true,
+  });
   const settingsReadCount = yield* Ref.make(0);
   const settingsChanges = yield* PubSub.unbounded<ContractServerSettings>();
   const mergedPullRequests = yield* PubSub.unbounded<PullRequestService.PullRequestMergeEvent>();
@@ -869,6 +872,31 @@ const settledEvent = (thread: OrchestrationV2AppThread): OrchestrationV2DomainEv
 });
 
 describe("ThreadSettlementServiceV2 worker", () => {
+  it.effect("keeps settlement running but suspends branch lookups until enabled", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([
+          makeThread("branch", {
+            branch: "feature",
+            updatedAt: DateTime.makeUnsafe(NOW),
+            latestUserMessageAt: DateTime.makeUnsafe(Date.parse(NOW) - 30 * 60 * 1_000),
+          }),
+        ]),
+      });
+      yield* fixture.updateSettings({ pullRequestsEnabled: false });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        assert.deepEqual(yield* Ref.get(fixture.branchCalls), []);
+        yield* fixture.updateSettings({ pullRequestsEnabled: true });
+        yield* Queue.take(fixture.snapshotReads);
+        yield* service.drain;
+        assert.strictEqual((yield* Ref.get(fixture.branchCalls)).length, 1);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("skips settings and PR decisions for recent branchless threads", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));

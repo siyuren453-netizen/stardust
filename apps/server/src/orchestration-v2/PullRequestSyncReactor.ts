@@ -1,3 +1,5 @@
+import * as OptionalFeatures from "../optionalFeatures.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -356,6 +358,7 @@ export class PullRequestSyncReactor extends Context.Service<
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
@@ -714,7 +717,9 @@ export const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker((scope: "all" | "requested") =>
     Effect.suspend(() => {
       if (scope === "requested") requestedSweepQueued = false;
-      return pullRequests.withSharedProjectReads(sweep(scope));
+      return Effect.flatMap(OptionalFeatures.enabled(settings, "pullRequestsEnabled"), (on) =>
+        on ? pullRequests.withSharedProjectReads(sweep(scope)) : Effect.void,
+      );
     }).pipe(
       Effect.provideService(VcsProcess.Background, true),
       Effect.catchCause(logSkipped("pull request sync sweep failed", {})),
@@ -893,15 +898,23 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const requestSync: PullRequestSyncReactor["Service"]["requestSync"] = (key) =>
-    Effect.suspend(() => {
+  const requestSync: PullRequestSyncReactor["Service"]["requestSync"] = Effect.fn(
+    "PullRequestSyncReactor.requestSync",
+  )((key) =>
+    Effect.gen(function* () {
+      if (!(yield* OptionalFeatures.enabled(settings, "pullRequestsEnabled"))) return;
       pendingRequests.add(threadPullRequestKeyOf(key));
-      if (requestedSweepQueued) return Effect.void;
+      if (requestedSweepQueued) return;
       requestedSweepQueued = true;
-      return worker.enqueue("requested");
-    });
+      yield* worker.enqueue("requested");
+    }),
+  );
 
-  return { start, drain: worker.drain, requestSync } satisfies PullRequestSyncReactor["Service"];
+  return {
+    start: () => OptionalFeatures.startWhileEnabled(settings, "pullRequestsEnabled", start()),
+    drain: worker.drain,
+    requestSync,
+  } satisfies PullRequestSyncReactor["Service"];
 });
 
 export const layer = Layer.effect(PullRequestSyncReactor, make);

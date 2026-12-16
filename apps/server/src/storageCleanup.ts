@@ -1844,7 +1844,13 @@ const make = Effect.gen(function* () {
             eligible = true;
             removalReason = "work is on the default branch";
           }
-          if (!eligible && remote !== null && settings.worktreeOnMerge && thread.branch !== null) {
+          if (
+            !eligible &&
+            serverSettings.pullRequestsEnabled &&
+            remote !== null &&
+            settings.worktreeOnMerge &&
+            thread.branch !== null
+          ) {
             const pullRequest = yield* gitManager.branchPullRequest(
               { cwd: worktreePath, branch: thread.branch },
               { refresh: true, includeHeadRepository: true },
@@ -1859,7 +1865,12 @@ const make = Effect.gen(function* () {
           }
           // Squash and rebase merges leave a subagent's commits off the default branch, so
           // its work counts as shipped when a parent's merged pull request head contains it.
-          if (!eligible && subagentFinished && remote !== null) {
+          if (
+            !eligible &&
+            serverSettings.pullRequestsEnabled &&
+            subagentFinished &&
+            remote !== null
+          ) {
             const seen = new Set<string>([thread.id]);
             let child: Pick<OrchestrationV2ThreadShell, "lineage"> = thread;
             while (!eligible && child.lineage.relationshipToParent === "subagent") {

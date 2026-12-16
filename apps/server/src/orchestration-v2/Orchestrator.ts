@@ -1,3 +1,4 @@
+import * as OptionalFeatures from "../optionalFeatures.ts";
 import { isProviderCommand } from "./runOutput.ts";
 import {
   antigravityCrossPoolCandidates,
@@ -17734,6 +17735,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
     if (committed.committed) {
+      if (committed.storedEvents.length > 0) {
+        if (
+          (command.type === "thread.pull-request.link" && command.source !== "stack-dismissed") ||
+          (command.type === "thread.pull-request.watch" &&
+            command.watching &&
+            command.link !== undefined) ||
+          (command.type === "thread.metadata.update" && command.linkedPullRequest != null)
+        ) {
+          yield* OptionalFeatures.enable(serverSettings, "pullRequestsEnabled");
+        }
+        if (command.type === "thread.issue.link") {
+          yield* OptionalFeatures.enable(serverSettings, "issuesEnabled");
+        }
+      }
       if (command.type === "thread.stop") yield* cancelPeerDispatchesForThread(command.threadId);
       for (const { event } of committed.storedEvents) {
         if (event.type === "thread.archived" || event.type === "thread.deleted") {

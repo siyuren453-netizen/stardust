@@ -332,6 +332,7 @@ export function autoSettlementSettingsKey(
   settings: import("@t3tools/contracts").ServerSettings,
 ): string {
   return JSON.stringify([
+    settings.pullRequestsEnabled,
     settings.sidebarAutoSettleOnMerge,
     settings.sidebarAutoSettleAfterDays,
     settings.sidebarAutoSettleKeepPullRequests,
@@ -495,6 +496,7 @@ export const make = Effect.gen(function* () {
         });
         if (settledAt === null) return Effect.succeed(thread);
         if (
+          settings.pullRequestsEnabled &&
           projectSettings.sidebarAutoSettleKeepPullRequests &&
           thread.branch !== null &&
           visibleThreadPullRequests(thread.pullRequests ?? []).length === 0
@@ -515,6 +517,7 @@ export const make = Effect.gen(function* () {
           thread.linkedPullRequest != null ||
           thread.branchPullRequest != null,
       );
+    if (!settings.pullRequestsEnabled) return;
     const lookupCwdByThreadId = new Map<string, string>();
     yield* Effect.forEach(
       lookupCandidates,

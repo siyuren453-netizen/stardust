@@ -57,6 +57,7 @@ const makeWorker = (
     getThreadShell: () => Effect.succeed(null),
   });
   const observer = RunFinalization.layerObserver.pipe(
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provide(
       Layer.mergeAll(
         projections,

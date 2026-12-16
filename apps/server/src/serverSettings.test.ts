@@ -150,6 +150,53 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("seeds existing optional features once and preserves manual disables on reload", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+        VALUES ('thread', 'project', 'thread', 'codex', 'full-access', 'default', 'now', 'now', '{"pullRequests":[{"source":"agent"}]}')`;
+      yield* sql`INSERT INTO issue_tracker_bindings (project_id, tracker, scope, updated_at)
+        VALUES ('project', 'linear', 'ENG', 'now')`;
+      yield* sql`INSERT INTO scheduled_tasks (task_id,title,prompt,enabled,schedule_json,project_id,
+        workspace_strategy_json,model_selection_json,runtime_mode,interaction_mode,created_by,creation_source,
+        created_at,updated_at,last_run_status,run_count)
+        VALUES ('a','task','test',0,'{}','project','{}','{}','full-access','default','user','web','now','now','never',0)`;
+      const seeded = yield* settings.getSettings;
+      assert.isTrue(seeded.optionalFeaturesSeeded);
+      assert.isTrue(seeded.pullRequestsEnabled);
+      assert.isTrue(seeded.issuesEnabled);
+      assert.isTrue(seeded.scheduledTasksEnabled);
+      yield* settings.updateSettings({
+        pullRequestsEnabled: false,
+        issuesEnabled: false,
+        scheduledTasksEnabled: false,
+      });
+      const restarted = yield* ServerSettingsModule.ServerSettingsService.pipe(
+        Effect.flatMap((fresh) => fresh.getSettings),
+        Effect.provide(
+          Layer.fresh(ServerSettingsModule.layer.pipe(Layer.provide(ManagedPolicy.layerTest()))),
+        ),
+      );
+      assert.isTrue(restarted.optionalFeaturesSeeded);
+      assert.isFalse(restarted.pullRequestsEnabled);
+      assert.isFalse(restarted.issuesEnabled);
+      assert.isFalse(restarted.scheduledTasksEnabled);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect("detects a standalone first tracker account without project bindings", () =>
+    Effect.gen(function* () {
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* secrets.set("issue-tracker-bGluZWFy-token", new Uint8Array([1]));
+      const settings = yield* (yield* ServerSettingsModule.ServerSettingsService).getSettings;
+      assert.isTrue(settings.issuesEnabled);
+      assert.isFalse(settings.pullRequestsEnabled);
+      assert.isFalse(settings.scheduledTasksEnabled);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
@@ -1229,7 +1276,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
       const original =
-        '{"providerInstances":{"codex_personal":{"driver":"codex","environment":[{"name":"API_TOKEN","value":"inline-test-token","sensitive":true}],"config":{}}}}';
+        '{"optionalFeaturesSeeded":true,"providerInstances":{"codex_personal":{"driver":"codex","environment":[{"name":"API_TOKEN","value":"inline-test-token","sensitive":true}],"config":{}}}}';
       yield* fs.writeFileString(config.settingsPath, original);
       const error = yield* Effect.flip(
         service.updateSettings({

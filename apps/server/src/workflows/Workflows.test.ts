@@ -2269,6 +2269,32 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("does not poll the tracker until issues are enabled", () =>
+  Effect.gen(function* () {
+    const { boot, forge } = yield* harness();
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        yield* TestClock.adjust("2 minutes");
+        yield* workflows.sweep;
+        assert.deepStrictEqual(forge.asked, []);
+        yield* settings.updateSettings({ issuesEnabled: true });
+        yield* workflows.sweep;
+        yield* TestClock.adjust("2 minutes");
+        yield* workflows.sweep;
+        assert.isAbove(forge.asked.length, 0);
+      }),
+      [triage],
+    );
+  }).pipe(
+    Effect.provide(ServerSettings.layerTest()),
+    Effect.provide(NodeServices.layer),
+    Effect.scoped,
+  ),
+);
+
 it.effect("an issue opened after the workflow loaded starts one run, which can comment on it", () =>
   Effect.gen(function* () {
     const starts: Array<string> = [];

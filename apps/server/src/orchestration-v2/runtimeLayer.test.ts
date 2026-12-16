@@ -368,7 +368,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -4047,6 +4047,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           url: "https://github.com/pingdotgg/t3code/pull/1",
         },
       });
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({ pullRequestsEnabled: false });
       for (const [index, number] of [2, 2, 1, 3].entries()) {
         yield* orchestrator.dispatch({
           type: "thread.pull-request.link",
@@ -4062,6 +4064,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.map((link) => link.number),
           number === 3 ? [1, 2, 3] : [1, 2],
         );
+        assert.isTrue((yield* settings.getSettings).pullRequestsEnabled);
       }
       yield* orchestrator.dispatch({
         type: "thread.pull-request.unlink",
@@ -4280,6 +4283,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({ issuesEnabled: false });
       const threadId = ThreadId.make("runtime-issue-links");
       const projectId = ProjectId.make("issue-link-project");
       yield* orchestrator.dispatch({
@@ -4313,6 +4318,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         title: "Issue links",
         source: "manual",
       });
+      assert.isTrue((yield* settings.getSettings).issuesEnabled);
       // A second link of the same issue, spelled differently, is a no-op.
       yield* orchestrator.dispatch({
         type: "thread.issue.link",
@@ -4857,6 +4863,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           branch: null,
           worktreePath: null,
         });
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ pullRequestsEnabled: false });
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
           commandId: CommandId.make(`pr-watch-unreadable-start-${reason}-${activityFails}`),
@@ -4867,6 +4875,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           watching: true,
           link: { url: "https://github.com/pingdotgg/t3code/pull/8", source: "agent" },
         });
+        assert.isTrue((yield* settings.getSettings).pullRequestsEnabled);
+        let reads = 0;
         let disconnected = false;
         let passed = false;
         let genericFailure = false;
@@ -4895,7 +4905,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               NodeServices.layer,
               NodeCrypto.layer,
               Layer.mock(PullRequestService.PullRequestService)({
-                watchFingerprint: () => Effect.succeed(null),
+                watchFingerprint: () =>
+                  Effect.sync(() => {
+                    reads++;
+                    return null;
+                  }),
                 detail: () =>
                   genericFailure
                     ? Effect.die("host read failed")
@@ -4942,7 +4956,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           orchestrator.getThreadRecords(threadId, ["messages"]),
           ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
         );
+        yield* settings.updateSettings({ pullRequestsEnabled: false });
         yield* sweep;
+        assert.equal(reads, 0);
+        yield* settings.updateSettings({ pullRequestsEnabled: true });
+        yield* sweep;
+        assert.isAbove(reads, 0);
         assert.deepEqual(yield* summaries, []);
         disconnected = true;
         for (let pass = 0; pass < 15; pass += 1) {

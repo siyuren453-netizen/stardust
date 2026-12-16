@@ -1,3 +1,5 @@
+import * as ServerSettings from "../serverSettings.ts";
+import * as OptionalFeatures from "../optionalFeatures.ts";
 /**
  * Standalone issue trackers as Settings manages them: one credential per tracker account in the
  * secret store, and the per-project binding that puts an account's scope beside the project's
@@ -50,6 +52,7 @@ export class IssueTrackerConnections extends Context.Service<
 >()("t3/issue/IssueTrackerConnections") {}
 
 const make = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
@@ -285,6 +288,7 @@ const make = Effect.gen(function* () {
         return accountId;
       }),
     );
+    yield* OptionalFeatures.enable(settings, "issuesEnabled");
     return {
       ...api.standalone,
       ...accountFields(accountId),
@@ -320,6 +324,7 @@ const make = Effect.gen(function* () {
     yield* bindings
       .set({ projectId: input.projectId, binding: input.binding, updatedAt })
       .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));
+    if (input.binding !== null) yield* OptionalFeatures.enable(settings, "issuesEnabled");
   }, accountLock.withPermits(1));
 
   return IssueTrackerConnections.of({ list, connect, bindProject });

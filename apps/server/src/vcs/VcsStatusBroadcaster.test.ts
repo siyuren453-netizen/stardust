@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it, describe } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -101,6 +102,7 @@ function layerTestFor(state: {
   onLocalStatusFailure?: Effect.Effect<void>;
 }) {
   return VcsStatusBroadcaster.layer.pipe(
+    Layer.provideMerge(ServerSettings.layerTest({ pullRequestsEnabled: true })),
     Layer.provideMerge(
       state.fileSystem
         ? Layer.merge(Layer.succeed(FileSystem.FileSystem, state.fileSystem), Path.layer)
@@ -845,6 +847,11 @@ describe("VcsStatusBroadcaster", () => {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
         yield* broadcaster.refreshStatus("/repo", { localOnly: true });
 
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ pullRequestsEnabled: false });
+        assert.isNull(yield* broadcaster.refreshPullRequestStatus("/repo"));
+        assert.equal(state.remoteStatusCalls, 0);
+        yield* settings.updateSettings({ pullRequestsEnabled: true });
         const remote = yield* broadcaster.refreshPullRequestStatus("/repo");
         assert.deepStrictEqual(remote?.pr, remoteStatusWithPr.pr);
         assert.equal(state.remoteStatusCalls, 1);
@@ -996,6 +1003,7 @@ describe("VcsStatusBroadcaster", () => {
         refName: "main",
       };
       const layerTest = VcsStatusBroadcaster.layer.pipe(
+        Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
         Layer.provideMerge(NodeServices.layer),
         Layer.provide(layerBackgroundPolicy(() => true)),
         Layer.provide(
@@ -1101,6 +1109,7 @@ describe("VcsStatusBroadcaster", () => {
     const firstPollStarted = Deferred.makeUnsafe<void>();
     let remoteReads = 0;
     const layer = VcsStatusBroadcaster.layer.pipe(
+      Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(layerBackgroundPolicy(() => true)),
       Layer.provide(
@@ -1150,6 +1159,7 @@ describe("VcsStatusBroadcaster", () => {
     const releaseFirstRead = Deferred.makeUnsafe<void>();
     let remoteReads = 0;
     const layer = VcsStatusBroadcaster.layer.pipe(
+      Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
       Layer.provide(FileSystem.layerNoop({ realPath: (path) => Effect.succeed(path) })),
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(layerBackgroundPolicy(() => true)),
@@ -1204,6 +1214,7 @@ describe("VcsStatusBroadcaster", () => {
       failRemoteStatus: false,
     };
     const layerTest = VcsStatusBroadcaster.layer.pipe(
+      Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(layerBackgroundPolicy(() => true)),
       Layer.provide(
@@ -1291,6 +1302,7 @@ describe("VcsStatusBroadcaster", () => {
         remoteInvalidationCalls: 0,
       };
       const layerTest = VcsStatusBroadcaster.layer.pipe(
+        Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
         Layer.provideMerge(NodeServices.layer),
         Layer.provide(layerBackgroundPolicy(() => true)),
         Layer.provide(
@@ -1664,6 +1676,7 @@ describe("VcsStatusBroadcaster", () => {
       let refSnapshot = "before";
       const readLocalStatus = () => Effect.sync(() => (cachedLocal ??= local));
       const layerTest = VcsStatusBroadcaster.layer.pipe(
+        Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
         Layer.provideMerge(NodeServices.layer),
         Layer.provide(layerBackgroundPolicy(() => true)),
         Layer.provide(
@@ -2615,6 +2628,7 @@ describe("VcsStatusBroadcaster", () => {
     let remoteInterruptedDeferred: Deferred.Deferred<void, never> | null = null;
     let remoteStartedDeferred: Deferred.Deferred<void, never> | null = null;
     const layerTest = VcsStatusBroadcaster.layer.pipe(
+      Layer.provide(ServerSettings.layerTest({ pullRequestsEnabled: true })),
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(layerBackgroundPolicy(() => true)),
       Layer.provide(

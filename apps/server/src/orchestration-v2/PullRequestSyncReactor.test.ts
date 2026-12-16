@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as NodeV8 from "node:v8";
 
 import { SourceControlProviderKind } from "@t3tools/contracts";
@@ -180,6 +181,7 @@ const missingSummary = Effect.fail(
 );
 
 interface HarnessOptions {
+  readonly enabled?: boolean;
   readonly invalidate?: PullRequestService.PullRequestService["Service"]["invalidate"];
   readonly batchesReads?: (input: PullRequestRef) => boolean;
   readonly snapshot: TestShellSnapshot;
@@ -305,7 +307,12 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
     stackCalls,
     domainEvents,
     stateChanges,
-    layer: PullRequestSyncReactor.layer.pipe(Layer.provide(layerDependencies)),
+    layer: PullRequestSyncReactor.layer.pipe(
+      Layer.provide(layerDependencies),
+      Layer.provideMerge(
+        ServerSettings.layerTest({ pullRequestsEnabled: options.enabled ?? true }),
+      ),
+    ),
   };
 });
 
@@ -543,6 +550,32 @@ const mergingSnapshot = () =>
   makeSnapshot([makeThread(MERGING_THREAD, { pullRequests: [makeLink(7, { state: "open" })] })]);
 
 describe("PullRequestSyncReactor", () => {
+  it.effect(
+    "skips both requested and periodic reads while off and resumes on the same server",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeHarness({ snapshot: mergingSnapshot(), enabled: false });
+        yield* Effect.gen(function* () {
+          const reactor = yield* PullRequestSyncReactor.PullRequestSyncReactor;
+          const settings = yield* ServerSettings.ServerSettingsService;
+          yield* reactor.start();
+          yield* Deferred.succeed(fixture.activation, undefined);
+          for (let cycle = 0; cycle < 2; cycle++) {
+            yield* reactor.requestSync(makeLink(7));
+            yield* TestClock.adjust("2 minutes");
+            yield* reactor.drain;
+            assert.strictEqual(yield* Queue.size(fixture.snapshotReads), 0);
+            assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, cycle);
+            yield* settings.updateSettings({ pullRequestsEnabled: true });
+            yield* Queue.take(fixture.snapshotReads);
+            yield* reactor.drain;
+            assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, cycle + 1);
+            yield* settings.updateSettings({ pullRequestsEnabled: false });
+          }
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+  );
+
   it.effect("lets a finished sweep's links go while a cache keeps the fiber that read them", () =>
     Effect.gen(function* () {
       class SweptLink {
