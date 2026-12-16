@@ -56,7 +56,6 @@ import { openDiscoveredPort } from "../../preview/openDiscoveredPort";
 import { useRightPanelStore } from "../../../rightPanelStore";
 import { InlineButton } from "../../ui/button";
 import {
-  ThreadListMark,
   ThreadListTime,
   ThreadStatusLine,
   ThreadSubagentBadge,
@@ -65,6 +64,7 @@ import {
 } from "../../shell/ThreadListPresentation";
 import { hasUnseenCompletion } from "../../Sidebar.logic";
 import { TaskBoardDot } from "../../TaskBoardIndicators";
+import { SidebarStatusGlyph } from "../../shell/SidebarStatusGlyph";
 import {
   ThreadIssueBadgeControl,
   ThreadPullRequestBadgeControl,
@@ -84,7 +84,6 @@ import {
   SidebarCompactRowContext,
   SidebarEnvironmentDisplayContext,
   ThreadProjectNameContext,
-  ThreadProviderEntriesContext,
   ThreadProviderLabelContext,
   ThreadSubagentSummaryContext,
 } from "./sidebarContexts";
@@ -186,8 +185,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const intentPrefetch = useThreadIntentPrefetch(threadRef);
   const hasUnsentDraft = useThreadHasUnsentDraft(threadRef) && !isActive;
   const providerChipLabel = useContext(ThreadProviderLabelContext)?.get(threadKey);
-  const providerEntriesByEnv =
-    useContext(ThreadProviderEntriesContext)?.get(thread.environmentId) ?? null;
   const subtaskTree = useContext(SidebarSubtasksContext);
   const hasTreeChildren = (subtaskTree.children.get(threadKey)?.length ?? 0) > 0;
   const subagentSummary = useContext(ThreadSubagentSummaryContext)?.get(threadKey) ?? null;
@@ -521,12 +518,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           if (!event.currentTarget.contains(event.relatedTarget)) setPortsFocused(false);
         }}
       >
-        <ThreadListMark
-          thread={thread}
-          provider={providerChipLabel}
-          providerEntryByInstanceId={providerEntriesByEnv}
-          status={markStatus}
-        />
+        <span className="shell-thread-mark" aria-hidden data-sidebar-row-mark>
+          {markStatus === "idle" ? (
+            <span className="size-5" />
+          ) : markStatus === "waiting" ? (
+            <span className="size-2 rounded-full bg-(--glimmer-warn,var(--warning))" />
+          ) : (
+            <SidebarStatusGlyph
+              status={
+                markStatus === "running" ? "running" : markStatus === "error" ? "error" : "unread"
+              }
+            />
+          )}
+        </span>
         <div
           className={cn(
             "shell-thread-title-line",
@@ -592,6 +596,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <SquarePenIcon aria-hidden className="size-3" />
             </SharedTooltipTrigger>
           ) : null}
+          {compactRow ? props.subtaskControl : null}
           {compactRow && !isConfirmingArchive ? (
             <span
               className={cn(

@@ -10,6 +10,7 @@ export type InboxThread = Pick<
   | "deletedAt"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
+  | "pendingSubagentRequest"
   | "latestRun"
   | "runtime"
   | "lastVisitedAt"
@@ -28,8 +29,8 @@ export function inboxReason(
   visited?: string,
 ): "待授权" | "待回答" | "运行失败" | "有新结果" | null {
   if (thread.deletedAt) return null;
-  if (thread.hasPendingApprovals) return "待授权";
-  if (thread.hasPendingUserInput) return "待回答";
+  if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") return "待授权";
+  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") return "待回答";
   if (thread.archivedAt || thread.lineage.relationshipToParent === "subagent") return null;
   // A previous failed run must not reappear while a replacement run is in progress.
   const active = ["preparing", "queued", "starting", "running", "waiting"].includes(

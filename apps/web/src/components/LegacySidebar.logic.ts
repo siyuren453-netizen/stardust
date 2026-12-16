@@ -1334,11 +1334,6 @@ const THREAD_STATUS_PRIORITY: Record<ThreadStatusPillKind, number> = {
   completed: 1,
 };
 
-export interface ProjectMachineLabel {
-  readonly text: string;
-  readonly tooltip: string;
-}
-
 const GENERIC_LOCAL_MACHINE_LABELS = new Set([
   "local",
   "local environment",
@@ -1392,82 +1387,4 @@ export function projectHasMultipleEnvironments(
     environmentIds.add(project.environmentId);
   }
   return environmentIds.size > 1;
-}
-
-export function resolveProjectMachineLabel(
-  input: {
-    readonly project: Pick<SidebarProjectSnapshot, "environmentId" | "memberProjects">;
-    readonly primaryEnvironmentId: EnvironmentId | null;
-    readonly primaryEnvironmentLabel?: string | null | undefined;
-    readonly environmentLabelById?: ReadonlyMap<EnvironmentId, string> | undefined;
-  },
-  resolve: MessageResolver = m,
-): ProjectMachineLabel {
-  const localLabel = resolveLocalMachineLabel(resolve);
-  const localTooltip = resolveLocalMachineTooltip(input.primaryEnvironmentLabel, resolve);
-  const remoteFallback = resolveRemoteMachineFallbackLabel(resolve);
-
-  const members =
-    input.project.memberProjects.length > 0
-      ? input.project.memberProjects
-      : [{ environmentId: input.project.environmentId, environmentLabel: null }];
-
-  let hasLocal = false;
-  const remoteLabels: string[] = [];
-  const seenRemoteIds = new Set<EnvironmentId>();
-
-  for (const member of members) {
-    if (
-      input.primaryEnvironmentId !== null &&
-      member.environmentId === input.primaryEnvironmentId
-    ) {
-      hasLocal = true;
-      continue;
-    }
-    if (seenRemoteIds.has(member.environmentId)) continue;
-    seenRemoteIds.add(member.environmentId);
-    const label =
-      normalizeMachineLabel(member.environmentLabel) ??
-      normalizeMachineLabel(input.environmentLabelById?.get(member.environmentId)) ??
-      remoteFallback;
-    if (!remoteLabels.includes(label)) {
-      remoteLabels.push(label);
-    }
-  }
-
-  if (hasLocal && remoteLabels.length === 0) {
-    return { text: localLabel, tooltip: localTooltip };
-  }
-  if (!hasLocal && remoteLabels.length === 1) {
-    const remote = remoteLabels[0]!;
-    return { text: remote, tooltip: remote };
-  }
-  if (hasLocal && remoteLabels.length === 1) {
-    const remote = remoteLabels[0]!;
-    return {
-      text: resolve(msg("Local + {machine}", { machine: remote })),
-      tooltip: `${localTooltip} + ${remote}`,
-    };
-  }
-  if (hasLocal && remoteLabels.length > 1) {
-    return {
-      text: resolve(msg("Local +{count}", { count: remoteLabels.length })),
-      tooltip: [localTooltip, ...remoteLabels].join(" + "),
-    };
-  }
-  if (remoteLabels.length === 2) {
-    const [first, second] = remoteLabels as [string, string];
-    return {
-      text: resolve(msg("{first} + {second}", { first, second })),
-      tooltip: `${first} + ${second}`,
-    };
-  }
-  if (remoteLabels.length > 2) {
-    const first = remoteLabels[0]!;
-    return {
-      text: resolve(msg("{first} +{count}", { first, count: remoteLabels.length - 1 })),
-      tooltip: remoteLabels.join(" + "),
-    };
-  }
-  return { text: localLabel, tooltip: localTooltip };
 }

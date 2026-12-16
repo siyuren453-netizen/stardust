@@ -1,4 +1,6 @@
 import "../index.css";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
@@ -37,6 +39,7 @@ vi.mock("../state/desktopUpdate", () => ({
 }));
 vi.mock("../state/terminalSessions", () => ({
   useThreadRunningTerminalIds: () => [],
+  useTerminalLabelsByThreadKey: () => new Map(),
 }));
 vi.mock("../portDiscoveryState", () => ({
   useThreadDiscoveredPorts: () => [],
@@ -56,8 +59,9 @@ vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
 }));
-vi.mock("./sidebar/WorkbenchInbox", () => ({
-  WorkbenchInbox: () => null,
+vi.mock("../taskBoard", async (original) => ({
+  ...(await original<typeof import("../taskBoard")>()),
+  useTaskBoard: Object.assign(() => null, { setState: () => {} }),
 }));
 vi.mock("../custom/SidebarBotsSection", () => ({
   SidebarBotsSection: () => null,
@@ -130,6 +134,11 @@ describe("LegacySidebar empty project row alignment", () => {
       const root = document.documentElement;
       const previousThemeId = root.getAttribute("data-theme-id");
       const hadDark = root.classList.contains("dark");
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        boringSidebarEnabled: true,
+        boringSidebarMultilineRows: true,
+      });
       const previousUiState = useUiStateStore.getState();
 
       root.setAttribute("data-theme-id", "stardust");
@@ -234,6 +243,7 @@ describe("LegacySidebar empty project row alignment", () => {
   );
 
   it("keeps the folder guide line 1px wide even when a custom theme styles :has(>li[data-thread-item])::before", async () => {
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
     const style = document.createElement("style");
     style.textContent =
       ':has(>li[data-thread-item])::before { content: "Recents"; display: block; padding: 12px 14px 4px; }';
@@ -274,6 +284,11 @@ describe("LegacySidebar empty project row alignment", () => {
   });
 
   it("shows real project names in category grouping and for manually moved threads instead of literal 'Original folder'", async () => {
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      boringSidebarMultilineRows: true,
+    });
     const previousUiState = useUiStateStore.getState();
     const previousPlacements = useThreadPlacementStore.getState().placements;
     using _cleanup = {
@@ -390,13 +405,18 @@ describe("LegacySidebar empty project row alignment", () => {
     );
   });
 
-  it("shows machine labels for projects and mixed-project remote threads only when multiple environments are connected", async () => {
+  it("switches one list between status and machine folders and remembers the choice", async () => {
     using _locale = testUiLocale("zh-CN");
     await page.viewport(1280, 800);
 
     const root = document.documentElement;
     const previousThemeId = root.getAttribute("data-theme-id");
     const hadDark = root.classList.contains("dark");
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      boringSidebarMultilineRows: true,
+    });
     const previousUiState = useUiStateStore.getState();
 
     root.setAttribute("data-theme-id", "stardust");
@@ -563,94 +583,52 @@ describe("LegacySidebar empty project row alignment", () => {
       </CommandDialog>
     );
 
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     await using screen = await render(renderSidebar(245));
-
-    const winButton = screen.getByRole("button", { name: /^win-only/ });
-    const macButton = screen.getByRole("button", { name: /^mac-only/ });
-    const mergedButton = screen.getByRole("button", { name: /^stardust/ });
-    const longButton = screen.getByRole("button", { name: /^very-long-repository-workspace-/ });
-
-    await expect.element(winButton).toBeVisible();
-    await expect.element(macButton).toBeVisible();
-    await expect.element(mergedButton).toBeVisible();
-    await expect.element(longButton).toBeVisible();
-
-    const winTag = winButton.element().querySelector<HTMLElement>("[data-project-machine]");
-    const macTag = macButton.element().querySelector<HTMLElement>("[data-project-machine]");
-    const mergedTag = mergedButton.element().querySelector<HTMLElement>("[data-project-machine]");
-    const longName = longButton.element().querySelector<HTMLElement>("[data-project-name]");
-    const longTag = longButton.element().querySelector<HTMLElement>("[data-project-machine]");
-
-    expect(winTag?.textContent).toBe("本机");
-    expect(winTag?.getAttribute("aria-label")).toBe("本机 · DESKTOP-GKL51MT");
-    expect(macTag?.textContent).toBe("rensiyu的Mac Mini");
-    expect(macTag?.getAttribute("aria-label")).toBe("rensiyu的Mac Mini");
-    expect(mergedTag?.textContent).toBe("本机 + rensiyu的Mac Mini");
-    expect(mergedTag?.getAttribute("aria-label")).toBe(
-      "本机 · DESKTOP-GKL51MT + rensiyu的Mac Mini",
+    const views = () => [
+      ...screen.container.querySelectorAll<HTMLButtonElement>("[data-sidebar-views] button"),
+    ];
+    expect(views()[0]?.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.container.querySelectorAll("[data-thread-key]")).toHaveLength(4);
+    expect(screen.container.querySelector("[data-project-item]")).toBeNull();
+    const remote = screen.getByTestId("thread-row-merged-mac-thread").element().parentElement!;
+    expect(remote.querySelector("[data-sidebar-project-name]")?.textContent).toBe(
+      "stardust · rensiyu的Mac Mini",
     );
-
-    // Hovering a project row must keep its machine tag visible and clear of the new-thread action.
-    await userEvent.hover(longButton);
-    expect(Number.parseFloat(getComputedStyle(longTag!).opacity)).toBe(1);
-    const longNewThreadBtn = longButton
-      .element()
-      .parentElement?.querySelector<HTMLElement>('[data-testid="new-thread-button"]');
-    expect(longNewThreadBtn).not.toBeNull();
-    expect(longTag!.getBoundingClientRect().right).toBeLessThanOrEqual(
-      longNewThreadBtn!.getBoundingClientRect().left + 1,
-    );
-
-    // Long project names stay prioritized over the machine tag and never overlap it.
-    const longNameRect = longName!.getBoundingClientRect();
-    const longTagRect = longTag!.getBoundingClientRect();
-    expect(longNameRect.width).toBeGreaterThan(longTagRect.width);
-    expect(longNameRect.right).toBeLessThanOrEqual(longTagRect.left + 0.5);
-
-    // Expand each project to verify thread row indicators.
-    for (const button of [winButton, macButton, mergedButton]) {
-      if (button.element().getAttribute("aria-expanded") !== "true") {
-        await userEvent.click(button);
-      }
+    const local = screen.getByTestId("thread-row-merged-local-thread").element().parentElement!;
+    expect(local.querySelector("[data-sidebar-project-name]")?.textContent).toBe("stardust");
+    await userEvent.click(views()[1]!);
+    expect(getClientSettings().boringSidebarEnabled).toBe(true);
+    await screen.rerender(<div />);
+    await screen.rerender(renderSidebar(245));
+    expect(views()[1]?.getAttribute("aria-pressed")).toBe("true");
+    const groups = [...screen.container.querySelectorAll("section[data-machine]")];
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+      "本机",
+      "rensiyu的Mac Mini",
+    ]);
+    for (const group of groups) {
+      const folder = [
+        ...group.querySelectorAll<HTMLButtonElement>("[data-project-item] button[aria-expanded]"),
+      ].find((button) => button.textContent?.includes("stardust"))!;
+      if (folder.getAttribute("aria-expanded") !== "true") await userEvent.click(folder);
+      expect(group.querySelectorAll("[data-thread-key]")).toHaveLength(1);
+      const longName = [...group.querySelectorAll<HTMLElement>("[data-project-name]")].find(
+        (node) => node.textContent?.startsWith("very-long"),
+      )!;
+      expect(longName.getBoundingClientRect().right).toBeLessThanOrEqual(
+        group.getBoundingClientRect().right,
+      );
     }
-
-    const winThreadRow = screen.getByTestId("thread-row-win-only-thread");
-    const macThreadRow = screen.getByTestId("thread-row-mac-only-thread");
-    const mergedLocalRow = screen.getByTestId("thread-row-merged-local-thread");
-    const mergedMacRow = screen.getByTestId("thread-row-merged-mac-thread");
-
-    await expect.element(mergedMacRow).toBeVisible();
-    expect(winThreadRow.element().querySelector("[data-thread-machine]")).toBeNull();
-    // Single-machine remote projects already display the machine on the project row.
-    expect(macThreadRow.element().querySelector("[data-thread-machine]")).toBeNull();
-    expect(mergedLocalRow.element().querySelector("[data-thread-machine]")).toBeNull();
-
-    const remoteMachineTag = mergedMacRow
-      .element()
-      .querySelector<HTMLElement>("[data-thread-machine]");
-    expect(remoteMachineTag).not.toBeNull();
-    expect(remoteMachineTag?.textContent).toBe("rensiyu的Mac Mini");
-    expect(remoteMachineTag?.getAttribute("aria-label")).toBe("rensiyu的Mac Mini");
-    expect(remoteMachineTag?.querySelector("svg")).not.toBeNull();
-
-    const detailRect = mergedMacRow
-      .element()
-      .querySelector<HTMLElement>(".shell-thread-detail")!
-      .getBoundingClientRect();
-    const statusRect = mergedMacRow
-      .element()
-      .querySelector<HTMLElement>(".shell-thread-status")!
-      .getBoundingClientRect();
-    const machineRect = remoteMachineTag!.getBoundingClientRect();
-    const timeRect = mergedMacRow
-      .element()
-      .querySelector<HTMLElement>(".shell-thread-time")!
-      .getBoundingClientRect();
-
-    expect(statusRect.right).toBeLessThanOrEqual(machineRect.left + 0.5);
-    expect(machineRect.right).toBeLessThanOrEqual(timeRect.left + 0.5);
-    expect(timeRect.right).toBeLessThanOrEqual(detailRect.right + 0.5);
-
+    expect(
+      groups[0]!.querySelector('[data-testid="thread-row-merged-local-thread"]'),
+    ).not.toBeNull();
+    expect(groups[1]!.querySelector('[data-testid="thread-row-merged-mac-thread"]')).not.toBeNull();
+    expect(screen.container.querySelectorAll("[data-sidebar-status-line]")).toHaveLength(0);
+    await userEvent.click(views()[0]!);
+    expect(getClientSettings().boringSidebarEnabled).toBe(false);
+    expect(screen.container.querySelectorAll("[data-thread-key]")).toHaveLength(4);
+    await userEvent.click(views()[1]!);
     // Single-environment setup hides all machine labels cleanly.
     const singleEnvMap = new Map<EnvironmentId, EnvironmentPresentation>([[localEnvId, localEnv]]);
     vi.mocked(useProjects).mockReturnValue([winOnlyProject]);

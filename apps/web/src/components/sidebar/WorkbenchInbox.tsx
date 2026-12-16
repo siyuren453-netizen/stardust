@@ -1,6 +1,6 @@
 import { activeWorkStatus } from "../../sidebarActiveWork";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
-import { uiText, displayThreadTitle } from "../../i18n";
+import { uiText } from "../../i18n";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { type BoardTask } from "../../taskBoard.logic";
@@ -12,18 +12,18 @@ import {
   resumeRequestHidden,
 } from "../../resumeCard";
 import { useResumeCardStore } from "../../resumeCardStore";
-import { InboxStatusDetail } from "./InboxStatusDetail";
+import { useInboxRequestLabel } from "./InboxStatusDetail";
 import { useTaskBoard, type InboxThreadRequest } from "../../taskBoard";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerKeybindingsAtom } from "../../state/server";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "../../keybindings";
+import { resolveShortcutCommand } from "../../keybindings";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { sidebarProviderLabel } from "../../sidebarProviderGrouping";
-import { useEffect, useRef, useState } from "react";
-import { BookmarkIcon, XIcon } from "lucide-react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { BookmarkIcon, XIcon, ListFilterIcon } from "lucide-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { SidebarThreadSummary } from "../../types";
@@ -52,22 +52,23 @@ import {
   MOTION,
   useInboxCountBounce,
   useInboxExitRows,
-  usePresence,
   withExitingRows,
 } from "~/lib/workbenchMotion";
-import { DisclosureChevron, WorkbenchDisclosure, disclosureProps } from "./WorkbenchDisclosure";
-import { ActiveWorkOverview } from "./ActiveWorkOverview";
-import { InboxQuickActions, InboxStatusDot } from "./InboxQuickActions";
-import { SidebarStatusGlyph } from "../shell/AgentStatusMark";
+import { StatusThreadRow } from "./ActiveWorkOverview";
+import { useGT } from "gt-react";
+import {
+  SidebarEnvironmentDisplayContext,
+  ThreadProjectNameContext,
+} from "./glimmer/sidebarContexts";
+import { buildSubtaskTree } from "../../sidebarSubtasks";
+import { Menu, MenuTrigger, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
 import { useThreadActions } from "../../hooks/useThreadActions";
-import { cn } from "../../lib/utils";
 import { onOpenRecentWork } from "../../workbenchNavigation";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle, DialogClose } from "../ui/dialog";
-import { SidebarMenu, SidebarMenuItem } from "../ui/sidebar";
 
 // Read the clock only from event handlers and the committed-navigation effect.
 const visitTimestamp = () => new Date().toISOString();
@@ -77,15 +78,19 @@ export function WorkbenchInbox({
   projects,
   activeKey,
   navigate,
-  showRecent,
-  collapsibleActiveWork = false,
+  showRecent = true,
+  byProject = false,
+  activeThreadKeys = null,
+  threadJumpLabelByKey = new Map(),
 }: {
   threads: readonly SidebarThreadSummary[];
   projects: readonly SidebarProjectSnapshot[];
   activeKey: string | null;
   navigate: (ref: ScopedThreadRef) => void;
   showRecent?: boolean;
-  collapsibleActiveWork?: boolean;
+  byProject?: boolean;
+  activeThreadKeys?: ReadonlySet<string> | null;
+  threadJumpLabelByKey?: ReadonlyMap<string, string>;
 }) {
   const boardTasks = useTaskBoard((s) => (s.error ? null : s.data));
   const hidden = useResumeCardStore((state) => state.hidden);
@@ -108,11 +113,23 @@ export function WorkbenchInbox({
         ),
     ) ?? [];
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const nextShortcut = shortcutLabelForCommand(keybindings, "inbox.next");
+  const gt = useGT();
+  const requestLabel = useInboxRequestLabel();
+  const env = useContext(SidebarEnvironmentDisplayContext);
+  const names = useContext(ThreadProjectNameContext);
   const [view, setView] = useState<"resume" | null>(null);
   const [showAllAttention, setShowAllAttention] = useState(false);
-  const [showDoneToday, setShowDoneToday] = useState(false);
-  const { settleThread, unsettleThread, markThreadUnread } = useThreadActions();
+  const [showAllRecent, setShowAllRecent] = useState(false);
+  const [filter, setFilter] = useState("all");
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [previousKey, setPreviousKey] = useState(activeKey);
+  if (previousKey !== activeKey) {
+    setPreviousKey(activeKey);
+    setCollapsed(new Set());
+    setFilter("all");
+  }
+  const { settleThread, unsettleThread, markThreadUnread, unsnoozeThread } = useThreadActions();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to the command that opens the recent-work dialog.
   useEffect(() => onOpenRecentWork(() => setView("resume")), []);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
@@ -152,7 +169,12 @@ export function WorkbenchInbox({
     const project =
       projectByThread.get(inboxThreadKey(thread)) ??
       projectByScopedId.get(`${thread.environmentId}:${thread.projectId}`);
-    return project?.displayName?.trim() || project?.title?.trim() || null;
+    return (
+      names?.get(`${thread.environmentId}:${thread.projectId}`) ||
+      project?.displayName?.trim() ||
+      project?.title?.trim() ||
+      uiText("No project")
+    );
   };
   const reasons = (() =>
     new Map(
@@ -195,33 +217,6 @@ export function WorkbenchInbox({
         now,
       ),
   );
-  const attentionKeys = new Set(attention.map(inboxThreadKey));
-  const recentRows = showRecent
-    ? threads
-        .filter(
-          (thread) =>
-            !thread.archivedAt &&
-            !thread.deletedAt &&
-            thread.lineage.relationshipToParent !== "subagent" &&
-            !attentionKeys.has(inboxThreadKey(thread)) &&
-            !activeWorkStatus(thread),
-        )
-        .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, 6)
-    : [];
-  const today = new Date(now).toDateString();
-  const doneToday = threads
-    .filter(
-      (thread) =>
-        thread.settledOverride === "settled" &&
-        thread.settledAt !== null &&
-        new Date(thread.settledAt).toDateString() === today &&
-        !thread.archivedAt &&
-        !thread.deletedAt &&
-        thread.lineage.relationshipToParent !== "subagent" &&
-        !attentionKeys.has(inboxThreadKey(thread)),
-    )
-    .toSorted((a, b) => Date.parse(b.settledAt ?? "") - Date.parse(a.settledAt ?? ""));
   const resumeRequest = (thread: SidebarThreadSummary) => {
     const key = inboxThreadKey(thread);
     const reason = reasons.get(key) ?? "有新结果";
@@ -269,17 +264,6 @@ export function WorkbenchInbox({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [attention, activeKey, keybindings, navigate, reasons]);
-  // A finished row leaves the list as this count grows: the pop says where it went.
-  const doneCountRef = useInboxCountBounce(doneToday.length);
-  // The section folds away when its last item is restored, rather than leaving a gap that snaps.
-  const doneSection = usePresence(doneToday.length > 0);
-  // While the section folds away (its last item restored), it keeps showing what it last held.
-  const doneSignature = doneToday.map(inboxThreadKey).join("\u0000");
-  const [lastDone, setLastDone] = useState({ signature: doneSignature, rows: doneToday });
-  if (doneToday.length > 0 && lastDone.signature !== doneSignature) {
-    setLastDone({ signature: doneSignature, rows: doneToday });
-  }
-  const shownDone = doneSection.closing ? lastDone.rows : doneToday;
   const requests: InboxThreadRequest[] = attention.map((thread) => {
     const key = inboxThreadKey(thread);
     const reason = reasons.get(key) ?? "有新结果";
@@ -332,8 +316,6 @@ export function WorkbenchInbox({
     useResumeCardStore.getState().hide(request);
     setStorageError(!update("visits", request.key, visitedAt));
   };
-  // V14: "done" clears the row (seen / acknowledged) and settles the thread so it lists under
-  // "Done today"; a later run un-settles it on the server and it comes back on its own.
   const completeThread = (thread: SidebarThreadSummary, failed: boolean) => {
     if (failed) change("acknowledgedErrors", thread, thread.latestRun?.runId ?? null);
     else void markSeen(thread);
@@ -485,328 +467,338 @@ export function WorkbenchInbox({
     });
     navigate(ref);
   };
-  const threadRows = attention.map((thread) => {
-    const key = inboxThreadKey(thread);
-    const reason = reasons.get(key) ?? "有新结果";
-    const label = attentionThreadLabel(thread, threads, reason);
-    return {
-      key,
-      thread,
-      boardTask: null as BoardTask | null,
-      reason,
-      label,
-      timestamp: attentionTimestamp(thread),
-      detail: label.detail,
-      projectName: projectNameForThread(thread),
-    };
-  });
-  const boardRows = boardAttention.map((task) => {
+  const tree = buildSubtaskTree(
+    threads.filter(
+      (thread) =>
+        !byProject &&
+        (!activeThreadKeys || activeThreadKeys.has(inboxThreadKey(thread))) &&
+        (!thread.archivedAt || activeWorkStatus(thread)),
+    ),
+  );
+  const attentionKeys = new Set(attention.map(inboxThreadKey));
+  const boardByKey = new Map<string, BoardTask>();
+  for (const task of boardAttention) {
     const thread = linkedBoardThread(task, threads);
-    return {
-      key: `board:${task.folder}`,
-      thread,
-      boardTask: task,
-      reason: boardResumeReason(task),
-      label: { title: task.title },
-      timestamp: task.state_since ?? "",
-      detail: task.judge?.trim() || task.blocked?.trim() || task.next?.trim() || null,
-      projectName: projectNameForThread(thread),
-    };
-  });
-  const allRows = [...threadRows, ...boardRows];
-  const badgeRef = useInboxCountBounce(allRows.length);
-  const page = attentionPage(allRows, showAllAttention);
-  const rows = page.rows.map((row, index) => ({ ...row, index }));
-  const allKeys = new Set(allRows.map((row) => row.key));
+    if (thread && !boardByKey.has(inboxThreadKey(thread)))
+      boardByKey.set(inboxThreadKey(thread), task);
+  }
+  const requestByRoot = new Map<string, SidebarThreadSummary>();
+  const runningByRoot = new Map<string, SidebarThreadSummary>();
+  const addRequest = (thread: SidebarThreadSummary) => {
+    if (!tree.byKey.has(inboxThreadKey(thread))) return;
+    const rootKey = inboxThreadKey(tree.rootFor(thread));
+    if (!requestByRoot.has(rootKey)) requestByRoot.set(rootKey, thread);
+  };
+  for (const thread of attention) addRequest(thread);
+  for (const [key, thread] of tree.byKey) {
+    if (boardByKey.has(key)) addRequest(thread);
+    if (activeWorkStatus(thread)) {
+      const rootKey = inboxThreadKey(tree.rootFor(thread));
+      if (key === rootKey || !runningByRoot.has(rootKey)) runningByRoot.set(rootKey, thread);
+    }
+  }
+  const active = activeKey ? tree.byKey.get(activeKey) : undefined;
+  const activeRoot = active ? inboxThreadKey(tree.rootFor(active)) : null;
+  const ancestors = new Set<string>();
+  let parent = activeKey ? tree.parentByKey.get(activeKey) : undefined;
+  while (parent) {
+    ancestors.add(inboxThreadKey(parent));
+    parent = tree.parentByKey.get(inboxThreadKey(parent));
+  }
+  const snoozed = (thread: SidebarThreadSummary) =>
+    effectiveSnoozed(thread, { now: `${nowMinute}:00Z` });
+  const done = (thread: SidebarThreadSummary) =>
+    thread.settledOverride === "settled" || thread.settledAt != null;
+  const recentRoots = tree.roots
+    .filter((thread) => {
+      const key = inboxThreadKey(thread);
+      return !requestByRoot.has(key) && !runningByRoot.has(key);
+    })
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt)) ||
+        (a.pinOrderKey ?? "").localeCompare(b.pinOrderKey ?? "") ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
+  const filters = [
+    { id: "all", label: uiText("All"), matches: () => true },
+    {
+      id: "pinned",
+      label: uiText("Pinned"),
+      matches: (t: SidebarThreadSummary) => Boolean(t.pinnedAt),
+    },
+    { id: "snoozed", label: uiText("Snoozed"), matches: snoozed },
+    { id: "done", label: uiText("Done"), matches: done },
+    {
+      id: "today",
+      label: uiText("Done today"),
+      matches: (t: SidebarThreadSummary) =>
+        done(t) &&
+        t.settledAt != null &&
+        new Date(t.settledAt).toDateString() === new Date(now).toDateString(),
+    },
+  ];
+  const selectedFilter = filters.find((item) => item.id === filter) ?? filters[0]!;
+  const filtered = recentRoots.filter(selectedFilter.matches);
+  const recentRows = showAllRecent
+    ? filtered
+    : filtered.filter((thread, index) => index < 10 || inboxThreadKey(thread) === activeRoot);
+  const runningRows = tree.roots
+    .filter(
+      (thread) =>
+        runningByRoot.has(inboxThreadKey(thread)) && !requestByRoot.has(inboxThreadKey(thread)),
+    )
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const attentionRows = [...requestByRoot].map(([key, request], index) => ({
+    key,
+    index,
+    thread: tree.rootFor(request),
+  }));
+  const badgeRef = useInboxCountBounce(attentionRows.length);
+  const preview = attentionPage(attentionRows, showAllAttention);
+  const page =
+    preview.hidden && attentionRows.slice(preview.rows.length).some((row) => row.key === activeRoot)
+      ? attentionPage(attentionRows, true)
+      : preview;
   const exiting = useInboxExitRows(
-    rows,
-    allKeys,
-    (row) =>
-      [
-        row.index,
-        row.reason,
-        row.label.title,
-        row.timestamp,
-        row.detail ?? "",
-        row.projectName ?? "",
-        // Board progress renders from its steps; a stale snapshot would rewind them while leaving.
-        row.boardTask ? JSON.stringify([row.boardTask.steps, row.boardTask.current_id]) : "",
-      ].join("|"),
+    page.rows,
+    new Set(tree.byKey.keys()),
+    (row) => row.thread.title,
     MOTION.exit,
   );
-  const attentionSection = usePresence(exiting.length > 0 || allRows.length > 0);
-  const displayedRows = withExitingRows(rows, exiting);
+  const displayedRows = withExitingRows(page.rows, exiting);
+  const isExpanded = (key: string) =>
+    expanded.has(key) || (ancestors.has(key) && !collapsed.has(key));
+  const toggle = (key: string) => {
+    const open = isExpanded(key);
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (open) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    setCollapsed((current) => {
+      const next = new Set(current);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
+  const flatten = (roots: readonly SidebarThreadSummary[]) => {
+    const result: { thread: SidebarThreadSummary; depth: number }[] = [];
+    const append = (thread: SidebarThreadSummary, depth: number) => {
+      result.push({ thread, depth });
+      const key = inboxThreadKey(thread);
+      if (isExpanded(key))
+        for (const child of tree.children.get(key) ?? []) append(child, depth + 1);
+    };
+    for (const root of roots) append(root, 0);
+    return result;
+  };
+  const needsRows = flatten(displayedRows.map((row) => row.thread));
+  const workingRows = flatten(runningRows);
+  const historyRows = flatten(recentRows);
+  const orderedKeys = [...needsRows, ...workingRows, ...historyRows].map((row) =>
+    inboxThreadKey(row.thread),
+  );
+  const renderRow = ({ thread, depth }: (typeof needsRows)[number]) => {
+    const key = inboxThreadKey(thread);
+    const boardTask = boardByKey.get(key);
+    const reason =
+      attentionKeys.has(key) || !tree.byKey.has(key)
+        ? (reasons.get(key) ?? inboxReason(thread))
+        : null;
+    const descendant = requestByRoot.get(key);
+    const delegated = descendant && descendant !== thread && !reason && !boardTask;
+    const pending = reason ?? (boardTask ? boardResumeReason(boardTask) : null);
+    const running = runningByRoot.get(key) ?? (activeWorkStatus(thread) ? thread : null);
+    const status =
+      pending === "运行失败"
+        ? "failed"
+        : pending === "有新结果"
+          ? "result"
+          : pending || delegated
+            ? "needs-you"
+            : running
+              ? "running"
+              : snoozed(thread)
+                ? "snoozed"
+                : done(thread)
+                  ? "done"
+                  : "recent";
+    const request = pending
+      ? requestLabel(thread, pending)
+      : delegated
+        ? requestLabel(descendant, reasons.get(inboxThreadKey(descendant)) ?? "Needs an answer")
+        : status === "snoozed"
+          ? uiText("Snoozed")
+          : status === "done"
+            ? uiText("Done")
+            : null;
+    const leaving = !tree.byKey.has(key);
+    const machine =
+      thread.environmentId === env.primaryEnvironmentId
+        ? null
+        : env.environmentLabelById.get(thread.environmentId)?.trim() || null;
+    return (
+      <StatusThreadRow
+        key={key}
+        thread={thread}
+        active={!leaving && activeKey === key}
+        project={stardustDisplayText(projectNameForThread(thread) ?? uiText("No project"))}
+        machine={machine}
+        depth={depth}
+        status={status}
+        request={request}
+        boardFolder={boardTask?.folder}
+        runningThread={running ?? undefined}
+        timestamp={
+          pending
+            ? (boardTask?.state_since ?? attentionTimestamp(thread))
+            : (running?.runtime?.activityStartedAt ?? thread.updatedAt)
+        }
+        childCount={tree.children.get(key)?.length ?? 0}
+        expanded={isExpanded(key)}
+        toggle={() => toggle(key)}
+        open={() => {
+          if (reason) openThread(thread);
+          else if (boardTask) openBoardTask(boardTask);
+          else navigate(scopeThreadRef(thread.environmentId, thread.id));
+        }}
+        complete={() => {
+          if (reason) completeThread(thread, status === "failed");
+          else void settleThread(scopeThreadRef(thread.environmentId, thread.id));
+        }}
+        restore={() => {
+          if (status === "snoozed")
+            void unsnoozeThread(scopeThreadRef(thread.environmentId, thread.id));
+          else reopenThread(thread);
+        }}
+        orderedKeys={orderedKeys}
+        jumpLabel={threadJumpLabelByKey.get(key) ?? null}
+        leaving={leaving}
+      />
+    );
+  };
+  const heading =
+    "flex min-w-0 items-center gap-2 px-2 pt-3 pb-1 font-semibold text-sidebar-muted-foreground";
+  const countClass = "shrink-0 text-xs font-normal tabular-nums text-sidebar-muted-foreground";
   return (
     <>
-      <SidebarMenu>
-        {/* Nothing counted and nothing listed: the row folds out of the way. */}
-        {attentionSection.mounted ? (
-          <SidebarMenuItem {...disclosureProps(attentionSection)}>
-            <div>
-              <div
-                className="group/inbox-cap flex items-center gap-1.5 px-2 pt-2 pb-1 text-2xs tracking-wider text-sidebar-muted-foreground"
-                data-sidebar-cap=""
-              >
+      {!byProject ? (
+        <>
+          {incomplete ? (
+            <p role="status" className="px-2 pt-2 text-xs text-sidebar-muted-foreground">
+              {uiText("Connection pending. Some statuses may be out of date.")}
+            </p>
+          ) : null}
+          {needsRows.length ? (
+            <section>
+              <h3 className={heading} data-sidebar-cap="">
                 <span>{uiText("Needs your attention")}</span>
-                {nextShortcut && attention.length > 0 ? (
-                  <span className="min-w-0 truncate tracking-normal opacity-0 transition-opacity group-hover/inbox-cap:opacity-100 motion-reduce:transition-none">
-                    {uiText("Next item {shortcut}", { shortcut: nextShortcut })}
-                  </span>
-                ) : null}
                 <span
+                  className={countClass}
+                  aria-label={uiText("{count} items", { count: attentionRows.length })}
                   ref={badgeRef}
-                  aria-label={uiText("{count} items", { count: allRows.length })}
-                  className="ms-auto min-w-5 shrink-0 px-1 text-center font-medium tracking-normal tabular-nums text-sidebar-muted-foreground transition-colors duration-(--motion-hover) ease-standard motion-reduce:transition-none"
                 >
-                  {allRows.length}
+                  {attentionRows.length}
                 </span>
-              </div>
-              {displayedRows.length > 0 ? (
-                <ul
-                  ref={observeSidebarList}
-                  aria-label={uiText("Conversations that need my attention")}
-                  className="relative space-y-px"
+              </h3>
+              <ul
+                ref={observeSidebarList}
+                className="relative"
+                aria-label={uiText("Conversations that need my attention")}
+              >
+                {needsRows.map(renderRow)}
+              </ul>
+              {page.hidden > 0 || showAllAttention ? (
+                <Button
+                  variant="ghost-muted"
+                  size="sm"
+                  aria-expanded={showAllAttention}
+                  onClick={() => setShowAllAttention(!showAllAttention)}
                 >
-                  {displayedRows.map(
-                    ({ key, thread, boardTask, reason, label, detail, timestamp, projectName }) => {
-                      const failed = reason === "运行失败";
-                      const isResult = reason === "有新结果";
-                      const leaving = !allKeys.has(key);
-                      return (
-                        <li
-                          key={key}
-                          inert={leaving}
-                          aria-hidden={leaving || undefined}
-                          data-flip-exiting={leaving ? "" : undefined}
-                          data-row-actions-host=""
-                          className={cn(
-                            "group/inbox-row",
-                            leaving ? "workbench-inbox-exit" : "relative",
-                          )}
-                        >
-                          <button
-                            type="button"
-                            data-inbox-thread={thread?.id}
-                            data-inbox-task={boardTask?.folder}
-                            onClick={() => {
-                              if (boardTask) openBoardTask(boardTask);
-                              else if (thread) openThread(thread);
-                            }}
-                            aria-current={activeKey === key ? "page" : undefined}
-                            className="relative block w-full min-w-0 rounded-lg py-1.5 pe-2 ps-5 text-left outline-none hover:bg-sidebar-row-hover active:bg-sidebar-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--shell-selected-row)"
-                          >
-                            {thread && !boardTask ? null : (
-                              <span
-                                aria-hidden
-                                data-sidebar-status-slot
-                                className="absolute start-1.5 top-2.25 grid size-3.5 place-items-center"
-                              >
-                                <SidebarStatusGlyph status={failed ? "error" : "waiting"} />
-                              </span>
-                            )}
-                            <span
-                              className={cn(
-                                "flex min-w-0 items-baseline gap-2",
-                                // The title keeps its width; its tail fades under the hover actions.
-                                thread && !boardTask && "workbench-row-fade",
-                              )}
-                              data-actions={isResult || failed ? undefined : "needs-you"}
-                            >
-                              <span className="min-w-0 flex-1 truncate text-stardust-body leading-4.5 font-medium text-sidebar-foreground">
-                                {stardustDisplayText(label.title)}
-                              </span>
-                              <span
-                                className={cn(
-                                  "shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground",
-                                  thread && !boardTask && "workbench-row-time",
-                                )}
-                              >
-                                {sidebarRelativeTime(timestamp)}
-                              </span>
-                            </span>
-                            {thread ? (
-                              <InboxStatusDetail
-                                thread={thread}
-                                board={boardTask}
-                                reason={reason}
-                                detail={detail}
-                                projectName={projectName}
-                              />
-                            ) : null}
-                          </button>
-                          {thread && !boardTask && !leaving ? (
-                            <InboxStatusDot
-                              status={failed ? "failed" : isResult ? "result" : "needs-you"}
-                              threadRef={scopeThreadRef(thread.environmentId, thread.id)}
-                              onMarkDone={
-                                isResult || failed
-                                  ? () => completeThread(thread, failed)
-                                  : undefined
-                              }
-                            />
-                          ) : null}
-                          {thread && !boardTask && !leaving ? (
-                            <InboxQuickActions
-                              mode={isResult || failed ? "finished" : "needs-you"}
-                              threadRef={scopeThreadRef(thread.environmentId, thread.id)}
-                              title={stardustDisplayText(label.title)}
-                              doneLabel={failed ? uiText("Acknowledged") : uiText("Mark done")}
-                              onDone={
-                                isResult || failed
-                                  ? () => completeThread(thread, failed)
-                                  : undefined
-                              }
-                              onOpen={() => openThread(thread)}
-                            />
-                          ) : null}
-                        </li>
-                      );
-                    },
-                  )}
-                  {allRows.length > page.rows.length || showAllAttention ? (
-                    <li>
-                      <button
-                        type="button"
-                        aria-expanded={showAllAttention}
-                        onClick={() => setShowAllAttention(!showAllAttention)}
-                        className="w-full rounded-lg py-1 pe-2 ps-5 text-left text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                      >
-                        {showAllAttention
-                          ? uiText("Show less")
-                          : uiText("{hidden} more", { hidden: page.hidden })}
-                      </button>
-                    </li>
-                  ) : null}
-                </ul>
+                  {showAllAttention
+                    ? uiText("Show less")
+                    : uiText("{hidden} more", { hidden: page.hidden })}
+                </Button>
               ) : null}
-              {storageError ? (
-                <p role="alert" className="px-2 py-1 text-xs text-destructive">
-                  {uiText("Couldn’t save locally. Check browser storage and try again.")}
+            </section>
+          ) : null}
+          {storageError ? (
+            <p role="alert" className="px-2 py-1 text-xs text-destructive">
+              {uiText("Couldn’t save locally. Check browser storage and try again.")}
+            </p>
+          ) : null}
+          {workingRows.length > 0 ? (
+            <section>
+              <h3 data-sidebar-cap="" className={heading}>
+                {uiText("In progress")}
+                <span className={countClass}>{runningRows.length}</span>
+              </h3>
+              <ul ref={observeSidebarList} aria-label={uiText("Active tasks")}>
+                {workingRows.map(renderRow)}
+              </ul>
+            </section>
+          ) : null}
+          {showRecent || activeThreadKeys ? (
+            <section>
+              <div className="flex items-center justify-between">
+                <h3 data-sidebar-cap="" className={heading}>
+                  <span className="truncate">
+                    {filter === "all" ? uiText("Recent") : selectedFilter.label}
+                  </span>
+                  <span className={countClass}>{filtered.length}</span>
+                </h3>
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button variant="ghost-muted" size="icon-sm" aria-label={uiText("Filter")} />
+                    }
+                  >
+                    <ListFilterIcon />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuRadioGroup
+                      value={filter}
+                      onValueChange={(value) => {
+                        setFilter(String(value));
+                        setShowAllRecent(false);
+                      }}
+                    >
+                      {filters.map((item) => (
+                        <MenuRadioItem key={item.id} value={item.id}>
+                          {item.label}
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuPopup>
+                </Menu>
+              </div>
+              {historyRows.length ? (
+                <ul ref={observeSidebarList}>{historyRows.map(renderRow)}</ul>
+              ) : !incomplete && !activeThreadKeys ? (
+                <p className="px-2 py-3 text-sm text-sidebar-muted-foreground">
+                  {uiText("No conversations yet")}
                 </p>
               ) : null}
-            </div>
-          </SidebarMenuItem>
-        ) : null}
-      </SidebarMenu>
-      <ActiveWorkOverview
-        threads={threads.filter((thread) => !attentionKeys.has(inboxThreadKey(thread)))}
-        projects={projects}
-        activeKey={activeKey}
-        navigate={navigate}
-        incomplete={incomplete}
-        collapsible={collapsibleActiveWork}
-      />
-
-      {showRecent && recentRows.length > 0 ? (
-        <section className="mt-2">
-          <h3 data-sidebar-cap="" className="px-2 py-1">
-            {uiText("Recent")}
-          </h3>
-          {recentRows.map((thread) => {
-            const key = inboxThreadKey(thread);
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-current={key === activeKey ? "page" : undefined}
-                className="flex min-h-11 w-full items-center rounded-xl px-2 text-left text-sm hover:bg-sidebar-row-hover aria-[current=page]:bg-sidebar-row-selected aria-[current=page]:font-semibold"
-                onClick={() => navigate(scopeThreadRef(thread.environmentId, thread.id))}
-              >
-                <span className="truncate">{displayThreadTitle(thread.title)}</span>
-              </button>
-            );
-          })}
-        </section>
-      ) : null}
-      <SidebarMenu>
-        {doneSection.mounted ? (
-          <SidebarMenuItem data-inbox-done-today="" {...disclosureProps(doneSection)}>
-            <div>
-              <button
-                type="button"
-                aria-expanded={showDoneToday}
-                data-sidebar-cap=""
-                onClick={() => setShowDoneToday(!showDoneToday)}
-                className="flex w-full items-center gap-1.5 rounded-md px-2 pt-2 pb-1 text-left text-2xs tracking-wider text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                <span>{uiText("Done today")}</span>
-                <span className="ml-auto inline-flex items-center gap-0.5 tracking-normal tabular-nums">
-                  <span ref={doneCountRef} className="inline-block">
-                    {shownDone.length}
-                  </span>
-                  <DisclosureChevron open={showDoneToday} />
-                </span>
-              </button>
-              <WorkbenchDisclosure open={showDoneToday}>
-                <ul
-                  ref={observeSidebarList}
-                  aria-label={uiText("Done today")}
-                  className="relative space-y-px"
+              {filtered.length > 10 ? (
+                <Button
+                  size="sm"
+                  variant="ghost-muted"
+                  aria-expanded={showAllRecent}
+                  onClick={() => setShowAllRecent(!showAllRecent)}
                 >
-                  {shownDone.map((thread) => {
-                    const ref = scopeThreadRef(thread.environmentId, thread.id);
-                    const projectName = projectNameForThread(thread);
-                    return (
-                      <li
-                        key={inboxThreadKey(thread)}
-                        className="group/inbox-row relative"
-                        data-row-actions-host=""
-                      >
-                        <button
-                          type="button"
-                          data-inbox-done-thread={thread.id}
-                          onClick={() => navigate(ref)}
-                          aria-current={activeKey === inboxThreadKey(thread) ? "page" : undefined}
-                          className="relative block w-full min-w-0 rounded-lg py-1.5 pe-2 ps-5 text-left opacity-65 outline-none transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none hover:bg-sidebar-row-hover hover:opacity-100 active:bg-sidebar-row-active focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--shell-selected-row) aria-[current=page]:opacity-100"
-                        >
-                          <span className="workbench-row-fade flex min-w-0 items-baseline gap-2">
-                            <span className="min-w-0 flex-1 truncate text-stardust-body leading-4.5 text-sidebar-foreground">
-                              {stardustDisplayText(thread.title) || uiText("Untitled thread")}
-                            </span>
-                            <span className="workbench-row-time shrink-0 text-2xs tabular-nums text-sidebar-muted-foreground">
-                              {sidebarRelativeTime(thread.settledAt ?? thread.updatedAt)}
-                            </span>
-                          </span>
-                          {projectName ? (
-                            <span
-                              data-inbox-done-project=""
-                              className="block truncate text-2xs text-sidebar-muted-foreground"
-                            >
-                              {stardustDisplayText(projectName)}
-                            </span>
-                          ) : null}
-                        </button>
-                        {/* Folding away: drop the menus, which would outlive the inert snapshot. */}
-                        {doneSection.closing ? null : (
-                          <>
-                            <InboxStatusDot
-                              status="done"
-                              threadRef={ref}
-                              onMarkTodo={() => reopenThread(thread)}
-                            />
-                            <InboxQuickActions
-                              mode="done"
-                              threadRef={ref}
-                              title={displayThreadTitle(thread.title)}
-                              onRestore={() => reopenThread(thread)}
-                              onOpen={() => navigate(ref)}
-                            />
-                          </>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </WorkbenchDisclosure>
-            </div>
-          </SidebarMenuItem>
-        ) : null}
-        <SidebarMenuItem>
-          <Dialog open={view === "resume"} onOpenChange={(open) => setView(open ? "resume" : null)}>
-            {panel}
-          </Dialog>
-        </SidebarMenuItem>
-      </SidebarMenu>
+                  {showAllRecent ? uiText("Show less") : gt("View all")}
+                </Button>
+              ) : null}
+            </section>
+          ) : null}
+        </>
+      ) : null}
+      <Dialog open={view === "resume"} onOpenChange={(open) => setView(open ? "resume" : null)}>
+        {panel}
+      </Dialog>
     </>
   );
 }

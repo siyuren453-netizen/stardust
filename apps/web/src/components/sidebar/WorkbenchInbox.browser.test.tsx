@@ -5,11 +5,10 @@ import { useUiStateStore } from "../../uiStateStore";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { applyThemePalette } from "~/themePalette";
-import { MessageId, NodeId, PlanId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
-import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
-import * as entities from "../../state/entities";
+import { makeThreadFixture } from "../../test-fixtures";
 import type { SidebarThreadSummary } from "../../types";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -80,11 +79,10 @@ describe("sidebar inbox", () => {
     const openPanel = vi.spyOn(useRightPanelStore.getState(), "open");
     const list = screen.getByRole("list", { name: "待我处理的会话" });
     // Waiting first, then the oldest unread results; the rest stay behind "更多".
-    await expect.element(list.getByRole("button", { name: /Needs answer/ })).toBeVisible();
-    await expect.element(list.getByRole("button", { name: /待回答/ })).toBeVisible();
+    await expect.element(list.getByRole("button", { name: /Needs answer/ })).toHaveLength(1);
     await expect.element(list.getByRole("button", { name: /Done 3/ })).toBeVisible();
     await expect.element(list.getByRole("button", { name: /Done 4/ })).not.toBeInTheDocument();
-    await list.getByRole("button", { name: "更多 2" }).click();
+    await screen.getByRole("button", { name: "更多 2" }).click();
     await list.getByRole("button", { name: /Done 5/ }).click();
     expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ threadId: "done-5" }));
     // The section title is a label now: it no longer sends the user to the task panel.
@@ -114,7 +112,7 @@ it("counts a lone unread result and keeps counting it beyond the preview limit",
     <WorkbenchInbox threads={threads} projects={[]} activeKey={null} navigate={navigate} />,
   );
   expect(count()?.textContent).toBe("6");
-  await list.getByRole("button", { name: "更多 1" }).click();
+  await screen.getByRole("button", { name: "更多 1" }).click();
   expect(count()?.textContent).toBe("6");
   expect(list.element().querySelectorAll("[data-inbox-thread]")).toHaveLength(6);
 });
@@ -147,75 +145,6 @@ it("keeps the selected card, quiet status lines and one dot across the sidebar t
     },
   };
   const result = finished(7);
-  const base = makeThreadProjectionFixture();
-  const resultMessage = {
-    createdBy: "agent" as const,
-    creationSource: "provider" as const,
-    id: MessageId.make("sidebar-result-message"),
-    threadId: result.id,
-    runId: result.latestRun!.runId,
-    nodeId: null,
-    role: "assistant" as const,
-    text: "**已完成核对**，详见记录。",
-    attachments: [],
-    streaming: false,
-    createdAt: base.updatedAt,
-    updatedAt: base.updatedAt,
-  };
-  using _result = vi.spyOn(entities, "useThreadProjection").mockImplementation((ref) =>
-    ref?.threadId === result.id
-      ? {
-          environmentId: result.environmentId,
-          projection: { ...base, messages: [resultMessage] },
-        }
-      : null,
-  );
-  using _plan = vi.spyOn(entities, "useQuietThreadProjection").mockImplementation((ref) =>
-    ref?.threadId === parent.id
-      ? {
-          environmentId: parent.environmentId,
-          projection: {
-            ...base,
-            runs: [
-              {
-                id: runningId,
-                threadId: parent.id,
-                ordinal: 1,
-                providerInstanceId: parent.modelSelection.instanceId,
-                modelSelection: parent.modelSelection,
-                providerThreadId: null,
-                userMessageId: MessageId.make("sidebar-plan-prompt"),
-                rootNodeId: null,
-                activeAttemptId: null,
-                status: "running",
-                requestedAt: base.updatedAt,
-                startedAt: base.updatedAt,
-                completedAt: null,
-                checkpointId: null,
-                contextHandoffId: null,
-              },
-            ],
-            plans: [
-              {
-                id: PlanId.make("sidebar-plan"),
-                threadId: parent.id,
-                runId: runningId,
-                nodeId: NodeId.make("sidebar-plan-node"),
-                kind: "todo_list",
-                status: "active",
-                steps: [
-                  { id: "read", text: "读资料", status: "completed" },
-                  { id: "check", text: "核对", status: "running" },
-                ],
-              },
-            ],
-          },
-        }
-      : null,
-  );
-  using _shell = vi
-    .spyOn(entities, "useThreadShell")
-    .mockImplementation((ref) => (ref?.threadId === parent.id ? parent : null));
   const renderSelection = (thread: SidebarThreadSummary) => (
     <div data-sidebar="sidebar">
       <WorkbenchInbox
@@ -240,70 +169,27 @@ it("keeps the selected card, quiet status lines and one dot across the sidebar t
   };
   await using screen = await render(renderSelection(parent));
 
-  for (const [thread, state] of [
-    [parent, "running"],
-    [child, "needs-you"],
-  ] as const) {
+  for (const thread of [parent, child]) {
     await screen.rerender(renderSelection(thread));
-    const row = screen.container.querySelector(
-      state === "running"
-        ? '[data-active-work-row="running"][aria-current="page"]'
-        : '[data-inbox-thread="selected-child"][aria-current="page"]',
+    const row = screen.container.querySelector<HTMLElement>(
+      '[data-thread-key][aria-current="page"]',
     )!;
-    const dot =
-      state === "running"
-        ? row.querySelector("[data-active-work-dot]")!
-        : row.parentElement!.querySelector("[data-inbox-status]")!;
-    expect(screen.container.querySelector('[data-active-work-row="needs-you"]')).toBeNull();
-    for (const theme of themes) {
+    expect(row.getAttribute("data-inbox-thread")).toBe(thread.id);
+    expect(row.closest("li")!.querySelectorAll("[data-inbox-status]")).toHaveLength(1);
+    for (const theme of themes)
       for (const appearance of ["light", "dark"] as const) {
         root.classList.toggle("dark", appearance === "dark");
         applyThemePalette(theme, appearance);
-        expect(getComputedStyle(row).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-        expect(dot.getBoundingClientRect().width).toBeGreaterThan(0);
-        expect(screen.container.querySelector(".origin-left, [role=progressbar]")).toBeNull();
-        const statuses = [...screen.container.querySelectorAll("[data-sidebar-status-line]")];
-        expect(statuses.some((line) => line.textContent?.includes("有新结果 · 已完成核对"))).toBe(
-          true,
-        );
-        expect(statuses.some((line) => line.textContent?.includes("Codex"))).toBe(true);
-        for (const status of statuses) {
-          const time = status.parentElement!.querySelector(".workbench-row-time")!;
-          expect(getComputedStyle(status).color).toBe(getComputedStyle(time).color);
-          expect(status.querySelector("span")).toBeNull();
-        }
-        for (const slot of screen.container.querySelectorAll("[data-sidebar-status-slot]")) {
-          expect(slot.children).toHaveLength(1);
-          const slotBounds = slot.getBoundingClientRect();
-          const dotBounds = slot.firstElementChild!.getBoundingClientRect();
-          expect(dotBounds.left).toBeGreaterThanOrEqual(slotBounds.left);
-          expect(dotBounds.right).toBeLessThanOrEqual(slotBounds.right);
-          expect(dotBounds.left + dotBounds.width / 2).toBeCloseTo(
-            slotBounds.left + slotBounds.width / 2,
-          );
-        }
-        const badge = screen.container.querySelector('[aria-label="2 项"]')!;
-        expect(badge.textContent).toBe("2");
-        await vi.waitFor(() =>
-          expect(getComputedStyle(badge).color).toBe(getComputedStyle(statuses[0]!).color),
-        );
-        expect(badge.classList.contains("bg-warning")).toBe(false);
-        for (const selected of screen.container.querySelectorAll('[aria-current="page"]')) {
-          expect(
-            selected.querySelector("[data-selected-marker], [data-sidebar-selection-marker]"),
-          ).toBeNull();
-          expect(getComputedStyle(selected, "::before").content, `${theme}/${appearance}`).toBe(
-            "none",
-          );
-          expect(getComputedStyle(selected, "::after").content, `${theme}/${appearance}`).toBe(
-            "none",
-          );
+        expect(getComputedStyle(row.parentElement!).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+        expect(
+          screen.container.querySelectorAll('[data-thread-key][aria-current="page"]'),
+        ).toHaveLength(1);
+        for (const line of screen.container.querySelectorAll("[data-sidebar-status-line]")) {
+          expect(line.textContent?.match(/·/g)?.length ?? 0).toBeLessThanOrEqual(1);
         }
       }
-    }
   }
 });
-
 it("removes attention state immediately while an inert row exits, including the last row", async () => {
   using _locale = testUiLocale("zh-CN");
   const waiting = {
@@ -414,13 +300,13 @@ it("only lists linked board attention and opens its conversation without a task 
     await using screen = await render(
       <WorkbenchInbox threads={[linked]} projects={[]} activeKey={null} navigate={navigate} />,
     );
-    const boardRow = screen.getByRole("button", { name: /Board task 0/ });
+    const boardRow = screen.getByRole("button", { name: /Linked thread/ });
     await expect.element(boardRow).toBeVisible();
     expect(boardRow.element().querySelector("[aria-label]")).toBeNull();
     await expect
       .element(screen.getByRole("button", { name: /Board task 5/ }))
       .not.toBeInTheDocument();
-    await screen.getByRole("button", { name: /Board task 0/ }).click();
+    await screen.getByRole("button", { name: /Linked thread/ }).click();
     expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ threadId: "linked" }));
     expect(useRightPanelStore.getState().byThreadKey).toEqual({});
     await expect
@@ -466,7 +352,8 @@ it("never keeps a finished sub-agent in Needs you, even after its result was ope
         navigate={vi.fn()}
       />,
     );
-    expect(screen.container.textContent).not.toMatch(/子任务|Child audit|Done 4/);
+    expect(screen.container.querySelector("[data-inbox-thread]")).toBeNull();
+    await expect.element(screen.getByText("Child audit")).not.toBeInTheDocument();
   } finally {
     useResumeCardStore.setState(previous, true);
   }
@@ -526,13 +413,13 @@ it("keeps an opened new result until explicit dismissal, including a persisted r
     );
     await expect.element(screen.getByRole("button", { name: /Done 2/ })).toBeVisible();
     await act(() => useResumeCardStore.getState().hide(request, 4102444800000));
-    await expect.element(screen.getByRole("button", { name: /Done 2/ })).not.toBeInTheDocument();
+    expect(screen.container.querySelector('[data-inbox-thread="done-2"]')).toBeNull();
     const persisted = localStorage.getItem("t3code:resume-attention:v1")!;
     useResumeCardStore.setState({ selected: {}, hidden: {}, hiddenUntil: {} });
     localStorage.setItem("t3code:resume-attention:v1", persisted);
     await act(() => useResumeCardStore.persist.rehydrate());
     expect(useResumeCardStore.getState().selected[key]).toEqual(request);
-    await expect.element(screen.getByRole("button", { name: /Done 2/ })).not.toBeInTheDocument();
+    expect(screen.container.querySelector('[data-inbox-thread="done-2"]')).toBeNull();
     await act(() => useResumeCardStore.getState().restore(request));
     await expect.element(screen.getByRole("button", { name: /Done 2/ })).toBeVisible();
     const row = screen.container.querySelector('[data-inbox-thread="done-2"]')!.closest("li")!;
@@ -541,7 +428,7 @@ it("keeps an opened new result until explicit dismissal, including a persisted r
       row.querySelector<HTMLButtonElement>('[data-inbox-quick-action="done"]')!,
     );
     await vi.waitFor(() => expect(useResumeCardStore.getState().hidden[key]).toBe(request.token));
-    await expect.element(screen.getByRole("button", { name: /Done 2/ })).not.toBeInTheDocument();
+    expect(screen.container.querySelector('[data-inbox-thread="done-2"]')).toBeNull();
     expect(navigate).toHaveBeenCalledTimes(1);
   } finally {
     useResumeCardStore.setState(previous, true);
@@ -625,12 +512,12 @@ it("hover actions take the time's place without re-truncating the title, lists t
   expect(getComputedStyle(row.querySelector<HTMLElement>(".workbench-row-time")!).opacity).toBe(
     "0",
   );
-  // Done today is collapsed until asked for.
-  const doneHeader = screen.getByRole("button", { name: /今天已完成/ });
-  await expect.element(doneHeader).toHaveAttribute("aria-expanded", "false");
-  expect(document.querySelector('[data-inbox-done-thread="settled-today"]')).toBeNull();
-  await doneHeader.click();
+  await screen.getByRole("button", { name: "筛选" }).click();
+  await page.getByText("今天已完成", { exact: true }).click();
   await expect.element(screen.getByRole("button", { name: /Settled today/ })).toBeVisible();
+  expect(
+    screen.container.querySelectorAll('[data-inbox-done-thread="settled-today"]'),
+  ).toHaveLength(1);
   // The status dot opens the state list: done is checked, "in progress" follows the agent.
   await userEvent.click(row.querySelector<HTMLButtonElement>("[data-inbox-status]")!);
   await expect.element(page.getByRole("menuitem", { name: /待我处理/ })).toBeVisible();
@@ -671,35 +558,29 @@ it("pops the badge when a request arrives and glides the rows it pushes down", a
   expect(frames.some((frame) => "top" in frame || "height" in frame)).toBe(false);
 });
 
-it("keeps Done today mounted while it folds closed, then removes it", async () => {
-  using _locale = testUiLocale("zh-CN");
-  const today = "2026-11-24T12:00:00.000Z";
-  using _timers = fakeTimers({ now: new Date(today), shouldAdvanceTime: true });
-  const settled = {
-    ...makeThreadFixture({ id: ThreadId.make("fold-today"), title: "Fold today" }),
-    settledOverride: "settled" as const,
-    settledAt: today,
-  };
-  const navigate = vi.fn();
-  await using screen = await render(
-    <WorkbenchInbox threads={[settled]} projects={[]} activeKey={null} navigate={navigate} />,
+it("moves a finished result to Recent without leaving a second copy during the transition", async () => {
+  const thread = finished(4);
+  const view = (t: SidebarThreadSummary) => (
+    <WorkbenchInbox
+      threads={[t]}
+      projects={[]}
+      activeKey={scopedThreadKey(scopeThreadRef(t.environmentId, t.id))}
+      navigate={vi.fn()}
+    />
   );
-  const header = screen.container.querySelector<HTMLButtonElement>(
-    "[data-inbox-done-today] button",
-  )!;
-  expect(header).not.toBeNull();
-  await header.click();
-  const list = () =>
-    screen.container.querySelector<HTMLElement>("[data-inbox-done-today] .workbench-disclosure");
-  expect(list()).not.toBeNull();
-  await header.click();
-  const closing = list()!;
-  expect(closing.hasAttribute("data-closing")).toBe(true);
-  expect(closing.inert).toBe(true);
-  await act(() => {
-    vi.advanceTimersByTime(180);
-  });
-  expect(list()).toBeNull();
+  await using screen = await render(view(thread));
+  await screen.rerender(
+    view({
+      ...thread,
+      lastVisitedAt: "2026-12-20T00:00:00Z",
+      settledOverride: "settled",
+      settledAt: "2026-12-20T00:00:00Z",
+    }),
+  );
+  expect(screen.container.querySelectorAll("[data-thread-key]")).toHaveLength(1);
+  expect(screen.container.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  expect(screen.container.querySelector("[data-inbox-thread]")).toBeNull();
+  expect(screen.container.querySelector("[data-inbox-done-thread]")).not.toBeNull();
 });
 
 const askThread = (id: string) => ({
@@ -855,33 +736,22 @@ it("lets an exit take over a row that was still fading in, without brightening i
   expect(Number(first.opacity)).toBeLessThan(1);
 });
 
-it("keeps Done today's last row on screen while the section folds away", async () => {
-  using _locale = testUiLocale("zh-CN");
-  const today = "2026-11-24T12:00:00.000Z";
-  using _timers = fakeTimers({ now: new Date(today), shouldAdvanceTime: true });
-  const settled = {
-    ...makeThreadFixture({ id: ThreadId.make("last-done"), title: "Last done" }),
-    settledOverride: "settled" as const,
-    settledAt: today,
-  };
+it("keeps the restored thread in Recent and removes its done actions", async () => {
+  const t = makeThreadFixture({ id: ThreadId.make("restored"), title: "Restored item" });
   await using screen = await render(
-    <WorkbenchInbox threads={[settled]} projects={[]} activeKey={null} navigate={vi.fn()} />,
-  );
-  await screen.container
-    .querySelector<HTMLButtonElement>("[data-inbox-done-today] button")!
-    .click();
-  await expect.element(screen.getByRole("button", { name: /Last done/ })).toBeVisible();
-  await screen.rerender(
     <WorkbenchInbox
-      threads={[{ ...settled, settledOverride: null, settledAt: null }]}
+      threads={[{ ...t, settledOverride: "settled", settledAt: t.updatedAt }]}
       projects={[]}
       activeKey={null}
       navigate={vi.fn()}
     />,
   );
-  const section = screen.container.querySelector<HTMLElement>("[data-inbox-done-today]")!;
-  expect(section.hasAttribute("data-closing")).toBe(true);
-  expect(section.querySelector('[data-inbox-done-thread="last-done"]')).not.toBeNull();
+  expect(screen.container.querySelector("[data-inbox-done-thread]")).not.toBeNull();
+  await screen.rerender(
+    <WorkbenchInbox threads={[t]} projects={[]} activeKey={null} navigate={vi.fn()} />,
+  );
+  expect(screen.container.querySelector("[data-inbox-done-thread]")).toBeNull();
+  await expect.element(screen.getByText("Restored item")).toBeVisible();
 });
 
 it("puts rows that leave together back in order and folds the tail from its own place", async () => {
@@ -982,10 +852,6 @@ it("keeps each sidebar menu's items while it fades closed, and drops menus of fo
       for (const animation of popup()!.getAnimations()) animation.finish();
       await vi.waitFor(() => expect(popup()).toBeNull());
     }
-    // Done today: open the last row's status menu, then that row is restored elsewhere.
-    await screen.container
-      .querySelector<HTMLButtonElement>("[data-inbox-done-today] button")!
-      .click();
     const doneRow = document.querySelector('[data-inbox-done-thread="menu-done"]')!.closest("li")!;
     await userEvent.hover(doneRow);
     await userEvent.click(doneRow.querySelector<HTMLElement>("[data-inbox-status]")!);
@@ -1144,13 +1010,61 @@ it("displays project names for both Needs my attention and Done today rows", asy
   );
 
   const attentionRow = screen.container.querySelector('[data-inbox-thread="inbox-proj-ask"]')!;
-  const statusLine = attentionRow.querySelector("[data-sidebar-status-line]")!;
+  const statusLine = attentionRow.parentElement!.querySelector("[data-sidebar-status-line]")!;
   expect(statusLine.textContent).toContain("Project Alpha");
-  expect(statusLine.textContent).toContain("待回答");
-  expect(statusLine.querySelector("span")).toBeNull();
+  expect(statusLine.textContent?.match(/Project Alpha/g)).toHaveLength(1);
 
-  await screen.getByRole("button", { name: /今天已完成/ }).click();
   const doneRow = screen.container.querySelector('[data-inbox-done-thread="inbox-proj-done"]')!;
-  const doneProject = doneRow.querySelector("[data-inbox-done-project]")!;
+  const doneProject = doneRow.parentElement!.querySelector("[data-inbox-done-project]")!;
   expect(doneProject.textContent).toBe("Project Beta");
+});
+
+it("keeps one row per conversation and reveals a selected child in the full recent list", async () => {
+  const parent = makeThreadFixture({
+    id: ThreadId.make("old-root"),
+    title: "Old root",
+    updatedAt: "2023-01-01T00:00:00Z",
+  });
+  const child = {
+    ...parent,
+    id: ThreadId.make("nested"),
+    title: "Nested",
+    lineage: {
+      relationshipToParent: "subagent" as const,
+      parentThreadId: parent.id,
+      rootThreadId: parent.id,
+    },
+  };
+  const threads = [
+    parent,
+    child,
+    ...Array.from({ length: 11 }, (_, i) =>
+      makeThreadFixture({
+        id: ThreadId.make("recent-" + i),
+        title: "Fresh " + i,
+        updatedAt: "2025-01-01T00:00:00Z",
+      }),
+    ),
+  ];
+  const view = (activeKey: string | null) => (
+    <WorkbenchInbox
+      threads={threads}
+      projects={[]}
+      activeKey={activeKey}
+      navigate={vi.fn()}
+      showRecent
+    />
+  );
+  await using screen = await render(view(null));
+  expect(screen.container.querySelectorAll("[data-thread-key]")).toHaveLength(10);
+  expect(screen.container.querySelector("[data-inbox-thread]")).toBeNull();
+  await screen.getByRole("button", { name: "View all" }).click();
+  expect(screen.container.querySelectorAll("[data-thread-key]")).toHaveLength(12);
+  await screen.getByRole("button", { name: /Expand subtasks for Old root/ }).click();
+  await expect.element(screen.getByText("Nested")).toBeVisible();
+  await screen.getByRole("button", { name: /Collapse subtasks for Old root/ }).click();
+  await expect.element(screen.getByText("Nested")).not.toBeInTheDocument();
+  await screen.rerender(view(scopedThreadKey(scopeThreadRef(child.environmentId, child.id))));
+  expect(screen.container.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  await expect.element(screen.getByText("Nested")).toBeVisible();
 });

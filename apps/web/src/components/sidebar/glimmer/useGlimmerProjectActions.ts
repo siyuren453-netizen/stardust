@@ -106,7 +106,7 @@ import { useThreadMove } from "../ThreadMoveProvider";
 import { checkTaskPermission, formatProjectMemberActionLabel } from "./sidebarHelpers";
 
 export function useGlimmerProjectActions(input: {
-  readonly project: SidebarProjectSnapshot;
+  readonly project: SidebarProjectSnapshot | null;
   readonly sidebarThreads: readonly SidebarThreadSummary[];
   readonly projectThreads: readonly SidebarThreadSummary[];
   readonly handleNewThread: ReturnType<typeof useNewThreadHandler>;
@@ -194,6 +194,8 @@ export function useGlimmerProjectActions(input: {
     },
   });
   const openPrLink = useOpenPrLink();
+  const { pinThread, confirmAndUnpinThread, unsnoozeThread, settleThread, unsettleThread } =
+    useThreadActions();
   const allProjects = useProjects();
   const threadMove = useThreadMove();
 
@@ -233,14 +235,14 @@ export function useGlimmerProjectActions(input: {
   const confirmArchiveButtonRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const memberProjectByScopedKey = new Map(
-    project.memberProjects.map((member) => [
+    (project?.memberProjects ?? []).map((member) => [
       scopedProjectKey(scopeProjectRef(member.environmentId, member.id)),
       member,
     ]),
   );
   const memberThreadCountByPhysicalKey = (() => {
     const counts = new Map<string, number>(
-      project.memberProjects.map((member) => [member.physicalProjectKey, 0] as const),
+      (project?.memberProjects ?? []).map((member) => [member.physicalProjectKey, 0] as const),
     );
     for (const thread of projectThreads) {
       const member = memberProjectByScopedKey.get(
@@ -469,7 +471,7 @@ export function useGlimmerProjectActions(input: {
     event.preventDefault();
     // A category row stands for several real projects; project actions (rename, delete,
     // settings) must never reach whichever project happens to back the row.
-    if (isCategoryProjectKey(project.projectKey)) return;
+    if (!project || isCategoryProjectKey(project.projectKey)) return;
     suppressProjectClickForContextMenuRef.current = true;
     void (async () => {
       const api = readLocalApi();
@@ -815,6 +817,7 @@ export function useGlimmerProjectActions(input: {
   };
 
   const createThreadForProjectMember = (member: SidebarProjectGroupMember) => {
+    if (!project) return;
     if (isMobile) {
       setOpenMobile(false);
     }
@@ -857,6 +860,7 @@ export function useGlimmerProjectActions(input: {
   const handleCreateThreadClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
+    if (!project) return;
     if (!event.altKey || project.memberProjects.length === 1) {
       const member = defaultProjectMember(
         project.memberProjects,
@@ -1075,7 +1079,7 @@ export function useGlimmerProjectActions(input: {
           }
         : undefined);
     const threadWorkspacePath =
-      thread.worktreePath ?? threadProject?.workspaceRoot ?? project.workspaceRoot ?? null;
+      thread.worktreePath ?? threadProject?.workspaceRoot ?? project?.workspaceRoot ?? null;
     const canOperateThread = readEnvironmentScope(
       thread.environmentId,
       AuthOrchestrationOperateScope,
@@ -1113,6 +1117,23 @@ export function useGlimmerProjectActions(input: {
         ...(useThreadPlacementStore.getState().placements[threadKey]
           ? [{ id: "restore-project", label: uiText("Restore original project grouping") }]
           : []),
+        {
+          id: "toggle-pin",
+          label: thread.pinnedAt ? uiText("Unpin thread") : uiText("Pin thread"),
+          disabled: !canOperateThread,
+        },
+        ...(thread.snoozedUntil
+          ? [{ id: "unsnooze", label: uiText("Restore"), disabled: !canOperateThread }]
+          : []),
+        {
+          id: "toggle-done",
+          label: thread.settledAt ? uiText("Restore") : uiText("Mark done"),
+          disabled:
+            !canOperateThread ||
+            !threadRuntimeCanArchive(thread.runtime) ||
+            thread.hasPendingApprovals ||
+            thread.hasPendingUserInput,
+        },
         { id: "mark-unread", label: uiText("Mark unread") },
         { id: "copy-path", label: uiText("Copy Path") },
         { id: "copy-thread-id", label: uiText("Copy Thread ID") },
@@ -1205,6 +1226,18 @@ export function useGlimmerProjectActions(input: {
     }
     if (clicked === "share-guest") {
       openGuestShareDialog(threadRef);
+      return;
+    }
+    if (clicked === "toggle-pin") {
+      await (thread.pinnedAt ? confirmAndUnpinThread(threadRef) : pinThread(threadRef));
+      return;
+    }
+    if (clicked === "unsnooze") {
+      await unsnoozeThread(threadRef);
+      return;
+    }
+    if (clicked === "toggle-done") {
+      await (thread.settledAt ? unsettleThread(threadRef) : settleThread(threadRef));
       return;
     }
     if (clicked === "mark-unread") {

@@ -583,17 +583,33 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
-    id: "boring-sidebar",
-    title: msg("Boring sidebar (group by project)"),
+    id: "sidebar-project-sort",
+    title: msg("Project order"),
     to: "/settings/labs",
-    searchTerms: [msg("beta folders project tree classic sidebar")],
+    searchTerms: [msg("sidebar project sort order manual created recent")],
+  },
+  {
+    id: "sidebar-thread-sort",
+    title: msg("Conversation order"),
+    to: "/settings/labs",
+    searchTerms: [msg("sidebar conversation thread sort order created recent")],
+  },
+  {
+    id: "sidebar-visible-threads",
+    title: msg("Visible thread count"),
+    to: "/settings/labs",
+    searchTerms: [msg("sidebar project folder preview rows visible threads count")],
+  },
+  {
+    id: "boring-sidebar",
+    title: msg("Sidebar view: by project"),
+    to: "/settings/labs",
+    searchTerms: [msg("sidebar status project view group conversations")],
   },
   {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",
-    // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
-    targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
 

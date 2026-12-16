@@ -44,15 +44,6 @@ export function collectActiveWork(threads: readonly SidebarThreadSummary[]) {
     .map((group) => ({ ...group, children: group.children.sort(order) }));
 }
 
-export function activeWorkPreview(groups: ReturnType<typeof collectActiveWork>) {
-  let childSlots = 5 - Math.min(3, groups.length);
-  return groups.slice(0, 3).map((group) => {
-    const children = group.children.slice(0, Math.min(2, childSlots));
-    childSlots -= children.length;
-    return { ...group, children };
-  });
-}
-
 /** "已运行 X 分" from the run's start, at minute precision. */
 export function activeWorkElapsed(startedAt: string, nowMs: number) {
   const minutes = Math.floor((nowMs - Date.parse(startedAt)) / 60_000);

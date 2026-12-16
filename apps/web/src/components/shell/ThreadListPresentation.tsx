@@ -1,9 +1,7 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import { ProviderDriverKind, type EnvironmentId } from "@t3tools/contracts";
-import type { ProjectFaviconProject } from "../ProjectFavicon";
-import { ProjectFavicon } from "../ProjectFavicon";
-import { FolderIcon, GitForkIcon } from "lucide-react";
+import { GitForkIcon } from "lucide-react";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -407,28 +405,5 @@ export function ThreadStatusLine({
       ) : null}
       <span className="shell-thread-status">{label}</span>
     </>
-  );
-}
-
-export function ProjectFolderMark({
-  project,
-  name,
-}: {
-  project: ProjectFaviconProject;
-  name: string;
-}) {
-  if (project.projectIcon || project.faviconPath) {
-    return (
-      <span className="shell-folder-mark">
-        <ProjectFavicon project={project} className="size-4" />
-      </span>
-    );
-  }
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) | 0;
-  return (
-    <span className="shell-folder-mark" data-color={Math.abs(hash) % 4}>
-      <FolderIcon size={16} />
-    </span>
   );
 }

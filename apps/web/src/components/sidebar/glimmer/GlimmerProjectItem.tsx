@@ -6,14 +6,13 @@ import type {
 } from "@t3tools/contracts/settings";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { useMessages } from "gt-react";
-import { ChevronRightIcon, SquarePenIcon } from "lucide-react";
+import { ChevronRightIcon, FolderIcon, SquarePenIcon } from "lucide-react";
 import React, { memo, useContext } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useClientSettings } from "~/hooks/useSettings";
 import { inboxReasonSource } from "~/i18n/inboxLabel";
 import { useUiText } from "~/i18n/useUiText";
 import { platformProfile } from "~/lib/PlatformProfile";
-import { cn } from "~/lib/utils";
 import { collectPersonalActiveThreadKeys } from "../../../custom/activeThreadStatus";
 import { usePersonalPreferences } from "../../../custom/personalPreferences";
 import { useNewThreadHandler } from "../../../hooks/useHandleNewThread";
@@ -37,16 +36,13 @@ import { useWorkbenchInboxStore } from "../../../workbenchInboxStore";
 import {
   isContextMenuPointerDown,
   projectHasMultipleEnvironments,
-  resolveProjectMachineLabel,
   resolveProjectStatusIndicator,
   resolveThreadLastVisitedAt,
   resolveThreadStatusPill,
   resolveThreadStatusPillLabel,
 } from "../../LegacySidebar.logic";
 import { SidebarStatusGlyph, type SidebarGlyphStatus } from "../../shell/AgentStatusMark";
-import { ProjectFolderMark } from "../../shell/ThreadListPresentation";
 import { MiddleTruncate } from "../../ui/middle-truncate";
-import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import { SidebarMenuButton } from "../../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { InboxGroupBadge } from "../InboxGroupBadge";
@@ -351,18 +347,6 @@ export const SidebarProjectItem = memo(function SidebarProjectItem(props: Sideba
       ? `${projectDisplayName} · ${project.groupedProjectCount} ${uiText("projects")}`
       : projectDisplayName;
   const isCategoryRow = isCategoryProjectKey(project.projectKey);
-  const projectMachineLabel =
-    envDisplay.hasMultipleEnvironments && !isCategoryRow
-      ? resolveProjectMachineLabel(
-          {
-            project,
-            primaryEnvironmentId: envDisplay.primaryEnvironmentId,
-            primaryEnvironmentLabel: envDisplay.primaryEnvironmentLabel,
-            environmentLabelById: envDisplay.environmentLabelById,
-          },
-          resolveMessage,
-        )
-      : null;
   const showThreadMachineLabel =
     envDisplay.hasMultipleEnvironments &&
     (isCategoryRow || projectHasMultipleEnvironments(project, projectThreads));
@@ -375,9 +359,7 @@ export const SidebarProjectItem = memo(function SidebarProjectItem(props: Sideba
   const projectNameNode = (
     <span
       data-project-name=""
-      className={
-        projectMachineLabel ? "min-w-0 shrink overflow-hidden" : "min-w-0 flex-1 overflow-hidden"
-      }
+      className="min-w-0 flex-1 overflow-hidden"
       // oxlint-disable-next-line t3code/no-native-title-tooltip -- The sidebar exposes truncated names through a native hover title.
       title={projectTitleTooltip}
     >
@@ -400,32 +382,9 @@ export const SidebarProjectItem = memo(function SidebarProjectItem(props: Sideba
             onKeyDown={handleProjectButtonKeyDown}
             onContextMenu={actions.handleProjectButtonContextMenu}
           >
-            <ProjectFolderMark project={project} name={project.displayName} />
-            {projectMachineLabel ? (
-              <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-                {projectNameNode}
-                <SharedTooltipTrigger
-                  render={
-                    <span
-                      data-project-machine=""
-                      aria-label={projectMachineLabel.tooltip}
-                      className="inline-flex h-4 min-w-9 max-w-[58%] shrink-[4] items-center justify-center rounded bg-(--glimmer-seg,var(--muted)) px-1.5 text-2xs leading-none font-normal text-(--glimmer-t2,var(--muted-foreground))"
-                    />
-                  }
-                  label={projectMachineLabel.tooltip}
-                >
-                  <span className="min-w-0 truncate">{projectMachineLabel.text}</span>
-                </SharedTooltipTrigger>
-              </span>
-            ) : (
-              projectNameNode
-            )}
-            <span
-              className={cn(
-                "ml-auto inline-flex shrink-0 items-center gap-1 transition-opacity duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/project-header:opacity-0 group-focus-within/project-header:opacity-0 max-sm:group-hover/project-header:opacity-100 max-sm:group-focus-within/project-header:opacity-100",
-                projectMachineLabel && "min-w-5 justify-end",
-              )}
-            >
+            <FolderIcon aria-hidden className="size-4 shrink-0 text-sidebar-muted-foreground" />
+            {projectNameNode}
+            <span className="ms-auto inline-flex shrink-0 items-center gap-1 group-hover/project-header:opacity-0 group-focus-within/project-header:opacity-0 max-sm:group-hover/project-header:opacity-100 max-sm:group-focus-within/project-header:opacity-100">
               {activeThreadCount > 0 ? (
                 <span className="shell-folder-count">{activeThreadCount}</span>
               ) : null}

@@ -1,4 +1,5 @@
 import type { EnvironmentId, EnvironmentMachineKind, ProviderDriverKind } from "@t3tools/contracts";
+import type { useGlimmerProjectActions } from "./useGlimmerProjectActions";
 import { createContext } from "react";
 import type { ThreadListProviderEntry } from "../../shell/ThreadListPresentation";
 import type { ThreadSubagentSummary } from "../../shell/threadSubagentCounts";
@@ -52,5 +53,7 @@ export const SidebarEnvironmentDisplayContext = createContext<SidebarEnvironment
   EMPTY_SIDEBAR_ENVIRONMENT_DISPLAY,
 );
 
-/** True when `boringSidebarEnabled` is on and `boringSidebarMultilineRows` is off. */
+export const StatusActionsContext = createContext<ReturnType<
+  typeof useGlimmerProjectActions
+> | null>(null);
 export const SidebarCompactRowContext = createContext<boolean>(false);

@@ -20,7 +20,6 @@ import {
 import type { SidebarThreadSummary } from "../../../types";
 import { useUiStateStore } from "../../../uiStateStore";
 import { InboxGroupBadge } from "../InboxGroupBadge";
-import { MORE_PROJECTS_EXPANSION_KEY } from "./sidebarHelpers";
 
 export type SortableProjectHandleProps = Pick<
   ReturnType<typeof useSortable>,
@@ -106,21 +105,20 @@ export function ProviderProjectSection({
 
 export function ProjectListSection({
   label,
+  machine,
   projects,
   children,
 }: {
   label: string;
+  machine?: string;
   projects: readonly SidebarProjectSnapshot[];
   children: React.ReactNode;
 }) {
   const text = useUiText();
   return (
-    <section className="mb-2" aria-label={label || undefined}>
+    <section className="mb-2" data-machine={machine} aria-label={label || undefined}>
       {label ? (
-        <div
-          className="px-2 pt-3 pb-1 text-2xs tracking-wider text-sidebar-muted-foreground"
-          data-sidebar-cap=""
-        >
+        <div className="truncate px-2 pt-3 pb-1 text-sidebar-muted-foreground" data-sidebar-cap="">
           {label}
         </div>
       ) : null}
@@ -128,38 +126,6 @@ export function ProjectListSection({
       {projects.length === 0 ? (
         <p className="px-3 py-2 text-xs text-muted-foreground">{text("No projects yet")}</p>
       ) : null}
-    </section>
-  );
-}
-
-export function MoreProjectsSection({
-  projects,
-  routeThreadKey,
-  children,
-}: {
-  projects: readonly SidebarProjectSnapshot[];
-  routeThreadKey: string | null;
-  children: React.ReactNode;
-}) {
-  const stored = useUiStateStore((state) => state.projectExpandedById[MORE_PROJECTS_EXPANSION_KEY]);
-  const setExpanded = useUiStateStore((state) => state.setProjectExpanded);
-  // A thread opened from search or a link must not hide inside a collapsed section.
-  const holdsActiveThread =
-    routeThreadKey !== null &&
-    projects.some((project) => project.providerThreadKeys?.has(routeThreadKey));
-  const expanded = stored ?? holdsActiveThread;
-  return (
-    <section className="mb-2" aria-label={uiText("More projects")}>
-      <button
-        type="button"
-        className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-sidebar-muted-foreground hover:bg-accent"
-        aria-expanded={expanded}
-        onClick={() => setExpanded([MORE_PROJECTS_EXPANSION_KEY], !expanded)}
-      >
-        <ChevronRightIcon className={cn("size-3.5", expanded && "rotate-90")} />
-        <span>{uiText("More projects ({count})", { count: projects.length })}</span>
-      </button>
-      {expanded ? children : null}
     </section>
   );
 }
