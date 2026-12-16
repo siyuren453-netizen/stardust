@@ -60,15 +60,17 @@ import { useAppearancePreferences } from "../../settings/appearance/AppearancePr
 import { openSettings } from "../../settings/settings-navigation";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { WORKSPACE_TAB_LABELS, usePrimaryWorkspaceTabs } from "./navigation-tabs";
+import { connectedFeatures } from "./optional-features";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import {
   buildDrawerThreadSummary,
   DRAWER_FILTER_ORDER,
-  DRAWER_MORE_ENTRIES,
+  DRAWER_PRIMARY_ENTRIES,
+  drawerMoreEntries,
   type DrawerFilterId,
   type DrawerGroupMode,
-  type DrawerMoreEntryId,
+  type DrawerEntryId,
   type DrawerThreadItem,
 } from "./workspace-drawer-model";
 import { useWorkspaceDrawer } from "./WorkspaceDrawerContext";
@@ -262,7 +264,6 @@ function WorkspaceSidebarDrawerOverlay(props: {
 
 export function WorkspaceSidebarContent(props: {
   readonly mode: "drawer" | "pinned";
-  readonly showNavigation?: boolean;
   readonly activePathname?: string | undefined;
   readonly activeRouteName?: string | undefined;
   readonly selectedThreadKey?: string | null | undefined;
@@ -289,6 +290,7 @@ export function WorkspaceSidebarContent(props: {
   const threads = useThreadShells();
   const projects = useProjects();
   const { environments } = useEnvironments();
+  const moreEntries = drawerMoreEntries(connectedFeatures(environments));
   const hasUnreadTransfer = useUnreadFileTransferCount(true);
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
@@ -383,7 +385,7 @@ export function WorkspaceSidebarContent(props: {
     });
   };
 
-  const handleOpenMoreEntry = (entryId: DrawerMoreEntryId) => {
+  const handleOpenEntry = (entryId: DrawerEntryId) => {
     navigateAndClose(() => {
       switch (entryId) {
         case "discussionRoom":
@@ -414,7 +416,7 @@ export function WorkspaceSidebarContent(props: {
           openSettings(navigation, "SettingsScheduledTasks");
           return;
         case "workflows":
-          selectTab("workflows");
+          navigation.navigate("Workflows");
           return;
         case "systemMetrics":
           navigation.dispatch(
@@ -448,7 +450,7 @@ export function WorkspaceSidebarContent(props: {
     });
   };
 
-  const moreLabelOf = (entryId: DrawerMoreEntryId): string => {
+  const entryLabelOf = (entryId: DrawerEntryId): string => {
     switch (entryId) {
       case "discussionRoom":
         return gt("Group chat", { $context: "mobile drawer more tile" });
@@ -517,6 +519,7 @@ export function WorkspaceSidebarContent(props: {
   });
 
   const drawerListExtraData = {
+    groupMode,
     activeThreadKey,
     themeAppearance,
     presentationsWithProviders,
@@ -641,17 +644,29 @@ export function WorkspaceSidebarContent(props: {
           }}
         >
           <NeutralStatusMark kind={item.statusKind} appearance={themeAppearance} />
-          <Text
-            numberOfLines={1}
-            style={{
-              flex: 1,
-              fontSize: 14.5,
-              fontWeight: selected ? "500" : "400",
-              color: tokens.t1,
-            }}
-          >
-            {displayThreadTitle(item.thread.title, m)}
-          </Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: 14.5,
+                fontWeight: selected ? "500" : "400",
+                color: tokens.t1,
+              }}
+            >
+              {displayThreadTitle(item.thread.title, m)}
+            </Text>
+            {groupMode === "time" ? (
+              <Text
+                testID={`drawer-thread-project-${item.key}`}
+                numberOfLines={1}
+                style={{ fontSize: 11.5, color: tokens.t3 }}
+              >
+                {machineLabel
+                  ? `${item.projectGroupTitle} · ${machineLabel}`
+                  : item.projectGroupTitle}
+              </Text>
+            ) : null}
+          </View>
         </View>
         <View
           style={{
@@ -662,7 +677,7 @@ export function WorkspaceSidebarContent(props: {
             maxWidth: 126,
           }}
         >
-          {machineLabel ? (
+          {groupMode === "project" && machineLabel ? (
             <Text
               testID={`drawer-thread-machine-${item.key}`}
               numberOfLines={1}
@@ -682,295 +697,254 @@ export function WorkspaceSidebarContent(props: {
     );
   };
 
-  return (
-    <View
-      testID={props.mode === "pinned" ? "workspace-pinned-sidebar" : undefined}
-      style={{
-        flex: 1,
-        backgroundColor: tokens.drawerBg,
-        paddingTop: Math.max(insets.top, 12),
-        paddingBottom: Math.max(insets.bottom, 10),
-        paddingHorizontal: 14,
-        ...(props.mode === "pinned"
-          ? { borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: tokens.line }
-          : null),
-      }}
-    >
-      {/* Top brand + New chat */}
+  const drawerHeader = (
+    <>
       <View
         style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          paddingHorizontal: 2,
-          paddingBottom: 6,
+          gap: 2,
+          paddingBottom: 8,
+          marginBottom: 10,
+          borderBottomWidth: 1,
+          borderBottomColor: tokens.line,
         }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-          <GlimmerBrandStar size={20} color={tokens.accent} />
-          <Text style={{ fontSize: 17, fontWeight: "700", color: tokens.t1, letterSpacing: -0.2 }}>
-            {gt("Glimmer", { $context: "app brand name" })}
-          </Text>
-        </View>
-
         <Pressable
-          testID="drawer-new-thread-btn"
+          testID="drawer-nav-overview"
           accessibilityRole="button"
-          accessibilityLabel={gt("New chat", {
-            $context: "compact drawer button matching 手机-05",
-          })}
-          onPress={() => navigateAndClose(startNewTask)}
+          accessibilityLabel={
+            summary.approvalCount > 0
+              ? gt("Threads, {count} waiting for approval", { count: summary.approvalCount })
+              : threadsLabel
+          }
+          onPress={handleOpenThreads}
           style={({ pressed }) => ({
             minHeight: 44,
-            paddingHorizontal: 13,
-            borderRadius: 9999,
-            backgroundColor: tokens.sheet2,
+            paddingHorizontal: 10,
+            borderRadius: 13,
             flexDirection: "row",
             alignItems: "center",
-            gap: 6,
-            opacity: pressed ? 0.78 : 1,
+            justifyContent: "space-between",
+            gap: 8,
+            backgroundColor: pressed ? tokens.sheet2 : "transparent",
           })}
         >
-          <Svg width={16} height={16} viewBox="0 0 20 20" fill="none">
-            <Path
-              d="M11 3.5H5.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9"
-              stroke={tokens.t1}
-              strokeWidth={1.65}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <Path
-              d="M15.4 2.8a1.6 1.6 0 0 1 2.2 2.2L10.3 12.3 7.5 13l.7-2.8 7.2-7.4Z"
-              stroke={tokens.t1}
-              strokeWidth={1.65}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </Svg>
-          <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.t1 }}>
-            {gt("New chat", { $context: "compact drawer button matching 手机-05" })}
-          </Text>
-        </Pressable>
-      </View>
-
-      {props.showNavigation !== false && (
-        <View
-          style={{
-            gap: 2,
-            paddingBottom: 8,
-            marginBottom: 10,
-            borderBottomWidth: 1,
-            borderBottomColor: tokens.line,
-          }}
-        >
-          <Pressable
-            testID="drawer-nav-overview"
-            accessibilityRole="button"
-            accessibilityLabel={
-              summary.approvalCount > 0
-                ? gt("Threads, {count} waiting for approval", { count: summary.approvalCount })
-                : threadsLabel
-            }
-            onPress={handleOpenThreads}
-            style={({ pressed }) => ({
-              minHeight: 44,
-              paddingHorizontal: 10,
-              borderRadius: 13,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              backgroundColor: pressed ? tokens.sheet2 : "transparent",
-            })}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
-                <Rect
-                  x={3}
-                  y={3}
-                  width={5.8}
-                  height={5.8}
-                  rx={1.6}
-                  stroke={tokens.t2}
-                  strokeWidth={1.55}
-                />
-                <Rect
-                  x={11.2}
-                  y={3}
-                  width={5.8}
-                  height={5.8}
-                  rx={1.6}
-                  stroke={tokens.t2}
-                  strokeWidth={1.55}
-                />
-                <Rect
-                  x={3}
-                  y={11.2}
-                  width={5.8}
-                  height={5.8}
-                  rx={1.6}
-                  stroke={tokens.t2}
-                  strokeWidth={1.55}
-                />
-                <Rect
-                  x={11.2}
-                  y={11.2}
-                  width={5.8}
-                  height={5.8}
-                  rx={1.6}
-                  stroke={tokens.t2}
-                  strokeWidth={1.55}
-                />
-              </Svg>
-              <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
-                {threadsLabel}
-              </Text>
-            </View>
-            {summary.approvalCount > 0 ? (
-              <View
-                testID="drawer-overview-pending-badge"
-                style={{
-                  minWidth: 22,
-                  minHeight: 22,
-                  paddingHorizontal: 7,
-                  paddingVertical: 2,
-                  borderRadius: 9999,
-                  backgroundColor: tokens.inv,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Text
-                  maxFontSizeMultiplier={1.25}
-                  style={[
-                    GLIMMER_TABULAR_NUM_STYLE,
-                    { fontSize: 12, fontWeight: "600", color: tokens.invInk },
-                  ]}
-                >
-                  {summary.approvalCount}
-                </Text>
-              </View>
-            ) : null}
-          </Pressable>
-
-          <Pressable
-            testID="drawer-nav-assistants"
-            accessibilityRole="button"
-            accessibilityLabel={gt("Assistants")}
-            onPress={handleOpenAssistants}
-            style={({ pressed }) => ({
-              minHeight: 44,
-              paddingHorizontal: 10,
-              borderRadius: 13,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              backgroundColor: pressed ? tokens.sheet2 : "transparent",
-            })}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
-                <Path
-                  d="M10 3v2M5.5 7.5h9a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2Z"
-                  stroke={tokens.t2}
-                  strokeWidth={1.55}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <Circle cx={8} cy={11.2} r={1} fill={tokens.t2} />
-                <Circle cx={12} cy={11.2} r={1} fill={tokens.t2} />
-              </Svg>
-              <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
-                {gt("Assistants")}
-              </Text>
-            </View>
-          </Pressable>
-
-          <Pressable
-            testID="drawer-nav-more-toggle"
-            accessibilityRole="button"
-            accessibilityState={{ expanded: moreExpanded }}
-            accessibilityLabel={gt("More")}
-            onPress={() => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              setMoreExpanded((current) => !current);
-            }}
-            style={({ pressed }) => ({
-              minHeight: 44,
-              paddingHorizontal: 10,
-              borderRadius: 13,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              backgroundColor: moreExpanded || pressed ? tokens.surfaceSubtle : "transparent",
-            })}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <SymbolView name="ellipsis" size={18} tintColor={tokens.t2} type="monochrome" />
-              <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
-                {gt("More")}
-              </Text>
-              {hasUnreadTransfer && !moreExpanded ? (
-                <NeutralStatusMark kind="unread" appearance={themeAppearance} size={10} />
-              ) : null}
-            </View>
-            <SymbolView
-              name={moreExpanded ? "chevron.down" : "chevron.right"}
-              size={14}
-              tintColor={tokens.t3}
-              type="monochrome"
-            />
-          </Pressable>
-
-          {moreExpanded ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+              <Rect
+                x={3}
+                y={3}
+                width={5.8}
+                height={5.8}
+                rx={1.6}
+                stroke={tokens.t2}
+                strokeWidth={1.55}
+              />
+              <Rect
+                x={11.2}
+                y={3}
+                width={5.8}
+                height={5.8}
+                rx={1.6}
+                stroke={tokens.t2}
+                strokeWidth={1.55}
+              />
+              <Rect
+                x={3}
+                y={11.2}
+                width={5.8}
+                height={5.8}
+                rx={1.6}
+                stroke={tokens.t2}
+                strokeWidth={1.55}
+              />
+              <Rect
+                x={11.2}
+                y={11.2}
+                width={5.8}
+                height={5.8}
+                rx={1.6}
+                stroke={tokens.t2}
+                strokeWidth={1.55}
+              />
+            </Svg>
+            <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
+              {threadsLabel}
+            </Text>
+          </View>
+          {summary.approvalCount > 0 ? (
             <View
-              testID="drawer-more-entries"
+              testID="drawer-overview-pending-badge"
               style={{
-                flexDirection: "row",
-                flexWrap: "wrap",
-                gap: 6,
-                paddingHorizontal: 2,
-                paddingTop: 6,
-                paddingBottom: 2,
+                minWidth: 22,
+                minHeight: 22,
+                paddingHorizontal: 7,
+                paddingVertical: 2,
+                borderRadius: 9999,
+                backgroundColor: tokens.inv,
+                alignItems: "center",
+                justifyContent: "center",
               }}
             >
-              {DRAWER_MORE_ENTRIES.map((entry) => (
-                <Pressable
-                  key={entry.id}
-                  testID={`drawer-more-${entry.id}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={moreLabelOf(entry.id)}
-                  onPress={() => handleOpenMoreEntry(entry.id)}
-                  style={({ pressed }) => ({
-                    flexGrow: 1,
-                    flexBasis: "47%",
-                    minHeight: 44,
-                    paddingHorizontal: 12,
-                    borderRadius: 12,
-                    backgroundColor: pressed ? tokens.selectedBg : tokens.surfaceSubtle,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 8,
-                  })}
-                >
-                  <SymbolView name={entry.icon} size={15} tintColor={tokens.t2} type="monochrome" />
-                  <Text
-                    numberOfLines={1}
-                    style={{ fontSize: 14, fontWeight: "500", color: tokens.t1, flexShrink: 1 }}
-                  >
-                    {moreLabelOf(entry.id)}
-                  </Text>
-                  {entry.id === "fileTransfer" && hasUnreadTransfer ? (
-                    <NeutralStatusMark kind="unread" appearance={themeAppearance} size={8} />
-                  ) : null}
-                </Pressable>
-              ))}
+              <Text
+                maxFontSizeMultiplier={1.25}
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  { fontSize: 12, fontWeight: "600", color: tokens.invInk },
+                ]}
+              >
+                {summary.approvalCount}
+              </Text>
             </View>
           ) : null}
-        </View>
-      )}
+        </Pressable>
+
+        <Pressable
+          testID="drawer-nav-assistants"
+          accessibilityRole="button"
+          accessibilityLabel={gt("Assistants")}
+          onPress={handleOpenAssistants}
+          style={({ pressed }) => ({
+            minHeight: 44,
+            paddingHorizontal: 10,
+            borderRadius: 13,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            backgroundColor: pressed ? tokens.sheet2 : "transparent",
+          })}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Svg width={18} height={18} viewBox="0 0 20 20" fill="none">
+              <Path
+                d="M10 3v2M5.5 7.5h9a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2Z"
+                stroke={tokens.t2}
+                strokeWidth={1.55}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <Circle cx={8} cy={11.2} r={1} fill={tokens.t2} />
+              <Circle cx={12} cy={11.2} r={1} fill={tokens.t2} />
+            </Svg>
+            <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
+              {gt("Assistants")}
+            </Text>
+          </View>
+        </Pressable>
+
+        {DRAWER_PRIMARY_ENTRIES.map(({ id: entryId, icon }) => (
+          <Pressable
+            key={entryId}
+            testID={`drawer-nav-${entryId}`}
+            accessibilityRole="button"
+            accessibilityLabel={entryLabelOf(entryId)}
+            onPress={() => handleOpenEntry(entryId)}
+            style={({ pressed }) => ({
+              minHeight: 44,
+              paddingHorizontal: 10,
+              borderRadius: 13,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 10,
+              backgroundColor: pressed ? tokens.sheet2 : "transparent",
+            })}
+          >
+            <SymbolView name={icon} size={18} tintColor={tokens.t2} type="monochrome" />
+            <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
+              {entryLabelOf(entryId)}
+            </Text>
+            {entryId === "fileTransfer" && hasUnreadTransfer ? (
+              <NeutralStatusMark kind="unread" appearance={themeAppearance} size={10} />
+            ) : null}
+          </Pressable>
+        ))}
+
+        {moreEntries.length > 0 ? (
+          <>
+            <Pressable
+              testID="drawer-nav-more-toggle"
+              accessibilityRole="button"
+              accessibilityState={{ expanded: moreExpanded }}
+              accessibilityLabel={gt("More")}
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                setMoreExpanded((current) => !current);
+              }}
+              style={({ pressed }) => ({
+                minHeight: 44,
+                paddingHorizontal: 10,
+                borderRadius: 13,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                backgroundColor: moreExpanded || pressed ? tokens.surfaceSubtle : "transparent",
+              })}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <SymbolView name="ellipsis" size={18} tintColor={tokens.t2} type="monochrome" />
+                <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
+                  {gt("More")}
+                </Text>
+              </View>
+              <SymbolView
+                name={moreExpanded ? "chevron.down" : "chevron.right"}
+                size={14}
+                tintColor={tokens.t3}
+                type="monochrome"
+              />
+            </Pressable>
+
+            {moreExpanded ? (
+              <View
+                testID="drawer-more-entries"
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  gap: 6,
+                  paddingHorizontal: 2,
+                  paddingTop: 6,
+                  paddingBottom: 2,
+                }}
+              >
+                {moreEntries.map((entry) => (
+                  <Pressable
+                    key={entry.id}
+                    testID={`drawer-more-${entry.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={entryLabelOf(entry.id)}
+                    onPress={() => handleOpenEntry(entry.id)}
+                    style={({ pressed }) => ({
+                      flexGrow: 1,
+                      flexBasis: "47%",
+                      minHeight: 44,
+                      paddingHorizontal: 12,
+                      borderRadius: 12,
+                      backgroundColor: pressed ? tokens.selectedBg : tokens.surfaceSubtle,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                    })}
+                  >
+                    <SymbolView
+                      name={entry.icon}
+                      size={15}
+                      tintColor={tokens.t2}
+                      type="monochrome"
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={{ fontSize: 14, fontWeight: "500", color: tokens.t1, flexShrink: 1 }}
+                    >
+                      {entryLabelOf(entry.id)}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+          </>
+        ) : null}
+      </View>
 
       {/* Search input (16px font, 44px height, 14px radius) */}
       <View
@@ -1146,6 +1120,79 @@ export function WorkspaceSidebarContent(props: {
           })}
         </View>
       </View>
+    </>
+  );
+
+  return (
+    <View
+      testID={props.mode === "pinned" ? "workspace-pinned-sidebar" : undefined}
+      style={{
+        flex: 1,
+        backgroundColor: tokens.drawerBg,
+        paddingTop: Math.max(insets.top, 12),
+        paddingBottom: Math.max(insets.bottom, 10),
+        paddingHorizontal: 14,
+        ...(props.mode === "pinned"
+          ? { borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: tokens.line }
+          : null),
+      }}
+    >
+      {/* Top brand + New chat */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingHorizontal: 2,
+          paddingBottom: 6,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+          <GlimmerBrandStar size={20} color={tokens.accent} />
+          <Text style={{ fontSize: 17, fontWeight: "700", color: tokens.t1, letterSpacing: -0.2 }}>
+            {gt("Glimmer", { $context: "app brand name" })}
+          </Text>
+        </View>
+
+        <Pressable
+          testID="drawer-new-thread-btn"
+          accessibilityRole="button"
+          accessibilityLabel={gt("New chat", {
+            $context: "compact drawer button matching 手机-05",
+          })}
+          onPress={() => navigateAndClose(startNewTask)}
+          style={({ pressed }) => ({
+            minHeight: 44,
+            paddingHorizontal: 13,
+            borderRadius: 9999,
+            backgroundColor: tokens.sheet2,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            opacity: pressed ? 0.78 : 1,
+          })}
+        >
+          <Svg width={16} height={16} viewBox="0 0 20 20" fill="none">
+            <Path
+              d="M11 3.5H5.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9"
+              stroke={tokens.t1}
+              strokeWidth={1.65}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <Path
+              d="M15.4 2.8a1.6 1.6 0 0 1 2.2 2.2L10.3 12.3 7.5 13l.7-2.8 7.2-7.4Z"
+              stroke={tokens.t1}
+              strokeWidth={1.65}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
+          <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.t1 }}>
+            {gt("New chat", { $context: "compact drawer button matching 手机-05" })}
+          </Text>
+        </Pressable>
+      </View>
 
       {/* Grouped thread list */}
       <LegendList
@@ -1157,6 +1204,7 @@ export function WorkspaceSidebarContent(props: {
         estimatedItemSize={46}
         recycleItems
         extraData={drawerListExtraData}
+        ListHeaderComponent={drawerHeader}
         ListEmptyComponent={drawerEmptyComponent}
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"

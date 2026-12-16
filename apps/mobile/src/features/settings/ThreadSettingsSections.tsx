@@ -28,6 +28,7 @@ import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import {
   managedSettingReason,
   resolveMobileSettingsTargets,
@@ -48,6 +49,28 @@ export function SettingsLabsRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <WorkflowsBetaSection />
+        <OptionalMachineSection
+          title={gt("Pull requests")}
+          icon={PullRequestGlyph.pullRequest}
+          setting="pullRequestsEnabled"
+          description={gt(
+            "Show pull request lists, reviews and status. While off, this computer also stops checking pull requests in the background.",
+          )}
+        />
+        <OptionalMachineSection
+          title={gt("Issues")}
+          icon="exclamationmark.circle"
+          setting="issuesEnabled"
+          description={gt(
+            "Show issue lists and links from your issue trackers. While off, this computer also stops syncing issues.",
+          )}
+        />
+        <OptionalMachineSection
+          title={gt("Scheduled tasks")}
+          icon="clock"
+          setting="scheduledTasksEnabled"
+          description={gt("Show scheduled tasks. While off, existing tasks are paused and kept.")}
+        />
         <MachineBetaSection
           title={gt("Linked environments")}
           icon="link"
@@ -266,6 +289,64 @@ export function NewThreadSettingsSection() {
 }
 
 type MachineBetaSetting = "linkedEnvironmentsEnabled" | "fastWorktreeCheckout";
+type OptionalMachineSetting = "pullRequestsEnabled" | "issuesEnabled" | "scheduledTasksEnabled";
+
+function OptionalMachineSection({
+  title,
+  icon,
+  setting,
+  description,
+}: {
+  readonly title: string;
+  readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
+  readonly setting: OptionalMachineSetting;
+  readonly description: string;
+}) {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const writable = useEnvironmentsWithScope(connected, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: `${setting} update`,
+    reportFailure: true,
+  });
+  if (connected.length === 0) return null;
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt("Optional: {feature}", { feature: title })}>
+        {connected.map((environment) => {
+          const policy = environment.serverConfig?.managedPolicy;
+          const managed = isManagedSettingPath(policy, setting);
+          return (
+            <SettingsSwitchRow
+              key={environment.environmentId}
+              icon={icon}
+              label={environment.label}
+              {...(managed
+                ? {
+                    subtitle: gt("Managed by {organization}.", {
+                      organization: policy?.organization,
+                    }),
+                  }
+                : {})}
+              value={environment.serverConfig?.settings[setting] === true}
+              disabled={managed || !writable.has(environment.environmentId)}
+              onValueChange={(value) =>
+                void updateSettings({
+                  environmentId: environment.environmentId,
+                  input: { patch: { [setting]: value } },
+                })
+              }
+            />
+          );
+        })}
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">{description}</Text>
+    </View>
+  );
+}
 
 function WorkflowsBetaSection() {
   const gt = useGT();

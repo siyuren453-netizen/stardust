@@ -135,6 +135,7 @@ const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
   readonly workspaceTabOrder?: readonly string[];
+  readonly navigationMigrationVersion?: number;
   readonly hiddenWorkspaceTabs?: readonly string[];
   /** Whether pull requests or issues last held the tab bar slot they share. */
   readonly sharedSlotTab?: "pullRequests" | "issues";
@@ -238,6 +239,19 @@ export class MobilePreferencesStore extends Context.Service<
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
+const NAVIGATION_MIGRATION_VERSION = 1;
+const PRIMARY_TABS: readonly string[] = ["threads", "assistants", "usage", "aiGuard"];
+
+function hasNavigationPreferences(value: Preferences) {
+  return value.workspaceTabOrder !== undefined || value.hiddenWorkspaceTabs !== undefined;
+}
+
+function withNavigationVersion(value: Preferences) {
+  return hasNavigationPreferences(value)
+    ? { ...value, navigationMigrationVersion: NAVIGATION_MIGRATION_VERSION }
+    : value;
+}
+
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     workspaceTabOrder?: readonly string[];
@@ -302,7 +316,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       (tab): tab is string => typeof tab === "string",
     );
   }
-
   if (parsed.sharedSlotTab === "pullRequests" || parsed.sharedSlotTab === "issues") {
     preferences.sharedSlotTab = parsed.sharedSlotTab;
   }
@@ -658,7 +671,37 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    if (parsed === null) return {};
+    const sanitized = sanitizePreferences(parsed);
+    if (
+      hasNavigationPreferences(sanitized) &&
+      !(
+        typeof parsed.navigationMigrationVersion === "number" &&
+        parsed.navigationMigrationVersion >= NAVIGATION_MIGRATION_VERSION
+      )
+    ) {
+      const migrated = {
+        ...sanitized,
+        workspaceTabOrder: [
+          ...PRIMARY_TABS,
+          ...(sanitized.workspaceTabOrder ?? []).filter((tab) => !PRIMARY_TABS.includes(tab)),
+        ],
+        ...(sanitized.hiddenWorkspaceTabs
+          ? {
+              hiddenWorkspaceTabs: sanitized.hiddenWorkspaceTabs.filter(
+                (tab) => !PRIMARY_TABS.includes(tab),
+              ),
+            }
+          : {}),
+      };
+      const payload = yield* encode(
+        PREFERENCES_KEY,
+        withNavigationVersion({ ...parsed, ...migrated }),
+      );
+      yield* saveJson(payload);
+      return migrated;
+    }
+    return sanitized;
   });
 
   const load = lock
@@ -676,7 +719,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
             const next: Preferences = { ...current, ...patch };
-            const payload = yield* encode(PREFERENCES_KEY, next);
+            const payload = yield* encode(PREFERENCES_KEY, withNavigationVersion(next));
             yield* saveJson(payload);
             return next;
           }),

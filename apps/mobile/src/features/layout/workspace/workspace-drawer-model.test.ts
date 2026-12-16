@@ -2,11 +2,13 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { connectedFeatures } from "./optional-features";
 import {
   buildDrawerThreadSummary,
   pendingApprovalSessionKeys,
   DRAWER_FILTER_ORDER,
-  DRAWER_MORE_ENTRIES,
+  DRAWER_PRIMARY_ENTRIES,
+  drawerMoreEntries,
 } from "./workspace-drawer-model";
 
 const ENV_ID = EnvironmentId.make("env-local");
@@ -61,20 +63,30 @@ function makeThread(
 }
 
 describe("workspace drawer model", () => {
-  it("exposes the More destinations and 5 filters including archived", () => {
-    const ids = DRAWER_MORE_ENTRIES.map((entry) => entry.id);
-    expect(ids).toEqual([
-      "discussionRoom",
-      "usage",
-      "aiGuard",
-      "fileTransfer",
-      "scheduledTasks",
-      "workflows",
-      "systemMetrics",
-      "pullRequests",
-      "issues",
-    ]);
+  it("keeps the core tools outside More and preserves all filters", () => {
+    expect(
+      DRAWER_PRIMARY_ENTRIES.map((entry) => entry.id),
+      "Core entries must not move into More or Me.",
+    ).toEqual(["fileTransfer", "usage", "aiGuard"]);
     expect(DRAWER_FILTER_ORDER).toEqual(["approval", "all", "running", "subtasks", "archived"]);
+  });
+
+  it("ignores missing settings and offline hosts and combines connected hosts", () => {
+    const connected = { phase: "connected" };
+    const features = connectedFeatures([
+      { connection: connected },
+      { connection: connected, serverConfig: { settings: {} } },
+      {
+        connection: { phase: "offline" },
+        serverConfig: { settings: { issuesEnabled: true, scheduledTasksEnabled: true } },
+      },
+      { connection: connected, serverConfig: { settings: { pullRequestsEnabled: true } } },
+      { connection: connected, serverConfig: { settings: { workflowsEnabled: true } } },
+    ]);
+    expect(
+      drawerMoreEntries(features).map((entry) => entry.id),
+      "Optional entries must follow their switches.",
+    ).toEqual(["discussionRoom", "systemMetrics", "workflows", "pullRequests"]);
   });
 
   it("counts each main session as 1 item, attaches subtasks under parent, and bubbles pending approval", () => {

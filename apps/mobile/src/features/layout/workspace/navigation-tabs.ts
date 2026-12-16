@@ -5,10 +5,7 @@ import { Platform } from "react-native";
 import {
   NAVIGATION_TAB_LABELS,
   PRIMARY_TAB_COUNT,
-  navigationCustomizationAvailable,
-  resolveStoredHiddenNavigationTabs,
-  enabledNavigationTabs,
-  sharedSlotAbsentee,
+  workspaceNavigationTabs,
   usesJsOnlyNativeDockTab,
   type NavigationTab,
 } from "./navigation-tab-order";
@@ -17,7 +14,7 @@ import { mobilePreferencesAtom } from "../../../state/preferences";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
-import { resolveWorkspaceTabOrder } from "./workspace-tabs-state";
+import { optionalFeaturesAtom } from "./optional-features-atom";
 
 export const WORKSPACE_TAB_LABELS = {
   ...NAVIGATION_TAB_LABELS,
@@ -41,30 +38,16 @@ export const NAVIGATION_TAB_ICONS = {
   systemMetrics: "desktopcomputer",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;
 
-export function useNavigationTabOrder() {
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const saved = AsyncResult.isSuccess(preferences)
-    ? preferences.value.workspaceTabOrder
-    : undefined;
-  return resolveWorkspaceTabOrder(saved);
-}
-
-export function useHiddenNavigationTabs() {
+export function useWorkspaceNavigationTabs() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const selected = useWorkspaceTabs()?.state.selectedTab ?? "threads";
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  return [
-    ...(navigationCustomizationAvailable()
-      ? resolveStoredHiddenNavigationTabs(saved?.hiddenWorkspaceTabs)
-      : []),
-    sharedSlotAbsentee(selected, saved?.sharedSlotTab),
-  ];
+  const features = useAtomValue(optionalFeaturesAtom);
+  return { ...workspaceNavigationTabs(saved, selected, features), features };
 }
 
 export function useEnabledNavigationTabs() {
-  const order = useNavigationTabOrder();
-  const hidden = useHiddenNavigationTabs();
-  return enabledNavigationTabs(order, hidden);
+  return useWorkspaceNavigationTabs().enabled;
 }
 
 export function usePrimaryWorkspaceTabs() {

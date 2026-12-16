@@ -1,5 +1,4 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { Platform } from "react-native";
 import { useNavigationState } from "@react-navigation/native";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
@@ -33,11 +32,5 @@ function selectedThreadKey(state: { readonly index: number; readonly routes: rea
 /** Unified v3 sidebar column for tablet/landscape split view, matching the phone drawer. */
 export function WorkspaceThreadSidebar() {
   const selectedThread = useNavigationState(selectedThreadKey);
-  return (
-    <WorkspaceSidebarContent
-      mode="pinned"
-      showNavigation={Platform.OS === "android"}
-      selectedThreadKey={selectedThread}
-    />
-  );
+  return <WorkspaceSidebarContent mode="pinned" selectedThreadKey={selectedThread} />;
 }

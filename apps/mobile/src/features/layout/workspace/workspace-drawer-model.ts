@@ -5,6 +5,7 @@ import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import { classifyBoardStatus } from "../../../custom/panoramicBoardLabels";
 import type { OverviewProjectLike } from "../../home/overviewActivity";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
+import type { ConnectedFeatures } from "./optional-features";
 
 function isAssistantOwnedThreadShell(thread: EnvironmentThreadShell): boolean {
   return thread.assistantProfile != null || thread.assistantConversationOf != null;
@@ -13,37 +14,34 @@ function isAssistantOwnedThreadShell(thread: EnvironmentThreadShell): boolean {
 export type DrawerFilterId = "approval" | "all" | "running" | "subtasks" | "archived";
 export type DrawerGroupMode = "project" | "time";
 
-export type DrawerMoreEntryId =
-  | "discussionRoom"
-  | "usage"
-  | "aiGuard"
-  | "fileTransfer"
-  | "scheduledTasks"
-  | "workflows"
-  | "systemMetrics"
-  | "pullRequests"
-  | "issues";
-
-export interface DrawerMoreEntry {
-  readonly id: DrawerMoreEntryId;
+interface DrawerEntry {
+  readonly id: string;
   readonly icon: AppSymbolName;
-  readonly primaryInMore: boolean;
+  readonly setting?: keyof ConnectedFeatures;
 }
 
-/**
- * Destinations available to the workspace drawer.
- */
-export const DRAWER_MORE_ENTRIES: readonly DrawerMoreEntry[] = [
-  { id: "discussionRoom", icon: "bubble.left.and.bubble.right", primaryInMore: true },
-  { id: "usage", icon: "chart.bar.xaxis", primaryInMore: true },
-  { id: "aiGuard", icon: "checkmark.shield", primaryInMore: true },
-  { id: "fileTransfer", icon: "arrow.left.arrow.right", primaryInMore: true },
-  { id: "scheduledTasks", icon: "clock", primaryInMore: true },
-  { id: "workflows", icon: "point.3.connected.trianglepath.dotted", primaryInMore: true },
-  { id: "systemMetrics", icon: "bolt.circle", primaryInMore: true },
-  { id: "pullRequests", icon: PullRequestGlyph.pullRequest, primaryInMore: true },
-  { id: "issues", icon: "git.issue", primaryInMore: true },
-] as const;
+export const DRAWER_PRIMARY_ENTRIES = [
+  { id: "fileTransfer", icon: "arrow.left.arrow.right" },
+  { id: "usage", icon: "chart.bar.xaxis" },
+  { id: "aiGuard", icon: "checkmark.shield" },
+] as const satisfies readonly DrawerEntry[];
+
+const DRAWER_MORE_ENTRIES = [
+  { id: "discussionRoom", icon: "bubble.left.and.bubble.right" },
+  { id: "systemMetrics", icon: "bolt.circle" },
+  { id: "scheduledTasks", icon: "clock", setting: "scheduledTasksEnabled" },
+  { id: "workflows", icon: "point.3.connected.trianglepath.dotted", setting: "workflowsEnabled" },
+  { id: "pullRequests", icon: PullRequestGlyph.pullRequest, setting: "pullRequestsEnabled" },
+  { id: "issues", icon: "git.issue", setting: "issuesEnabled" },
+] as const satisfies readonly DrawerEntry[];
+
+export type DrawerEntryId =
+  | (typeof DRAWER_PRIMARY_ENTRIES)[number]["id"]
+  | (typeof DRAWER_MORE_ENTRIES)[number]["id"];
+
+export function drawerMoreEntries(features: ConnectedFeatures) {
+  return DRAWER_MORE_ENTRIES.filter((entry) => !("setting" in entry) || features[entry.setting]);
+}
 
 export const DRAWER_FILTER_ORDER: readonly DrawerFilterId[] = [
   "approval",

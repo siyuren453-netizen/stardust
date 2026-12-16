@@ -217,7 +217,11 @@ describe("workspace root navigation", () => {
     expect(state.tabs.threads.query).toBe("retained");
   });
   it("opens Settings on native reselection instead of selecting its overflow section", () => {
-    const order = ["threads", "pullRequests", "usage"] as const;
+    const order = ["threads", "assistants", "usage", "aiGuard"] as const;
+    expect(
+      workspaceTabForNativeSlot(order, "fourth"),
+      "Core entries must not move into More or Me. Optional entries must follow their switches.",
+    ).toBe("aiGuard");
     expect(workspaceTabForNativeSlot(order, "settings")).toBe("settings");
     expect(workspaceTabForNativeSlot(order, "first")).toBe("threads");
     expect(workspaceTabForNativeSlot(order, "third")).toBe("usage");

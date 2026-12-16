@@ -6,14 +6,14 @@ import { pushSettings } from "./push-settings";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import {
   navigationCustomizationAvailable,
-  overflowNavigationTabs,
+  type NavigationTab,
+  type SharedSlotTab,
+  PRIMARY_TAB_COUNT,
 } from "../layout/workspace/navigation-tab-order";
 import {
   NAVIGATION_TAB_ICONS,
   WORKSPACE_TAB_LABELS,
-  useNavigationTabOrder,
-  usePrimaryWorkspaceTabs,
-  useHiddenNavigationTabs,
+  useWorkspaceNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
@@ -56,7 +56,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { buildSettingsListSections } from "./SettingsRouteScreen.logic";
+import { buildSettingsListSections, type SettingsSectionData } from "./SettingsRouteScreen.logic";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useLocale, useMessages } from "gt-react-native";
@@ -136,10 +136,7 @@ export function SettingsListScreen(props: {
 
 type SettingsListRow = ComponentProps<typeof SettingsRow> & { readonly id: string };
 
-interface SettingsListSection {
-  readonly title?: string;
-  readonly rows: readonly SettingsListRow[];
-}
+type SettingsListSection = SettingsSectionData<SettingsListRow>;
 
 /* oxlint-disable t3code/no-untranslated-copy -- Fable 5.2 Teal Glimmer Chinese connection status label */
 function formatRainyOnlineStatus(
@@ -261,17 +258,18 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
   const trimmedQuery = query.trim();
-  const overflowRows = useOverflowRows();
+  const { enabled, shared, features } = useWorkspaceNavigationTabs();
+  const overflowRows = useOverflowRows(enabled, trimmedQuery ? shared : []);
   const shortcuts = [
     useEnvironmentsRow(),
     usePhoneLocalControlRow(),
     ...(props.account ? [props.account] : []),
   ];
-  const indexSections = useSettingsIndexSections(Boolean(trimmedQuery));
+  const indexSections = useSettingsIndexSections(Boolean(trimmedQuery), features.issuesEnabled);
   const navigation = useNavigation();
   const { themeAppearance } = useAppearancePreferences();
   const screenActive = useTabScreenActive();
-  const primaryTabs = usePrimaryWorkspaceTabs();
+  const primaryTabs = enabled.slice(0, PRIMARY_TAB_COUNT);
   const selectTab = useSelectWorkspaceTab();
   const usageInBar = primaryTabs.includes("usage");
   const openUsage = () =>
@@ -288,7 +286,7 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
           icon: NAVIGATION_TAB_ICONS.aiGuard,
           label: gt("AI Guard"),
           onPress: () =>
-            primaryTabs.includes("aiGuard")
+            enabled.includes("aiGuard")
               ? selectTab("aiGuard")
               : pushSettings(navigation, "SettingsGuard"),
         },
@@ -328,11 +326,16 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
       },
     }),
     query,
+    features,
     m,
   );
   const renderSection = (section: SettingsListSection) => (
-    <SettingsSection key={section.rows[0]?.id} title={section.title} showDividers>
-      {!trimmedQuery && section.rows.some((row) => row.id === "aiGuard") ? (
+    <SettingsSection
+      key={section.showQuotaSummary ? "quota-summary" : section.rows[0]?.id}
+      title={section.title}
+      showDividers
+    >
+      {section.showQuotaSummary ? (
         <HomeGlimmerQuotaSummary
           accounts
           visible={screenActive}
@@ -376,7 +379,10 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   );
 }
 
-function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
+function useSettingsIndexSections(
+  searching: boolean,
+  issuesEnabled: boolean,
+): SettingsListSection[] {
   const gt = useGT();
   const navigation = useNavigation();
   const { themeMode } = useAppearancePreferences();
@@ -451,7 +457,7 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
         serverPage(
           "SettingsEnvironmentSourceControl",
           "arrow.triangle.branch",
-          gt("Source control & issues"),
+          issuesEnabled ? gt("Source control & issues") : gt("Source control"),
         ),
         serverPage("SettingsWorktrees", "square.on.square", gt("Worktrees")),
         serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt("Maintenance")),
@@ -476,11 +482,12 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
   ];
 }
 
-function useOverflowRows(): SettingsListRow[] {
+function useOverflowRows(
+  enabled: readonly NavigationTab[],
+  searchableTabs: readonly SharedSlotTab[],
+): SettingsListRow[] {
   const m = useMessages();
-  const order = useNavigationTabOrder();
-  const hidden = useHiddenNavigationTabs();
-  const tabs = overflowNavigationTabs(order, hidden).filter(
+  const tabs = [...new Set([...enabled.slice(PRIMARY_TAB_COUNT), ...searchableTabs])].filter(
     (tab) =>
       tab !== "aiGuard" && tab !== "fileTransfer" && tab !== "systemMetrics" && tab !== "usage",
   );

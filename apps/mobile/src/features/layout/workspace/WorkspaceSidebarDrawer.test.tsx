@@ -176,6 +176,7 @@ const mockEnvironmentsRef: {
     readonly label: string;
     readonly relayManaged?: boolean;
     readonly connection: { readonly phase: string };
+    readonly serverConfig?: { readonly settings: Partial<ConnectedFeatures> };
   }>;
 } = {
   current: [
@@ -303,7 +304,7 @@ vi.mock("./navigation-tabs", async () => {
   const { NAVIGATION_TAB_LABELS } = await import("./navigation-tab-order");
   return {
     WORKSPACE_TAB_LABELS: NAVIGATION_TAB_LABELS,
-    usePrimaryWorkspaceTabs: () => ["fileTransfer", "usage"],
+    usePrimaryWorkspaceTabs: () => ["fileTransfer", "usage", "aiGuard"],
   };
 });
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
@@ -350,12 +351,33 @@ vi.mock("../../../components/ui/ScreenScrollView", () => ({
 vi.mock("../../../native/NativeScrollViewMarker", () => ({
   NativeScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
+import type { ConnectedFeatures } from "./optional-features";
+import { WorkspaceThreadSidebar } from "./WorkspaceThreadSidebar";
 import { ToolHost } from "./ToolHost";
 import { DrawerMenuButton, WorkspaceDrawerProvider } from "./WorkspaceDrawerContext";
 import { WorkspaceSidebarContent, WorkspaceSidebarDrawer } from "./WorkspaceSidebarDrawer";
 
+const navigationRule =
+  "Core entries must not move into More or Me. Optional entries must follow their switches.";
+
+function expectPrimaryNavigation(container: HTMLElement) {
+  expect(
+    Array.from(container.querySelectorAll('[data-testid^="drawer-nav-"]'), (row) =>
+      row.getAttribute("data-testid"),
+    ),
+    navigationRule,
+  ).toEqual([
+    "drawer-nav-overview",
+    "drawer-nav-assistants",
+    "drawer-nav-fileTransfer",
+    "drawer-nav-usage",
+    "drawer-nav-aiGuard",
+    "drawer-nav-more-toggle",
+  ]);
+}
+
 describe("WorkspaceSidebarDrawer", () => {
-  it("renders all top nav entries, expands More including guard and transfer, supports archived filter, and renders pinned sidebar mode", () => {
+  it("keeps primary navigation visible in the drawer and pinned sidebar and supports archived sessions", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -380,7 +402,7 @@ describe("WorkspaceSidebarDrawer", () => {
       panProbe.finish({ translationX: -180, velocityX: -700 }, false);
       expect(panProbe.translation.value).toBe(0);
 
-      // Top navigation: Threads (with pending badge "1"), Assistants, More toggle
+      expectPrimaryNavigation(container);
       const threadsBtn = container.querySelector('[data-testid="drawer-nav-overview"]')!;
       expect(threadsBtn).not.toBeNull();
       expect(threadsBtn.textContent).toContain("Threads");
@@ -389,34 +411,18 @@ describe("WorkspaceSidebarDrawer", () => {
       expect(threadsBtn.getAttribute("aria-label")).toBe("Threads, 1 waiting for approval");
       expect(container.querySelector('[data-testid="drawer-nav-assistants"]')).not.toBeNull();
 
-      // Expand More -> all destinations
       const moreToggle = container.querySelector('[data-testid="drawer-nav-more-toggle"]')!;
       expect(container.querySelector('[data-testid="drawer-more-entries"]')).toBeNull();
       act(() => {
         (moreToggle as HTMLButtonElement).click();
       });
 
-      const moreIds = [
-        "drawer-more-discussionRoom",
-        "drawer-more-usage",
-        "drawer-more-aiGuard",
-        "drawer-more-fileTransfer",
-        "drawer-more-scheduledTasks",
-        "drawer-more-workflows",
-        "drawer-more-systemMetrics",
-        "drawer-more-pullRequests",
-        "drawer-more-issues",
-      ];
+      const moreIds = ["drawer-more-discussionRoom", "drawer-more-systemMetrics"];
       for (const id of moreIds) {
         const el = container.querySelector(`[data-testid="${id}"]`);
         expect(el).not.toBeNull();
         expect(el?.getAttribute("aria-label")).toBeTruthy();
       }
-      expect(
-        container
-          .querySelector('[data-testid="drawer-more-workflows"]')
-          ?.getAttribute("aria-label"),
-      ).toBe("Workflows");
       expect(
         container.querySelector('[data-testid="drawer-more-entries"]')?.querySelectorAll("button")
           .length,
@@ -442,24 +448,26 @@ describe("WorkspaceSidebarDrawer", () => {
       act(() => {
         root.render(
           <WorkspaceDrawerProvider>
-            <WorkspaceSidebarContent mode="pinned" />
+            <WorkspaceThreadSidebar />
           </WorkspaceDrawerProvider>,
         );
       });
-      expect(container.querySelector('[data-testid="drawer-nav-overview"]')).not.toBeNull();
+      expectPrimaryNavigation(container);
       expect(container.querySelector('[data-testid="drawer-nav-assistants"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="drawer-nav-more-toggle"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="drawer-settings-button"]')).not.toBeNull();
 
-      act(() => {
-        (
-          container.querySelector('[data-testid="drawer-nav-more-toggle"]') as HTMLButtonElement
-        ).click();
-      });
-      for (const tab of ["fileTransfer", "usage"]) {
+      act(() =>
+        container.querySelector<HTMLButtonElement>('[data-testid="drawer-group-time"]')!.click(),
+      );
+      expect(
+        container.querySelector('[data-testid="drawer-thread-project-env-1:t-1"]')?.textContent,
+      ).toBe("stardust");
+
+      for (const tab of ["fileTransfer", "usage", "aiGuard"]) {
         act(() =>
           (
-            container.querySelector(`[data-testid="drawer-more-${tab}"]`) as HTMLButtonElement
+            container.querySelector(`[data-testid="drawer-nav-${tab}"]`) as HTMLButtonElement
           ).click(),
         );
         expect(mockSelectTab).toHaveBeenLastCalledWith(tab);
@@ -470,66 +478,67 @@ describe("WorkspaceSidebarDrawer", () => {
     }
   });
 
-  it("labels projects and threads from both paired computers when one is offline", () => {
+  it.each(["drawer", "pinned"] as const)("only shows enabled destinations in %s More", (mode) => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    mockEnvironmentsRef.current = [
-      {
-        environmentId: EnvironmentId.make("env-1"),
-        label: "Local PC",
-        relayManaged: false,
-        connection: { phase: "connected" },
-      },
-      {
-        environmentId: EnvironmentId.make("env-2"),
-        label: "rensiyu的Mac Mini",
-        relayManaged: true,
-        connection: { phase: "offline" },
-      },
-    ];
-    mockExtraThreadsRef.current = [
-      {
-        environmentId: EnvironmentId.make("env-2"),
-        id: ThreadId.make("t-remote"),
-        projectId: ProjectId.make("proj-2"),
-        title: "Build iOS screenshots",
-        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-        createdAt: "2026-12-09T10:30:00.000Z",
-        updatedAt: "2026-12-09T12:15:00.000Z",
-        archivedAt: null,
-        deletedAt: null,
-        hasPendingApprovals: false,
-        hasPendingUserInput: false,
-        pendingBackgroundTasks: [],
-        runtime: { status: "completed", providerName: "codex", lastError: null },
-        source: { lineage: { parentThreadId: null, relationshipToParent: null } },
-      },
-    ];
+    const original = mockEnvironmentsRef.current;
     const container = document.createElement("div");
     const root = createRoot(container);
-    try {
-      act(() => {
+    const show = (settings: Partial<ConnectedFeatures>) => {
+      mockEnvironmentsRef.current = [
+        ...original,
+        { ...original[0]!, environmentId: EnvironmentId.make("env-2"), serverConfig: { settings } },
+      ];
+      act(() =>
         root.render(
           <WorkspaceDrawerProvider>
-            <WorkspaceSidebarContent mode="pinned" />
+            <WorkspaceSidebarContent mode={mode} />
           </WorkspaceDrawerProvider>,
+        ),
+      );
+    };
+    const entries = () =>
+      Array.from(container.querySelectorAll('[data-testid="drawer-more-entries"] button'), (el) =>
+        el.getAttribute("data-testid"),
+      );
+    const always = ["drawer-more-discussionRoom", "drawer-more-systemMetrics"];
+    try {
+      show({});
+      act(() =>
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="drawer-nav-more-toggle"]')!
+          .click(),
+      );
+      expect(entries(), navigationRule).toEqual(always);
+      for (const entry of ["scheduledTasks", "workflows", "pullRequests", "issues"] as const) {
+        show({ [`${entry}Enabled`]: true });
+        expectPrimaryNavigation(container);
+        expect(entries(), navigationRule).toEqual([...always, `drawer-more-${entry}`]);
+        act(() =>
+          container
+            .querySelector<HTMLButtonElement>(`[data-testid="drawer-more-${entry}"]`)!
+            .click(),
         );
-      });
-      const groupTag = container.querySelector(
-        '[data-testid="drawer-group-machine-project:env-1:proj-1"]',
-      );
-      expect(groupTag?.textContent).toBe("Local PC");
-      expect(
-        container.querySelector('[data-testid="drawer-group-machine-project:env-2:proj-2"]')
-          ?.textContent,
-      ).toBe("rensiyu的Mac Mini");
-      expect(
-        container.querySelector('[data-testid="drawer-thread-machine-env-1:t-1"]')?.textContent,
-      ).toBe("Local PC");
-      const remoteTag = container.querySelector(
-        '[data-testid="drawer-thread-machine-env-2:t-remote"]',
-      );
-      expect(remoteTag?.textContent).toBe("rensiyu的Mac Mini");
+        if (entry === "workflows") expect(mockNavigate).toHaveBeenLastCalledWith("Workflows");
+        else if (entry === "scheduledTasks")
+          expect(mockOpenSettings).toHaveBeenLastCalledWith(
+            expect.anything(),
+            "SettingsScheduledTasks",
+          );
+        else expect(mockSelectTab).toHaveBeenLastCalledWith(entry);
+      }
+      show({});
+      expect(entries(), navigationRule).toEqual(always);
     } finally {
+      act(() => root.unmount());
+      mockEnvironmentsRef.current = original;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["drawer", "pinned"] as const)(
+    "shows project and machine once in %s time groups, including offline sessions",
+    (mode) => {
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
       mockEnvironmentsRef.current = [
         {
           environmentId: EnvironmentId.make("env-1"),
@@ -537,12 +546,88 @@ describe("WorkspaceSidebarDrawer", () => {
           relayManaged: false,
           connection: { phase: "connected" },
         },
+        {
+          environmentId: EnvironmentId.make("env-2"),
+          label: "rensiyu的Mac Mini",
+          relayManaged: true,
+          connection: { phase: "offline" },
+        },
       ];
-      mockExtraThreadsRef.current = [];
-      act(() => root.unmount());
-      vi.unstubAllGlobals();
-    }
-  });
+      mockExtraThreadsRef.current = [
+        {
+          environmentId: EnvironmentId.make("env-2"),
+          id: ThreadId.make("t-remote"),
+          projectId: ProjectId.make("proj-2"),
+          title: "Build iOS screenshots",
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          createdAt: "2026-12-09T10:30:00.000Z",
+          updatedAt: "2026-12-09T12:15:00.000Z",
+          archivedAt: null,
+          deletedAt: null,
+          hasPendingApprovals: false,
+          hasPendingUserInput: false,
+          pendingBackgroundTasks: [],
+          runtime: { status: "completed", providerName: "codex", lastError: null },
+          source: { lineage: { parentThreadId: null, relationshipToParent: null } },
+        },
+      ];
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      try {
+        act(() => {
+          root.render(
+            <WorkspaceDrawerProvider>
+              <WorkspaceSidebarContent mode={mode} />
+            </WorkspaceDrawerProvider>,
+          );
+        });
+        const groupTag = container.querySelector(
+          '[data-testid="drawer-group-machine-project:env-1:proj-1"]',
+        );
+        expect(groupTag?.textContent).toBe("Local PC");
+        expect(
+          container.querySelector('[data-testid="drawer-group-machine-project:env-2:proj-2"]')
+            ?.textContent,
+        ).toBe("rensiyu的Mac Mini");
+        expect(
+          container.querySelector('[data-testid="drawer-thread-machine-env-1:t-1"]')?.textContent,
+        ).toBe("Local PC");
+        const remoteTag = container.querySelector(
+          '[data-testid="drawer-thread-machine-env-2:t-remote"]',
+        );
+        expect(remoteTag?.textContent).toBe("rensiyu的Mac Mini");
+        act(() =>
+          container.querySelector<HTMLButtonElement>('[data-testid="drawer-group-time"]')!.click(),
+        );
+        expect(
+          container.querySelector('[data-testid="drawer-thread-project-env-1:t-1"]')?.textContent,
+        ).toBe("stardust · Local PC");
+        expect(
+          container.querySelector('[data-testid="drawer-thread-project-env-2:t-remote"]')
+            ?.textContent,
+        ).toBe("stardust · rensiyu的Mac Mini");
+        expect(container.querySelector('[data-testid^="drawer-thread-machine-"]')).toBeNull();
+        act(() =>
+          container
+            .querySelector<HTMLButtonElement>('[data-testid="drawer-group-project"]')!
+            .click(),
+        );
+        expect(container.querySelector('[data-testid^="drawer-thread-project-"]')).toBeNull();
+      } finally {
+        mockEnvironmentsRef.current = [
+          {
+            environmentId: EnvironmentId.make("env-1"),
+            label: "Local PC",
+            relayManaged: false,
+            connection: { phase: "connected" },
+          },
+        ];
+        mockExtraThreadsRef.current = [];
+        act(() => root.unmount());
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });
 
 it("follows the route or calling thread without redirecting an unavailable host", () => {

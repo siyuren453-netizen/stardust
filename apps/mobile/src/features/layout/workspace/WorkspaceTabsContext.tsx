@@ -5,16 +5,11 @@ import { createContext, use, useState, type Dispatch, type ReactNode } from "rea
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import {
-  isSharedSlotTab,
-  navigationCustomizationAvailable,
-  resolveSelectedNavigationTab,
-  resolveStoredHiddenNavigationTabs,
-  sharedSlotAbsentee,
-} from "./navigation-tab-order";
+import { isSharedSlotTab, workspaceNavigationTabs } from "./navigation-tab-order";
+import { optionalFeaturesAtom } from "./optional-features-atom";
+import type { ConnectedFeatures } from "./optional-features";
 import {
   initialWorkspaceTabsState,
-  resolveWorkspaceTabOrder,
   workspaceTabsReducer,
   type WorkspaceSearchTab,
   type WorkspaceTab,
@@ -44,17 +39,12 @@ type MobilePreferencesResult = Atom.Type<typeof mobilePreferencesAtom>;
 function resolveWorkspaceTabsSelection(
   state: WorkspaceTabsState,
   preferences: MobilePreferencesResult,
+  features: ConnectedFeatures,
 ): WorkspaceTabsState {
-  if (Platform.OS === "android") return state;
+  if (Platform.OS === "android" && !isSharedSlotTab(state.selectedTab)) return state;
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  const order = resolveWorkspaceTabOrder(saved?.workspaceTabOrder);
-  const hidden = [
-    ...(navigationCustomizationAvailable()
-      ? resolveStoredHiddenNavigationTabs(saved?.hiddenWorkspaceTabs)
-      : []),
-    sharedSlotAbsentee(state.selectedTab, saved?.sharedSlotTab),
-  ];
-  const selected = resolveSelectedNavigationTab(order, hidden, state.selectedTab);
+  const { enabled } = workspaceNavigationTabs(saved, state.selectedTab, features);
+  const selected = enabled.includes(state.selectedTab) ? state.selectedTab : enabled[0];
   return selected && selected !== state.selectedTab
     ? workspaceTabsReducer(state, { type: "select", tab: selected })
     : state;
@@ -79,7 +69,11 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
   return {
     stored,
     resolved: Atom.make((get) =>
-      resolveWorkspaceTabsSelection(get(stored), get(mobilePreferencesAtom)),
+      resolveWorkspaceTabsSelection(
+        get(stored),
+        get(mobilePreferencesAtom),
+        get(optionalFeaturesAtom),
+      ),
     ),
     getScrollOffset: (tab: WorkspaceSearchTab) => scrollOffsets[tab],
     recordScrollOffset: (tab: WorkspaceSearchTab, offset: number) => {

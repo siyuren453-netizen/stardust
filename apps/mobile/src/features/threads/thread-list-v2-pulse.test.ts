@@ -60,10 +60,10 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(itemsSource).not.toContain("slimProviderBadge");
   });
 
-  it("keeps transfer in the drawer and out of the Android home header", () => {
+  it("keeps transfer reachable from the Android home header and drawer", () => {
     expect(drawerSource).toContain('"fileTransfer"');
     expect(androidHeaderSource).toContain("WorkspaceBrandTitle");
-    expect(androidHeaderSource).not.toContain("FileTransfer");
+    expect(androidHeaderSource).toContain("onOpenFileTransfer");
   });
 
   it("keeps the iPhone thread list in retained native tabs and confines the fullscreen drawer to Android", () => {
