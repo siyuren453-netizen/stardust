@@ -42,7 +42,8 @@ export function useWorkspaceNavigationTabs() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const selected = useWorkspaceTabs()?.state.selectedTab ?? "threads";
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  return workspaceNavigationTabs(saved, selected, useAtomValue(optionalFeaturesAtom));
+  const features = useAtomValue(optionalFeaturesAtom);
+  return { ...workspaceNavigationTabs(saved, selected, features), features };
 }
 
 export function useEnabledNavigationTabs() {

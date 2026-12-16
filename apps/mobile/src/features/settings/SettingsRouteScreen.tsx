@@ -6,12 +6,14 @@ import { pushSettings } from "./push-settings";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import {
   navigationCustomizationAvailable,
+  type NavigationTab,
+  type SharedSlotTab,
   PRIMARY_TAB_COUNT,
 } from "../layout/workspace/navigation-tab-order";
 import {
   NAVIGATION_TAB_ICONS,
   WORKSPACE_TAB_LABELS,
-  useEnabledNavigationTabs,
+  useWorkspaceNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
@@ -256,14 +258,14 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
   const trimmedQuery = query.trim();
-  const enabled = useEnabledNavigationTabs();
-  const overflowRows = useOverflowRows(enabled);
+  const { enabled, shared, features } = useWorkspaceNavigationTabs();
+  const overflowRows = useOverflowRows(enabled, trimmedQuery ? shared : []);
   const shortcuts = [
     useEnvironmentsRow(),
     usePhoneLocalControlRow(),
     ...(props.account ? [props.account] : []),
   ];
-  const indexSections = useSettingsIndexSections(Boolean(trimmedQuery));
+  const indexSections = useSettingsIndexSections(Boolean(trimmedQuery), features.issuesEnabled);
   const navigation = useNavigation();
   const { themeAppearance } = useAppearancePreferences();
   const screenActive = useTabScreenActive();
@@ -324,6 +326,7 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
       },
     }),
     query,
+    features,
     m,
   );
   const renderSection = (section: SettingsListSection) => (
@@ -376,7 +379,10 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   );
 }
 
-function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
+function useSettingsIndexSections(
+  searching: boolean,
+  issuesEnabled: boolean,
+): SettingsListSection[] {
   const gt = useGT();
   const navigation = useNavigation();
   const { themeMode } = useAppearancePreferences();
@@ -407,17 +413,6 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
   ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
   const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
     page(target, icon, label, { disabled: noServerTargets });
-  const optional = {
-    pullRequestsEnabled: selectedTargets.some(
-      (target) => target.serverConfig.settings.pullRequestsEnabled === true,
-    ),
-    issuesEnabled: selectedTargets.some(
-      (target) => target.serverConfig.settings.issuesEnabled === true,
-    ),
-    scheduledTasksEnabled: selectedTargets.some(
-      (target) => target.serverConfig.settings.scheduledTasksEnabled === true,
-    ),
-  };
   return [
     {
       rows: [
@@ -452,9 +447,7 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
           label: gt("Group chat"),
           onPress: () => navigation.navigate("DiscussionRoom", {}),
         },
-        ...(optional.scheduledTasksEnabled
-          ? [page("SettingsScheduledTasks", "clock", gt("Scheduled tasks"))]
-          : []),
+        page("SettingsScheduledTasks", "clock", gt("Scheduled tasks")),
         page(
           "SettingsProjectOverview",
           "folder",
@@ -464,7 +457,7 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
         serverPage(
           "SettingsEnvironmentSourceControl",
           "arrow.triangle.branch",
-          gt("Source control & issues"),
+          issuesEnabled ? gt("Source control & issues") : gt("Source control"),
         ),
         serverPage("SettingsWorktrees", "square.on.square", gt("Worktrees")),
         serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt("Maintenance")),
@@ -489,14 +482,15 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
   ];
 }
 
-function useOverflowRows(enabled: ReturnType<typeof useEnabledNavigationTabs>): SettingsListRow[] {
+function useOverflowRows(
+  enabled: readonly NavigationTab[],
+  searchableTabs: readonly SharedSlotTab[],
+): SettingsListRow[] {
   const m = useMessages();
-  const tabs = enabled
-    .slice(PRIMARY_TAB_COUNT)
-    .filter(
-      (tab) =>
-        tab !== "aiGuard" && tab !== "fileTransfer" && tab !== "systemMetrics" && tab !== "usage",
-    );
+  const tabs = [...new Set([...enabled.slice(PRIMARY_TAB_COUNT), ...searchableTabs])].filter(
+    (tab) =>
+      tab !== "aiGuard" && tab !== "fileTransfer" && tab !== "systemMetrics" && tab !== "usage",
+  );
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,

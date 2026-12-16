@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { connectedFeatures } from "../layout/workspace/optional-features";
 import { filterSettingsSections } from "./settings-search";
 import { buildSettingsListSections } from "./SettingsRouteScreen.logic";
 
@@ -78,6 +79,7 @@ describe("buildSettingsListSections", () => {
           titles: TITLES,
         }),
         query,
+        connectedFeatures([]),
       );
     expect(list(""), guard).toEqual([
       { title: TITLES.tools, rows: [{ id: "FileTransfer", label: "File Transfer" }] },

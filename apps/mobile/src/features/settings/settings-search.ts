@@ -3,7 +3,17 @@ import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
-import type { SettingsPageTarget } from "./components/settings-page-targets";
+import type { ConnectedFeatures } from "../layout/workspace/optional-features";
+import {
+  settingsEntryAvailable,
+  type SettingsPageTarget,
+} from "./components/settings-page-targets";
+
+const PULL_REQUEST_SETTINGS_TERMS = [
+  msg("pull requests", { $context: "settings search keyword" }),
+  msg("co-authors", { $context: "settings search keyword" }),
+  msg("agent credits", { $context: "settings search keyword" }),
+];
 
 /** What each page holds besides its row's label, so search finds a setting by its own name. */
 const SETTINGS_SEARCH_TERMS = {
@@ -15,6 +25,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg("connect", { $context: "settings search keyword" }),
   ],
   aiGuard: ["守卫", "guard"],
+  pullRequests: [msg("Pull requests"), "PRs"],
+  issues: [msg("Issues")],
   SettingsUsage: [
     msg("Limits", { $context: "usage view tab, subscription limits" }),
     msg("Cost", { $context: "usage view tab" }),
@@ -204,9 +216,6 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsEnvironmentSourceControl: [
     "git",
-    msg("pull requests", { $context: "settings search keyword" }),
-    msg("co-authors", { $context: "settings search keyword" }),
-    msg("agent credits", { $context: "settings search keyword" }),
     msg("default branch", { $context: "settings search keyword" }),
     msg("automatically pull", { $context: "settings search keyword" }),
     msg("clone into host folders", { $context: "settings search keyword" }),
@@ -258,7 +267,13 @@ const SETTINGS_SEARCH_TERMS = {
   ],
 } satisfies Partial<
   Record<
-    SettingsPageTarget | "aiGuard" | "account" | "FileTransfer" | "SystemMetrics",
+    | SettingsPageTarget
+    | "pullRequests"
+    | "issues"
+    | "aiGuard"
+    | "account"
+    | "FileTransfer"
+    | "SystemMetrics",
     readonly string[]
   >
 >;
@@ -284,9 +299,18 @@ export interface SettingsSearchSection<Row extends SettingsSearchRow> {
 export function filterSettingsSections<
   Row extends SettingsSearchRow,
   Section extends SettingsSearchSection<Row>,
->(sections: readonly Section[], query: string, resolve: MessageResolver = m): Section[] {
+>(
+  sections: readonly Section[],
+  query: string,
+  features: ConnectedFeatures,
+  resolve: MessageResolver = m,
+): Section[] {
   const normalizedQuery = foldSearchQuery(query);
-  const rows = sections.flatMap((section) =>
+  const available = sections.map((section) => ({
+    ...section,
+    rows: section.rows.filter((row) => settingsEntryAvailable(row.id, features)),
+  }));
+  const rows = available.flatMap((section) =>
     section.rows.map((row) => ({ row, section: section.title })),
   );
   const matched = normalizedQuery
@@ -298,13 +322,16 @@ export function filterSettingsSections<
               row.label,
               ...(section ? [section] : []),
               ...(termsById.get(row.id) ?? []).map((term) => resolve(term)),
+              ...(row.id === "SettingsEnvironmentSourceControl" && features.pullRequestsEnabled
+                ? PULL_REQUEST_SETTINGS_TERMS.map((term) => resolve(term))
+                : []),
             ],
             options,
           ),
         ).map(({ item }) => item.row),
       )
     : null;
-  return sections.flatMap((section) => {
+  return available.flatMap((section) => {
     const kept = matched ? section.rows.filter((row) => matched.has(row)) : section.rows;
     return kept.length || (!normalizedQuery && section.showQuotaSummary)
       ? [{ ...section, rows: kept }]

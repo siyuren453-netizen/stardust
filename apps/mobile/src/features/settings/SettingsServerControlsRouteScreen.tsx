@@ -299,7 +299,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       ));
 
   return (
-    <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
+    <SettingsScreen
+      title={
+        props.page === "source-control" && !issuesEnabled
+          ? gt("Source control")
+          : m(PAGE_TITLES[props.page])
+      }
+      menus={[environmentMenu]}
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
