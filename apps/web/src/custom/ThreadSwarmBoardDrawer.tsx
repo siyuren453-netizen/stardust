@@ -24,6 +24,18 @@ const CLOSED_POLL_LIMIT = 12;
 const CLOSED_POLL_BOARD_TAIL = 10;
 const OPEN_POLL_LIMIT = 20;
 const OPEN_POLL_BOARD_TAIL = 60;
+const MAX_CONSECUTIVE_POLL_FAILURES = 3;
+
+export function nextSwarmPollFailureState(input: {
+  readonly consecutiveFailures: number;
+  readonly succeeded: boolean;
+}): { readonly consecutiveFailures: number; readonly pollingBlocked: boolean } {
+  const consecutiveFailures = input.succeeded ? 0 : input.consecutiveFailures + 1;
+  return {
+    consecutiveFailures,
+    pollingBlocked: consecutiveFailures >= MAX_CONSECUTIVE_POLL_FAILURES,
+  };
+}
 
 export interface ThreadSwarmMatch {
   readonly board: SwarmBoardSummaryData;
@@ -35,6 +47,7 @@ export interface SharedSwarmBoardSnapshot {
   readonly loading: boolean;
   readonly error: string | null;
   readonly authBlocked: boolean;
+  readonly pollingBlocked: boolean;
   readonly nowMs: number;
 }
 
@@ -157,10 +170,13 @@ function createSharedSwarmBoardStore(
     loading: false,
     error: null,
     authBlocked: false,
+    pollingBlocked: false,
     nowMs: Date.now(),
   };
   let disposed = false;
   let authBlocked = false;
+  let pollingBlocked = false;
+  let consecutiveFailures = 0;
   let inFlightController: AbortController | null = null;
   let inFlightDetail: "summary" | "full" | null = null;
   let lastFetchedAt: number | null = null;
@@ -227,6 +243,7 @@ function createSharedSwarmBoardStore(
     if (
       disposed ||
       authBlocked ||
+      pollingBlocked ||
       subscribers.size === 0 ||
       isDocumentHidden() ||
       !isAutoPollingEnabled() ||
@@ -242,6 +259,7 @@ function createSharedSwarmBoardStore(
       if (
         disposed ||
         authBlocked ||
+        pollingBlocked ||
         isDocumentHidden() ||
         !isAutoPollingEnabled() ||
         inFlightController !== null
@@ -304,11 +322,16 @@ function createSharedSwarmBoardStore(
     lastFetchedDetail = options.detail;
     if (result.ok) {
       authBlocked = false;
+      ({ consecutiveFailures, pollingBlocked } = nextSwarmPollFailureState({
+        consecutiveFailures,
+        succeeded: true,
+      }));
       updateSnapshot({
         payload: result.data,
         loading: false,
         error: null,
         authBlocked: false,
+        pollingBlocked: false,
         nowMs: completedAt,
       });
     } else if (result.authFailed === true) {
@@ -325,11 +348,17 @@ function createSharedSwarmBoardStore(
       return;
     } else if (result.error !== "aborted") {
       authBlocked = false;
+      ({ consecutiveFailures, pollingBlocked } = nextSwarmPollFailureState({
+        consecutiveFailures,
+        succeeded: false,
+      }));
+      if (pollingBlocked) clearTimer();
       updateSnapshot({
         ...snapshot,
         loading: false,
         error: result.error,
         authBlocked: false,
+        pollingBlocked,
         nowMs: completedAt,
       });
     } else if (options.showLoading && snapshot.loading) {
@@ -344,7 +373,7 @@ function createSharedSwarmBoardStore(
     readonly preferFullUpgrade?: boolean;
   }) => {
     if (disposed || subscribers.size === 0) return;
-    if (isDocumentHidden() || authBlocked) {
+    if (isDocumentHidden() || authBlocked || pollingBlocked) {
       clearTimer();
       return;
     }
@@ -421,6 +450,8 @@ function createSharedSwarmBoardStore(
     syncDemand,
     refresh: () => {
       authBlocked = false;
+      pollingBlocked = false;
+      consecutiveFailures = 0;
       void triggerFetch({ detail: "full", showLoading: true, abortExisting: true });
     },
     dispose: () => {
@@ -575,6 +606,7 @@ export function ThreadSwarmBoardDrawer({
     loading: false,
     error: null,
     authBlocked: false,
+    pollingBlocked: false,
     nowMs: Date.now(),
   }));
   const [open, setOpen] = useState(false);
@@ -618,11 +650,11 @@ export function ThreadSwarmBoardDrawer({
     subscriptionRef.current?.refresh();
   };
 
-  const { payload, loading, error, authBlocked, nowMs } = snapshot;
+  const { payload, loading, error, authBlocked, pollingBlocked, nowMs } = snapshot;
   const boards = payload?.boards ?? [];
   const matched = resolveThreadSwarmBoard(boards, candidateIds, nowMs);
 
-  if (matched === null && !open && !authBlocked) {
+  if (matched === null && !open && !authBlocked && !pollingBlocked) {
     return null;
   }
 
@@ -689,15 +721,16 @@ export function ThreadSwarmBoardDrawer({
                 : t("Swarm drawer pill")}
           </span>
         </button>
-      ) : authBlocked ? (
+      ) : authBlocked || pollingBlocked ? (
         <button
           type="button"
           data-slot="thread-swarm-trigger"
-          data-swarm-auth-error="true"
-          aria-label={error ?? t("Open thread swarm board")}
+          data-swarm-auth-error={authBlocked || undefined}
+          aria-label={pollingBlocked ? t("Refresh board") : (error ?? t("Open thread swarm board"))}
           aria-expanded={open}
           onClick={() => {
             setOpen(true);
+            handleManualRefresh();
           }}
           className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-destructive/45 bg-destructive/10 px-2.5 text-xs font-medium whitespace-nowrap text-destructive transition-[background-color,border-color,color,box-shadow,transform] duration-150 outline-none [-webkit-app-region:no-drag] hover:border-destructive/65 hover:bg-destructive/15 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:h-6 max-sm:px-2 max-sm:text-2xs"
         >
@@ -705,7 +738,7 @@ export function ThreadSwarmBoardDrawer({
             aria-hidden
             className="relative inline-flex size-2 shrink-0 rounded-full bg-destructive"
           />
-          <span>{t("Swarm access unavailable")}</span>
+          <span>{pollingBlocked ? t("Refresh board") : t("Swarm access unavailable")}</span>
         </button>
       ) : null}
 
