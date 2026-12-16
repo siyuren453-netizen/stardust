@@ -343,6 +343,7 @@ vi.mock("../../../components/ui/ListRow", () => ({
     </button>
   ),
 }));
+vi.mock("./useWorkspaceScrollInsets", () => ({ useWorkspaceScrollInsets: () => ({}) }));
 vi.mock("../../../components/ui/ScreenScrollView", () => ({
   ScreenScrollView: ({ children }: { children?: ReactNode }) => children,
 }));

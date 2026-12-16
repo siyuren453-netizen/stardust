@@ -13,7 +13,6 @@ import {
   paceRemainingPercent,
   remainingPercent,
   type LimitAccount,
-  type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
@@ -58,6 +57,7 @@ import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
 import { UsageV3LimitsCard } from "./UsageV3LimitsCard";
 import { UsageStatusCard } from "./UsageStatusCard";
 import { UsageDualRingSummaryCard } from "./UsageDualRingSummaryCard";
+import { MagpieQuotaDetailScreen } from "./MagpieQuotaDetailScreen";
 
 function formatQuotaLabel(label: string, driver: string | null, zh: boolean): string {
   let next = label.trim();
@@ -332,9 +332,7 @@ export function UsageLimitsSection({
 
   const openDetail = (target: UnifiedQuotaDetailTarget) => {
     navigation.navigate("SettingsUsageAccount", {
-      accountKey: target.accountKey,
-      windowId: target.windowId,
-      windowKind: target.windowKind,
+      ...target,
       environmentIds: environmentIdsParam,
     });
   };
@@ -463,19 +461,27 @@ export function UsageLimitsSection({
   );
 }
 
-type AccountScreenProps = StaticScreenProps<{
-  accountKey: string;
-  windowId: string;
-  windowKind: LimitPoolWindow["kind"];
-  environmentIds: readonly string[] | null;
-}>;
+type AccountScreenProps = StaticScreenProps<
+  UnifiedQuotaDetailTarget & { readonly environmentIds: readonly string[] | null }
+>;
 
 export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
+  if ("quotaSourceKey" in route.params) {
+    return <MagpieQuotaDetailScreen sourceKey={route.params.quotaSourceKey} />;
+  }
+  return <UsageLimitAccountDetail params={route.params} />;
+}
+
+function UsageLimitAccountDetail({
+  params,
+}: {
+  readonly params: Extract<AccountScreenProps["route"]["params"], { accountKey: string }>;
+}) {
   const locale = useFormattingLocale();
   const insets = useSafeAreaInsets();
   const tokens = useGlimmerDepthTokens();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const { accountKey, windowId, windowKind, environmentIds } = route.params;
+  const { accountKey, windowId, windowKind, environmentIds } = params;
   const t = useCodexQuotaPoolText();
   const selectedIds =
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id)));

@@ -129,9 +129,6 @@ export function createFileTransferScreenActions({
   transferLifecycle,
   setDropboxVisibleLimit,
   setDownloadsVisibleLimit,
-  screenBottomInset,
-  workspace,
-  insets,
   manualRefreshing,
   surface,
 }: ReturnType<typeof useFileTransferScreenData>) {
@@ -694,13 +691,10 @@ export function createFileTransferScreenActions({
     setDownloadsVisibleLimit((prev) => prev + FILE_TRANSFER_LIST_PAGE_SIZE);
   };
 
-  const effectiveBottomClearance = Math.max(screenBottomInset, workspace?.bottomClearance ?? 0);
-  const effectiveBottomPadding = Math.max(insets.bottom + 28, effectiveBottomClearance + 24, 36);
-
   const listContentContainerStyle: ViewStyle = {
     paddingHorizontal: 16,
     paddingTop: 10,
-    paddingBottom: effectiveBottomPadding,
+    paddingBottom: 12,
     ...(Platform.OS === "android"
       ? {
           width: "100%",
@@ -709,8 +703,6 @@ export function createFileTransferScreenActions({
         }
       : {}),
   };
-
-  const iosBottomContentInset = undefined;
 
   const listRefreshControl = (
     <RefreshControl
@@ -758,7 +750,6 @@ export function createFileTransferScreenActions({
     canRefreshCurrentTab,
     refreshNow,
     handleClear,
-    iosBottomContentInset,
     listRefreshControl,
     listContentContainerStyle,
     downloadsHasMore,

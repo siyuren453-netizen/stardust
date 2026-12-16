@@ -1,6 +1,7 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
 import {
   displayLimitWindows,
+  magpieQuotaSummary,
   type LimitAccount,
   type LimitPool,
   type LimitPoolWindow,
@@ -165,11 +166,13 @@ export interface UnifiedQuotaWindowItem {
   readonly description?: string | undefined;
 }
 
-export interface UnifiedQuotaDetailTarget {
-  readonly accountKey: string;
-  readonly windowId: string;
-  readonly windowKind: ServerProviderUsageWindow["kind"];
-}
+export type UnifiedQuotaDetailTarget =
+  | {
+      readonly accountKey: string;
+      readonly windowId: string;
+      readonly windowKind: ServerProviderUsageWindow["kind"];
+    }
+  | { readonly quotaSourceKey: string };
 
 export interface UnifiedQuotaAccountItem {
   readonly key: string;
@@ -547,6 +550,7 @@ export function buildHttpQuotaSourceUnifiedCard(input: {
 }): UnifiedQuotaCardModel {
   const t = input.t ?? codexQuotaPoolText;
   const { quotaAccounts, now } = input;
+  const magpie = magpieQuotaSummary({ kind: "http", quotaAccounts });
   const inferredDriver =
     quotaAccounts
       .map((account) => account.providerInstanceId?.trim() ?? null)
@@ -571,6 +575,7 @@ export function buildHttpQuotaSourceUnifiedCard(input: {
         percent: reading.remainingPercent,
         resetsInMs: reading.resetsInMs,
       })),
+      detailTarget: magpie ? { quotaSourceKey: input.key } : undefined,
     };
   });
 

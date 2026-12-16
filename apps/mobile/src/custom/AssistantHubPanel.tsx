@@ -181,7 +181,6 @@ export interface AssistantHubPanelProps<T extends MobileAssistantThread = Mobile
   /** 可选搜索框表面样式 */
   readonly inputStyle?: ViewStyle | undefined;
   /** 列表底部额外留白（适配底部导航栏与安全区） */
-  readonly bottomPadding?: number | undefined;
 }
 
 const ASSISTANT_STATUS_WORKING = msg("Working", { $context: "assistant list compact status" });
@@ -503,8 +502,8 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
     <NativeScrollView
       className={props.isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}
       keyboardShouldPersistTaps="handled"
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: props.bottomPadding ?? 32 }}
+      contentInsetAdjustmentBehavior="never"
+      contentContainerStyle={{ paddingBottom: 12 }}
     >
       {props.titleHeader}
       {props.showSearch ? (

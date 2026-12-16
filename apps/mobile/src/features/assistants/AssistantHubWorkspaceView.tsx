@@ -1,3 +1,4 @@
+import { useWorkspaceScrollInsets } from "../layout/workspace/useWorkspaceScrollInsets";
 import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { useMobileBotClient, useMobileBotDirectory } from "../../custom/use-mobile-bots";
 import { AssistantHubBotSheets } from "./AssistantHubBotSheets";
@@ -81,7 +82,6 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { scheduledTaskDefaultModel } from "../settings/scheduledTaskDraft";
 
@@ -239,7 +239,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const screenActive = useTabScreenActive();
   const { layout } = useAdaptiveWorkspaceLayout();
   const selectDetail = useSelectWorkspaceDetail();
-  const workspace = useWorkspaceTabs();
   const insets = useSafeAreaInsets();
   const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const { environments } = useEnvironments();
@@ -674,10 +673,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     openAssistantChat(environmentId, String(threadId), String(threadId));
   };
 
-  const bottomPadding =
-    props.mode === "workspace" || workspace !== null
-      ? Math.max(insets.bottom + 24, (workspace?.bottomClearance ?? 0) + 24, 96)
-      : Math.max(insets.bottom + 28, 36);
+  const scrollInsets = useWorkspaceScrollInsets();
 
   const toggleSearch = () => {
     void Haptics.selectionAsync().catch(() => undefined);
@@ -748,7 +744,13 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           depthTokens={depthTokens}
         />
       )}
-      <View className="flex-1">
+      <View
+        className="flex-1"
+        style={[
+          scrollInsets,
+          Platform.OS === "ios" && { paddingLeft: insets.left, paddingRight: insets.right },
+        ]}
+      >
         <AssistantHubPanel
           threads={threads}
           bots={bots}
@@ -843,7 +845,6 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 roomId: room.id,
               }),
           }))}
-          bottomPadding={bottomPadding}
           onOpenPresets={openPresetPicker}
           onOpenAssistant={handleOpenAssistant}
           onLongPressAssistant={Platform.OS === "android" ? setAndroidLongPressPayload : undefined}

@@ -33,6 +33,28 @@ import { describe, expect, it, vi } from "vite-plus/test";
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => null,
 }));
+vi.mock("expo", () => ({
+  requireNativeModule: vi.fn(),
+  requireNativeView: () => () => null,
+  requireOptionalNativeModule: () => null,
+}));
+vi.mock("../../lib/runtime", async () => ({
+  layer: (await import("effect/Layer")).empty,
+  runtime: { runPromise: vi.fn() },
+}));
+vi.mock("expo-secure-store", () => ({
+  getItemAsync: vi.fn().mockResolvedValue(null),
+  setItemAsync: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("expo-constants", () => ({ default: {} }));
+vi.mock("expo-clipboard", () => ({
+  getStringAsync: vi.fn().mockResolvedValue(""),
+  setStringAsync: vi.fn().mockResolvedValue(true),
+}));
+vi.mock("uniwind", () => ({
+  withUniwind: (component: unknown) => component,
+  useResolveClassNames: () => ({}),
+}));
 vi.mock("expo-haptics", () => ({
   selectionAsync: vi.fn().mockResolvedValue(undefined),
   impactAsync: vi.fn(),
@@ -72,8 +94,12 @@ vi.mock("react-native-keyboard-controller", () => ({
   useReanimatedKeyboardAnimation: () => ({ height: { value: 0 }, progress: { value: 0 } }),
 }));
 vi.mock("react-native-reanimated", () => ({
-  default: { View: () => null },
+  default: { View: () => null, createAnimatedComponent: (component: unknown) => component },
   useAnimatedStyle: (factory: () => Record<string, unknown>) => factory(),
+  ReduceMotion: { System: 0 },
+  Easing: { inOut: (value: unknown) => value, cubic: 0 },
+  withTiming: (value: unknown) => value,
+  FadeIn: { duration: () => ({}) },
 }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
@@ -146,6 +172,9 @@ vi.mock("../../components/ui/Toolbar", () => ({
 vi.mock("../../components/ui/useBarInset", () => ({
   useBarOverlap: () => 0,
 }));
+vi.mock("../layout/workspace/useWorkspaceScrollInsets", () => ({
+  useWorkspaceScrollInsets: () => ({}),
+}));
 vi.mock("../../lib/uuid", () => ({
   uuidv4: () => "test-uuid",
 }));
@@ -205,6 +234,9 @@ vi.mock("../files/FileMarkdownPreview", () => ({
   useMarkdownPreviewStyles: () => ({ nativeTextStyle: {}, userBubbleNativeTextStyle: {} }),
 }));
 vi.mock("../layout/adaptive-workspace-context", () => ({
+  useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
+}));
+vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
 }));
 vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({

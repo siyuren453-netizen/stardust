@@ -45,7 +45,9 @@ vi.mock("../../components/ui/Menu", () => ({ Menu: Box }));
 vi.mock("../../components/ui/SegmentedControl", () => ({
   SegmentedControl: () => <div data-testid="window-selector" />,
 }));
-vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
+vi.mock("../layout/workspace/useWorkspaceScrollInsets", () => ({
+  useWorkspaceScrollInsets: () => ({}),
+}));
 vi.mock("../../components/ProviderIcon", () => ({
   ProviderIcon: () => null,
   resolveAgentProductName: ({ provider }: { provider: string }) => provider,
@@ -87,6 +89,7 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 vi.mock("./ChatGptUsageSummary", () => ({ ChatGptUsageSummary: () => null }));
 vi.mock("./UsageDailyChart", () => ({ UsageDailyChart: () => null }));
 vi.mock("./UsageCustomApiBalancesSection", () => ({ UsageCustomApiBalancesSection: () => null }));
+vi.mock("./MagpieQuotaDetailScreen", () => ({ MagpieQuotaDetailScreen: () => null }));
 vi.mock("./UsageLimitsSection", () => ({
   useRefreshLimits: state.limits,
   ResetCredits: () => null,

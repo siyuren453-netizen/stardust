@@ -8,6 +8,7 @@ import { ListRow } from "../../../components/ui/ListRow";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { useEnvironments } from "../../../state/environments";
 import { resolveToolHost, toolRouteEnvironment } from "../../../lib/tool-host";
+import { useWorkspaceScrollInsets } from "./useWorkspaceScrollInsets";
 import { WorkspacePageBar } from "./WorkspacePageBar";
 
 type ToolHostProps = {
@@ -54,6 +55,7 @@ export function useToolHostSelection(initial: EnvironmentId | null) {
 function HostSelection(props: ToolHostProps & { initial: EnvironmentId | null }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const scrollInsets = useWorkspaceScrollInsets();
   const { choices, selected, select } = useToolHostSelection(props.initial);
   if (selected && selected.connection.phase === "connected") {
     return (
@@ -70,7 +72,7 @@ function HostSelection(props: ToolHostProps & { initial: EnvironmentId | null })
   return (
     <View className="flex-1 bg-screen">
       <WorkspacePageBar title={props.title} />
-      <ScreenScrollView contentInsetAdjustmentBehavior="automatic">
+      <ScreenScrollView style={scrollInsets} contentInsetAdjustmentBehavior="never">
         <AppText className="p-4 text-foreground-muted">
           {selected
             ? gt("{name} offline", { name: selected.label })

@@ -353,9 +353,16 @@ export interface LimitAccount {
   }>;
 }
 
-export function magpieQuotaSummary(
-  source: Pick<UsageLimitSourceSnapshot, "kind" | "quotaAccounts">,
-) {
+export function magpieQuotaSummary(source: {
+  readonly kind: UsageLimitSourceSnapshot["kind"];
+  readonly quotaAccounts?:
+    | ReadonlyArray<{
+        readonly id: string;
+        readonly label: string;
+        readonly providerInstanceId?: string | null | undefined;
+      }>
+    | undefined;
+}) {
   if (source.kind !== "http" || source.quotaAccounts?.length !== 1) return null;
   const aggregate = source.quotaAccounts[0];
   // Only Magpie's aggregate is public copy. Other account labels can contain login identities.
@@ -376,6 +383,7 @@ export function collectHttpQuotaSources(
         ? [
             {
               ...source,
+              environmentId,
               key: `${environmentId}:${source.id}`,
               label: (() => {
                 const magpie = magpieQuotaSummary(source);

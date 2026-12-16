@@ -17,16 +17,18 @@ import { currentWorkspaceSelections } from "../layout/workspace/workspace-select
 import { rememberedSettingsPage } from "../layout/workspace/workspace-tab-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { useWorkspaceScrollInsets } from "../layout/workspace/useWorkspaceScrollInsets";
+import {
+  ScreenScrollView as ScrollView,
+  ScreenScrollViewBottomInset,
+} from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { use, useSyncExternalStore, type ComponentProps } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { isChineseLocale } from "../../custom/codexQuotaPool";
 import {
@@ -255,9 +257,7 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   // the sidebar's surface so the bar doesn't darken over content at rest.
   // Grouped cards only lift off the screen surface; the drawer is as dark as they are.
   const listSurface = isSidebar ? "bg-drawer" : "bg-screen";
-  const insets = useSafeAreaInsets();
-  // UIKit insets the scroll view by its column's safe area, which this context can report as 0.
-  const bottomSafeArea = useNativeColumnLayoutMetrics()?.safeArea.bottom ?? insets.bottom;
+  const scrollInsets = useWorkspaceScrollInsets();
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
   const trimmedQuery = query.trim();
@@ -328,20 +328,14 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   );
 
   return (
-    <View collapsable={false} className="flex-1">
+    <ScreenScrollViewBottomInset value={0}>
       <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
+        style={scrollInsets}
+        contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className={`flex-1 ${listSurface}`}
-        contentContainerClassName="gap-4 px-4 pt-2"
-        contentContainerStyle={{
-          // Keeps the final rows cleanly above the floating tab bar, search field, and keyboard.
-          paddingBottom: Math.max(
-            16,
-            (workspace?.bottomClearance ?? 0) - (Platform.OS === "ios" ? bottomSafeArea : 0),
-          ),
-        }}
+        contentContainerClassName="gap-4 px-4 pb-4 pt-2"
       >
         {!trimmedQuery && (
           <SettingsSection showDividers>
@@ -393,7 +387,7 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
           </View>
         ) : null}
       </ScrollView>
-    </View>
+    </ScreenScrollViewBottomInset>
   );
 }
 

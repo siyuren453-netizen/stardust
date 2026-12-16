@@ -3,13 +3,15 @@ import { useAppearancePreferences } from "../features/settings/appearance/Appear
 
 import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
-import { View, StyleSheet, Pressable } from "react-native";
+import { View, StyleSheet, Pressable, Platform } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AppBarMenu } from "../components/ui/AppBar.types";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Notice } from "../components/ui/Notice";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
+import { useWorkspaceScrollInsets } from "../features/layout/workspace/useWorkspaceScrollInsets";
 import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar";
 import { cn } from "../lib/cn";
 import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
@@ -42,6 +44,9 @@ export type {
 
 export function FileTransferScreen(props: FileTransferScreenProps) {
   const gt = useGT();
+  const scrollInsets = useWorkspaceScrollInsets();
+  const { left, right } = useSafeAreaInsets();
+  const horizontalInsets = Platform.OS === "ios" ? { left, right } : undefined;
   const data = useFileTransferScreenData(props);
   const connectionStatus = resolveFileTransferConnectionStatus(props);
   const actions = createFileTransferScreenActions(data);
@@ -69,8 +74,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     setPreviewImage,
     downloadedFiles,
     items,
-    workspace,
-    insets,
     isRainyWindow,
     surface,
     setActiveTab,
@@ -191,7 +194,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           key="downloads-list"
           renderScrollComponent={NativeScrollView}
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
-          contentInsetAdjustmentBehavior="automatic"
+          style={scrollInsets}
+          contentInset={horizontalInsets}
+          contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -238,7 +243,8 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         />
       ) : !isConnected ? (
         <ScreenScrollView
-          contentInsetAdjustmentBehavior="automatic"
+          style={scrollInsets}
+          contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -247,7 +253,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           contentContainerStyle={{
             paddingHorizontal: 16,
             paddingTop: 10,
-            paddingBottom: Math.max(insets.bottom + 28, (workspace?.bottomClearance ?? 0) + 24, 36),
+            paddingBottom: 12,
             gap: 12,
           }}
         >
@@ -317,7 +323,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           key="host-fs-list"
           renderScrollComponent={NativeScrollView}
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
-          contentInsetAdjustmentBehavior="automatic"
+          style={scrollInsets}
+          contentInset={horizontalInsets}
+          contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -366,7 +374,9 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           key="dropbox-list"
           renderScrollComponent={NativeScrollView}
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
-          contentInsetAdjustmentBehavior="automatic"
+          style={scrollInsets}
+          contentInset={horizontalInsets}
+          contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}

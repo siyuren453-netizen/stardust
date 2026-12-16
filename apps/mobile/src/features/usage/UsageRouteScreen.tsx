@@ -18,8 +18,7 @@ import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { pushSettings } from "../settings/push-settings";
 import Svg, { Path } from "react-native-svg";
 import { Pressable } from "react-native";
-import { useBarOverlap } from "../../components/ui/useBarInset";
-import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
+import { useWorkspaceScrollInsets } from "../layout/workspace/useWorkspaceScrollInsets";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -53,7 +52,6 @@ import {
 import { StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { resolveAgentProductName } from "../../components/ProviderIcon";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
@@ -149,10 +147,8 @@ function UsageScreen(props: {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotionEnabled();
-  const headerOverlap = useBarOverlap();
-  const workspaceBottomClearance = useWorkspaceTabs()?.bottomClearance ?? 0;
+  const scrollInsets = useWorkspaceScrollInsets();
   const scrollContent = useRef<ComponentRef<typeof View>>(null);
   const usageScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const tokens = useGlimmerDepthTokens();
@@ -331,7 +327,6 @@ function UsageScreen(props: {
     providerFilterOptions.find((entry) => entry.id === providerFilter)?.label ??
     gt("All providers");
 
-  const bottomPadding = Math.max(Math.max(insets.bottom, 20) + 28, workspaceBottomClearance);
   const refreshAction = {
     accessibilityLabel: showingLimits ? gt("Refresh limits") : gt("Refresh usage"),
     icon: "arrow.clockwise" as const,
@@ -348,7 +343,7 @@ function UsageScreen(props: {
     const content = scrollContent.current;
     if (!content) return;
     node.measureLayout(content, (_x, y) => {
-      usageScroll.current?.scrollTo({ y: Math.max(0, y - headerOverlap), animated: !reduceMotion });
+      usageScroll.current?.scrollTo({ y: y, animated: !reduceMotion });
     });
   };
 
@@ -439,14 +434,15 @@ function UsageScreen(props: {
       {headerOnly ? null : (
         <ScrollView
           ref={usageScroll}
-          contentInsetAdjustmentBehavior="automatic"
+          style={scrollInsets}
+          contentInsetAdjustmentBehavior="never"
           maxContentWidth={null}
           showsVerticalScrollIndicator={false}
           className="flex-1"
           contentContainerStyle={{
             paddingHorizontal: 16,
             paddingTop: 4,
-            paddingBottom: bottomPadding,
+            paddingBottom: 12,
             gap: 12,
           }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}

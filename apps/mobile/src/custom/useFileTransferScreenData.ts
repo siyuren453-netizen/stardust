@@ -5,12 +5,9 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { msg } from "gt-react-native";
-import { use, useState, useRef, useEffect, useEffectEvent } from "react";
+import { useState, useRef, useEffect, useEffectEvent } from "react";
 import { Platform, AppState } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ScreenScrollViewBottomInset } from "../components/ui/ScreenScrollView";
 import { m } from "../i18n/messages";
-import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsContext";
 import {
   type DownloadedMobileFile,
   type DownloadedFileCategory,
@@ -55,9 +52,6 @@ let lastSelectedFileTransferTab: ActiveTab = "dropbox";
 
 export function useFileTransferScreenData(props: FileTransferScreenProps) {
   const isFocused = useIsFocused();
-  const insets = useSafeAreaInsets();
-  const workspace = useWorkspaceTabs();
-  const screenBottomInset = use(ScreenScrollViewBottomInset);
   const isRainyWindow = props.isRainyWindow === true;
   const surface = resolveSurfacePalette(isRainyWindow, props.appearance);
   const sourceClient = resolveMobileSourceClient(Platform.OS);
@@ -632,9 +626,6 @@ export function useFileTransferScreenData(props: FileTransferScreenProps) {
     transferLifecycle,
     setDropboxVisibleLimit,
     setDownloadsVisibleLimit,
-    screenBottomInset,
-    workspace,
-    insets,
     isRainyWindow,
     manualRefreshing,
     surface,

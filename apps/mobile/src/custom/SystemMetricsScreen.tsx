@@ -1,9 +1,7 @@
 import { useIsFocused } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState } from "react";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useWorkspaceTabs } from "../features/layout/workspace/WorkspaceTabsContext";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import {
   MOBILE_SYSTEM_METRICS_POLL_INTERVAL_MS,
@@ -21,12 +19,9 @@ interface MetricsSyncState {
 }
 
 export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
-  const insets = useSafeAreaInsets();
-  const workspace = useWorkspaceTabs();
   const isFocused = useIsFocused();
   const depthTokens = useGlimmerDepthTokens(props.appearance);
   const colors = resolveChartColors(props.appearance, props.isRainyWindow);
-  const bottomPadding = Math.max(insets.bottom + 28, (workspace?.bottomClearance ?? 0) + 24, 36);
 
   const [paused, setPaused] = useState(false);
   const [manualRefreshing, setManualRefreshing] = useState(false);
@@ -103,7 +98,6 @@ export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
       props={props}
       rainyTokens={depthTokens}
       colors={colors}
-      bottomPadding={bottomPadding}
       isConnected={isConnected}
       paused={paused}
       errorMessage={errorMessage}

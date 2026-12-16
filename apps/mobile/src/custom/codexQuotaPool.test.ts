@@ -975,6 +975,28 @@ describe("cross-account Codex reasoning effort memory", () => {
 });
 
 describe("unified quota card builders for mobile providers", () => {
+  it("opens Magpie's account list even when Codex reports no native subscription limits", () => {
+    const key = "env-1:magpie";
+    const card = buildHttpQuotaSourceUnifiedCard({
+      key,
+      label: "Magpie 智能",
+      quotaAccounts: [
+        {
+          id: "magpie-codex",
+          label: "Magpie 智能换号 · 11/14 个账号有额度",
+          providerInstanceId: "codex",
+          windows: [
+            makeWindow({ id: "primary", kind: "session", label: "Session", usedPercent: 31 }),
+            makeWindow({ id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 21 }),
+          ],
+        },
+      ],
+      now: NOW,
+    });
+    expect(card.driver).toBe("codex");
+    expect(card.accounts[0]?.detailTarget).toEqual({ quotaSourceKey: key });
+  });
+
   it("labels a lone Codex that is not installed unavailable, not out of quota", () => {
     const summary = buildCodexQuotaPoolSummary({
       providers: [makeCodexProvider({ id: "codex", installed: false, status: "error" })],
@@ -1083,7 +1105,7 @@ describe("unified quota card builders for mobile providers", () => {
       identityLabel: "user@example.com",
     });
     expect(agyCard.accounts[0]?.usable).toBe(true);
-    expect(agyCard.singleAccountDetailTarget?.accountKey).toBe("env-1:antigravity");
+    expect(agyCard.singleAccountDetailTarget).toMatchObject({ accountKey: "env-1:antigravity" });
 
     const claudeAccounts: LimitAccount[] = [
       {

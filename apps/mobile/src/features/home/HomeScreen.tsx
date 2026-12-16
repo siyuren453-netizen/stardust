@@ -4,7 +4,6 @@ import { resolveSingleMachineLabel } from "../../lib/machineLabels";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 
-import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useActiveNewTask } from "../../state/active-new-task";
@@ -44,7 +43,6 @@ import {
 import { NativeScrollViewMarker as ScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { cn } from "../../lib/cn";
 import {
@@ -68,7 +66,7 @@ import {
   useNativeColumnLayoutMetrics,
   useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
-import { useWorkspaceListEmptyTopInset } from "../layout/workspace/workspace-list-insets";
+import { useWorkspaceScrollInsets } from "../layout/workspace/useWorkspaceScrollInsets";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
@@ -486,9 +484,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const queuedThreadKeys = useQueuedThreadKeys();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
   const homeScrollGesture = useNativeGesture();
-  const insets = useSafeAreaInsets();
-  const contentTopInset = useContentTopInset();
-  const emptyTopInset = useWorkspaceListEmptyTopInset();
+  const scrollInsets = useWorkspaceScrollInsets();
   const screenMetrics = useNativeLayoutMetrics();
   const contentSideInsets = usesNativeWorkspaceColumns
     ? (columnMetrics ?? screenMetrics)?.safeArea
@@ -503,11 +499,6 @@ export function HomeScreen(props: HomeScreenProps) {
           minimumPadding: 0,
         })
       : 0;
-  const bottomClearance = Math.max(
-    columnMetrics?.safeArea.bottom ?? insets.bottom,
-    24,
-    workspace?.bottomClearance ?? 0,
-  );
   const searchEnvironmentIds =
     props.selectedEnvironmentId === null
       ? props.environments
@@ -551,7 +542,7 @@ export function HomeScreen(props: HomeScreenProps) {
   useSearchScrollRestoration(searchMode, () => {
     if (restoredOffset === undefined) return;
     void listRef.current?.scrollToOffset({
-      offset: restoredOffset - contentTopInset,
+      offset: restoredOffset,
       animated: false,
     });
   });
@@ -570,10 +561,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleListScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     onFabScroll?.(event);
     if (workspace)
-      workspace.recordScrollOffset(
-        "threads",
-        Math.max(0, event.nativeEvent.contentOffset.y + contentTopInset),
-      );
+      workspace.recordScrollOffset("threads", Math.max(0, event.nativeEvent.contentOffset.y));
     clearTimeout(activationTimerRef.current);
     activationTimerRef.current = setTimeout(
       () => activateVisibleRows(listRef.current?.getState().data ?? []),
@@ -1041,12 +1029,13 @@ export function HomeScreen(props: HomeScreenProps) {
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
           {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
           <HomeScrollView
+            style={scrollInsets}
+            contentInsetAdjustmentBehavior="never"
             contentContainerStyle={{
               flexGrow: 1,
               alignItems: "center",
               justifyContent: "center",
-              paddingBottom: bottomClearance,
-              paddingTop: emptyTopInset,
+              paddingBottom: 12,
               paddingLeft: 16 + (contentSideInsets?.left ?? 0),
               paddingRight: 16 + (contentSideInsets?.right ?? 0),
             }}
@@ -1254,7 +1243,10 @@ export function HomeScreen(props: HomeScreenProps) {
     return (
       <ScreenContent surface="screen">
         {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
-        <HomeScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomClearance }}>
+        <HomeScrollView
+          style={scrollInsets}
+          contentContainerStyle={{ flexGrow: 1, paddingBottom: 12 }}
+        >
           {v2ListHeader}
           <View className="grow items-center justify-center px-4">{v2ListEmpty}</View>
         </HomeScrollView>
@@ -1316,13 +1308,10 @@ export function HomeScreen(props: HomeScreenProps) {
                     ? (homeHeroFallbackEmpty ?? v2ListEmpty)
                     : v2ListEmpty
                 }
-                style={{ flex: 1 }}
+                style={{ flex: 1, ...scrollInsets }}
                 automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
                 contentInsetAdjustmentBehavior="never"
-                contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
-                initialScrollOffset={
-                  initialScrollOffset > 0 ? initialScrollOffset - contentTopInset : undefined
-                }
+                initialScrollOffset={initialScrollOffset || undefined}
                 showsVerticalScrollIndicator={false}
                 keyboardDismissMode="on-drag"
                 keyboardShouldPersistTaps="handled"
@@ -1333,7 +1322,7 @@ export function HomeScreen(props: HomeScreenProps) {
                     (contentSideInsets?.left ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
                   paddingRight:
                     (contentSideInsets?.right ?? 0) + (sidebarSurface ? 8 : 0) + androidListGutter,
-                  paddingBottom: bottomClearance,
+                  paddingBottom: 12,
                 }}
               />
             </GestureDetector>

@@ -32,6 +32,9 @@ vi.mock("../components/ui/AppText", () => ({ AppText: () => null }));
 vi.mock("../components/ui/Notice", () => ({ Notice: () => null }));
 vi.mock("../components/ui/RefreshControl", () => ({ RefreshControl: () => null }));
 vi.mock("../components/ui/ScreenScrollView", () => ({ ScreenScrollView: () => null }));
+vi.mock("../features/layout/workspace/useWorkspaceScrollInsets", () => ({
+  useWorkspaceScrollInsets: () => ({}),
+}));
 vi.mock("../features/layout/workspace/WorkspacePageBar", () => ({
   WorkspacePageBar: (props: WorkspacePageBarProps) => {
     toolbar(props);
@@ -127,7 +130,6 @@ it.each([
         props: { appearance: "light" } as Parameters<typeof RainySystemMetricsView>[0]["props"],
         rainyTokens: getGlimmerDepthTokens("light"),
         colors: {} as Parameters<typeof RainySystemMetricsView>[0]["colors"],
-        bottomPadding: 0,
         isConnected,
         paused,
         errorMessage: null,

@@ -8,6 +8,7 @@ import { AppText } from "../components/ui/AppText";
 import { Notice } from "../components/ui/Notice";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
+import { useWorkspaceScrollInsets } from "../features/layout/workspace/useWorkspaceScrollInsets";
 import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar";
 import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { HeavyLoadQueueSettingsCard } from "./HeavyLoadQueueSettingsCard";
@@ -52,7 +53,6 @@ export function RainySystemMetricsView({
   props,
   rainyTokens,
   colors,
-  bottomPadding,
   isConnected,
   paused,
   errorMessage,
@@ -67,7 +67,6 @@ export function RainySystemMetricsView({
   readonly props: SystemMetricsScreenProps;
   readonly rainyTokens: GlimmerDepthTokens;
   readonly colors: ChartColors;
-  readonly bottomPadding: number;
   readonly isConnected: boolean;
   readonly paused: boolean;
   readonly errorMessage: string | null;
@@ -80,6 +79,7 @@ export function RainySystemMetricsView({
   readonly connection: CustomServerConnection | null;
 }) {
   const gt = useGT();
+  const scrollInsets = useWorkspaceScrollInsets();
   const latest = history.at(-1);
   const samples = latest
     ? history.filter((sample) => sample.ts >= latest.ts - METRICS_CHART_WINDOW_MS)
@@ -198,7 +198,8 @@ export function RainySystemMetricsView({
       />
 
       <ScreenScrollView
-        contentInsetAdjustmentBehavior="automatic"
+        style={scrollInsets}
+        contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         refreshControl={
@@ -211,7 +212,7 @@ export function RainySystemMetricsView({
         contentContainerStyle={{
           paddingHorizontal: 16,
           paddingTop: 4,
-          paddingBottom: bottomPadding,
+          paddingBottom: 12,
           gap: 12,
         }}
       >
