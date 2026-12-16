@@ -14,6 +14,7 @@ import {
   dedupeCandidates,
   excludedArtifactPath,
   extractThreadArtifactHints,
+  plausibleArtifactPath,
   referencedPaths,
   resolveArtifactCandidatesFromHints,
   resolveArtifactReference,
@@ -473,5 +474,41 @@ describe("path reference creation-time gate", () => {
       isFile: async (path) => path === expectedPath,
     });
     expect(resolved.map((item) => item.path)).toEqual([expectedPath]);
+  });
+});
+
+describe("implausible artifact paths", () => {
+  // Inline base64 holds a "/" every 64 characters on average, so a quoted command that decodes an
+  // image looks like a path tens of thousands of folders deep. Walking it exhausted the heap.
+  const base64 = "iVBORw0KGgoAAAANSUhEUgAABVYAAAPJCAYAAAD52XO+AAKSG0lEQVR4Ae3AA6AkWZbG8f/".repeat(
+    20_000,
+  );
+  const command = `bash -lc "echo ${base64} | base64 -d > shot.png"`;
+
+  it("rejects paths longer than PATH_MAX or with a segment longer than NAME_MAX", () => {
+    expect(plausibleArtifactPath("/Users/fiction/work/out/cover.png")).toBe(true);
+    expect(plausibleArtifactPath(`/fiction/${"a".repeat(255)}.png`)).toBe(false);
+    expect(plausibleArtifactPath(`/fiction/${"a/".repeat(2_100)}cover.png`)).toBe(false);
+    expect(resolveArtifactReference(`echo ${base64} | base64 -d > shot.png`, "/fiction/work")).toBe(
+      null,
+    );
+  });
+
+  it("collects no candidate from a quoted command carrying megabytes of inline base64", async () => {
+    expect(referencedPaths(command)).toEqual([]);
+    const probed: string[] = [];
+    const resolved = await resolveArtifactCandidates(
+      [row({ type: "command_execution", input: command, output: "" })],
+      dir,
+      {
+        homeDir: "/fiction",
+        isFile: async (path) => {
+          probed.push(path);
+          return false;
+        },
+      },
+    );
+    expect(resolved).toEqual([]);
+    expect(probed).toEqual([]);
   });
 });

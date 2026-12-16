@@ -68,6 +68,25 @@ export function artifactKind(extension: string): WallArtifact["kind"] {
 }
 const WINDOWS_DRIVE_PATH = /^[a-z]:[/\\]/i;
 const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+/** Linux's PATH_MAX; macOS and Windows stop well short of it. */
+const MAX_ARTIFACT_PATH_LENGTH = 4096;
+/** NAME_MAX on APFS, ext4 and NTFS. */
+const MAX_ARTIFACT_NAME_LENGTH = 255;
+
+/**
+ * A quoted command can hold megabytes of inline base64 ending in ".png". No filesystem stores a
+ * path that long, and walking its thousands of "/" one directory at a time exhausts the heap.
+ */
+export function plausibleArtifactPath(path: string): boolean {
+  if (path.length > MAX_ARTIFACT_PATH_LENGTH) return false;
+  let segment = 0;
+  for (let index = 0; index < path.length; index++) {
+    const code = path.charCodeAt(index);
+    segment = code === 47 || code === 92 ? 0 : segment + 1;
+    if (segment > MAX_ARTIFACT_NAME_LENGTH) return false;
+  }
+  return true;
+}
 
 function artifactPathModule(...paths: string[]) {
   if (paths.some((path) => WINDOWS_DRIVE_PATH.test(path) || path.startsWith("\\\\")))
@@ -96,6 +115,7 @@ export function excludedArtifactPath(path: string, extraRoots: readonly string[]
 }
 
 export function resolveArtifactReference(value: string, cwd: string): string | null {
+  if (!plausibleArtifactPath(value)) return null;
   let decoded = value.trim();
   try {
     decoded = decodeURIComponent(decoded);
@@ -107,6 +127,7 @@ export function resolveArtifactReference(value: string, cwd: string): string | n
   const pathMod = artifactPathModule(decoded, cwd);
   if (!pathMod.isAbsolute(decoded) && !pathMod.isAbsolute(cwd)) return null;
   const path = pathMod.resolve(cwd, decoded);
+  if (!plausibleArtifactPath(path)) return null;
   const extension = pathMod.extname(path).slice(1).toLowerCase();
   return EXTENSIONS.has(extension) ? path : null;
 }
@@ -130,7 +151,7 @@ export function referencedPaths(value: unknown): string[] {
         /\]\((?:<([^<>\n]*?\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt|apk|ipa|exe))(?::\d+)?>|([^()<>\n]*?\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt|apk|ipa|exe))(?::\d+)?)\)|[`"']([^\n`"']*?\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt|apk|ipa|exe))[`"']|(?:^|[\s=(：，。；！？、（）【】《》「」『』“”‘’])((?:[a-z]:[/\\])?[^\s<>`"'()[\]{}:,;：，。；！？、（）【】《》「」『』“”‘’]+\.(?:png|jpe?g|webp|gif|html|pdf|pptx|mp4|mov|m4v|webm|md|docx|xlsx|csv|txt|apk|ipa|exe))(?=$|[\s)\],;:.：，。；！？、（）【】《》「」『』“”‘’])/gim;
       for (const match of item.matchAll(pattern)) {
         const path = (match[1] ?? match[2] ?? match[3] ?? match[4])?.replace(/^<|>$/g, "");
-        if (path) paths.push(path);
+        if (path && plausibleArtifactPath(path)) paths.push(path);
       }
     } else if (Array.isArray(item)) item.forEach((entry) => visit(entry, depth + 1));
     else if (typeof item === "object" && item !== null) {

@@ -23,6 +23,7 @@ import {
   dedupeCandidates,
   excludedArtifactPath,
   extractThreadArtifactHints,
+  plausibleArtifactPath,
   resolveArtifactCandidatesFromHints,
   type ExtractedThreadArtifactHints,
 } from "./collection.ts";
@@ -333,6 +334,7 @@ const make = Effect.gen(function* () {
       }
     };
     const directoryMayExist = (directory: string): Promise<boolean> => {
+      if (!plausibleArtifactPath(directory)) return Promise.resolve(false);
       const expiresAt = missingDirectoryCache.get(directory);
       if (expiresAt !== undefined && expiresAt > resolutionTime) return Promise.resolve(false);
       if (expiresAt !== undefined) missingDirectoryCache.delete(directory);
@@ -361,7 +363,12 @@ const make = Effect.gen(function* () {
         resolveArtifactCandidatesFromHints(hintsList, {
           homeDir,
           isFile: async (path) => {
-            if (!NodePath.isAbsolute(path) || excludedArtifactPath(path, extraRoots)) return false;
+            if (
+              !plausibleArtifactPath(path) ||
+              !NodePath.isAbsolute(path) ||
+              excludedArtifactPath(path, extraRoots)
+            )
+              return false;
             const directory = NodePath.dirname(path);
             const name = NodePath.basename(path);
             // Windows short names and alternate data streams need a direct lookup.
