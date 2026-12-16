@@ -1,11 +1,11 @@
 import { ConversationTitleButton } from "../../components/ConversationTitleButton";
-import { Platform } from "react-native";
+import { Platform, View } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText } from "../../components/ui/AppText";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { DrawerMenuButton } from "../layout/workspace/WorkspaceDrawerContext";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -21,7 +21,6 @@ import {
 export interface ThreadHeaderProps {
   readonly title: string;
   readonly subtitle: string;
-  readonly host?: string | null | undefined;
   readonly connected?: boolean | undefined;
   readonly status?: string | null | undefined;
   readonly gitControls: ThreadGitControlsProps;
@@ -46,15 +45,6 @@ export function ThreadHeader(
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
 
-  // Android draws compact thread navigation in the feed overlay.
-  if (
-    Platform.OS === "android" &&
-    !layout.usesSplitView &&
-    !props.draft &&
-    !props.onReturnToThread
-  ) {
-    return <NativeStackScreenOptions options={{ headerShown: false }} />;
-  }
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = props.hasThreadCwd
     ? [
@@ -76,10 +66,29 @@ export function ThreadHeader(
         .join(" · ")
     : props.subtitle;
 
-  const useCompactToolsMenu = Platform.OS === "ios" && !layout.usesSplitView;
+  const useCompactToolsMenu = !props.draft || (Platform.OS === "ios" && !layout.usesSplitView);
   const conversationTools = props.conversationTools ?? [];
   const toolItems = [
+    ...(!props.draft
+      ? actions.map((action) => ({
+          id: "files",
+          title: action.accessibilityLabel,
+          icon: "folder",
+          disabled: action.disabled,
+          onPress: action.onPress,
+        }))
+      : []),
     ...conversationTools,
+    ...(Platform.OS === "android" && !layout.usesSplitView && !props.draft
+      ? [
+          {
+            id: "new-thread",
+            title: gt("New thread"),
+            icon: "square.and.pencil",
+            onPress: startNewTask,
+          },
+        ]
+      : []),
     ...(props.onOpenQuota
       ? [
           {
@@ -106,47 +115,51 @@ export function ThreadHeader(
     items: toolItems,
   };
 
-  const title = (
-    <>
-      <AppText
-        className="font-t3-semibold text-foreground"
-        style={{ fontSize: 16, lineHeight: 20 }}
-        numberOfLines={localizedSubtitle ? 1 : 2}
-        maxFontSizeMultiplier={1.1}
-      >
-        {props.title}
-      </AppText>
-      {localizedSubtitle ? (
+  const title =
+    props.onOpenQuota && props.connected !== undefined ? (
+      <ConversationTitleButton
+        title={props.title}
+        host={localizedSubtitle}
+        connected={props.connected}
+        status={props.status}
+        onOpen={props.onOpenQuota}
+      />
+    ) : (
+      <View className="min-w-0 justify-center">
         <AppText
-          className="text-foreground-muted"
-          style={{ fontSize: 12, lineHeight: 16 }}
-          numberOfLines={1}
-          maxFontSizeMultiplier={1.2}
+          className="font-t3-medium text-base text-center text-foreground"
+          style={{ lineHeight: 22 }}
+          numberOfLines={localizedSubtitle ? 1 : 2}
+          maxFontSizeMultiplier={1.1}
         >
-          {localizedSubtitle}
+          {props.title}
         </AppText>
-      ) : null}
-    </>
-  );
+        {localizedSubtitle ? (
+          <AppText
+            className="text-xs text-center text-foreground-secondary"
+            numberOfLines={1}
+            maxFontSizeMultiplier={1.2}
+          >
+            {localizedSubtitle}
+          </AppText>
+        ) : null}
+      </View>
+    );
 
   return (
     <AppBar
       title={props.title}
-      subtitle={Platform.OS === "ios" ? undefined : localizedSubtitle}
-      iosTitleContent={
-        Platform.OS !== "ios" ? undefined : props.onOpenQuota && props.connected !== undefined ? (
-          <ConversationTitleButton
-            title={props.title}
-            host={props.host ?? null}
-            connected={props.connected}
-            status={props.status}
-            onOpen={props.onOpenQuota}
-          />
-        ) : (
-          title
-        )
+      titleContent={title}
+      iosTitleContent={title}
+      leading={
+        Platform.OS === "android" &&
+        !layout.usesSplitView &&
+        !props.draft &&
+        !props.onReturnToThread ? (
+          <DrawerMenuButton />
+        ) : undefined
       }
-      optionsVersion={[localizedSubtitle, props.connected, props.host, props.status]}
+      optionsVersion={[localizedSubtitle, props.connected, props.status]}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={
@@ -158,7 +171,7 @@ export function ThreadHeader(
             }
           : undefined
       }
-      actions={props.draft ? [props.draft.transfer, ...actions] : actions}
+      actions={props.draft ? [props.draft.transfer, ...actions] : []}
       menus={
         toolItems.length > 0 ? [...(useCompactToolsMenu ? [] : menus), conversationMenu] : menus
       }

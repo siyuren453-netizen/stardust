@@ -139,7 +139,7 @@ export function formatSubagentMetadataLine(input: {
         ? null
         : stripLeadingQualifier(rawModelLabel, providerName)
       : rawModelLabel;
-  return [providerName, dedupedModelLabel, input.effort?.trim() || null]
+  return [[providerName, dedupedModelLabel].filter(Boolean).join(" "), input.effort?.trim() || null]
     .filter(Boolean)
     .join(" · ");
 }

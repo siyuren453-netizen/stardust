@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Keyboard, Pressable } from "react-native";
+import { Keyboard, Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -31,7 +31,7 @@ export function ComposerAttachmentButton(props: {
         accessibilityLabel={gt("Add attachment")}
         accessibilityRole="button"
         accessibilityState={{ disabled: props.disabled, expanded: sheetOpen }}
-        className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
+        className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50 android:size-[48px]"
         disabled={props.disabled}
         onPress={() => {
           Keyboard.dismiss();
@@ -39,13 +39,15 @@ export function ComposerAttachmentButton(props: {
           setSheetOpen(true);
         }}
       >
-        <SymbolView
-          name="plus"
-          size={plusIconSize}
-          weight="medium"
-          tintColorClassName="accent-icon"
-          type="monochrome"
-        />
+        <View className="size-9 items-center justify-center rounded-full bg-subtle">
+          <SymbolView
+            name="plus"
+            size={plusIconSize}
+            weight="medium"
+            tintColorClassName="accent-icon"
+            type="monochrome"
+          />
+        </View>
       </Pressable>
       <ComposerAttachmentSheet
         open={sheetOpen}

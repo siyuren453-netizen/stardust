@@ -1205,7 +1205,7 @@ export function NewTaskDraftScreen(props: {
               draftKey={flow.draftKey}
               value={flow.prompt}
               onChangeText={flow.setPrompt}
-              placeholder={gt("Ask anything")}
+              placeholder={gt("Continue with the next task…")}
               multiline
               {...fallbackEditor.editorProps}
               textStyle={fallbackTextStyle}

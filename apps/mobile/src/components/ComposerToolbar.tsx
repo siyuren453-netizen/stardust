@@ -72,8 +72,10 @@ export function ComposerInlineControl(props: {
             : { disabled: props.disabled, selected: props.selected, expanded: props.expanded }
         }
         className={cn(
-          "min-h-[44px] flex-row items-center rounded-xl active:bg-subtle",
-          props.compact ? "min-w-[44px] justify-center gap-1.5 px-1" : "gap-2 px-2",
+          "min-h-[44px] flex-row items-center rounded-full active:bg-subtle android:min-h-[48px]",
+          props.compact
+            ? "min-w-[44px] justify-center gap-1 px-1 android:min-w-[48px]"
+            : "gap-2 px-2",
         )}
         disabled={props.disabled || props.static}
         onPress={props.onPress}
@@ -138,10 +140,8 @@ export function ComposerInlineControl(props: {
         {props.showChevron === false ? null : (
           <SymbolView
             name={props.chevronDirection === "right" ? "chevron.right" : "chevron.down"}
-            size={Math.round((props.size === "large" ? 12 : 10) * scale)}
-            tintColorClassName={
-              props.emphasized || props.selected ? "accent-icon" : "accent-icon-muted"
-            }
+            size={Math.round(13 * scale)}
+            tintColorClassName="accent-foreground-secondary"
             type="monochrome"
           />
         )}
@@ -309,14 +309,14 @@ export function ComposerActionButton(props: {
   readonly onTouchStart?: PressableProps["onTouchStart"];
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
-  const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
+  const circleSize = Math.round((props.size === "large" ? 44 : 36) * scale);
   const fadeIcon = props.disabled === true && props.variant !== "danger";
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+      className="size-[44px] shrink-0 items-center justify-center active:opacity-70 android:size-[48px]"
       style={props.size === "large" ? { width: 62 } : undefined}
       disabled={props.disabled}
       onPress={props.onPress}
@@ -327,11 +327,7 @@ export function ComposerActionButton(props: {
         style={{ width: circleSize, height: circleSize }}
         className={cn(
           "items-center justify-center rounded-full",
-          props.variant === "danger"
-            ? "bg-danger"
-            : props.disabled
-              ? "bg-foreground/12"
-              : "bg-primary",
+          props.variant === "danger" ? "bg-danger" : props.disabled ? "bg-subtle" : "bg-primary",
         )}
       >
         {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
@@ -342,7 +338,7 @@ export function ComposerActionButton(props: {
         >
           <SymbolView
             name={props.icon}
-            size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
+            size={Math.max(20, smallIconSize)}
             weight="semibold"
             tintColorClassName={
               props.variant === "danger"

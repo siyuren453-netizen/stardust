@@ -11,7 +11,7 @@ import { useIsFocused, useNavigation } from "@react-navigation/native";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Keyboard, Platform, Pressable, View } from "react-native";
+import { Keyboard, Pressable, View } from "react-native";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -145,7 +145,6 @@ export function useThreadBotActions(thread: EnvironmentThreadShell | null) {
     },
   };
 
-  const showActionBar = Platform.OS === "android";
   return {
     root,
     botClient,
@@ -156,11 +155,7 @@ export function useThreadBotActions(thread: EnvironmentThreadShell | null) {
     open,
     start,
     history,
-    menuItems: (showActionBar
-      ? [history]
-      : [newConversation, history, filesAndRules, settings]) satisfies AppBarMenuItem[],
-    showActionBar,
-    barItems: [filesAndRules, settings, newConversation] as const,
+    menuItems: [newConversation, history, filesAndRules, settings] satisfies AppBarMenuItem[],
   };
 }
 
@@ -256,67 +251,14 @@ export function ThreadBotActions(props: {
 
   return (
     <>
-      {actions.showActionBar ? (
-        <View
-          testID="assistant-action-bar"
-          style={{
-            height: 44,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          {actions.barItems.map((action) => {
-            const disabled = "disabled" in action && action.disabled;
-            return (
-              <Pressable
-                key={action.id}
-                accessibilityRole="button"
-                accessibilityLabel={action.title}
-                disabled={disabled}
-                onPress={action.onPress}
-                style={({ pressed }) => ({
-                  flex: 1,
-                  minHeight: 44,
-                  justifyContent: "center",
-                  opacity: disabled ? 0.45 : pressed ? 0.72 : 1,
-                })}
-              >
-                <View
-                  style={{
-                    height: 32,
-                    borderRadius: 999,
-                    paddingHorizontal: 8,
-                    backgroundColor: tokens.surfaceSubtle,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 5,
-                  }}
-                >
-                  <SymbolView name={action.icon} size={13} tintColor={tokens.t1} />
-                  <AppText
-                    numberOfLines={1}
-                    style={{ fontSize: 12.5, lineHeight: 16, fontWeight: "500", color: tokens.t1 }}
-                  >
-                    {action.title}
-                  </AppText>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
       {delegatedTasks.length > 0 ? (
         <View
           testID="assistant-dispatch-card"
           style={{
             backgroundColor: tokens.sheet,
-            borderRadius: 18,
-            paddingHorizontal: 13,
-            paddingVertical: 2,
-            borderWidth: 1,
-            borderColor: tokens.line,
+            borderRadius: 22,
+            paddingHorizontal: 16,
+            paddingVertical: 4,
           }}
         >
           {delegatedTasks.map((task, index) => {
@@ -326,11 +268,14 @@ export function ThreadBotActions(props: {
               : task.status === "running"
                 ? "running"
                 : "done";
-            const stateLabel = isApproval
-              ? gt("Awaiting approval")
-              : task.status === "running"
-                ? gt("In progress")
-                : gt("Completed");
+            const stateLabel =
+              task.status === "error"
+                ? gt("Failed")
+                : isApproval
+                  ? gt("Awaiting approval")
+                  : task.status === "running"
+                    ? gt("In progress")
+                    : gt("Completed");
             const projectName =
               "projectId" in task.thread && typeof task.thread.projectId === "string"
                 ? projectNameById.get(task.thread.projectId)
@@ -353,7 +298,7 @@ export function ThreadBotActions(props: {
                   minHeight: 54,
                   paddingVertical: 9,
                   gap: 3,
-                  borderTopWidth: index > 0 ? 1 : 0,
+                  borderTopWidth: index > 0 ? 0.5 : 0,
                   borderTopColor: tokens.line,
                   opacity: pressed ? 0.72 : 1,
                 })}
@@ -379,7 +324,7 @@ export function ThreadBotActions(props: {
                     <AppText
                       numberOfLines={1}
                       style={{
-                        fontSize: 14.5,
+                        fontSize: 17,
                         lineHeight: 19,
                         fontWeight: "500",
                         color: tokens.t1,
@@ -397,8 +342,8 @@ export function ThreadBotActions(props: {
                     />
                     <AppText
                       style={{
-                        fontSize: 12.5,
-                        lineHeight: 16,
+                        fontSize: 13,
+                        lineHeight: 18,
                         fontWeight: isApproval ? "500" : "400",
                         color: isApproval ? tokens.t1 : tokens.t2,
                       }}
@@ -420,7 +365,7 @@ export function ThreadBotActions(props: {
                 >
                   <AppText
                     numberOfLines={1}
-                    style={{ fontSize: 13, lineHeight: 17, color: tokens.t2, flex: 1 }}
+                    style={{ fontSize: 13, lineHeight: 18, color: tokens.t2, flex: 1 }}
                   >
                     {subtitle || stateLabel}
                   </AppText>
@@ -428,7 +373,7 @@ export function ThreadBotActions(props: {
                     <AppText
                       style={[
                         GLIMMER_TABULAR_NUM_STYLE,
-                        { fontSize: 12.5, lineHeight: 16, color: tokens.t3 },
+                        { fontSize: 13, lineHeight: 18, color: tokens.t3 },
                       ]}
                     >
                       {timeText}

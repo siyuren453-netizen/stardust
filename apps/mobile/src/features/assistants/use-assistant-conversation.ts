@@ -25,6 +25,8 @@ import {
   DEFAULT_RUNTIME_MODE,
   EnvironmentId,
   ThreadId,
+  MessageId,
+  type RunId,
   isCodexQuotaPoolEligibleProvider,
   type ChatFileAttachment,
   type ProviderApprovalDecision,
@@ -41,7 +43,6 @@ import { Keyboard, Platform, type ViewStyle } from "react-native";
 
 import { useAutoGrowComposerEditor } from "../../components/composerAutoGrow";
 import { type ComposerEditorHandle } from "../../components/ComposerEditor";
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import { type AppSymbolName } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -54,9 +55,15 @@ import {
 } from "../../custom/assistantProfiles";
 import { m } from "../../i18n/messages";
 
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { buildMobileFailureRetryTurnInput } from "../../custom/FailureDiagnosticCard";
+import { deriveReplyDetails } from "../threads/feed/replyDetails";
+import {
+  deriveRunMetricsByRunId,
+  resolveTerminalAssistantMessageIds,
+} from "../threads/feed/threadFeedDerivations";
 import { buildThreadFeed, createThreadFeedCache } from "../../lib/threadActivity";
 import { uuidv4 } from "../../lib/uuid";
 
@@ -143,7 +150,7 @@ export function useAssistantConversation(
   const messages = useMessages();
   const { onBack } = props;
   const { themeVariables } = useAppearancePreferences();
-  const depthTokens = getGlimmerDepthTokens(props.themeAppearance);
+  const depthTokens = useGlimmerDepthTokens(props.themeAppearance);
   const threadId = ThreadId.make(props.chat.conversationThreadId);
   const assistantThreadId = ThreadId.make(props.chat.assistantThreadId);
   const environmentId = props.chat.environmentId;
@@ -185,6 +192,7 @@ export function useAssistantConversation(
   const sendingRef = useRef(false);
   const pendingTurnRef = useRef<AssistantTurnAttempt | null>(null);
   const [sending, setSending] = useState(false);
+  const [retryingRunId, setRetryingRunId] = useState<RunId | null>(null);
   const [startingConversation, setStartingConversation] = useState(false);
   const [deletingAssistant, setDeletingAssistant] = useState(false);
   const [conversationSheetOpen, setConversationSheetOpen] = useState(false);
@@ -347,6 +355,15 @@ export function useAssistantConversation(
       ? "text-warning-foreground"
       : "text-foreground-muted";
   const chatBubbles = selectAssistantChatBubbles(feed);
+  const terminalReplies = resolveTerminalAssistantMessageIds(chatBubbles);
+  const { runDurationMsByRunId, retrySources } = deriveReplyDetails(feed, projection?.runs);
+  const replyMetrics = deriveRunMetricsByRunId({
+    feed,
+    presentedFeed: [],
+    latestRun: null,
+    runDurationMsByRunId,
+  });
+  const steps = feed.flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []));
 
   const projectId = threadShell?.projectId ?? projection?.thread.projectId ?? null;
   const project = useProject(projectId === null ? null : scopeProjectRef(environmentId, projectId));
@@ -502,6 +519,40 @@ export function useAssistantConversation(
       });
   };
 
+  const retryReply = async (runId: RunId) => {
+    const source = retrySources.get(runId);
+    if (!source || sendingRef.current || operateDenied || runtimeActive || !projection) return;
+    sendingRef.current = true;
+    setSending(true);
+    setRetryingRunId(runId);
+    const result = await startTurn({
+      environmentId,
+      input: buildMobileFailureRetryTurnInput({
+        threadId,
+        messageId: MessageId.make(uuidv4()),
+        modelSelection: currentModelSelection,
+        runtimeMode: projection.thread.runtimeMode,
+        interactionMode: projection.thread.interactionMode,
+        sourceUserMessage: source,
+        fallbackText: gt("Retry the previous step."),
+      }),
+    });
+    sendingRef.current = false;
+    setSending(false);
+    setRetryingRunId(null);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(
+          gt("Could not retry thread"),
+          errorDisplayMessage(error, m) ?? gt("Try again."),
+        );
+      }
+      return;
+    }
+    scroll.followLatestMessage();
+  };
+
   const handleRemoveAttachment = (id: Parameters<typeof removeComposerDraftAttachment>[1]) => {
     if (!sendingRef.current) removeComposerDraftAttachment(draftKey, id);
   };
@@ -648,18 +699,6 @@ export function useAssistantConversation(
     assistantName: props.chat.name,
     nowMs: sheetOpenedAtMs,
   });
-  const hasMultipleConversations = conversations.length > 1;
-  const conversationCountBadge = hasMultipleConversations
-    ? String(conversations.length)
-    : undefined;
-  const historyConversationIcon = resolveConversationHistoryIcon();
-  const headerBadgeBg = props.isRainyWindow
-    ? depthTokens.accent
-    : (themeVariables?.["--color-primary"] ?? depthTokens.accent);
-  const headerBadgeInk = props.isRainyWindow
-    ? "#FFFFFF"
-    : (themeVariables?.["--color-primary-foreground"] ?? "#FFFFFF");
-
   const openConversationSheet = () => {
     Keyboard.dismiss();
     void Haptics.selectionAsync().catch(() => undefined);
@@ -832,50 +871,6 @@ export function useAssistantConversation(
     });
   };
 
-  const historyConversationAction: AppBarAction = {
-    accessibilityLabel: gt("Switch conversation"),
-    icon: historyConversationIcon,
-    badgeText: conversationCountBadge,
-    selected: conversationSheetOpen,
-    onPress: openConversationSheet,
-  };
-
-  const newConversationAction: AppBarAction = {
-    accessibilityLabel: gt("Start a new assistant conversation"),
-    icon: "square.and.pencil",
-    disabled: operateDenied || startingConversation,
-    loading: startingConversation,
-    onPress: () => void handleStartNewConversation(),
-  };
-
-  const assistantManageMenu: AppBarMenu = {
-    title: gt("Assistant actions"),
-    icon: "ellipsis.circle",
-    items: [
-      {
-        id: "switch-conversation",
-        title: gt("Switch conversation ({count})", { count: Math.max(1, conversations.length) }),
-        icon: "clock.arrow.circlepath",
-        onPress: openConversationSheet,
-      },
-      {
-        id: "new-conversation",
-        title: gt("Start a new conversation"),
-        icon: "square.and.pencil",
-        disabled: operateDenied || startingConversation,
-        onPress: () => void handleStartNewConversation(),
-      },
-      {
-        id: "delete-assistant",
-        title: gt("Delete assistant"),
-        icon: "trash",
-        destructive: true,
-        disabled: operateDenied || deletingAssistant,
-        onPress: confirmDeleteAssistant,
-      },
-    ],
-  };
-
   const openMessageFileAttachment = (attachment: ChatFileAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
@@ -928,6 +923,14 @@ export function useAssistantConversation(
     runtimeStatusIndicatorColor,
     runtimeStatusTextClassName,
     chatBubbles,
+    projectTitle:
+      project && !project.isScratch && project.title !== "No project" ? project.title : null,
+    terminalReplies,
+    retrySources,
+    replyMetrics,
+    retryReply,
+    retryingRunId,
+    steps,
     historyControls,
     composerMenu,
     showSlashCommandPopover,
@@ -943,19 +946,11 @@ export function useAssistantConversation(
     handleSubmitUserInput,
     handleDismissUserInput,
     conversations,
-    hasMultipleConversations,
-    conversationCountBadge,
-    historyConversationIcon,
-    headerBadgeBg,
-    headerBadgeInk,
     openConversationSheet,
     switchToConversation,
     handleStartNewConversation,
     handleDeleteConversation,
     confirmDeleteAssistant,
-    historyConversationAction,
-    newConversationAction,
-    assistantManageMenu,
     openMessageFileAttachment,
     draftKey,
     currentModelSelection,

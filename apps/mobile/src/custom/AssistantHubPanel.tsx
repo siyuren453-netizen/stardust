@@ -6,7 +6,6 @@ import { useState, type ReactNode } from "react";
 import {
   Platform,
   Pressable,
-  StyleSheet,
   useColorScheme,
   View,
   type PressableProps,
@@ -14,7 +13,8 @@ import {
 } from "react-native";
 
 import { ProviderIcon } from "../components/ProviderIcon";
-import { SymbolView } from "../components/ui/AppSymbol";
+import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { SymbolView, type AppSymbolName } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
 import { ListSection } from "../components/ui/ListSection";
 import { Menu } from "../components/ui/Menu";
@@ -24,24 +24,14 @@ import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
-import {
-  AssistantAvatarBadge,
-  AssistantAvatarSvg,
-  getAssistantAvatarTrayColor,
-  MobileBotAvatar,
-  resolveGlimmerAvatarVisual,
-  SPECIALIST_AVATAR_SLOTS,
-  type AssistantAvatarBadgeProps,
-  type AssistantAvatarSvgProps,
-  type GlimmerAvatarColorKey,
-  type GlimmerAvatarVisual,
-} from "./AssistantAvatar";
+import { MobileBotAvatar, type AssistantAvatarSvgProps } from "./AssistantAvatar";
 import {
   AssistantHubDelegatedSection,
   formatDelegatedTaskPreview,
   type OpenDelegatedTaskPayload,
 } from "./AssistantHubDelegatedSection";
 import {
+  assistantAvatarPreset,
   buildMobileAssistantCards,
   filterMobileAssistantHub,
   formatAssistantListTime,
@@ -51,20 +41,37 @@ import {
 } from "./assistantProfiles";
 
 export {
-  AssistantAvatarBadge,
-  AssistantAvatarSvg,
   formatAssistantListTime,
   formatDelegatedTaskPreview,
-  getAssistantAvatarTrayColor,
   MobileBotAvatar,
-  resolveGlimmerAvatarVisual,
-  SPECIALIST_AVATAR_SLOTS,
-  type AssistantAvatarBadgeProps,
   type AssistantAvatarSvgProps,
-  type GlimmerAvatarColorKey,
-  type GlimmerAvatarVisual,
   type OpenDelegatedTaskPayload,
 };
+
+export const assistantSymbols = {
+  butler: "sun.max",
+  development: "terminal",
+  slides: "chart.bar.xaxis",
+  writing: "pencil",
+  intelligence: "brain",
+  research: "magnifyingglass",
+  design: "paintbrush",
+} as const satisfies Record<AssistantPreset, AppSymbolName>;
+
+export function AssistantAvatarSvg(props: AssistantAvatarSvgProps) {
+  const tokens = useGlimmerDepthTokens(props.appearance);
+  if (props.avatar || (props.bot?.avatar === "custom" && props.botClient)) {
+    return <MobileBotAvatar {...props} />;
+  }
+  return (
+    <SymbolView
+      name={props.preset ? assistantSymbols[props.preset] : "bubble.left"}
+      tintColor={tokens.t1}
+      type="monochrome"
+      size={props.size ?? 24}
+    />
+  );
+}
 
 type ThreadTimingFields = {
   readonly runtime?:
@@ -199,7 +206,7 @@ function renderAssistantInlineStatus(input: {
   return (
     <View className="max-w-[48%] flex-row items-center gap-1">
       {mood === "unread" ? (
-        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tokens.accent }} />
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tokens.accent }} />
       ) : (
         <NeutralStatusMark
           kind={waiting ? "approval" : "running"}
@@ -208,15 +215,26 @@ function renderAssistantInlineStatus(input: {
         />
       )}
       <AppText
-        className="shrink font-t3-medium text-2xs"
-        style={{ color: mood === "unread" ? tokens.accentText : waiting ? tokens.t1 : tokens.t2 }}
+        className="shrink font-t3-medium text-xs"
+        style={{
+          color:
+            mood === "unread"
+              ? tokens.accentText
+              : mood === "error"
+                ? tokens.bad
+                : waiting
+                  ? tokens.warn
+                  : tokens.t2,
+        }}
       >
         {resolve(
           mood === "unread"
             ? ASSISTANT_STATUS_UNREAD
-            : waiting
-              ? ASSISTANT_STATUS_WAITING
-              : ASSISTANT_STATUS_WORKING,
+            : mood === "error"
+              ? msg("Failed")
+              : waiting
+                ? ASSISTANT_STATUS_WAITING
+                : ASSISTANT_STATUS_WORKING,
         )}
       </AppText>
     </View>
@@ -287,11 +305,11 @@ function ButlerTaskSummary<T extends MobileAssistantThread>({
     if (providers.size === 3) break;
   }
   return (
-    <View className="flex-row items-center gap-1.5">
+    <View className="flex-row items-center gap-2">
       {Array.from(providers, (provider) => (
         <ProviderIcon key={provider} provider={provider} size={14} />
       ))}
-      <AppText className="shrink text-2xs text-foreground-secondary">
+      <AppText className="shrink text-xs text-foreground-secondary">
         {resolveButlerDelegatedSummary({
           runningCount: card.runningCount,
           waitingCount: card.waitingCount,
@@ -346,11 +364,11 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       ? visibleTasks.length > 0
       : props.showTasksOnly || filter === "delegated";
 
-  const filterChips = [
-    { id: "all" as const, label: gt("All"), count: null },
-    { id: "specialists" as const, label: gt("Specialists"), count: null },
-    { id: "delegated" as const, label: gt("Delegated tasks"), count: visibleTasks.length },
-  ];
+  const segments = [
+    { value: "all", label: gt("All") },
+    { value: "specialists", label: gt("Specialists") },
+    { value: "delegated", label: gt("Delegated tasks") },
+  ] as const;
 
   const renderRow = (card: AssistantHubCardItem<T>, index: number) => {
     const existing = card.kind === "existing" ? card : null;
@@ -404,9 +422,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         }}
         onLongPress={payload ? () => props.onLongPressAssistant?.(payload) : undefined}
         style={({ pressed }) => ({
-          paddingHorizontal: 14,
+          paddingHorizontal: 16,
           minHeight: 64,
-          paddingVertical: 10,
+          paddingVertical: 12,
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
@@ -419,38 +437,34 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
             style={{
               position: "absolute",
               top: 0,
-              start: 64,
+              start: 52,
               end: 0,
-              height: StyleSheet.hairlineWidth,
+              height: 0.5,
               backgroundColor: tokens.line,
             }}
           />
         ) : null}
         <AssistantAvatarSvg
-          preset={card.preset}
+          preset={assistantAvatarPreset(existing?.thread.assistantProfile) ?? card.preset}
           bot={
             existing ? props.bots?.find((bot) => bot.threadId === existing.thread.id) : undefined
           }
           botClient={props.botClient}
           appearance={resolvedAppearance}
-          eyeColor={tokens.avatarEye}
-          slotIndex={card.isButler ? undefined : index}
-          size={38}
-          mood={card.mood}
-          hideStatusDot
+          size={24}
         />
-        <View className="min-w-0 flex-1 gap-0.5">
+        <View className="min-w-0 flex-1 gap-1">
           <View className="flex-row items-center gap-2">
             <AppText
               numberOfLines={2}
-              className="min-w-0 flex-1 font-t3-semibold text-base text-foreground"
+              className="min-w-0 flex-1 font-t3-medium text-base text-foreground"
             >
               {card.name}
             </AppText>
             {status}
             {!status && !host && time ? (
               <AppText
-                className="max-w-[40%] text-2xs text-foreground-muted"
+                className="max-w-[40%] text-xs text-foreground-secondary"
                 style={GLIMMER_TABULAR_NUM_STYLE}
               >
                 {time}
@@ -468,14 +482,14 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
                 <AppText
                   numberOfLines={1}
                   ellipsizeMode="middle"
-                  className="min-w-0 flex-1 text-2xs text-foreground-muted"
+                  className="min-w-0 flex-1 text-xs text-foreground-secondary"
                 >
                   {host}
                 </AppText>
               ) : null}
               {time ? (
                 <AppText
-                  className="max-w-[48%] text-2xs text-foreground-muted"
+                  className="max-w-[48%] text-xs text-foreground-secondary"
                   style={GLIMMER_TABULAR_NUM_STYLE}
                 >
                   {time}
@@ -487,7 +501,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         </View>
         {!existing ? (
           creating ? (
-            <AppText className="max-w-[32%] text-2xs text-foreground-muted">
+            <AppText className="max-w-[32%] text-xs text-foreground-secondary">
               {gt("Creating…")}
             </AppText>
           ) : (
@@ -528,7 +542,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               placeholder={gt("Search assistants or delegated tasks")}
               style={{
                 flex: 1,
-                fontSize: 16,
+                fontSize: 17,
                 color: tokens.t1,
                 paddingVertical: 0,
               }}
@@ -538,43 +552,17 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       ) : null}
 
       {!props.showTasksOnly ? (
-        <View
-          accessibilityRole="tablist"
-          className="mx-4 mb-3 flex-row items-stretch rounded-xl bg-subtle p-1"
-        >
-          {filterChips.map((chip) => {
-            const active = filter === chip.id;
-            return (
-              <Pressable
-                key={chip.id}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                onPress={() => setFilter(chip.id)}
-                className="min-h-11 min-w-0 grow shrink flex-row items-center justify-center gap-1 rounded-lg px-1 py-1"
-                style={{ backgroundColor: active ? tokens.segOn : "transparent" }}
-              >
-                <AppText
-                  style={{ color: active ? tokens.accentText : tokens.t2 }}
-                  className="shrink text-center font-t3-medium text-sm"
-                >
-                  {chip.label}
-                </AppText>
-                {chip.count !== null && chip.count > 0 ? (
-                  <AppText
-                    style={GLIMMER_TABULAR_NUM_STYLE}
-                    className="text-2xs text-foreground-muted"
-                  >
-                    {chip.count}
-                  </AppText>
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </View>
+        <SegmentedControl
+          role="tab"
+          className="mx-4 mb-4 mt-2"
+          options={segments}
+          selected={filter}
+          onSelect={setFilter}
+        />
       ) : null}
       <View className="gap-4 px-4">
         {butlers.length > 0 ? (
-          <ListSection title={gt("Lead")}>{butlers.map(renderRow)}</ListSection>
+          <ListSection title={gt("Butler")}>{butlers.map(renderRow)}</ListSection>
         ) : null}
         {specialists.length > 0 ? (
           <ListSection
@@ -600,7 +588,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         ) : null}
 
         {!butlers.length && !specialists.length && !showDelegatedSection ? (
-          <AppText style={{ paddingVertical: 20, fontSize: 14, color: tokens.t3 }}>
+          <AppText style={{ paddingVertical: 20, fontSize: 15, color: tokens.t3 }}>
             {gt("No results")}
           </AppText>
         ) : null}

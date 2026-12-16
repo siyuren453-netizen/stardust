@@ -92,7 +92,7 @@ import {
   buildAssistantCardMenu,
   buildAssistantHubLookupMaps,
   formatPreparedConnectionKey,
-  resolveActiveAssistantEnvironment,
+  resolveAssistantHosts,
   resolveAssistantComposerClosedBottomPad,
   resolveAssistantHubSheetAppearance,
 } from "./assistantHubWorkspaceLogic";
@@ -243,7 +243,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
   const { environments } = useEnvironments();
   const serverConfigs = useServerConfigs();
-  const threads = useThreadShells();
+  const allThreads = useThreadShells();
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const createThread = useAtomCommand(threadEnvironment.create, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -277,14 +277,13 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
       themeVariables,
     });
 
-  const hostEnvironments = environments.filter(
-    (entry) => !isPhoneLocalEnvironmentId(entry.environmentId),
-  );
-  const showMachineLabels = hostEnvironments.length > 1;
-  const activeEnvironment = resolveActiveAssistantEnvironment(
-    hostEnvironments,
+  const { hosts: hostEnvironments, active: activeEnvironment } = resolveAssistantHosts(
+    environments,
     selectedEnvironmentId,
   );
+  const enabledHosts = new Set(hostEnvironments.map((host) => host.environmentId));
+  const threads = allThreads.filter((thread) => enabledHosts.has(thread.environmentId));
+  const showMachineLabels = hostEnvironments.length > 1;
   const activeEnvironmentId = activeEnvironment?.environmentId ?? null;
   const botClient = useMobileBotClient(activeEnvironmentId);
   const bots = useMobileBotDirectory(botClient, screenActive);
@@ -301,7 +300,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
     threads,
     environmentId: activeEnvironmentId,
     localVisitsByKey,
-    includeUninstalledPresets: !showMachineLabels || activeEnvironmentId !== null,
+    includeUninstalledPresets: activeEnvironmentId !== null,
   });
   const familyRootsKey = JSON.stringify(collectMobileAssistantFamilyRoots(hubSnapshot.groups));
 
@@ -700,7 +699,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const projects = useProjects();
   const { projectTitleByKey, environmentLabelById } = buildAssistantHubLookupMaps({
     projects,
-    environments,
+    environments: hostEnvironments,
   });
   const rooms = useDiscussionRooms(activeEnvironmentId);
   const canManageBots = botClient !== null && !botWriteDenied;
@@ -719,7 +718,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
               accessibilityRole="header"
               adjustsFontSizeToFit
               maxFontSizeMultiplier={1.4}
-              className="text-[25px] leading-[31px] font-t3-bold tracking-[-0.45px] text-foreground"
+              className="text-3xl font-t3-bold text-foreground"
             >
               {gt("Assistants")}
             </AppText>
@@ -837,7 +836,7 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
           rooms={rooms.map((room) => ({
             id: room.id,
             title: room.title,
-            preview: room.rounds.at(-1)?.prompt ?? room.members.map((m) => m.name).join(" · "),
+            preview: room.rounds.at(-1)?.prompt ?? room.members.map((m) => m.name).join(", "),
             onPress: () =>
               activeEnvironmentId &&
               navigation.navigate("DiscussionRoom", {

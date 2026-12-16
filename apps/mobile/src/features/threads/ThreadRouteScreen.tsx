@@ -127,7 +127,7 @@ import {
   threadRouteIsHydrating,
   threadRouteOpensDraft,
 } from "./thread-route-hydration";
-import { ThreadHeader, type ThreadHeaderProps } from "./ThreadHeader";
+import type { ThreadHeaderProps } from "./ThreadHeader";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -580,19 +580,13 @@ function ThreadRouteContent(
         m,
       )
     : null;
-  const headerSubtitle = [
-    selectedProjectTitle,
-    selectedThread?.branch,
-    hostLabel,
-    // A linked environment's delegated task names its parent; other linked work its origin.
-    delegatedFrom !== null
+  const headerSubtitle =
+    selectedProjectTitle ??
+    (delegatedFrom !== null
       ? gt("Subagent of {title}", { title: delegatedFromThread?.title ?? delegatedFrom.title })
       : selectedThread?.linkOrigin
         ? gt("From {origin}", { origin: selectedThread.linkOrigin.label })
-        : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+        : hostLabel);
   const gitStatus = useEnvironmentQuery(
     selectedThread !== null && selectedThreadCwd !== null
       ? vcsEnvironment.status({
@@ -1070,17 +1064,12 @@ function ThreadRouteContent(
   }
 
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
-  const useIosHeader = Platform.OS === "ios";
-  const headerHostLabel =
-    selectedEnvironmentConnection?.environmentLabel?.trim() ||
-    machineContext.environmentLabelById.get(environmentId) ||
-    hostLabel;
   const threadHeader = {
     title: displayThreadTitle(selectedThread.title, m),
-    host: headerHostLabel,
+
     connected: routeConnectionState === "connected",
     status: threadStatusLabel,
-    subtitle: threadStatusLabel ?? (useIosHeader ? (headerHostLabel ?? "") : headerSubtitle),
+    subtitle: headerSubtitle ?? "",
     gitControls: threadGitControlProps,
     hasThreadCwd: selectedThreadCwd !== null,
     inspectorMode,
@@ -1107,10 +1096,7 @@ function ThreadRouteContent(
         onOpenPullRequest={openPullRequest}
       />
       <ThreadScreenBinding
-        header={
-          !props.inspectorPresentation && !useIosHeader ? <ThreadHeader {...threadHeader} /> : null
-        }
-        iosHeader={!props.inspectorPresentation && useIosHeader ? threadHeader : undefined}
+        threadHeader={!props.inspectorPresentation ? threadHeader : undefined}
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}

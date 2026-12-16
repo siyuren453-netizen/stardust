@@ -40,6 +40,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
+import { DeclineRequestButton } from "./DeclineRequestButton";
 import { Sheet } from "../../components/ui/Sheet";
 import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
 
@@ -134,7 +135,7 @@ function PendingLinkRequest(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <View className="mb-3 gap-3 rounded-[22px] bg-card p-4">
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">
           {item.url === undefined
@@ -163,20 +164,11 @@ function PendingLinkRequest(props: {
             tone="primary"
             fullWidth
           />
-          <View className="flex-row justify-end">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: declining }}
-              disabled={declining}
-              hitSlop={8}
-              className="px-1 py-1 active:opacity-60 disabled:opacity-50"
-              onPress={() => void decline()}
-            >
-              <Text className="font-sans text-xs text-foreground-muted">
-                {gt("Decline", { $context: "verb, refuses the link request" })}
-              </Text>
-            </Pressable>
-          </View>
+          <DeclineRequestButton
+            label={gt("Decline", { $context: "verb, refuses the link request" })}
+            disabled={declining}
+            onPress={() => void decline()}
+          />
         </>
       ) : (
         <Text className="font-sans text-xs text-foreground-muted">

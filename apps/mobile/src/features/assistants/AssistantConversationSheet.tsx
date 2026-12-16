@@ -4,7 +4,6 @@ import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native"
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { Sheet } from "../../components/ui/Sheet";
 import {
   type AssistantConversationItem,
@@ -13,53 +12,23 @@ import {
 import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
 
-function ConversationStatusDot(props: {
+function ConversationStatusIcon(props: {
   readonly status: AssistantConversationStatus;
-  readonly appearance: MobileThemeAppearance;
   readonly accentColor: string;
   readonly warnColor: string;
   readonly errorColor: string;
   readonly idleColor: string;
-  readonly isRainyWindow: boolean;
 }) {
-  if (props.status === "running") {
-    return <RunningStatusRing appearance={props.appearance} size={12} strokeWidth={1.7} />;
+  switch (props.status) {
+    case "running":
+      return <SymbolView name="clock" size={17} tintColor={props.accentColor} />;
+    case "waiting":
+      return <SymbolView name="exclamationmark.triangle" size={17} tintColor={props.warnColor} />;
+    case "error":
+      return <SymbolView name="exclamationmark.circle" size={17} tintColor={props.errorColor} />;
+    default:
+      return <SymbolView name="bubble.left" size={17} tintColor={props.idleColor} />;
   }
-  if (props.status === "waiting") {
-    return (
-      <View
-        style={{
-          width: 8,
-          height: 8,
-          borderRadius: 4,
-          backgroundColor: props.warnColor,
-        }}
-      />
-    );
-  }
-  if (props.status === "error") {
-    return (
-      <View
-        style={{
-          width: 8,
-          height: 8,
-          borderRadius: 4,
-          backgroundColor: props.errorColor,
-        }}
-      />
-    );
-  }
-  return (
-    <View
-      style={{
-        width: 8,
-        height: 8,
-        borderRadius: 4,
-        borderWidth: 1.5,
-        borderColor: props.idleColor,
-      }}
-    />
-  );
 }
 
 interface AssistantConversationSheetProps {
@@ -94,7 +63,7 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
   const accentColor =
     vars?.["--color-primary-text"] ?? vars?.["--color-primary"] ?? depthTokens.lampText;
   const accentBg = vars?.["--color-primary"] ?? depthTokens.accent;
-  const accentInk = vars?.["--color-primary-foreground"] ?? "#FFFFFF";
+  const accentInk = vars?.["--color-primary-foreground"] ?? depthTokens.accentFg;
   const selectedRowBg = props.isRainyWindow
     ? depthTokens.statusAccentBg
     : (vars?.["--color-subtle"] ?? depthTokens.seg);
@@ -129,7 +98,7 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
             style={[
               GLIMMER_TABULAR_NUM_STYLE,
               {
-                fontSize: 14,
+                fontSize: 15,
                 lineHeight: 20,
                 fontWeight: "600",
                 color: secondaryText,
@@ -148,13 +117,13 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
             }}
             style={({ pressed }) => ({
               minHeight: minTouchHeight,
-              paddingHorizontal: 14,
+              paddingHorizontal: 16,
               borderRadius: 22,
               backgroundColor: accentBg,
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
-              gap: 6,
+              gap: 8,
               opacity: !props.canOperate || props.startingConversation ? 0.55 : pressed ? 0.72 : 1,
             })}
           >
@@ -165,7 +134,7 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
             )}
             <AppText
               style={{
-                fontSize: 14,
+                fontSize: 15,
                 lineHeight: 18,
                 fontWeight: "600",
                 color: accentInk,
@@ -179,16 +148,14 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
 
         <View
           style={{
-            borderRadius: 16,
+            borderRadius: 22,
             backgroundColor: cardBg,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor,
             overflow: "hidden",
           }}
         >
           {props.conversations.length === 0 ? (
             <View style={{ alignItems: "center", paddingHorizontal: 16, paddingVertical: 28 }}>
-              <AppText style={{ fontSize: 14, color: secondaryText, includeFontPadding: false }}>
+              <AppText style={{ fontSize: 15, color: secondaryText, includeFontPadding: false }}>
                 {gt("No conversation history yet")}
               </AppText>
             </View>
@@ -242,9 +209,9 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
                       flexDirection: "row",
                       alignItems: "center",
                       gap: 10,
-                      paddingVertical: 11,
-                      paddingLeft: 14,
-                      paddingRight: canDelete ? 6 : 14,
+                      paddingVertical: 12,
+                      paddingLeft: 16,
+                      paddingRight: canDelete ? 8 : 16,
                       opacity: pressed ? 0.7 : 1,
                     })}
                   >
@@ -256,23 +223,21 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
                         flexShrink: 0,
                       }}
                     >
-                      <ConversationStatusDot
+                      <ConversationStatusIcon
                         status={item.status}
-                        appearance={props.appearance}
                         accentColor={accentColor}
                         warnColor={warnColor}
                         errorColor={errorColor}
                         idleColor={mutedText}
-                        isRainyWindow={props.isRainyWindow}
                       />
                     </View>
 
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
                       <View
                         style={{
                           flexDirection: "row",
                           alignItems: "center",
-                          gap: 6,
+                          gap: 8,
                           minWidth: 0,
                         }}
                       >
@@ -280,9 +245,9 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
                           numberOfLines={1}
                           style={{
                             flexShrink: 1,
-                            fontSize: 15,
-                            lineHeight: 20,
-                            fontWeight: isCurrent ? "600" : "500",
+                            fontSize: 17,
+                            lineHeight: 22,
+                            fontWeight: "600",
                             color: isCurrent ? accentColor : primaryText,
                             includeFontPadding: false,
                           }}
@@ -294,7 +259,7 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
                             style={{
                               height: 20,
                               paddingHorizontal: 6,
-                              borderRadius: 6,
+                              borderRadius: 8,
                               borderWidth: 1,
                               borderColor: badgeBorderColor,
                               alignItems: "center",
@@ -304,8 +269,8 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
                           >
                             <AppText
                               style={{
-                                fontSize: 11,
-                                lineHeight: 14,
+                                fontSize: 12,
+                                lineHeight: 16,
                                 fontWeight: "500",
                                 color: secondaryText,
                                 includeFontPadding: false,
@@ -320,8 +285,8 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
                         <AppText
                           numberOfLines={1}
                           style={{
-                            fontSize: 12.5,
-                            lineHeight: 17,
+                            fontSize: 13,
+                            lineHeight: 18,
                             color: secondaryText,
                             includeFontPadding: false,
                           }}
@@ -344,8 +309,8 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
                           style={[
                             GLIMMER_TABULAR_NUM_STYLE,
                             {
-                              fontSize: 12.5,
-                              lineHeight: 17,
+                              fontSize: 13,
+                              lineHeight: 18,
                               color: item.status === "running" ? accentColor : mutedText,
                             },
                           ]}

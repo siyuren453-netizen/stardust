@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
   dispatch: vi.fn(),
   unread: false,
 }));
-vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("react-native", () => ({ Platform: { OS: "ios" }, View: "div" }));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ dispatch: state.dispatch }),
   useIsFocused: () => true,
@@ -26,7 +26,7 @@ vi.mock("../../components/ui/AppBar", () => ({
     return null;
   },
 }));
-vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
+vi.mock("../layout/workspace/WorkspaceDrawerContext", () => ({ DrawerMenuButton: () => null }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null }) }));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));

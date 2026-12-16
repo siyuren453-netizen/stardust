@@ -13,19 +13,13 @@ import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { useBarInset, useContentTopInset } from "../../components/ui/useBarInset";
 import { VideoPreviewModal } from "../../components/ui/VideoPreviewModal";
-import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
+import { useMessageMarkdownStyles } from "./feed/useMessageMarkdownStyles";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { isDuoDevice } from "../../lib/device-type";
-import { FONT_FAMILIES } from "../../lib/fontFamilies";
 import {
   deriveCenteredContentHorizontalPadding,
   deriveThreadWorkLogSizing,
 } from "../../lib/layout";
-import {
-  flattenThemeColor,
-  themeColorWithAlpha,
-  themeColorWithContrast,
-} from "../../lib/mobileTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   createThreadFeedCache,
@@ -58,7 +52,6 @@ import {
   deriveRunMetricsByRunId,
   resolveCollapsedCompletedRunIds,
   resolveFirstAssistantMessageIdsByRun,
-  resolveLastCompletedAssistantMessageId,
   resolveTerminalAssistantMessageIds,
   useCompletedRunSummaries,
 } from "./feed/threadFeedDerivations";
@@ -67,7 +60,6 @@ import {
   FEED_PADDING_TOP,
   RAINY_WINDOW_BUBBLE_PALETTE,
   THREAD_MEDIA_VIEWABILITY_CONFIG,
-  type MarkdownStyleSets,
   type ThreadFeedHistoryControls,
   type ThreadFeedInteractionState,
   type ThreadFeedProps,
@@ -112,91 +104,6 @@ import {
 
 export { resolveFirstAssistantMessageIdsByRun };
 export type { ThreadFeedHistoryControls, ThreadFeedProps };
-
-function useMarkdownStyles(options?: {
-  readonly isRainyWindow?: boolean;
-  readonly themeAppearance?: "light" | "dark";
-}): MarkdownStyleSets {
-  const { appearance } = useAppearancePreferences();
-  const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
-  const theme = useUniwindTheme();
-  const appleLightSurface = options?.isRainyWindow !== true && options?.themeAppearance === "light";
-  const markdownBodyColor = theme["--color-md-body"];
-  const markdownStrongColor = theme["--color-md-strong"];
-  const markdownLinkColor = theme["--color-md-link"];
-  const markdownBlockquoteBorder = theme["--color-md-blockquote-border"];
-  const markdownCodeBg = appleLightSurface ? "#FFFFFF" : theme["--color-md-code-bg"];
-  const markdownCodeText = theme["--color-md-code-text"];
-  const markdownInlineCodeText = theme["--color-foreground-secondary"];
-  const markdownHrColor = theme["--color-md-hr"];
-  // Native chip drawing parses opaque hex only, and this role is translucent.
-  const contextChipBorderColor = flattenThemeColor(
-    theme["--color-border"],
-    theme["--color-user-bubble"],
-  );
-  const markdownUserBodyColor = theme["--color-user-bubble-foreground"];
-  const markdownUserCodeBg = theme["--color-md-user-code-bg"];
-  const markdownUserCodeText = theme["--color-md-user-code-text"];
-  const markdownUserInlineCodeText = theme["--color-user-bubble-foreground-muted"];
-  const markdownUserFenceBg = theme["--color-md-user-fence-bg"];
-  const markdownUserDividerColor = flattenThemeColor(
-    themeColorWithAlpha(markdownUserBodyColor, 0.18),
-    theme["--color-user-bubble"],
-  );
-  const markdownUserQuoteMarkerColor = flattenThemeColor(
-    themeColorWithAlpha(markdownUserBodyColor, 0.3),
-    theme["--color-user-bubble"],
-  );
-  const regularFontFamily = FONT_FAMILIES.regular;
-  const boldFontFamily = FONT_FAMILIES.bold;
-
-  return {
-    user: {
-      nativeTextStyle: {
-        color: markdownUserBodyColor,
-        strongColor: markdownUserBodyColor,
-        mutedColor: markdownUserBodyColor,
-        linkColor: themeColorWithContrast(markdownLinkColor, theme["--color-user-bubble"]),
-        inlineCodeColor: markdownUserInlineCodeText,
-        codeColor: markdownUserCodeText,
-        codeBackgroundColor: markdownUserCodeBg,
-        codeBlockBackgroundColor: markdownUserFenceBg,
-        fileTextColor: markdownUserBodyColor,
-        quoteMarkerColor: markdownUserQuoteMarkerColor,
-        dividerColor: markdownUserDividerColor,
-        contextChipBorderColor,
-        fontSize: nativeMarkdownTypography.fontSize,
-        lineHeight: nativeMarkdownTypography.lineHeight,
-        headingFontSizes: nativeMarkdownTypography.headingFontSizes,
-        fontFamily: regularFontFamily,
-        headingFontFamily: boldFontFamily,
-        boldFontFamily,
-      },
-    },
-    assistant: {
-      nativeTextStyle: {
-        color: markdownBodyColor,
-        strongColor: markdownStrongColor,
-        mutedColor: markdownBodyColor,
-        linkColor: markdownLinkColor,
-        inlineCodeColor: markdownInlineCodeText,
-        codeColor: markdownCodeText,
-        codeBackgroundColor: markdownCodeBg,
-        codeBlockBackgroundColor: markdownCodeBg,
-        fileTextColor: markdownCodeText,
-        quoteMarkerColor: markdownBlockquoteBorder,
-        dividerColor: markdownHrColor,
-        contextChipBorderColor,
-        fontSize: nativeMarkdownTypography.fontSize,
-        lineHeight: nativeMarkdownTypography.lineHeight,
-        headingFontSizes: nativeMarkdownTypography.headingFontSizes,
-        fontFamily: regularFontFamily,
-        headingFontFamily: boldFontFamily,
-        boldFontFamily,
-      },
-    },
-  };
-}
 
 // A hook's return value is frozen to the compiler, so ThreadFeed's later
 // hooks can't drag this derivation into an uncached scope.
@@ -274,11 +181,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const usesNativeAutomaticInsets =
     props.usesAutomaticContentInsets === true && Platform.OS === "ios";
   const extraTopOverlayInset = Math.max(0, props.topOverlayInset ?? 0);
-  const baseTopInset = props.topOverlayCoversTop
-    ? 0
-    : usesNativeAutomaticInsets
-      ? barInset
-      : columnTopInset;
+  const baseTopInset = usesNativeAutomaticInsets ? barInset : columnTopInset;
   const anchorTopInset = baseTopInset + extraTopOverlayInset;
   // Without the native contentInset, a list-header spacer clears the bar the column lays content under.
   const topContentInset = usesNativeAutomaticInsets ? 0 : anchorTopInset;
@@ -325,24 +228,23 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const reviewCommentBubbleWidth = Math.min(Math.max(280, contentWidth * 0.82), contentWidth);
 
   const theme = useUniwindTheme();
-  const iconSubtleColor = theme["--color-icon-subtle"];
+  const iconSubtleColor = theme["--color-foreground-secondary"];
   const { buttonSize: androidButtonSize, smallIconSize: androidIconSize } =
     useAndroidControlSizing();
   const replyActionSize = useMemo(
     () =>
       Platform.OS === "android"
-        ? { button: Math.max(30, androidButtonSize), icon: Math.max(16, androidIconSize) }
-        : { button: 30, icon: 16 },
+        ? { button: Math.max(48, androidButtonSize), icon: Math.max(20, androidIconSize) }
+        : { button: 44, icon: 20 },
     [androidButtonSize, androidIconSize],
   );
-  const screenColor =
-    !isRainyWindow && themeAppearance === "light" ? "#F2F2F7" : theme["--color-screen"];
+  const screenColor = isRainyWindow ? theme["--color-screen"] : theme["--color-card"];
   const rainyBubblePalette = isRainyWindow ? RAINY_WINDOW_BUBBLE_PALETTE[themeAppearance] : null;
   const userBubbleColor = rainyBubblePalette?.userBackground ?? theme["--color-user-bubble"];
   const userBubbleBorderColor = rainyBubblePalette?.userBorder ?? null;
   const userBubbleFadeColor = rainyBubblePalette?.userFadeColor ?? theme["--color-user-bubble"];
 
-  const markdownStyles = useMarkdownStyles({ isRainyWindow, themeAppearance });
+  const markdownStyles = useMessageMarkdownStyles();
   const {
     fileShareSourceIdentifier,
     expandedFile,
@@ -470,8 +372,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     runLabels: props.runLabels,
     runDurationMsByRunId: props.runDurationMsByRunId,
     onOpenRunSteps: props.onOpenRunSteps,
-    onRetryAssistantReply: props.onRetryAssistantReply,
-    retryingAssistantReply: props.retryingAssistantReply === true,
+    retrySources: props.retrySources,
+    retryingMessageId: props.retryingMessageId ?? null,
     onResendUserMessage: props.onResendUserMessage,
     onInteractiveTouch: props.onInteractiveTouch,
     setupDetailsOpen,
@@ -510,15 +412,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     { anchorOffset: anchorTopInset + CHAT_LIST_ANCHOR_OFFSET },
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun);
-  const firstAssistantMessageIds = resolveFirstAssistantMessageIdsByRun(
-    presentedFeed,
-    props.runLabels,
-  );
+  const firstAssistantMessageIds = resolveFirstAssistantMessageIdsByRun(presentedFeed);
   const terminalAssistantMessageIds = resolveTerminalAssistantMessageIds(props.feed);
-  const lastCompletedAssistantMessageId = resolveLastCompletedAssistantMessageId(
-    presentedFeed,
-    unsettledTurnId,
-  );
   const runMetricsByRunId = deriveRunMetricsByRunId({
     feed: props.feed,
     presentedFeed,
@@ -685,10 +580,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             completedSubagentsByRunId,
             collapsedCompletedRunIds,
             hasPendingApproval: props.hasPendingApproval === true,
-            lastCompletedAssistantMessageId,
             onOpenRunSteps: props.onOpenRunSteps,
-            onRetryAssistantReply: props.onRetryAssistantReply,
-            retryingAssistantReply: props.retryingAssistantReply === true,
+            retrySources: props.retrySources,
+            retryingMessageId: props.retryingMessageId ?? null,
             onResendUserMessage: props.onResendUserMessage,
             onInteractiveTouch: props.onInteractiveTouch,
             duoColumns,
@@ -765,7 +659,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             data={groupedFeed}
             extraData={{
               ...listAppearanceData,
-              lastCompletedAssistantMessageId,
               runMetricsByRunId,
             }}
             renderItem={renderItem}

@@ -135,7 +135,6 @@ export interface ThreadFeedProps {
   readonly sendingWithKeyboard?: boolean;
   readonly fitShortFeedToViewport?: boolean;
   readonly topOverlayInset?: number;
-  readonly topOverlayCoversTop?: boolean;
   readonly contentBottomInset?: number;
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly contentMaxWidth?: number;
@@ -151,8 +150,8 @@ export interface ThreadFeedProps {
   readonly onOpenSteps?: (() => void) | undefined;
   readonly runDurationMsByRunId?: ReadonlyMap<RunId, number>;
   readonly onOpenRunSteps?: ((runId: RunId) => void) | undefined;
-  readonly onRetryAssistantReply?: (() => void) | undefined;
-  readonly retryingAssistantReply?: boolean;
+  readonly retrySources: ReadonlyMap<RunId, ThreadFeedMessage>;
+  readonly retryingMessageId?: MessageId | null;
   readonly onResendUserMessage?: ((message: ThreadFeedMessage) => void) | undefined;
   readonly onInteractiveTouch?: (() => void) | undefined;
   readonly hasPendingApproval?: boolean | undefined;
@@ -276,10 +275,9 @@ export type ThreadFeedEntryRenderProps = Pick<
   readonly completedSubagentsByRunId: ReadonlyMap<RunId, ReadonlyArray<ThreadFeedActivity>>;
   readonly collapsedCompletedRunIds: ReadonlySet<RunId>;
   readonly hasPendingApproval: boolean;
-  readonly lastCompletedAssistantMessageId: string | null;
   readonly onOpenRunSteps?: ((runId: RunId) => void) | undefined;
-  readonly onRetryAssistantReply?: (() => void) | undefined;
-  readonly retryingAssistantReply: boolean;
+  readonly retrySources: ReadonlyMap<RunId, ThreadFeedMessage>;
+  readonly retryingMessageId: MessageId | null;
   readonly onResendUserMessage?: ((message: ThreadFeedMessage) => void) | undefined;
   readonly onInteractiveTouch?: (() => void) | undefined;
   readonly duoColumns: boolean;

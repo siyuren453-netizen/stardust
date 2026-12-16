@@ -484,7 +484,7 @@ function AssistantSettingsForm(props: {
                   <Text className="text-base text-foreground">{title}</Text>
                   {values.length ? (
                     <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                      {values.join(" · ")}
+                      {values.join("  ")}
                     </Text>
                   ) : null}
                 </View>

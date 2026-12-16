@@ -2,7 +2,6 @@ import { ToolHost } from "../layout/workspace/ToolHost";
 import { serializeDiscussionRoomToRemoteRecord } from "@t3tools/shared/custom/group-rooms";
 import { DiscussionRuntimePanel } from "./DiscussionRuntimePanel";
 import { DiscussionMembersSheet } from "./DiscussionMembersSheet";
-import { pickBotMascotForSeed, mascotAvatar } from "@t3tools/shared/custom/orca-bot-mascots";
 import { useMobileBotClient, useMobileBotDirectory } from "../../custom/use-mobile-bots";
 import { startOpeningEnvironmentThread } from "../../state/threads";
 import { GroupBotWorkItemsSheet } from "./GroupBotWorkItemsSheet";
@@ -49,7 +48,7 @@ import {
 } from "../../custom/customHttp";
 import { CreateDiscussionRoom } from "./CreateDiscussionRoom";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
-import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import { useMessageMarkdownStyles } from "../threads/feed/useMessageMarkdownStyles";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
@@ -161,7 +160,7 @@ function Discussion({
 }) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
-  const markdownStyles = useMarkdownPreviewStyles();
+  const markdownStyles = useMessageMarkdownStyles().assistant;
   const navigation = useNavigation();
   const preparedOption = usePreparedConnection(environmentId);
   const syncConnection = resolveCustomServerConnectionFromPrepared(
@@ -683,7 +682,7 @@ function Discussion({
     hostLabel,
     gt("Read-only"),
     gt("{done}/{max} rounds", { done: room.rounds.length, max: maxRounds }),
-  ].join(" · ");
+  ].join("  ");
 
   const memberChips: DiscussionMemberChipModel[] = room.members.map((member) => {
     const thread = threads.find(
@@ -712,7 +711,6 @@ function Discussion({
     return (
       <AssistantAvatarSvg
         seed={assistantId}
-        avatar={bot ? undefined : mascotAvatar(pickBotMascotForSeed(assistantId))}
         bot={bot}
         botClient={botClient}
         preset={assistantAvatarPreset(thread?.assistantProfile)}

@@ -1,13 +1,12 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { AuthOrchestrationOperateScope, ThreadId, type EnvironmentId } from "@t3tools/contracts";
-import { mascotAvatar, pickBotMascotForSeed } from "@t3tools/shared/custom/orca-bot-mascots";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable } from "react-native";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { AssistantAvatarSvg } from "../../custom/AssistantHubPanel";
-import { assistantAllowsDelegation } from "../../custom/assistantProfiles";
+import { assistantAllowsDelegation, assistantAvatarPreset } from "../../custom/assistantProfiles";
 import type { CustomServerConnection } from "../../custom/customHttp";
 import { useMobileBotClient, useMobileBotDirectory } from "../../custom/use-mobile-bots";
 import { cn } from "../../lib/cn";
@@ -82,11 +81,7 @@ export function CreateDiscussionRoom({
                   size={28}
                   bot={bots.find((bot) => bot.threadId === t.id)}
                   botClient={botClient}
-                  avatar={
-                    bots.some((bot) => bot.threadId === t.id)
-                      ? undefined
-                      : mascotAvatar(pickBotMascotForSeed(t.id))
-                  }
+                  preset={assistantAvatarPreset(t.assistantProfile)}
                 />
                 <Text className="ml-2 flex-1 text-foreground">{t.title}</Text>
                 <Text className="text-primary-text">{members.includes(t.id) ? "✓" : "○"}</Text>
