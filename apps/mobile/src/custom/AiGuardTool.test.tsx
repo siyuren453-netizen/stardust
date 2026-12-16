@@ -15,7 +15,28 @@ const probe = vi.hoisted(() => ({
   clean: vi.fn(),
   connection: { id: "mac", httpBaseUrl: "https://mac.example.org" },
 }));
-vi.mock("gt-react-native", () => ({ useLocale: () => "zh-CN" }));
+vi.mock("gt-react-native", async (importOriginal) => {
+  const { gtFallback } = await importOriginal<typeof import("gt-react-native")>();
+  const { default: en } = await import("../i18n/translations/en.json");
+  const { default: zh } = await import("../i18n/translations/zh.json");
+  const translations = new Map(
+    Object.entries(en).map(([key, source]) => [source, zh[key as keyof typeof zh]]),
+  );
+  return {
+    useLocale: () => "zh-CN",
+    useGT: () => (message: string, values: Record<string, string | number>) => {
+      const translated = translations.get(message);
+      return gtFallback(typeof translated === "string" ? translated : message, {
+        ...values,
+        $locale: "zh",
+      });
+    },
+  };
+});
+vi.mock("../components/ui/useBarInset", () => ({
+  useBarOverlap: () => 106,
+  useContentBottomInset: () => 90,
+}));
 vi.mock("../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
 vi.mock("../features/transfer/FileTransferRouteScreen", () => ({ FileTransferTool: () => null }));
 vi.mock("../features/metrics/SystemMetricsRouteScreen", () => ({ SystemMetricsTool: () => null }));
@@ -47,7 +68,17 @@ vi.mock("expo-file-system", () => ({
 }));
 vi.mock("react-native", () => ({
   Image: ({ source }: { source: string }) => <i data-brand={source} />,
-  View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  View: ({
+    children,
+    style,
+  }: {
+    children: ReactNode;
+    style?: { paddingTop?: number; paddingBottom?: number };
+  }) => (
+    <div style={{ paddingTop: style?.paddingTop, paddingBottom: style?.paddingBottom }}>
+      {children}
+    </div>
+  ),
   ScrollView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   Pressable: ({
     children,
@@ -453,9 +484,11 @@ it("lists every account, searches across providers and keeps only the selected d
     expect(el.textContent).toContain("剩余额度");
     expect(el.textContent).not.toContain("/ 100%");
     expect(button("Codex")?.getAttribute("aria-expanded")).toBe("true");
-    expect(button("Codex")?.textContent).toMatch(/6 个账号.*5 小时68%.*最早.*重置.*7 天64%/);
-    expect(button("Claude")?.textContent).toContain("待刷新");
-    expect(button("Devin")?.textContent).toContain("7 天64%");
+    expect(button("Codex")?.textContent).toMatch(
+      /6 个账号 · 4 个可用 · 1 个 5 小时额度用完 · 1 个异常.*5 小时剩 68%.*最早.*重置.*7 天剩 64%/,
+    );
+    expect(button("Claude")?.textContent).toContain("额度待更新");
+    expect(button("Devin")?.textContent).toContain("7 天剩 64%");
     expect(button("Devin")?.textContent).not.toContain("5 小时");
     for (const account of [
       "fixture-0@",
@@ -468,9 +501,10 @@ it("lists every account, searches across providers and keeps only the selected d
     }
     expect(el.textContent).not.toContain("重置券16");
     expect(el.textContent).not.toContain("fixture-1@example.org");
-    expect(button("fixture-0@")?.textContent).toMatch(/5 小时82%.*7 天64%/);
+    expect(button("fixture-0@")?.textContent).toMatch(/5 小时剩 82%.*7 天剩 64%/);
     expect(el.textContent).not.toContain("运行中");
-    expect(el.textContent).toContain("5 小时已用完");
+    expect(button("fixture-2@")?.textContent).toContain("5 小时已用完");
+    expect(button("fixture-2@")?.textContent).not.toContain("0%");
     expect(el.querySelector("aside")).toBeNull();
     const search = el.querySelector("input")!;
     const filter = (query: string) =>
@@ -531,6 +565,44 @@ it("lists every account, searches across providers and keeps only the selected d
     vi.unstubAllGlobals();
   }
 });
+it("groups problems before available accounts and orders each group by its tighter quota", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const data = await status(20).json();
+  const accounts = [
+    { name: "unused", state: "冷号", five: { used: 0 } },
+    { name: "low", five: { used: 81 } },
+    { name: "busy", stats: { count: 100, errors: 42, success: 58, limited: 0 } },
+    { name: "empty", state: "周额度用完", week: { used: 100 } },
+    { name: "login", state: "登录失效", week: { used: 95 } },
+    { name: "unknown", week: { used: 0, stale: true } },
+  ].map((a) => ({ ...data.accounts[0], ready: true, five: { used: 25 }, id: a.name, ...a }));
+  probe.call.mockReset().mockResolvedValue({ ok: true, json: async () => ({ ...data, accounts }) });
+  try {
+    await act(async () => root.render(<AiGuardTool />));
+    const buttons = Array.from(el.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"));
+    expect(buttons[0]?.textContent).toContain(
+      "6 个账号 · 2 个可用 · 1 个周额度用完 · 2 个异常 · 1 个待更新",
+    );
+    expect(buttons.slice(1).map((b) => b.textContent?.match(/^[a-z]+/)?.[0])).toEqual([
+      "login",
+      "busy",
+      "empty",
+      "unknown",
+      "low",
+      "unused",
+    ]);
+    expect(el.textContent).toContain("本轮未使用");
+    expect(el.textContent).toContain("近 24 小时有 42% 的请求因服务繁忙失败");
+    await act(async () => buttons[2]?.click());
+    expect(el.textContent).not.toMatch(/冷号|529|待刷新|429 限流/);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it("invalidates a provider total as soon as any account window resets without a network refresh", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
@@ -561,13 +633,15 @@ it("invalidates a provider total as soon as any account window resets without a 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
-    expect(provider()?.textContent).toContain("待刷新");
+    expect(provider()?.textContent).toContain("3 个可用 · 1 个待更新");
+    expect(provider()?.textContent).toContain("已重置，待更新");
     expect(el.textContent?.match(/67%/g)).toHaveLength(3);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     expect(el.textContent).not.toContain("67%");
-    expect(provider()?.textContent).toContain("待刷新");
+    expect(provider()?.textContent).toContain("0 个可用 · 4 个待更新");
+    expect(provider()?.textContent).toContain("已重置，待更新");
     expect(probe.call).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
@@ -601,7 +675,8 @@ it("does not show full quota for stale, unread or reset windows", async () => {
       b.textContent?.startsWith("Codex"),
     );
     expect(provider?.textContent).not.toMatch(/67%|100%|88%|NaN%/);
-    expect(provider?.textContent?.match(/待刷新/g)).toHaveLength(2);
+    expect(provider?.textContent?.match(/额度待更新/g)).toHaveLength(2);
+    expect(el.textContent?.match(/已重置，待更新/g)).toHaveLength(1);
     expect(el.textContent).toContain("67%");
     expect(el.textContent).not.toMatch(/100%|88%|NaN%/);
   } finally {
@@ -637,17 +712,17 @@ it("uses the overview scroll insets once and renders native account groups witho
     );
     expect(probe.scroll).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        contentInsetAdjustmentBehavior: "automatic",
-        contentContainerStyle: expect.objectContaining({ paddingTop: 4, paddingBottom: 120 }),
+        contentInsetAdjustmentBehavior: "never",
+        contentContainerStyle: expect.objectContaining({ paddingTop: 4, paddingBottom: 12 }),
       }),
     );
+    const viewport = el.querySelector("main")?.parentElement;
+    expect(viewport?.style.paddingTop).toBe("106px");
+    expect(viewport?.style.paddingBottom).toBe("98px");
     expect(el.querySelector("main")?.firstElementChild?.tagName).toBe("NAV");
     expect(Array.from(el.querySelectorAll("i"), (e) => e.getAttribute("data-brand"))).toEqual([
       "codex",
-      "codex",
       "claudeAgent",
-      "claudeAgent",
-      "devin",
       "devin",
     ]);
     expect(el.textContent).toContain("67%");
@@ -890,10 +965,10 @@ it("weights Codex plans without omitting exhausted accounts, and never presents 
     await act(async () => root.render(<WorkspaceExtraTab tab="aiGuard" />));
     const find = (name: string) =>
       Array.from(el.querySelectorAll("button")).find((b) => b.textContent?.startsWith(name));
-    expect(find("Codex")?.textContent).toMatch(/5 小时17%.*7 天数据不全/);
-    expect(find("Claude")?.textContent).toContain("7 天0%");
+    expect(find("Codex")?.textContent).toMatch(/5 小时剩 17%.*7 天数据不全/);
+    expect(find("Claude")?.textContent).toContain("7 天已用完");
     expect(find("Claude")?.textContent).not.toContain("5 小时");
-    expect(el.textContent).not.toContain("可用");
+    expect(find("Claude")?.textContent).toContain("0 个可用 · 1 个周额度用完");
     expect(probe.call).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());

@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useLocale } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import {
   accountDetails,
   accountTitle,
@@ -30,6 +30,8 @@ import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { GuardSheet } from "./GuardSheet";
 import { GuardAccountIcon } from "./GuardAccountIcon";
+import { guardStateLabel } from "./guardAccountStatus";
+import { useBarOverlap, useContentBottomInset } from "../components/ui/useBarInset";
 import { GuardQuotaOverview } from "./GuardQuotaOverview";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
@@ -172,6 +174,7 @@ function AccountDetails({
 }
 function Warm({ c, state, data }: Controls) {
   const text = guardText(useLocale());
+  const gt = useGT();
   const schedule = [
     data.config.daily ? data.config.time : null,
     data.config.reset ? text("After reset") : null,
@@ -203,7 +206,7 @@ function Warm({ c, state, data }: Controls) {
         <View style={{ ...row, columnGap: 20, paddingVertical: 7, flexWrap: "wrap" }}>
           <Link label={text("Warm up all")} disabled={busy} onPress={() => c.warm("all")} />
           <Link
-            label={text("Warm up cold accounts only")}
+            label={gt("Warm up unused accounts only")}
             disabled={busy}
             onPress={() => c.warm("cold")}
           />
@@ -227,7 +230,7 @@ function Warm({ c, state, data }: Controls) {
             <Text className="min-w-0 flex-1" numberOfLines={1} ellipsizeMode="middle">
               {accountTitle(a)}
             </Text>
-            <Text style={{ fontSize: 12, color: t.t2 }}>{a.state}</Text>
+            <Text style={{ fontSize: 12, color: t.t2 }}>{guardStateLabel(a.state, gt)}</Text>
             <Link
               label={text("Warm up")}
               disabled={!warmAvailable(a) || busy}
@@ -264,7 +267,8 @@ function Warm({ c, state, data }: Controls) {
                   {x.account}
                 </Text>
                 <Text style={{ color: t.t3, fontSize: 12 }}>
-                  {guardDate(x.at)} · {warmLabel(x)}
+                  {guardDate(x.at)} ·{" "}
+                  {!x.dry && x.mode === "cold" ? gt("Unused accounts") : warmLabel(x)}
                 </Text>
               </View>
               <Text style={{ fontSize: 12, color: x.skip || x.dry ? t.t2 : x.ok ? t.ok : t.bad }}>
@@ -557,6 +561,7 @@ function GuardClient({
   computer: string;
 }) {
   const locale = useLocale();
+  const gt = useGT();
   const text = useMemo(() => guardText(locale), [locale]);
   const active = useTabScreenActive();
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
@@ -613,20 +618,23 @@ function GuardClient({
   const [refreshing, setRefreshing] = useState(false);
   const { data } = state;
   const feedback = !state.form && (state.error || state.message);
-  const clearance = Math.max(bottom + 22, insets.bottom + 32);
+  const top = useBarOverlap();
+  const clearance = Math.max(bottom, insets.bottom, useContentBottomInset());
   const props = data ? { c, data, state } : null;
   return (
-    <View style={{ flex: 1, backgroundColor: t.bgCanvas }}>
+    <View
+      style={{ flex: 1, backgroundColor: t.bgCanvas, paddingTop: top, paddingBottom: clearance }}
+    >
       <ScreenScrollView
         key={state.tab}
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerStyle={{
           paddingHorizontal: 17,
           paddingTop: 4,
-          paddingBottom: feedback ? 10 : clearance,
+          paddingBottom: 12,
           gap: 10,
         }}
         refreshControl={
@@ -657,7 +665,14 @@ function GuardClient({
                 <AccountDetails
                   {...props}
                   a={a}
-                  rows={accountDetails(a, { ...visible, resets: true })}
+                  rows={accountDetails(
+                    a,
+                    { ...visible, resets: true },
+                    {
+                      overload: gt("Failed due to service overload"),
+                      limited: gt("Requests over the rate limit"),
+                    },
+                  )}
                 />
               )}
             />
@@ -706,7 +721,7 @@ function GuardClient({
             ...space,
             paddingHorizontal: 17,
             paddingTop: 8,
-            paddingBottom: clearance,
+            paddingBottom: 8,
             backgroundColor: t.surfaceCardSolid,
             borderTopWidth: StyleSheet.hairlineWidth,
             borderTopColor: t.hairline,

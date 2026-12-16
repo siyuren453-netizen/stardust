@@ -502,11 +502,14 @@ export function guardIssueNeedsAttention(issue: string) {
   return Boolean(issue) && issue !== "冷号";
 }
 
-export function guardIssue(a: GuardAccount) {
+export function guardIssue(
+  a: GuardAccount,
+  overload = (percent: number) => "529 异常 " + percent + "%",
+) {
   if (!["运行中", "刚点火"].includes(a.state)) return a.state;
   const s = a.stats;
   if (s?.count && s.errors / s.count >= 0.05)
-    return "529 异常 " + Math.round((100 * s.errors) / s.count) + "%";
+    return overload(Math.round((100 * s.errors) / s.count));
   return "";
 }
 export function guardRemaining(w: GuardWindow, passed: boolean) {
@@ -538,6 +541,7 @@ function reset(w: GuardWindow) {
 export function accountDetails(
   a: GuardAccount,
   visible: { title: string; plan: boolean; resets: boolean; status?: string },
+  labels = { overload: "529 异常", limited: "429 限流" },
 ) {
   const stats = a.stats;
   const rows: string[][] = [];
@@ -558,8 +562,8 @@ export function accountDetails(
     rows.push(
       ["近 24 小时", stats.count + " 次请求"],
       ["成功率", ((stats.success * 100) / stats.count).toFixed(1) + "%"],
-      ["529 异常", ((stats.errors * 100) / stats.count).toFixed(1) + "%"],
-      ["429 限流", stats.limited + " 次"],
+      [labels.overload, ((stats.errors * 100) / stats.count).toFixed(1) + "%"],
+      [labels.limited, stats.limited + " 次"],
     );
   return rows;
 }

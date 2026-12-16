@@ -1,24 +1,26 @@
-import { useLocale } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import {
   accountTitle,
   guardText,
   guardBrands,
   guardGroups,
-  guardIssue,
-  guardIssueNeedsAttention,
-  guardRemaining,
   guardSummary,
   type GuardAccount,
   type GuardOverview,
-  type GuardWindow,
 } from "@t3tools/shared/custom/guard";
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../components/ui/AppText";
 import { useNowMinuteMs } from "../lib/clock";
-import { CODEX_PLAN_WEIGHT } from "./codexPlanWeight";
+import {
+  accountSummary,
+  compareAccounts,
+  describeAccount,
+  type Account,
+  type WindowReading,
+} from "./guardAccountStatus";
 import { Card } from "./GuardLayout";
 import { GuardAccountIcon } from "./GuardAccountIcon";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
@@ -68,37 +70,12 @@ function countdown(ms: number, text: Copy) {
   return text("Resets in {duration}", { duration });
 }
 type Copy = ReturnType<typeof guardText>;
-type WindowReading = { left: number | null; at: number };
-type MeterValue = { left: number | string; reset: string };
+type MeterValue = { left: number | string; reset?: string };
+type Translate = ReturnType<typeof useGT>;
 
-function readWindow(w: GuardWindow | undefined, now: number): WindowReading | undefined {
-  if (!w) return undefined;
-  const at = time(w.resetsAt);
-  const valid = guardRemaining(w, at <= now) !== null && w.used != null && w.used >= 0;
-  // Round once after weighting the windows, not once per account.
-  return { left: valid && w.used != null ? Math.max(0, 100 - w.used) : null, at };
+function quotaPending(reading: WindowReading, gt: Translate) {
+  return reading.reset ? gt("Reset, awaiting update") : gt("Quota update pending");
 }
-
-function describeAccount(a: GuardAccount, now: number, text: Copy) {
-  const five = readWindow(a.five, now),
-    week = readWindow(a.week, now);
-  const expired = time(a.until) <= now || a.state === "已到期";
-  const rawIssue = guardIssue(a);
-  let issue = rawIssue;
-  if (expired) issue = text("Expired");
-  else if (issue === "5h 限流")
-    issue = five?.left === null ? text("Refresh due") : text("5-hour quota exhausted");
-  else if (issue === "周额度用完" && week?.left === null) issue = text("Refresh due");
-  const plan = (a.plan ?? "")
-    .trim()
-    .replace(/^ChatGPT\s+/i, "")
-    .replace(/\s+Subscription$/i, "");
-  const capacity =
-    a.provider === "codex" ? CODEX_PLAN_WEIGHT[`ChatGPT ${plan} Subscription`] : undefined;
-  return { a, five, week, issue, rawIssue, expired, plan, capacity };
-}
-
-type Account = ReturnType<typeof describeAccount>;
 
 function resetAt(at: number, now: number, first: boolean, text: Copy) {
   if (!Number.isFinite(at)) return text("Reset unknown");
@@ -117,47 +94,37 @@ function summarize(
   average: boolean,
   now: number,
   text: Copy,
+  gt: Translate,
 ): MeterValue | undefined {
   let total = 0,
     remaining = 0,
     reset = Infinity,
     reported = 0;
+  let pendingReset = false;
   for (const account of accounts) {
     const reading = account[key];
     if (!reading) continue;
-    if (reading.left == null) return { left: text("Refresh due"), reset: "" };
+    if (reading.left == null) {
+      if (!reading.reset) return { left: gt("Quota update pending") };
+      pendingReset = true;
+      continue;
+    }
     reported++;
     const weight = average ? 1 : (account.capacity ?? 1);
     total += weight;
     remaining += reading.left * weight;
     if (reading.at < reset) reset = reading.at;
   }
+  if (pendingReset) return { left: gt("Reset, awaiting update") };
   if (!reported) return undefined;
   if (reported !== accounts.length) return { left: text("Incomplete data"), reset: "" };
-  return { left: Math.round(remaining / total), reset: resetAt(reset, now, reported > 1, text) };
+  return { left: remaining / total, reset: resetAt(reset, now, reported > 1, text) };
 }
 
-function Balance({ label, reading }: { label: string; reading?: WindowReading | undefined }) {
-  const t = useGlimmerDepthTokens();
-  const text = guardText(useLocale());
-  if (!reading) return null;
-  const left = reading.left === null ? null : Math.round(reading.left);
-  return (
-    <View style={{ ...row, gap: 4 }}>
-      <Text style={{ fontSize: 13, color: t.t2 }}>{label}</Text>
-      <Text
-        className="tabular-nums"
-        style={{
-          fontSize: 13,
-          fontWeight: "600",
-          color: left === null ? t.statusWarnColor : left <= 10 ? t.paceOverText : t.t1,
-        }}
-      >
-        {left === null ? text("Refresh due") : `${left}%`}
-      </Text>
-    </View>
-  );
+function balance(reading: WindowReading | undefined, gt: Translate) {
+  return reading ? { left: reading.left ?? quotaPending(reading, gt) } : undefined;
 }
+
 function Reset({
   label,
   reading,
@@ -177,11 +144,19 @@ function Reset({
   );
 }
 
-function Meter({ title, value }: { title: string; value: MeterValue }) {
+function Meter({ title, value, compact }: { title: string; value: MeterValue; compact: boolean }) {
+  const gt = useGT();
   const t = useGlimmerDepthTokens();
   const { left, reset } = value;
   const amount = typeof left === "number" ? left : null;
-  const color = amount === null ? t.statusWarnColor : amount <= 10 ? t.paceOverText : t.t1;
+  const color = amount === null ? t.statusWarnColor : amount === 0 ? t.statusErrorColor : t.t1;
+  const label =
+    amount === null
+      ? left
+      : amount === 0
+        ? gt("Used up")
+        : gt("{percent}% left", { percent: amount < 1 ? "<1" : Math.round(amount) });
+  const height = compact ? 4 : 5;
   return (
     <View style={{ flexGrow: 1, flexBasis: 115, gap: 4 }}>
       <View
@@ -198,22 +173,22 @@ function Meter({ title, value }: { title: string; value: MeterValue }) {
           className="tabular-nums"
           style={{
             flexShrink: 1,
-            fontSize: amount === null ? 13 : 20,
+            fontSize: amount === null ? 13 : compact ? 14 : 16,
             fontWeight: amount === null ? "500" : "700",
             color,
           }}
         >
-          {amount === null ? left : `${amount}%`}
+          {label}
         </Text>
       </View>
       {amount !== null ? (
-        <View style={{ height: 5, borderRadius: 3, backgroundColor: t.trackBg }}>
+        <View style={{ height, borderRadius: 3, backgroundColor: t.trackBg }}>
           <View
             style={{
-              height: 5,
+              height,
               width: `${amount}%`,
               borderRadius: 3,
-              backgroundColor: amount <= 10 ? t.bad : t.ok,
+              backgroundColor: amount <= 10 ? t.warn : t.ok,
             }}
           />
         </View>
@@ -227,10 +202,12 @@ function Windows({
   five,
   week,
   empty,
+  compact = false,
 }: {
+  compact?: boolean;
   five: MeterValue | undefined;
   week: MeterValue | undefined;
-  empty?: string;
+  empty?: string | undefined;
 }) {
   const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
@@ -239,8 +216,8 @@ function Windows({
   }
   return (
     <View style={{ ...row, flexWrap: "wrap", columnGap: 14, alignItems: "flex-start" }}>
-      {five ? <Meter title={text("5 hours")} value={five} /> : null}
-      {week ? <Meter title={text("7 days")} value={week} /> : null}
+      {five ? <Meter compact={compact} title={text("5 hours")} value={five} /> : null}
+      {week ? <Meter compact={compact} title={text("7 days")} value={week} /> : null}
     </View>
   );
 }
@@ -278,6 +255,7 @@ function ProviderCard({
 }) {
   const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
+  const gt = useGT();
   const [showAccounts, setShowAccounts] = useState(true);
   const single = accounts.length === 1 ? accounts[0] : undefined;
   const current = accounts.filter((a) => !a.expired);
@@ -286,7 +264,6 @@ function ProviderCard({
   const average =
     current.length > 1 && (plans.length !== 1 || !plans[0]) && current.some((a) => !a.capacity);
   const planLabel = single ? single.plan : average ? text("Account average") : plans.join(" / ");
-  const count = single ? "" : text("{count} accounts", { count: accounts.length });
   const divider = { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.hairlineStrong };
   return (
     <Card>
@@ -310,10 +287,8 @@ function ProviderCard({
             <Text style={{ color: t.t1, fontSize: 17, fontWeight: "600" }}>
               {guardBrands[provider]}
             </Text>
-            {count || planLabel ? (
-              <Text style={{ flexShrink: 1, fontSize: 13, color: t.t2 }}>
-                {[count, planLabel].filter(Boolean).join(" · ")}
-              </Text>
+            {planLabel ? (
+              <Text style={{ flexShrink: 1, fontSize: 13, color: t.t2 }}>{planLabel}</Text>
             ) : null}
           </View>
           <SymbolView
@@ -322,20 +297,28 @@ function ProviderCard({
             tintColorClassName="accent-icon-muted"
           />
         </View>
-        <View style={{ paddingBottom: 10 }}>
+        <View style={{ paddingBottom: 12, gap: 9 }}>
+          <Text style={{ color: t.t1, fontSize: 14, fontWeight: "600" }}>
+            {accountSummary(accounts, gt)}
+          </Text>
           <Windows
-            five={summarize(current, "five", average, now, text)}
-            week={summarize(current, "week", average, now, text)}
-            empty={text(current.length ? "No quota information" : "Expired")}
+            five={summarize(current, "five", average, now, text, gt)}
+            week={summarize(current, "week", average, now, text, gt)}
+            empty={current.length ? text("No quota information") : undefined}
           />
         </View>
       </Pressable>
       {showAccounts
-        ? matches.map(({ a, five, week, issue, rawIssue, expired, plan }) => {
+        ? matches.map(({ a, five, week, group, label, expired, plan }) => {
             const open = expandedAccount === a.id;
             const title = data.notes[a.id]?.trim() || accountTitle(a);
-            const attention = guardIssueNeedsAttention(issue);
-            const status = issue;
+            const dot = group === "available" ? t.ok : group === "pending" ? t.warn : t.bad;
+            const color =
+              group === "available"
+                ? t.t2
+                : group === "pending"
+                  ? t.statusWarnColor
+                  : t.statusErrorColor;
             return (
               <View key={a.id} style={divider}>
                 <Pressable
@@ -349,55 +332,38 @@ function ProviderCard({
                     opacity: pressed ? 0.65 : 1,
                   })}
                 >
-                  <View style={{ ...row, gap: 10 }}>
-                    <GuardAccountIcon provider={a.provider} size={19} />
-                    <View style={{ flex: 1, gap: 4 }}>
+                  <View style={{ gap: 7 }}>
+                    <View style={{ ...row, gap: 8 }}>
+                      <View
+                        style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }}
+                      />
                       <Text
                         numberOfLines={open ? undefined : 1}
                         ellipsizeMode="middle"
-                        style={{ color: t.t1, fontSize: 15, fontWeight: "500" }}
+                        style={{ flex: 1, color: t.t1, fontSize: 14, fontWeight: "500" }}
                       >
                         {title}
                       </Text>
-                      <View style={{ ...row, flexWrap: "wrap", columnGap: 12, rowGap: 3 }}>
-                        {!single && !expired ? (
-                          <>
-                            <Balance label={text("5 hours")} reading={five} />
-                            <Balance label={text("7 days")} reading={week} />
-                            {!five && !week ? (
-                              <Text style={{ fontSize: 13, color: t.t2 }}>
-                                {text("No quota information")}
-                              </Text>
-                            ) : null}
-                          </>
-                        ) : null}
-                        {status ? (
-                          <Text
-                            style={{
-                              flexShrink: 1,
-                              fontSize: 12,
-                              fontWeight: attention ? "500" : "400",
-                              color: attention ? t.paceOverText : t.t2,
-                            }}
-                          >
-                            {status}
-                          </Text>
-                        ) : null}
-                        {!single && plan && (open || !status) ? (
-                          <Text
-                            numberOfLines={1}
-                            style={{ color: t.t2, fontSize: 12, flexShrink: 1 }}
-                          >
-                            {plan}
-                          </Text>
-                        ) : null}
-                      </View>
+                      {!single && plan && (open || plans.length > 1) ? (
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: t.t2, fontSize: 13, maxWidth: "40%" }}
+                        >
+                          {plan}
+                        </Text>
+                      ) : null}
                     </View>
-                    <SymbolView
-                      name={open ? "chevron.down" : "chevron.right"}
-                      size={12}
-                      tintColorClassName="accent-icon-muted"
-                    />
+                    {label ? (
+                      <Text style={{ color, fontSize: 14, fontWeight: "600" }}>{label}</Text>
+                    ) : null}
+                    {!single && !expired ? (
+                      <Windows
+                        compact
+                        five={balance(five, gt)}
+                        week={balance(week, gt)}
+                        empty={text("No quota information")}
+                      />
+                    ) : null}
                   </View>
                   {open && !expired ? (
                     <View style={{ ...row, flexWrap: "wrap", marginTop: 6, columnGap: 14 }}>
@@ -406,7 +372,7 @@ function ProviderCard({
                     </View>
                   ) : null}
                 </Pressable>
-                {open ? renderDetails(a, { title, plan: true, status: rawIssue || a.state }) : null}
+                {open ? renderDetails(a, { title, plan: true, status: a.state }) : null}
               </View>
             );
           })
@@ -429,6 +395,7 @@ export function GuardQuotaOverview({
 }: Props) {
   const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
+  const gt = useGT();
   const now = useQuotaTime(data.accounts);
   const summary = guardSummary(data, stale);
   const [search, setSearch] = useState("");
@@ -545,7 +512,8 @@ export function GuardQuotaOverview({
       {guardGroups.map((provider) => {
         const accounts = data.accounts
           .filter((a) => a.provider === provider)
-          .map((a) => describeAccount(a, now, text));
+          .map((a) => describeAccount(a, now, gt))
+          .sort(compareAccounts);
         const matches = query ? accounts.filter(({ a }) => matchingAccounts.includes(a)) : accounts;
         return matches.length ? (
           <ProviderCard

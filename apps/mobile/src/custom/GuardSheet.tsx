@@ -1,4 +1,4 @@
-import { useLocale } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import {
   formDescription,
   guardFormTitle,
@@ -49,8 +49,14 @@ export function GuardSheet({
   state,
   data,
 }: { form: GuardForm } & { c: GuardController; state: GuardView; data: GuardOverview }) {
+  const gt = useGT();
   const text = guardText(useLocale());
   const [fields, set] = useState(() => guardDefaults(form, data.notes));
+  const formFields = guardFields(form, fields).map((field) =>
+    form.kind === "config" && field.key === "reset"
+      ? { ...field, label: gt("Warm up unused accounts after the 5-hour reset") }
+      : field,
+  );
   const [backup, saveBackup] = useState<unknown>();
   const update = (key: string, value: string) => set((prev) => ({ ...prev, [key]: value }));
   async function pick() {
@@ -111,7 +117,7 @@ export function GuardSheet({
             ) : null}
           </>
         ) : null}
-        {guardFields(form, fields).map((f) => (
+        {formFields.map((f) => (
           <View key={f.key} style={{ gap: 5 }}>
             {f.type === "toggle" ? (
               <View style={{ ...space, minHeight: 44 }}>
