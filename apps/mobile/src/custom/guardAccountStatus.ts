@@ -9,7 +9,7 @@ import { CODEX_PLAN_WEIGHT } from "./codexPlanWeight";
 
 type Translate = ReturnType<typeof useGT>;
 const time = (value?: string) => (value ? Date.parse(value) : NaN);
-const priority = { issue: 0, week: 1, five: 2, pending: 3, available: 4 };
+const priority = { issue: 0, busy: 1, week: 2, five: 3, pending: 4, available: 5 };
 type Group = keyof typeof priority;
 
 function readWindow(w: GuardWindow | undefined, now: number) {
@@ -67,19 +67,23 @@ function accountStatus(
   gt: Translate,
 ): { group: Group; label: string } {
   if (expired) return { group: "issue", label: gt("Subscription expired") };
-  const issue = guardIssue(a, () => gt("Service busy"));
-  if (issue && !["冷号", "待刷新", "额度未知", "周额度用完", "5h 限流"].includes(a.state)) {
-    return { group: "issue", label: guardStateLabel(issue, gt) };
+  const issue = guardIssue(a);
+  if (issue?.kind === "busy") return { group: "busy", label: gt("Service busy") };
+  if (
+    issue?.kind === "state" &&
+    !["待刷新", "额度未知", "周额度用完", "5h 限流"].includes(issue.label)
+  ) {
+    return { group: "issue", label: guardStateLabel(issue.label, gt) };
   }
   if (week?.left === 0) return { group: "week", label: guardStateLabel("周额度用完", gt) };
   if (five?.left === 0) return { group: "five", label: guardStateLabel("5h 限流", gt) };
   if (week?.left === null || five?.left === null || (!five && !week)) {
     return { group: "pending", label: "" };
   }
-  if (issue && a.state !== "冷号") {
+  if (issue?.kind === "state") {
     return { group: "pending", label: gt("Quota update pending") };
   }
-  return { group: "available", label: guardStateLabel(issue, gt) };
+  return { group: "available", label: guardStateLabel(issue?.label ?? "", gt) };
 }
 
 export function describeAccount(a: GuardAccount, now: number, gt: Translate) {
@@ -121,7 +125,7 @@ export function compareAccounts(a: Account, b: Account) {
 }
 
 export function accountSummary(accounts: Account[], gt: Translate) {
-  const counts = { issue: 0, week: 0, five: 0, pending: 0, available: 0 };
+  const counts = { issue: 0, busy: 0, week: 0, five: 0, pending: 0, available: 0 };
   for (const account of accounts) counts[account.group]++;
   return [
     gt("{count} total", { count: accounts.length }),
@@ -129,6 +133,7 @@ export function accountSummary(accounts: Account[], gt: Translate) {
     counts.week && gt("Weekly limit: {count}", { count: counts.week }),
     counts.five && gt("5h limit: {count}", { count: counts.five }),
     counts.issue && gt("Issues: {count}", { count: counts.issue }),
+    counts.busy && gt("Busy: {count}", { count: counts.busy }),
     counts.pending && gt("Pending: {count}", { count: counts.pending }),
   ]
     .filter(Boolean)

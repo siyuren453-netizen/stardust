@@ -1742,6 +1742,7 @@
   "5ae0b288e686d7b9": "Weekly limit: {count}",
   "b94e88e9a6030109": "5h limit: {count}",
   "3391df2cab649167": "Issues: {count}",
+  "f214bbb92b593bbf": "Busy: {count}",
   "0fb13b2e4f8f3fec": "Pending: {count}",
   "70febd7782a3bf12": "Reset, no data",
   "39363ce8be526dd6": "Awaiting data",

@@ -242,7 +242,13 @@ export interface GuardAccount {
   five?: GuardWindow;
   week?: GuardWindow;
   slot?: GuardSlot;
-  stats?: { count: number; success: number; limited: number; errors: number };
+  stats?: {
+    count: number;
+    success: number;
+    limited: number;
+    errors: number;
+    recent?: { count: number; errors: number };
+  };
 }
 export interface GuardLogin {
   id: string;
@@ -498,19 +504,16 @@ function permissionSummary(s: GuardSlot) {
   return names.length ? "有允许记录：" + names.join("、") : "未发现位置、相机或麦克风的允许记录";
 }
 
-export function guardIssueNeedsAttention(issue: string) {
-  return Boolean(issue) && issue !== "冷号";
-}
-
-export function guardIssue(
-  a: GuardAccount,
-  overload = (percent: number) => "529 异常 " + percent + "%",
-) {
-  if (!["运行中", "刚点火"].includes(a.state)) return a.state;
-  const s = a.stats;
-  if (s?.count && s.errors / s.count >= 0.05)
-    return overload(Math.round((100 * s.errors) / s.count));
-  return "";
+export function guardIssue(a: GuardAccount) {
+  if (!a.state) return null;
+  if (a.state !== "运行中" && a.state !== "刚点火") {
+    return { kind: a.state === "冷号" ? "unused" : "state", label: a.state } as const;
+  }
+  const recent = a.stats?.recent;
+  if (recent?.count && recent.errors / recent.count >= 0.05) {
+    return { kind: "busy", percent: Math.round((100 * recent.errors) / recent.count) } as const;
+  }
+  return null;
 }
 export function guardRemaining(w: GuardWindow, passed: boolean) {
   if (

@@ -2903,6 +2903,7 @@
   "7b6319899a2bb9de": "未知的 IndexedDB 移除错误",
   "a0b511c077c861d8": "未知的 IndexedDB 游标错误",
   "5b6a217023d4c958": "此系统环境下无法使用桌面安全存储。",
+  "3d0bf29b129afb08": "服务繁忙（{percent}%）",
   "8683687a6e127aee": "微光首页",
   "10cf4b8e7ecc020b": "已超时",
   "4d71697ed52788cd": "已收尾 {count, plural, other {{count} 个会话}}",

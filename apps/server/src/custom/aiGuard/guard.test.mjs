@@ -251,16 +251,17 @@ test("导入跳过错站、失效绑定和无效密钥，不替换已有库", as
   await NodeAssert.rejects(service.run("importLogins", { items: [item, null] }));
   NodeAssert.deepEqual(await service.run("codes", {}), []);
 });
-test("24 小时内独立统计 200、529 和 429", () => {
+test("24 小时内独立统计 200、529 和 429，最近一小时单独计数", () => {
   const now = 1_735_689_600_000,
     events = [200, 529, 529, 429, 500].map((status, i) => ({
       status,
       provider: "codex",
       providerAccount: "A",
-      t: new Date(now - (i === 4 ? 86400000 : i)).toISOString(),
+      t: new Date(now - [0, 3599999, 3600000, 1, 86400000][i]).toISOString(),
     }));
   const s = usage(events, now).get("codex/a");
   NodeAssert.deepEqual([s.count, s.success, s.errors, s.limited], [4, 1, 2, 1]);
+  NodeAssert.deepEqual(s.recent, { count: 3, errors: 1 });
 });
 test("主动刷新只查询已有平台，共用一次读取，部分失败仍带回更新后的额度", async (t) => {
   const dir = temp(t);

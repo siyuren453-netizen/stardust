@@ -327,12 +327,7 @@ function ProviderCard({
           />
         </View>
         <View style={{ paddingBottom: 12, gap: 9 }}>
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.8}
-            style={{ color: t.t1, fontSize: 13, fontWeight: "500" }}
-          >
+          <Text style={{ color: t.t1, fontSize: 13, fontWeight: "500" }}>
             {accountSummary(accounts, gt)}
           </Text>
           <Windows
@@ -348,13 +343,16 @@ function ProviderCard({
             const showPlan = !!plan && plan.toLowerCase() !== commonPlan;
             const showStatus = !!label && (open || group !== "available");
             const title = data.notes[a.id]?.trim() || accountTitle(a);
-            const dot = group === "available" ? t.ok : group === "pending" ? t.warn : t.bad;
+            const warning = group === "busy" || group === "pending";
+            const dot = group === "available" ? t.ok : warning ? t.warn : t.bad;
             const color =
               group === "available"
                 ? t.t2
                 : group === "pending"
                   ? t.statusWarnColor
-                  : t.statusErrorColor;
+                  : group === "busy"
+                    ? t.warn
+                    : t.statusErrorColor;
             return (
               <View key={a.id} style={divider}>
                 <Pressable

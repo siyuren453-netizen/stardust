@@ -2900,6 +2900,7 @@
   "7b6319899a2bb9de": "Unbekannter IndexedDB-Fehler beim Entfernen",
   "a0b511c077c861d8": "Unbekannter IndexedDB-Cursorfehler",
   "5b6a217023d4c958": "Der sichere Desktop-Speicher ist in diesem Systemkontext nicht verfügbar.",
+  "3d0bf29b129afb08": "Dienst ausgelastet ({percent} %)",
   "8683687a6e127aee": "Stardust Startseite",
   "10cf4b8e7ecc020b": "Zeitüberschreitung",
   "4d71697ed52788cd": "{count, plural, one {{count} Thread} other {{count} Threads}} erledigt",

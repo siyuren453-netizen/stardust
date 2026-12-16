@@ -1,4 +1,4 @@
-import { useLocale } from "gt-react";
+import { useGT, useLocale } from "gt-react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import {
   ChevronDownIcon,
@@ -32,7 +32,6 @@ import {
   guardFields,
   guardGroups,
   guardIssue,
-  guardIssueNeedsAttention,
   guardRemaining,
   guardSummary,
   guardTabs,
@@ -176,11 +175,16 @@ function LoginActions({ entry, c, state }: { entry: GuardLogin } & Pick<Controls
   );
 }
 function AccountRow({ account: a, c, data, state }: Controls & { account: GuardAccount }) {
+  const gt = useGT();
   const text = guardText(useLocale());
   const open = state.expandedAccount === a.id;
   const entry = data.codes.find((x) => x.account === a.ref);
   const name = data.notes[a.id]?.trim() || accountTitle(a);
   const issue = guardIssue(a);
+  const status =
+    issue?.kind === "busy"
+      ? gt("Service busy ({percent}%)", { percent: issue.percent })
+      : (issue?.label ?? "");
   const five = useRemaining(a.five);
   const week = useRemaining(a.week);
   const { five: shortWindow, week: longWindow, ...details } = a;
@@ -191,7 +195,7 @@ function AccountRow({ account: a, c, data, state }: Controls & { account: GuardA
           ...(shortWindow?.resetsAt && five !== null ? { five: shortWindow } : {}),
           ...(longWindow?.resetsAt && week !== null ? { week: longWindow } : {}),
         },
-        { title: name, plan: false, resets: false, status: issue },
+        { title: name, plan: false, resets: false, status },
       )
     : [];
   return (
@@ -211,16 +215,16 @@ function AccountRow({ account: a, c, data, state }: Controls & { account: GuardA
             >
               {name}
             </span>
-            {issue ? (
+            {status ? (
               <span
                 className={
                   "max-w-1/2 shrink-0 wrap-anywhere text-xs " +
-                  (guardIssueNeedsAttention(issue)
-                    ? "rounded-md bg-(--glimmer-warn-soft) px-1.5 py-0.5 font-medium text-(--glimmer-warn)"
-                    : "text-muted-foreground")
+                  (issue?.kind === "unused"
+                    ? "text-muted-foreground"
+                    : "rounded-md bg-(--glimmer-warn-soft) px-1.5 py-0.5 font-medium text-(--glimmer-warn)")
                 }
               >
-                {issue}
+                {status}
               </span>
             ) : null}
           </span>

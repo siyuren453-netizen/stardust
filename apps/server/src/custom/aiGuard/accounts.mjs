@@ -93,6 +93,7 @@ export function lines(file) {
 }
 export function usage(data, now = Date.now()) {
   const stats = new Map();
+  const recentSince = now - 3600000;
   for (const x of data) {
     const t = Date.parse(x?.t);
     if (!(t > now - 86400000 && t <= now) || !x.providerAccount) continue;
@@ -104,6 +105,7 @@ export function usage(data, now = Date.now()) {
       limited: 0,
       last429: 0,
       lastOK: 0,
+      recent: { count: 0, errors: 0 },
     };
     s.count++;
     if (x.status === 200) {
@@ -111,6 +113,10 @@ export function usage(data, now = Date.now()) {
       s.lastOK = Math.max(t, s.lastOK);
     }
     if (x.status === 529) s.errors++;
+    if (t > recentSince) {
+      s.recent.count++;
+      if (x.status === 529) s.recent.errors++;
+    }
     if (x.status === 429) {
       s.limited++;
       s.last429 = Math.max(t, s.last429);

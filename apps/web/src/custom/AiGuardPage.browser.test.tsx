@@ -87,6 +87,16 @@ vi.mock("./customHttpClient", () => ({
           plan: "Pro",
           ready: true,
           state: i === 6 ? "守卫未就绪" : "运行中",
+          stats:
+            i === 4
+              ? {
+                  count: 100,
+                  errors: 42,
+                  success: 58,
+                  limited: 0,
+                  recent: { count: 10, errors: 1 },
+                }
+              : undefined,
           week: { used: 20, resetsAt: i === 6 ? "2099-01-02T03:00:00Z" : undefined },
           five: {
             used: 30,
@@ -214,6 +224,7 @@ it("shows every account with its provider mark and opens just one set of details
   expect(saveActions.elements()).toHaveLength(0);
   expect(screen.container.textContent).not.toContain("运行中");
   const codex = page.getByRole("button", { name: /^Codex/ });
+  await expect.element(page.getByText("服务繁忙（10%）")).toBeVisible();
   const issue = page.getByRole("button", { name: /sample6@example.org/ });
   await expect.element(issue.getByText("守卫未就绪")).toBeVisible();
   expect(issue.element().textContent).toMatch(/5 小时\s*70%/);

@@ -2898,6 +2898,7 @@
   "7b6319899a2bb9de": "알 수 없는 IndexedDB 제거 오류",
   "a0b511c077c861d8": "알 수 없는 IndexedDB 커서 오류",
   "5b6a217023d4c958": "이 시스템 컨텍스트에서는 데스크톱 보안 저장소를 사용할 수 없습니다.",
+  "3d0bf29b129afb08": "서비스 혼잡 ({percent}%)",
   "8683687a6e127aee": "Stardust 홈",
   "10cf4b8e7ecc020b": "시간 초과",
   "4d71697ed52788cd": "{count, plural, other {스레드 {count}개}} 정리함",

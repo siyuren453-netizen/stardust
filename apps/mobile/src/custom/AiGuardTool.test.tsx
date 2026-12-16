@@ -581,8 +581,15 @@ it("groups problems before available accounts and orders each group by its tight
   const data = await status(20).json();
   const accounts = [
     { name: "unused", state: "冷号", five: { used: 0 } },
-    { name: "low", five: { used: 81 } },
-    { name: "busy", stats: { count: 100, errors: 42, success: 58, limited: 0 } },
+    {
+      name: "recovered",
+      five: { used: 81 },
+      stats: { count: 100, errors: 42, success: 58, limited: 0, recent: { count: 10, errors: 0 } },
+    },
+    {
+      name: "busy",
+      stats: { count: 100, errors: 42, success: 58, limited: 0, recent: { count: 10, errors: 1 } },
+    },
     { name: "empty", state: "周额度用完", week: { used: 100 } },
     { name: "login", state: "登录失效", week: { used: 95 } },
     { name: "unknown", week: { used: 0, stale: true } },
@@ -591,18 +598,21 @@ it("groups problems before available accounts and orders each group by its tight
   try {
     await act(async () => root.render(<AiGuardTool />));
     const buttons = Array.from(el.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"));
-    expect(buttons[0]?.textContent).toContain("6 个 · 可用 2 · 本周用完 1 · 异常 2 · 待更新 1");
+    expect(buttons[0]?.textContent).toContain(
+      "6 个 · 可用 2 · 本周用完 1 · 异常 1 · 繁忙 1 · 待更新 1",
+    );
     expect(buttons.slice(1).map((b) => b.textContent?.match(/^[a-z]+/)?.[0])).toEqual([
       "login",
       "busy",
       "empty",
       "unknown",
-      "low",
+      "recovered",
       "unused",
     ]);
     expect(buttons[1]?.textContent).toContain("请重新登录");
     expect(buttons[3]?.textContent).toContain("本周用完");
     expect(buttons[3]?.textContent).not.toContain("已用完");
+    expect(buttons[5]?.textContent).not.toContain("服务繁忙");
     expect(buttons[6]?.textContent).not.toContain("本轮未使用");
     await act(async () => buttons[6]?.click());
     expect(buttons[6]?.textContent).toContain("本轮未使用");

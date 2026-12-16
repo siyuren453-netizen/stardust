@@ -1,5 +1,41 @@
 import { it, expect, vi } from "vite-plus/test";
-import { createGuardView, guardText, guardMetrics, slotDetails, type GuardSlot } from "./guard.ts";
+import {
+  createGuardView,
+  guardIssue,
+  guardText,
+  guardMetrics,
+  slotDetails,
+  type GuardAccount,
+  type GuardSlot,
+} from "./guard.ts";
+
+it("uses only the last hour to determine whether a service is busy", () => {
+  const stats = { count: 100, errors: 42, success: 58, limited: 0 };
+  const account: GuardAccount = {
+    id: "codex/test",
+    ref: "test",
+    name: "test",
+    provider: "codex",
+    ready: true,
+    state: "运行中",
+    stats,
+  };
+
+  expect(guardIssue(account)).toBeNull();
+  for (const recent of [
+    { count: 0, errors: 0 },
+    { count: 20, errors: 0 },
+    { count: 21, errors: 1 },
+  ]) {
+    expect(guardIssue({ ...account, stats: { ...stats, recent } })).toBeNull();
+  }
+  expect(guardIssue({ ...account, stats: { ...stats, recent: { count: 20, errors: 1 } } })).toEqual(
+    {
+      kind: "busy",
+      percent: 5,
+    },
+  );
+});
 
 it("rejects late log results, including a previous visit to the same channel", async () => {
   const pending = Promise.withResolvers<unknown>();
