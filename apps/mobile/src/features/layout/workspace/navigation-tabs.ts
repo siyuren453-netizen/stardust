@@ -5,10 +5,7 @@ import { Platform } from "react-native";
 import {
   NAVIGATION_TAB_LABELS,
   PRIMARY_TAB_COUNT,
-  navigationCustomizationAvailable,
-  resolveStoredHiddenNavigationTabs,
-  enabledNavigationTabs,
-  sharedSlotAbsentee,
+  workspaceNavigationTabs,
   usesJsOnlyNativeDockTab,
   type NavigationTab,
 } from "./navigation-tab-order";
@@ -17,8 +14,7 @@ import { mobilePreferencesAtom } from "../../../state/preferences";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
-import { useEnvironments } from "../../../state/environments";
-import { resolveWorkspaceTabOrder } from "./workspace-tabs-state";
+import { optionalFeaturesAtom } from "./optional-features-atom";
 
 export const WORKSPACE_TAB_LABELS = {
   ...NAVIGATION_TAB_LABELS,
@@ -42,42 +38,15 @@ export const NAVIGATION_TAB_ICONS = {
   systemMetrics: "desktopcomputer",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;
 
-export function useNavigationTabOrder() {
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const saved = AsyncResult.isSuccess(preferences)
-    ? preferences.value.workspaceTabOrder
-    : undefined;
-  return resolveWorkspaceTabOrder(saved);
-}
-
-export function useHiddenNavigationTabs() {
+export function useWorkspaceNavigationTabs() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const selected = useWorkspaceTabs()?.state.selectedTab ?? "threads";
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  return [
-    ...(navigationCustomizationAvailable()
-      ? resolveStoredHiddenNavigationTabs(saved?.hiddenWorkspaceTabs)
-      : []),
-    sharedSlotAbsentee(selected, saved?.sharedSlotTab),
-  ];
+  return workspaceNavigationTabs(saved, selected, useAtomValue(optionalFeaturesAtom));
 }
 
 export function useEnabledNavigationTabs() {
-  const order = useNavigationTabOrder();
-  const hidden = useHiddenNavigationTabs();
-  const { environments } = useEnvironments();
-  const connected = environments.filter(
-    (environment) => environment.connection.phase === "connected",
-  );
-  const optional = {
-    pullRequestsEnabled: connected.some(
-      (environment) => environment.serverConfig?.settings.pullRequestsEnabled === true,
-    ),
-    issuesEnabled: connected.some(
-      (environment) => environment.serverConfig?.settings.issuesEnabled === true,
-    ),
-  };
-  return enabledNavigationTabs(order, hidden, optional);
+  return useWorkspaceNavigationTabs().enabled;
 }
 
 export function usePrimaryWorkspaceTabs() {

@@ -5,40 +5,59 @@ import { m } from "../../../i18n/messages";
 import {
   DEFAULT_HIDDEN_NAVIGATION_TABS,
   NAVIGATION_TAB_LABELS,
+  primaryNavigation,
+  workspaceNavigationTabs,
+  PRIMARY_TAB_COUNT,
   NAVIGATION_TAB_ORDER,
   navigationCustomizationAvailable,
   moveNavigationTab,
-  overflowNavigationTabs,
-  enabledNavigationTabs,
   resolveStoredHiddenNavigationTabs,
   sharedSlotAbsentee,
   toggleNavigationTabVisibility,
-  resolveSelectedNavigationTab,
   resolveNavigationTabOrder,
-  selectedNavigationTab,
   usesJsOnlyNativeDockTab,
-  visibleNavigationTabs,
 } from "./navigation-tab-order";
 
+import { connectedFeatures } from "./optional-features";
+const guard =
+  "Core entries must not move into More or Me. Optional entries must follow their switches.";
+const off = connectedFeatures([]);
 describe("navigation tab order", () => {
-  it("hides optional pull request and issue tabs until a connected machine enables them", () => {
-    expect(enabledNavigationTabs(undefined, DEFAULT_HIDDEN_NAVIGATION_TABS, {})).toEqual([
-      "threads",
-      "assistants",
-      "usage",
-      "aiGuard",
-      "fileTransfer",
-    ]);
-    expect(
-      enabledNavigationTabs(undefined, DEFAULT_HIDDEN_NAVIGATION_TABS, {
-        pullRequestsEnabled: true,
-      }),
-    ).toContain("pullRequests");
-    expect(
-      enabledNavigationTabs(undefined, DEFAULT_HIDDEN_NAVIGATION_TABS, { issuesEnabled: true }),
-    ).toContain("issues");
-  });
-  it("enables customization above three registered sections, excluding Settings", () => {
+  it.each(["issues", "pullRequests"] as const)(
+    "filters saved %s before filling the bar, rail and customization list",
+    (tab) => {
+      const other = sharedSlotAbsentee(tab, undefined);
+      const saved = {
+        workspaceTabOrder: [other, tab, "threads", "assistants", "usage", "aiGuard"],
+        sharedSlotTab: other,
+      };
+      const on = { ...off, [tab + "Enabled"]: true };
+      const unavailable = workspaceNavigationTabs(saved, tab, off);
+      expect(unavailable.available, guard).not.toContain(tab);
+      expect(unavailable.available, guard).not.toContain(other);
+      for (const count of [4, 5]) {
+        const primary = primaryNavigation(unavailable.enabled, tab, false, count);
+        expect(primary.tabs, guard).toEqual(
+          ["threads", "assistants", "usage", "aiGuard", "fileTransfer"].slice(0, count),
+        );
+        expect(primary.selected).toBe("settings");
+        const shown = workspaceNavigationTabs(saved, "threads", on);
+        expect(shown.available, guard).toContain(tab);
+        expect(shown.shared).toEqual([tab]);
+        expect(primaryNavigation(shown.enabled, tab, false, count).selected, guard).toBe(tab);
+      }
+      const both = { ...on, pullRequestsEnabled: true, issuesEnabled: true };
+      const shared = workspaceNavigationTabs(saved, tab, both);
+      expect(shared.shared).toEqual([other, tab]);
+      expect(shared.enabled[0]).toBe(tab);
+      expect(shared.enabled).not.toContain(other);
+      expect(
+        workspaceNavigationTabs({ ...saved, hiddenWorkspaceTabs: [other] }, "threads", both)
+          .enabled[0],
+      ).toBe(tab);
+    },
+  );
+  it("enables customization above four registered sections, excluding Settings", () => {
     expect(navigationCustomizationAvailable()).toBe(true);
     expect(navigationCustomizationAvailable(3)).toBe(false);
     expect(navigationCustomizationAvailable(4)).toBe(false);
@@ -84,25 +103,14 @@ describe("navigation tab order", () => {
     }
   });
 
-  it("shows threads, assistants, and quota by default, keeps systemMetrics hidden until enabled, and keeps Settings selected during editing", () => {
-    const defaultHidden = [...resolveStoredHiddenNavigationTabs(undefined), "issues"];
+  it("selects Me for settings and overflow destinations", () => {
+    const { enabled } = workspaceNavigationTabs(undefined, "threads", off);
     expect(DEFAULT_HIDDEN_NAVIGATION_TABS).toEqual(["systemMetrics"]);
-    expect(visibleNavigationTabs(undefined, defaultHidden)).toEqual([
-      "threads",
-      "assistants",
-      "usage",
-      "aiGuard",
-    ]);
-    expect(overflowNavigationTabs(undefined, defaultHidden)).toEqual([
-      "fileTransfer",
-      "pullRequests",
-    ]);
-    expect(selectedNavigationTab(undefined, "threads", true)).toBe("settings");
-    expect(selectedNavigationTab(undefined, "assistants", false, defaultHidden)).toBe("assistants");
-    expect(selectedNavigationTab(undefined, "aiGuard", false, defaultHidden)).toBe("aiGuard");
-    expect(selectedNavigationTab(undefined, "usage", false, defaultHidden)).toBe("usage");
-    expect(selectedNavigationTab(undefined, "pullRequests", false, defaultHidden)).toBe("settings");
-    expect(selectedNavigationTab(undefined, "usage", false, defaultHidden, 2)).toBe("settings");
+    expect(enabled.slice(PRIMARY_TAB_COUNT), guard).toEqual(["fileTransfer"]);
+    expect(primaryNavigation(enabled, "threads", true).selected).toBe("settings");
+    expect(primaryNavigation(enabled, "fileTransfer", false).selected).toBe("settings");
+    expect(primaryNavigation(enabled, "aiGuard", false).selected).toBe("aiGuard");
+    expect(primaryNavigation(enabled, "usage", false, 2).selected).toBe("settings");
   });
 
   it("lets users enable systemMetrics from default hidden state and pin it to the primary bar", () => {
@@ -111,7 +119,15 @@ describe("navigation tab order", () => {
     expect(resolveStoredHiddenNavigationTabs(afterShowMetrics)).toEqual([]);
 
     const pinnedOrder = moveNavigationTab(undefined, "systemMetrics", 2);
-    const primary = visibleNavigationTabs(pinnedOrder, [...afterShowMetrics, "issues"]);
+    const primary = primaryNavigation(
+      workspaceNavigationTabs(
+        { workspaceTabOrder: pinnedOrder, hiddenWorkspaceTabs: afterShowMetrics },
+        "threads",
+        off,
+      ).enabled,
+      "threads",
+      false,
+    ).tabs;
     expect(primary).toEqual(["threads", "assistants", "systemMetrics", "usage"]);
     expect(usesJsOnlyNativeDockTab(["threads", "assistants", "pullRequests", "usage"])).toBe(false);
     expect(usesJsOnlyNativeDockTab(primary)).toBe(true);
@@ -123,45 +139,40 @@ describe("navigation tab order", () => {
     expect(toggleNavigationTabVisibility(undefined, "usage")).toEqual(["systemMetrics", "usage"]);
   });
 
-  it("removes hidden sections from navigation and restores their saved positions", () => {
-    const order = moveNavigationTab(undefined, "usage", 0);
-    const hidden = toggleNavigationTabVisibility([], "usage");
-    expect(enabledNavigationTabs(order, hidden)).toEqual([
+  it("keeps a hidden guard customizable and restores its saved position", () => {
+    const workspaceTabOrder = moveNavigationTab(undefined, "aiGuard", 0);
+    const hiddenWorkspaceTabs = toggleNavigationTabVisibility([], "aiGuard");
+    const hidden = workspaceNavigationTabs(
+      { workspaceTabOrder, hiddenWorkspaceTabs },
       "threads",
-      "assistants",
-      "aiGuard",
-      "fileTransfer",
-      "pullRequests",
-      "issues",
-      "systemMetrics",
-    ]);
-    expect(toggleNavigationTabVisibility(hidden, "usage")).toEqual([]);
-    expect(visibleNavigationTabs(order, [], 8)).toEqual(order);
-    expect(enabledNavigationTabs(undefined, ["home", "inbox", "settings"])).toEqual(
-      NAVIGATION_TAB_ORDER,
+      off,
     );
-  });
-
-  it("falls back when the selected section is hidden, including when all are hidden", () => {
-    expect(resolveSelectedNavigationTab(undefined, ["threads"], "threads")).toBe("assistants");
-    expect(resolveSelectedNavigationTab(undefined, ["threads", "assistants"], "threads")).toBe(
-      "usage",
+    expect(hidden.available[0]).toBe("aiGuard");
+    expect(hidden.enabled).not.toContain("aiGuard");
+    const restored = workspaceNavigationTabs(
+      {
+        workspaceTabOrder,
+        hiddenWorkspaceTabs: toggleNavigationTabVisibility(hiddenWorkspaceTabs, "aiGuard"),
+      },
+      "threads",
+      off,
     );
-    expect(resolveSelectedNavigationTab(undefined, ["threads"], "usage")).toBe("usage");
+    expect(restored.enabled[0]).toBe("aiGuard");
     expect(
-      resolveSelectedNavigationTab(undefined, NAVIGATION_TAB_ORDER, "threads"),
-    ).toBeUndefined();
+      workspaceNavigationTabs({ hiddenWorkspaceTabs: NAVIGATION_TAB_ORDER }, "threads", off)
+        .enabled,
+    ).toEqual([]);
   });
 
   it("guards default mobile primary tabs, absence of board, and approval badges on threads", () => {
-    const defaultHidden = [
-      ...resolveStoredHiddenNavigationTabs(undefined),
-      sharedSlotAbsentee("threads", undefined),
-    ];
-    expect(
-      visibleNavigationTabs(undefined, defaultHidden),
-      'Keep the default four primary tabs as ["threads", "assistants", "usage"] in NAVIGATION_TAB_ORDER and keep "aiGuard" out of DEFAULT_HIDDEN_NAVIGATION_TABS.',
-    ).toEqual(["threads", "assistants", "usage", "aiGuard"]);
+    const { enabled } = workspaceNavigationTabs(undefined, "threads", off);
+    expect([...primaryNavigation(enabled, "threads", false).tabs, "settings"], guard).toEqual([
+      "threads",
+      "assistants",
+      "usage",
+      "aiGuard",
+      "settings",
+    ]);
     expect(
       NAVIGATION_TAB_ORDER as readonly string[],
       'Do not re-add the removed "board" tab to NAVIGATION_TAB_ORDER in navigation-tab-order.ts.',

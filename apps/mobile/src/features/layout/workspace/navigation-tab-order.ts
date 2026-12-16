@@ -1,3 +1,4 @@
+import type { ConnectedFeatures } from "./optional-features";
 import { msg } from "gt-react-native";
 
 export const PRIMARY_TAB_COUNT = 4;
@@ -114,49 +115,43 @@ export function toggleNavigationTabVisibility(
   return hidden.includes(tab) ? hidden.filter((candidate) => candidate !== tab) : [...hidden, tab];
 }
 
-export function enabledNavigationTabs(
-  saved?: readonly unknown[],
-  hidden?: readonly unknown[],
-  optional?: { readonly pullRequestsEnabled?: boolean; readonly issuesEnabled?: boolean },
+export function workspaceNavigationTabs(
+  saved:
+    | {
+        readonly workspaceTabOrder?: readonly string[];
+        readonly hiddenWorkspaceTabs?: readonly string[];
+        readonly sharedSlotTab?: SharedSlotTab;
+      }
+    | undefined,
+  selected: NavigationTab,
+  features: ConnectedFeatures,
 ) {
-  const excluded = resolveHiddenNavigationTabs(hidden);
-  return resolveNavigationTabOrder(saved).filter((tab) => {
-    if (excluded.includes(tab)) return false;
-    if (optional && tab === "pullRequests" && optional.pullRequestsEnabled !== true) return false;
-    if (optional && tab === "issues" && optional.issuesEnabled !== true) return false;
+  const available = resolveNavigationTabOrder(saved?.workspaceTabOrder).filter((tab) => {
+    if (tab === "pullRequests") return features.pullRequestsEnabled;
+    if (tab === "issues") return features.issuesEnabled;
     return true;
   });
+  const hidden = resolveStoredHiddenNavigationTabs(saved?.hiddenWorkspaceTabs);
+  const shown = available.filter((tab) => !hidden.includes(tab));
+  const shared = shown.filter(isSharedSlotTab);
+  const absent = sharedSlotAbsentee(selected, saved?.sharedSlotTab);
+  return {
+    available,
+    hidden,
+    shared,
+    enabled: shared.length === 2 ? shown.filter((tab) => tab !== absent) : shown,
+  };
 }
 
-export function visibleNavigationTabs(
-  saved?: readonly unknown[],
-  hidden?: readonly unknown[],
-  capacity = PRIMARY_TAB_COUNT,
-) {
-  return enabledNavigationTabs(saved, hidden).slice(0, capacity);
-}
-
-export function overflowNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
-  return enabledNavigationTabs(saved, hidden).slice(PRIMARY_TAB_COUNT);
-}
-
-export function selectedNavigationTab(
-  saved: readonly unknown[] | undefined,
+export function primaryNavigation(
+  enabled: readonly NavigationTab[],
   selected: NavigationTab,
   settingsOpen: boolean,
-  hidden?: readonly unknown[],
   capacity = PRIMARY_TAB_COUNT,
-): NavigationTab | "settings" {
-  return settingsOpen || !visibleNavigationTabs(saved, hidden, capacity).includes(selected)
-    ? "settings"
-    : selected;
-}
-
-export function resolveSelectedNavigationTab(
-  saved: readonly unknown[] | undefined,
-  hidden: readonly unknown[] | undefined,
-  selected: NavigationTab,
 ) {
-  const enabled = enabledNavigationTabs(saved, hidden);
-  return enabled.includes(selected) ? selected : enabled[0];
+  const tabs = enabled.slice(0, capacity);
+  return {
+    tabs,
+    selected: settingsOpen || !tabs.includes(selected) ? ("settings" as const) : selected,
+  };
 }

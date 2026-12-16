@@ -8,7 +8,6 @@ import {
   DEFAULT_HIDDEN_NAVIGATION_TABS,
   PRIMARY_TAB_COUNT,
   moveNavigationTab,
-  resolveStoredHiddenNavigationTabs,
   navigationCustomizationAvailable,
   toggleNavigationTabVisibility,
 } from "../layout/workspace/navigation-tab-order";
@@ -22,8 +21,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   NAVIGATION_TAB_ICONS,
   WORKSPACE_TAB_LABELS,
-  useNavigationTabOrder,
-  useEnabledNavigationTabs,
+  useWorkspaceNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -33,16 +31,10 @@ export function SettingsNavigationRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
-  const savedOrder = useNavigationTabOrder();
+  const { available: order, enabled, hidden } = useWorkspaceNavigationTabs();
   const { layout } = useAdaptiveWorkspaceLayout();
   const capacity = Platform.OS === "android" && layout.usesSplitView ? 5 : PRIMARY_TAB_COUNT;
-  const enabled = useEnabledNavigationTabs();
-  const order = savedOrder.filter((tab) => enabled.includes(tab));
   const preferences = useAtomValue(mobilePreferencesAtom);
-  // A shared tab can be temporarily out of the bar while still enabled by the user.
-  const hidden = resolveStoredHiddenNavigationTabs(
-    AsyncResult.isSuccess(preferences) ? preferences.value.hiddenWorkspaceTabs : undefined,
-  );
   const customizable = navigationCustomizationAvailable();
   const ready = customizable && AsyncResult.isSuccess(preferences) && !preferences.waiting;
   const save = useAtomCommand(saveMobilePreferences);
@@ -118,9 +110,11 @@ export function SettingsNavigationRouteScreen() {
                       void save({
                         transform: (current) => ({
                           workspaceTabOrder: moveNavigationTab(
-                            resolveWorkspaceTabOrder(current.workspaceTabOrder),
+                            current.workspaceTabOrder,
                             tab,
-                            index - 1,
+                            resolveWorkspaceTabOrder(current.workspaceTabOrder).indexOf(
+                              order[index - 1]!,
+                            ),
                           ),
                         }),
                       });
@@ -134,9 +128,11 @@ export function SettingsNavigationRouteScreen() {
                       void save({
                         transform: (current) => ({
                           workspaceTabOrder: moveNavigationTab(
-                            resolveWorkspaceTabOrder(current.workspaceTabOrder),
+                            current.workspaceTabOrder,
                             tab,
-                            index + 1,
+                            resolveWorkspaceTabOrder(current.workspaceTabOrder).indexOf(
+                              order[index + 1]!,
+                            ),
                           ),
                         }),
                       });

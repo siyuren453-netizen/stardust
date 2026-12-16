@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
+import { NAVIGATION_TAB_ORDER, isSharedSlotTab } from "./navigation-tab-order";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { AndroidWorkspaceNavigation } from "./AndroidWorkspaceNavigation.android";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
@@ -55,7 +55,9 @@ function WorkspaceRoot() {
         <SafeAreaInsetsContext value={insets}>
           <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
             <WorkspaceTabPanes
-              tabs={TABS.filter((candidate) => enabledTabs.includes(candidate))}
+              tabs={TABS.filter(
+                (candidate) => !isSharedSlotTab(candidate) || enabledTabs.includes(candidate),
+              )}
               selected={tab}
               renderTab={(activeTab) =>
                 activeTab === "threads" ? (

@@ -6,14 +6,12 @@ import { pushSettings } from "./push-settings";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import {
   navigationCustomizationAvailable,
-  overflowNavigationTabs,
+  PRIMARY_TAB_COUNT,
 } from "../layout/workspace/navigation-tab-order";
 import {
   NAVIGATION_TAB_ICONS,
   WORKSPACE_TAB_LABELS,
-  useNavigationTabOrder,
   usePrimaryWorkspaceTabs,
-  useHiddenNavigationTabs,
   useEnabledNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
@@ -483,17 +481,13 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
 
 function useOverflowRows(): SettingsListRow[] {
   const m = useMessages();
-  const order = useNavigationTabOrder();
-  const hidden = useHiddenNavigationTabs();
   const enabled = useEnabledNavigationTabs();
-  const tabs = overflowNavigationTabs(order, hidden).filter(
-    (tab) =>
-      enabled.includes(tab) &&
-      tab !== "aiGuard" &&
-      tab !== "fileTransfer" &&
-      tab !== "systemMetrics" &&
-      tab !== "usage",
-  );
+  const tabs = enabled
+    .slice(PRIMARY_TAB_COUNT)
+    .filter(
+      (tab) =>
+        tab !== "aiGuard" && tab !== "fileTransfer" && tab !== "systemMetrics" && tab !== "usage",
+    );
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({
     id: tab,
