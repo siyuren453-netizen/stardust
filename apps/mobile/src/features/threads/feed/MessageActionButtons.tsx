@@ -7,11 +7,13 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import type { RunFooterMetric } from "./types";
 import { PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { type ColorValue, Pressable, Share } from "react-native";
+import { useState, type ReactElement } from "react";
+import { type ColorValue, Pressable, Share, View } from "react-native";
 
 import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -68,14 +70,13 @@ export function UserMessageCopyButton(props: {
   );
 }
 
-export function AssistantForkButton(props: {
+interface ReplyFork {
   readonly environmentId: EnvironmentId;
-  readonly iconColor: ColorValue;
-  readonly buttonSize: number;
-  readonly iconSize: number;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly sourceTitle: string;
-}) {
+}
+
+function AssistantForkMenu(props: ReplyFork & { readonly children: ReactElement }) {
   const support = useV2ItemSupport({
     environmentId: props.environmentId,
     sourceThreadId: props.projectedItem.sourceThreadId,
@@ -91,14 +92,20 @@ export function AssistantForkButton(props: {
   });
   const runId = props.projectedItem.item.runId;
 
-  if (!canFork || runId === null) return null;
+  if (!canFork || runId === null) return props.children;
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt("Fork from this response")}
-      disabled={busy}
-      onPress={() => {
+    <Menu
+      shouldOpenOnLongPress
+      actions={[
+        {
+          id: "fork",
+          title: gt("Fork from this response"),
+          image: "arrow.triangle.branch",
+          attributes: { disabled: busy },
+        },
+      ]}
+      onPressAction={() => {
         const targetThreadId = ThreadId.make(uuidv4());
         setBusy(true);
         void Haptics.selectionAsync();
@@ -140,29 +147,14 @@ export function AssistantForkButton(props: {
           })
           .finally(() => setBusy(false));
       }}
-      style={({ pressed }) => ({
-        width: props.buttonSize,
-        height: props.buttonSize,
-        alignItems: "center",
-        justifyContent: "center",
-        opacity: busy ? 0.4 : pressed ? 0.52 : 1,
-      })}
     >
-      {busy ? (
-        <AppActivityIndicator size="small" />
-      ) : (
-        <SymbolView
-          name="arrow.triangle.branch"
-          size={props.iconSize}
-          tintColor={props.iconColor}
-          type="monochrome"
-        />
-      )}
-    </Pressable>
+      {props.children}
+    </Menu>
   );
 }
 
-export function AssistantShareButton(props: {
+function AssistantShareButton(props: {
+  readonly fork?: ReplyFork | undefined;
   readonly text: string;
   readonly iconColor: ColorValue;
   readonly buttonSize: number;
@@ -170,7 +162,7 @@ export function AssistantShareButton(props: {
 }) {
   const gt = useGT();
   if (props.text.trim().length === 0) return null;
-  return (
+  const button = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={gt("Share")}
@@ -194,9 +186,10 @@ export function AssistantShareButton(props: {
       />
     </Pressable>
   );
+  return props.fork ? <AssistantForkMenu {...props.fork}>{button}</AssistantForkMenu> : button;
 }
 
-export function AssistantRetryButton(props: {
+function AssistantRetryButton(props: {
   readonly busy: boolean;
   readonly iconColor: ColorValue;
   readonly buttonSize: number;
@@ -233,6 +226,96 @@ export function AssistantRetryButton(props: {
         />
       )}
     </Pressable>
+  );
+}
+
+export function ReplyActions(props: {
+  readonly text: string;
+  readonly iconColor: ColorValue;
+  readonly buttonSize: number;
+  readonly iconSize: number;
+  readonly busy?: boolean;
+  readonly fork?: ReplyFork | undefined;
+  readonly metric?: Pick<RunFooterMetric, "durationMs" | "stepCount"> | undefined;
+  readonly onOpen?: (() => void) | undefined;
+  readonly onRetry?: (() => void) | undefined;
+  readonly onInteractiveTouch?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const elapsed = props.metric?.durationMs ?? 0;
+  const minutes = Math.floor(elapsed / 60000);
+  const duration =
+    minutes >= 60 && minutes % 60
+      ? gt("{hours}h {minutes}min", { hours: Math.floor(minutes / 60), minutes: minutes % 60 })
+      : minutes >= 60
+        ? gt("{hours}h", { hours: minutes / 60 })
+        : minutes > 0
+          ? gt("{minutes}m", { minutes })
+          : elapsed > 0
+            ? formatDuration(elapsed, m)
+            : null;
+  const count = props.metric?.stepCount ?? 0;
+  const label = duration
+    ? count > 0
+      ? gt("Took {duration}, {count, plural, one {{count} step} other {{count} steps}}", {
+          duration,
+          count,
+        })
+      : gt("Took {duration}", { duration })
+    : count > 0
+      ? gt("{count} steps", { count })
+      : null;
+  const summary = label ? (
+    <Text className="shrink text-xs tabular-nums text-foreground-secondary">{label}</Text>
+  ) : null;
+  return (
+    <View onTouchStart={props.onInteractiveTouch} className="mt-2 flex-row items-center">
+      {label && props.onOpen ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={props.onOpen}
+          className="min-h-12 min-w-0 flex-1 flex-row items-center gap-1 active:opacity-60"
+        >
+          {summary}
+          <SymbolView
+            name="chevron.right"
+            size={13}
+            tintColor={props.iconColor}
+            type="monochrome"
+          />
+        </Pressable>
+      ) : (
+        <View className="min-w-0 flex-1">{summary}</View>
+      )}
+      {props.text.trim() ? (
+        <>
+          <CopyTextButton
+            accessibilityLabel={gt("Copy message")}
+            text={props.text}
+            tintColor={props.iconColor}
+            buttonSize={props.buttonSize}
+            iconSize={props.iconSize}
+          />
+          <AssistantShareButton
+            text={props.text}
+            iconColor={props.iconColor}
+            buttonSize={props.buttonSize}
+            iconSize={props.iconSize}
+            fork={props.fork}
+          />
+        </>
+      ) : null}
+      {props.onRetry ? (
+        <AssistantRetryButton
+          busy={props.busy ?? false}
+          iconColor={props.iconColor}
+          buttonSize={props.buttonSize}
+          iconSize={props.iconSize}
+          onRetry={props.onRetry}
+        />
+      ) : null}
+    </View>
   );
 }
 

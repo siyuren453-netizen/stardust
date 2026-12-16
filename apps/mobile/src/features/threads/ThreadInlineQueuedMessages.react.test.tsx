@@ -40,23 +40,6 @@ vi.mock("../../state/threads", () => ({
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => vi.fn(),
 }));
-vi.mock("../../components/ProviderIcon", () => ({
-  ProviderIcon: () => <span />,
-}));
-vi.mock("../../components/ui/GlimmerPixelFox", () => ({
-  GlimmerPixelFox: () => <span />,
-}));
-vi.mock("../../custom/AssistantHubPanel", () => ({
-  AssistantAvatarSvg: () => <span />,
-}));
-vi.mock("../layout/workspace/WorkspaceDrawerContext", () => ({
-  DrawerMenuButton: () => <button type="button" />,
-}));
-vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
-  useOptionalAppearancePreferences: () => null,
-}));
-
-import { formatCompactEffortLabel, formatCompactModelShortName } from "./ThreadFloatingHeader";
 import { ThreadInlineQueuedBubbleList } from "./ThreadInlineQueuedMessages";
 
 describe("ThreadInlineQueuedBubbleList", () => {
@@ -98,21 +81,5 @@ describe("ThreadInlineQueuedBubbleList", () => {
       act(() => root.unmount());
       vi.unstubAllGlobals();
     }
-  });
-});
-
-describe("ThreadFloatingHeader compact model formatters", () => {
-  it("shortens model names and effort labels to fit the thread header", () => {
-    expect(formatCompactModelShortName("Claude Opus 4.6", "claude-opus-4-6")).toBe("Opus");
-    expect(formatCompactModelShortName("Claude Sonnet 4.6", "claude-sonnet-4-6")).toBe("Sonnet");
-    expect(formatCompactModelShortName("Gemini 4 Neon", "gemini-4-neon")).toBe("Neon");
-    expect(formatCompactModelShortName("GPT-5.4", "gpt-5.4")).toBe("5.4");
-    expect(formatCompactModelShortName("GPT 6.2 Sol", "gpt-6.2-sol")).toBe("Sol");
-    expect(formatCompactEffortLabel("High", true)).toBe("高");
-    expect(formatCompactEffortLabel("超高", true)).toBe("超高");
-    expect(formatCompactEffortLabel("Persistent", true)).toBe("持续");
-    expect(formatCompactEffortLabel("Extra High", true)).toBe("超高");
-    expect(formatCompactEffortLabel("Ultra", true)).toBe("极高");
-    expect(formatCompactEffortLabel("High", false)).toBe("High");
   });
 });

@@ -1,10 +1,9 @@
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { repositoryFilePath, turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
+import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
 import { ThreadHeader, type ThreadHeaderProps } from "./ThreadHeader";
 import { ThreadBotActions, useThreadBotActions } from "../assistants/ThreadBotActions";
-import { assistantAvatarPreset } from "../../custom/assistantProfiles";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { localizeReasoningEffortLabel } from "@t3tools/client-runtime/state/thread-execution";
 import { Sheet } from "../../components/ui/Sheet";
@@ -96,11 +95,7 @@ import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
-import {
-  findModelForOptions,
-  formatModelChoiceLabel,
-  resolveSelectableModel,
-} from "@t3tools/shared/model";
+import { resolveSelectableModel } from "@t3tools/shared/model";
 import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import {
@@ -142,15 +137,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Menu } from "../../components/ui/Menu";
-import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import {
   AppState,
   Keyboard,
   Platform,
-  Pressable,
-  StyleSheet,
   useWindowDimensions,
   View,
   type GestureResponderEvent,
@@ -183,8 +175,6 @@ import {
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
@@ -240,20 +230,8 @@ import type {
   ThreadFeedMessage,
 } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
-import type {
-  ThreadChangeFileEntry,
-  ThreadChangesSummaryCardProps,
-} from "./ThreadChangesSummaryCard";
-import {
-  formatCompactEffortLabel,
-  formatCompactModelShortName,
-  ThreadFloatingHeader,
-} from "./ThreadFloatingHeader";
-import { isChineseLocale } from "../../custom/codexQuotaPool";
-import { ThreadQuotaBar, ThreadQuotaSheet } from "../../custom/ThreadQuotaBar";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-import { buildMobileMachineContext, resolveSingleMachineLabel } from "../../lib/machineLabels";
-import { useEnvironments } from "../../state/environments";
+import type { ThreadChangesSummaryCardProps } from "./ThreadChangesSummaryCard";
+import { ThreadQuotaSheet } from "../../custom/ThreadQuotaBar";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
@@ -285,8 +263,6 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { RainyWindowBackground } from "./RainyWindowBackground";
-import { ProviderIcon } from "../../components/ProviderIcon";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
@@ -441,7 +417,7 @@ export interface ThreadDetailScreenProps {
   ) => void;
   readonly onSubmitUserInput: () => Promise<unknown>;
   readonly onDismissUserInput: () => Promise<unknown>;
-  readonly iosHeader?: ThreadHeaderProps | undefined;
+  readonly threadHeader?: ThreadHeaderProps | undefined;
   readonly onOpenGitInspector?: (() => void) | undefined;
   readonly onOpenFilesInspector?: (() => void) | undefined;
   readonly showContent?: boolean;
@@ -530,8 +506,6 @@ function ThreadDetailBody(
   },
 ) {
   const gt = useGT();
-  const insets = useSafeAreaInsets();
-  const { startNewTask } = useAdaptiveWorkspaceLayout();
   const messages = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
   const deviceType = useDeviceType();
@@ -1621,10 +1595,9 @@ function ThreadDetailBody(
   };
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
-  const { themeAppearance, themeId, themeVariables } = useAppearancePreferences();
+  const { themeAppearance, themeId } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
   const isRainyWindow = themeId === "rainy-window";
-  const depthTokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const isPhoneLocalSession = String(props.environmentId) === PHONE_LOCAL_ENV_ID;
   const [quickPromptsOpen, setQuickPromptsOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
@@ -1638,8 +1611,6 @@ function ThreadDetailBody(
     readonly threadKey: string;
     readonly height: number;
   }>({ threadKey: selectedThreadKey, height: 0 });
-  const usesFloatingThreadHeader = Platform.OS === "android" && !isSplitLayout;
-  const topOverlayCoversTop = usesFloatingThreadHeader && !props.draftMode && !isProviderSubagent;
   const measuredTopOverlayHeight =
     topOverlayLayout.threadKey === selectedThreadKey ? topOverlayLayout.height : 0;
   const topOverlayInset = measuredTopOverlayHeight;
@@ -1741,12 +1712,24 @@ function ThreadDetailBody(
               props.selectedThread.modelSelection.instanceId,
             ) ?? resolvedFallbackModel.label,
         };
-  const retrySourceUserMessage = (() => {
+  const { retrySourceUserMessage, retrySources } = useMemo(() => {
     const userMessages = selectedThreadFeed.flatMap((entry) =>
       entry.type === "message" && entry.message.role === "user" ? [entry.message] : [],
     );
-    return findMobileRetrySourceUserMessage(userMessages, mobileProjection?.runs);
-  })();
+    const messagesById = new Map(userMessages.map((message) => [message.id, message]));
+    const retrySources = new Map<RunId, ThreadFeedMessage>();
+    for (const run of mobileProjection?.runs ?? []) {
+      const source = run.userMessageId ? messagesById.get(run.userMessageId) : undefined;
+      if (source && findMobileRetrySourceUserMessage([source])) retrySources.set(run.id, source);
+    }
+    return {
+      retrySources,
+      retrySourceUserMessage: findMobileRetrySourceUserMessage(
+        userMessages,
+        mobileProjection?.runs,
+      ),
+    };
+  }, [selectedThreadFeed, mobileProjection?.runs]);
   const handleSwitchBackFallbackModel = (fromSelection: ModelSelection) => {
     if (!props.canOperateThread) return;
     selectThreadModel(
@@ -1868,63 +1851,6 @@ function ThreadDetailBody(
     setOutlineOpen(false);
     requestThreadMessageJump(selectedThreadKey, messageId);
   };
-  const topRailSurfaceStyle = isRainyWindow
-    ? {
-        backgroundColor: isDarkMode ? "#191C22" : "#FFFFFF",
-        borderColor: isDarkMode ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 36, 0.08)",
-        borderWidth: StyleSheet.hairlineWidth,
-      }
-    : {
-        borderWidth: StyleSheet.hairlineWidth,
-        ...(isDarkMode
-          ? null
-          : {
-              shadowColor: "#000000",
-              shadowOpacity: 0.04,
-              shadowRadius: 8,
-              shadowOffset: { width: 0, height: 2 },
-            }),
-      };
-  const activeThreadProvider =
-    props.serverConfig?.providers.find(
-      (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
-    ) ?? null;
-  const activeThreadCatalogModel = findModelForOptions(
-    activeThreadProvider?.models ?? [],
-    props.selectedThread.modelSelection.model,
-    activeThreadProvider?.driver,
-  );
-  const activeThreadModelLabel = formatModelChoiceLabel(
-    formatMobileModelDisplayName(
-      props.selectedThread.modelSelection.model,
-      activeThreadCatalogModel,
-    ) ?? props.selectedThread.modelSelection.model,
-  );
-  const activeThreadEffortLabel = localizeReasoningEffortLabel(
-    formatModelSelectionEffort(
-      props.selectedThread.modelSelection,
-      activeThreadProvider?.models,
-      reportedModelSelection,
-    ),
-    messages,
-  );
-  const locale = useLocale();
-  const zh = isChineseLocale(locale);
-  const compactModelShortLabel = formatCompactModelShortName(
-    activeThreadModelLabel,
-    props.selectedThread.modelSelection.model,
-  );
-  const compactEffortShortLabel = formatCompactEffortLabel(activeThreadEffortLabel, zh);
-  const { environments } = useEnvironments();
-  const machineContext = buildMobileMachineContext(environments, [props.environmentId]);
-  const compactHostLabel = resolveSingleMachineLabel(
-    {
-      environmentId: props.environmentId,
-      environmentLabel: props.environmentLabel,
-      context: machineContext,
-    },
-    messages,
-  );
   const historicalRuns = mobileProjection?.runs;
   const historicalProviders = props.serverConfig?.providers;
   const historicalProviderInstances = props.serverConfig?.settings.providerInstances;
@@ -1968,31 +1894,21 @@ function ThreadDetailBody(
     );
     if (checkpoint && (checkpoint.status === "ready" || checkpoint.repositories?.length)) {
       const changes = turnChanges(checkpoint);
-      const files = [
-        ...changes.rootFiles.map((file) => ({
-          path: file.path,
-          insertions: file.additions,
-          deletions: file.deletions,
-        })),
-        ...changes.repositories.flatMap((repo) =>
-          repo.files.map((file) => ({
-            path: repositoryFilePath(repo.relativePath ?? repo.cwd, file.path),
-            insertions: file.additions,
-            deletions: file.deletions,
-          })),
-        ),
-      ];
-      return files.length === 0
+      const fileCount = changes.repositories.reduce(
+        (count, repo) => count + repo.files.length,
+        changes.rootFiles.length,
+      );
+      return fileCount === 0
         ? null
         : {
             runId: completedRun.id,
-            files,
+            fileCount,
             totalInsertions: changes.totals.additions,
             totalDeletions: changes.totals.deletions,
           };
     }
 
-    const byPath = new Map<string, ThreadChangeFileEntry>();
+    const byPath = new Set<string>();
     let totalInsertions = 0;
     let totalDeletions = 0;
     for (const item of mobileProjection.turnItems) {
@@ -2009,20 +1925,13 @@ function ThreadDetailBody(
       const deletions = item.deletions ?? 0;
       totalInsertions += insertions;
       totalDeletions += deletions;
-      for (const path of new Set(paths)) {
-        const previous = byPath.get(path);
-        byPath.set(path, {
-          path,
-          insertions: (previous?.insertions ?? 0) + (paths.length === 1 ? insertions : 0),
-          deletions: (previous?.deletions ?? 0) + (paths.length === 1 ? deletions : 0),
-        });
-      }
+      for (const path of paths) byPath.add(path);
     }
     return byPath.size === 0
       ? null
       : {
           runId: completedRun.id,
-          files: [...byPath.values()],
+          fileCount: byPath.size,
           totalInsertions,
           totalDeletions,
         };
@@ -2037,12 +1946,9 @@ function ThreadDetailBody(
       ? null
       : {
           appearance: themeAppearance,
-          primaryProvider: activeThreadProvider?.driver,
-          primaryIconUrl: activeThreadProvider?.iconUrl,
-          files: completedFileChanges.files,
+          fileCount: completedFileChanges.fileCount,
           totalInsertions: completedFileChanges.totalInsertions,
           totalDeletions: completedFileChanges.totalDeletions,
-          durationMs: runDurationMsByRunId.get(completedFileChanges.runId),
           onOpenDiff: props.onOpenGitInspector,
           onMoreActions: () => {
             if (steps.some((step) => step.runId === completedFileChanges.runId)) {
@@ -2082,16 +1988,6 @@ function ThreadDetailBody(
       Dialog.alert(gt("Could not retry thread"), errorDisplayMessage(error, m) ?? gt("Try again."));
     }
   };
-  const handleRetryLastAssistantReply = () => {
-    if (!retrySourceUserMessage) return;
-    void handleResendUserMessage(retrySourceUserMessage);
-  };
-  const canRetryCompletedReply =
-    !props.draftMode &&
-    !isProviderSubagent &&
-    props.canOperateThread &&
-    !props.activeThreadBusy &&
-    retrySourceUserMessage !== null;
   const handleOpenQuickModelPicker = (initialTrait?: { id: string; title: string }) => {
     if (!props.canOperateThread) return;
     void Haptics.selectionAsync().catch(() => undefined);
@@ -2113,6 +2009,16 @@ function ThreadDetailBody(
   };
   const conversationTools: Extract<AppBarMenuItem, { readonly onPress: () => void }>[] = [
     ...(assistantActions?.menuItems ?? []),
+    ...(props.canOperateThread
+      ? [
+          {
+            id: "switch-model",
+            title: gt("Switch model"),
+            icon: "slider.horizontal.3",
+            onPress: () => handleOpenQuickModelPicker(),
+          },
+        ]
+      : []),
     ...(stepCount > 0
       ? [
           {
@@ -2189,9 +2095,7 @@ function ThreadDetailBody(
     />
   ) : null;
 
-  const hasUsageDetails =
-    !isPhoneLocalSession &&
-    (props.iosHeader !== undefined || (usesFloatingThreadHeader && topOverlayCoversTop));
+  const hasUsageDetails = !isPhoneLocalSession && props.threadHeader !== undefined;
   const contextProps = {
     state: contextLiquidState,
     appearance: themeAppearance,
@@ -2213,15 +2117,8 @@ function ThreadDetailBody(
     onCompact: props.draftMode ? undefined : () => props.onSendCommand("/compact"),
   };
 
-  return (
+  const content = (
     <View className="flex-1" onLayout={handleScreenLayout}>
-      {props.iosHeader ? (
-        <ThreadHeader
-          {...props.iosHeader}
-          conversationTools={conversationTools}
-          onOpenQuota={!isPhoneLocalSession ? openQuota : undefined}
-        />
-      ) : null}
       {quotaOpen ? (
         <ThreadQuotaSheet
           contextDetails={<ContextUsagePill embedded {...contextProps} />}
@@ -2240,16 +2137,7 @@ function ThreadDetailBody(
         <>
           <View
             pointerEvents="none"
-            className={
-              Platform.OS === "android"
-                ? "absolute inset-0 bg-thread-canvas"
-                : "absolute inset-0 bg-screen"
-            }
-            style={
-              !isRainyWindow && themeAppearance === "light"
-                ? { backgroundColor: "#F2F2F7" }
-                : undefined
-            }
+            className={isRainyWindow ? "absolute inset-0 bg-screen" : "absolute inset-0 bg-card"}
           />
           {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
         </>
@@ -2325,7 +2213,6 @@ function ThreadDetailBody(
                   sendingWithKeyboard={sendingWithKeyboard}
                   fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
                   topOverlayInset={topOverlayInset}
-                  topOverlayCoversTop={topOverlayCoversTop}
                   contentBottomInset={
                     questionInFlow
                       ? 0
@@ -2343,9 +2230,7 @@ function ThreadDetailBody(
                   onUseArtifactTemplate={handleUseArtifactTemplate}
                   runDurationMsByRunId={runDurationMsByRunId}
                   onOpenRunSteps={(runId) => setStepsSheetTarget({ kind: "run", runId })}
-                  onRetryAssistantReply={
-                    canRetryCompletedReply ? handleRetryLastAssistantReply : undefined
-                  }
+                  retrySources={retrySources}
                   retryingAssistantReply={retryingAssistantReply}
                   onResendUserMessage={
                     !props.draftMode &&
@@ -2384,190 +2269,14 @@ function ThreadDetailBody(
           }}
           style={{
             position: "absolute",
-            top: topOverlayCoversTop
-              ? 0
-              : usesFloatingThreadHeader && !props.draftMode
-                ? Math.max(insets.top, 8) + 4
-                : bannerTopInset,
+            top: bannerTopInset,
             left: 0,
             right: 0,
             zIndex: 25,
-            paddingTop: topOverlayCoversTop ? Math.max(insets.top, 8) + 4 : 0,
-            paddingBottom: topOverlayCoversTop ? 6 : 0,
-            paddingHorizontal: 14,
+            paddingHorizontal: 16,
             gap: 4,
-            ...(topOverlayCoversTop
-              ? {
-                  backgroundColor: isRainyWindow
-                    ? isDarkMode
-                      ? "rgba(18, 22, 30, 0.78)"
-                      : "rgba(242, 242, 247, 0.84)"
-                    : depthTokens.bgCanvas,
-                  borderBottomWidth: StyleSheet.hairlineWidth,
-                  borderBottomColor: depthTokens.line,
-                }
-              : null),
           }}
         >
-          {Platform.OS === "android" && !props.draftMode && !isProviderSubagent ? (
-            <View className="w-full self-center" style={{ maxWidth: contentMaxWidth, gap: 4 }}>
-              {usesFloatingThreadHeader ? (
-                <ThreadFloatingHeader
-                  appearance={themeAppearance}
-                  title={displayThreadTitle(props.selectedThread.title, messages)}
-                  subtitle={
-                    props.selectedThread.assistantProfile ||
-                    props.selectedThread.assistantConversationOf
-                      ? [
-                          compactHostLabel,
-                          props.selectedThread.assistantConversationOf
-                            ? gt("Conversation")
-                            : gt("Main chat"),
-                          props.activePendingApproval || props.activePendingUserInput
-                            ? gt("Waiting for approval")
-                            : props.activeThreadBusy
-                              ? gt("In progress")
-                              : allSubagents.liveCount > 0
-                                ? gt("{count} running", { count: allSubagents.liveCount })
-                                : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")
-                      : [
-                          compactHostLabel,
-                          props.activePendingApproval || props.activePendingUserInput
-                            ? gt("Waiting for approval")
-                            : props.activeThreadBusy
-                              ? allSubagents.liveCount > 0
-                                ? gt("{count} running", { count: allSubagents.liveCount + 1 })
-                                : gt("In progress")
-                              : props.selectedThreadFeed.length > 0
-                                ? gt("Completed")
-                                : gt("Ready"),
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")
-                  }
-                  foxPose={
-                    props.activePendingApproval || props.activePendingUserInput
-                      ? "approval"
-                      : props.activeThreadBusy
-                        ? "work"
-                        : props.selectedThreadFeed.length > 0
-                          ? "cheer"
-                          : "idle"
-                  }
-                  assistantAvatar={
-                    props.selectedThread.assistantProfile ||
-                    props.selectedThread.assistantConversationOf
-                      ? {
-                          preset: assistantAvatarPreset(props.selectedThread.assistantProfile),
-                          seed:
-                            props.selectedThread.assistantConversationOf ?? props.selectedThread.id,
-                        }
-                      : null
-                  }
-                  showTitleChevron={Boolean(
-                    props.selectedThread.assistantProfile ||
-                    props.selectedThread.assistantConversationOf,
-                  )}
-                  providerDriver={activeThreadProvider?.driver}
-                  providerIconUrl={activeThreadProvider?.iconUrl}
-                  modelShortLabel={compactModelShortLabel}
-                  effortShortLabel={compactEffortShortLabel}
-                  canOperateThread={props.canOperateThread}
-                  onPressTitle={() => {
-                    if (assistantActions) {
-                      assistantActions.history.onPress();
-                    } else if (props.onOpenGitInspector) {
-                      props.onOpenGitInspector();
-                    } else if (stepCount > 0) {
-                      setStepsSheetTarget({ kind: "all" });
-                    } else {
-                      setOutlineOpen(true);
-                    }
-                  }}
-                  onPressModel={() => handleOpenQuickModelPicker()}
-                  onPressNewThread={startNewTask}
-                />
-              ) : (
-                <View
-                  className="min-h-[34px] w-full flex-row items-center justify-between gap-2 self-center rounded-xl border border-border bg-card px-3"
-                  style={topRailSurfaceStyle}
-                >
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt("Quick switch model: {model}", {
-                      model: activeThreadModelLabel,
-                    })}
-                    disabled={!props.canOperateThread}
-                    onPress={() => handleOpenQuickModelPicker()}
-                    hitSlop={6}
-                    className="min-h-[28px] min-w-0 shrink flex-row items-center gap-1.5 py-0.5 active:opacity-65"
-                  >
-                    <ProviderIcon
-                      iconUrl={activeThreadProvider?.iconUrl}
-                      provider={activeThreadProvider?.driver}
-                      size={14}
-                    />
-                    <AppText
-                      textRole="micro"
-                      numberOfLines={1}
-                      className="shrink font-t3-medium text-foreground-muted"
-                    >
-                      {activeThreadEffortLabel
-                        ? `${activeThreadModelLabel} · ${activeThreadEffortLabel}`
-                        : activeThreadModelLabel}
-                    </AppText>
-                    <SymbolView
-                      name="chevron.down"
-                      size={9}
-                      tintColorClassName="accent-icon-muted"
-                    />
-                  </Pressable>
-                  <Menu
-                    title={gt("Conversation tools")}
-                    actions={conversationTools.map((tool) => ({
-                      id: tool.id,
-                      title: tool.title,
-                      image: tool.icon,
-                    }))}
-                    onPressAction={({ nativeEvent }) => {
-                      const tool = conversationTools.find(({ id }) => id === nativeEvent.event);
-                      if (tool) tool.onPress();
-                    }}
-                  >
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={gt("Conversation tools")}
-                      className="h-7 w-7 items-center justify-center rounded-full active:opacity-65"
-                      hitSlop={6}
-                    >
-                      <SymbolView
-                        name="ellipsis"
-                        size={14}
-                        tintColorClassName="accent-icon-muted"
-                      />
-                    </Pressable>
-                  </Menu>
-                </View>
-              )}
-
-              {!isPhoneLocalSession ? (
-                <ThreadQuotaBar
-                  contextDetails={<ContextUsagePill embedded {...contextProps} />}
-                  environmentId={props.environmentId}
-                  serverConfig={props.serverConfig}
-                  activeSelection={props.selectedThread.modelSelection}
-                  connected={props.connectionStateLabel === "connected"}
-                  appearance={themeAppearance}
-                  onOpenModelPicker={
-                    props.canOperateThread ? () => handleOpenQuickModelPicker() : undefined
-                  }
-                />
-              ) : null}
-            </View>
-          ) : null}
           {assistantActions ? (
             <ThreadBotActions
               thread={props.selectedThread}
@@ -3182,6 +2891,18 @@ function ThreadDetailBody(
         />
       ) : null}
     </View>
+  );
+  return (
+    <>
+      {props.threadHeader ? (
+        <ThreadHeader
+          {...props.threadHeader}
+          conversationTools={conversationTools}
+          onOpenQuota={!isPhoneLocalSession ? openQuota : undefined}
+        />
+      ) : null}
+      {content}
+    </>
   );
 }
 

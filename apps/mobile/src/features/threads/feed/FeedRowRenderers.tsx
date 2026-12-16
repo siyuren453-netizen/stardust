@@ -36,7 +36,6 @@ import {
 import { hasWideMarkdownBlock } from "../../../lib/wideMarkdownBlocks";
 import { threadEnvironment } from "../../../state/threads";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import { CopyTextButton } from "../CopyTextButton";
 import { FeedbackRequestCard } from "../FeedbackRequestCard";
 import { ThreadHtmlRender } from "../HtmlRenderWebView";
 import { LinkRequestCard } from "../LinkRequestCard";
@@ -66,11 +65,7 @@ import {
 import { useVisibleSecondClock } from "../use-visible-second-clock";
 import { WorktreeSetupFoldChip } from "../worktree-setup-card";
 import { AssistantMarkdownContent } from "./AssistantMarkdownContent";
-import {
-  AssistantForkButton,
-  AssistantRetryButton,
-  AssistantShareButton,
-} from "./MessageActionButtons";
+import { ReplyActions } from "./MessageActionButtons";
 import { MessageAttachmentList } from "./MessageAttachments";
 import { compactionLabel } from "./threadFeedDerivations";
 import {
@@ -255,10 +250,11 @@ function RunFoldButton({
 function renderAssistantMessageEntry(
   entry: Extract<ThreadFeedRow, { type: "message" }>,
   renderedText: string,
+  timestampLabel: string,
   props: ThreadFeedEntryRenderProps,
 ) {
   const { message } = entry;
-  const { markdownStyles, iconSubtleColor, m } = props;
+  const { markdownStyles, iconSubtleColor } = props;
   const styles = markdownStyles.assistant;
   const attachments = message.attachments ?? [];
 
@@ -284,15 +280,6 @@ function renderAssistantMessageEntry(
       ? props.runLabels?.get(message.runId)
       : null;
   const runMetric = message.runId ? props.runMetricsByRunId.get(message.runId) : undefined;
-  const runDurationLabel =
-    runMetric?.durationMs != null && runMetric.durationMs > 0
-      ? formatDuration(runMetric.durationMs, m)
-      : null;
-  const runStepLabel =
-    runMetric && runMetric.stepCount > 0
-      ? m(msg("{count} steps", { count: runMetric.stepCount }))
-      : null;
-  const runMetaText = [runDurationLabel, runStepLabel].filter(Boolean).join(" · ");
   const canOpenRunMeta =
     message.runId !== null &&
     ((runMetric?.stepCount ?? 0) > 0 && props.onOpenRunSteps !== undefined
@@ -307,10 +294,7 @@ function renderAssistantMessageEntry(
       props.onToggleTurnFold(runMetric.foldRunId);
     }
   };
-  const actionSize = Math.max(44, props.replyActionSize.button);
-  const showRetryButton =
-    props.lastCompletedAssistantMessageId === message.id &&
-    props.onRetryAssistantReply !== undefined;
+  const source = message.runId && props.retrySources.get(message.runId);
   const assistantContent = (
     <>
       {renderedText.trim().length > 0 ? (
@@ -371,92 +355,47 @@ function renderAssistantMessageEntry(
         </View>
       ) : null}
       {identity ? (
-        <View className="mb-2 flex-row items-center gap-2">
-          <ProviderIcon provider={identity.provider} iconUrl={identity.iconUrl} size={15} />
-          <Text
-            numberOfLines={1}
-            className={cn(
-              "font-t3-medium text-xs text-foreground-secondary",
-              identity.account ? "max-w-[68%]" : "shrink",
-            )}
-          >
+        <View className="mb-3 flex-row items-center gap-2">
+          <ProviderIcon provider={identity.provider} iconUrl={identity.iconUrl} size={22} />
+          <Text numberOfLines={1} className="min-w-0 shrink font-t3-medium text-base">
             {identity.label}
           </Text>
           {identity.account ? (
-            <Text numberOfLines={1} className="min-w-0 shrink text-2xs text-foreground-muted">
-              {identity.account}
+            <Text numberOfLines={1} className="min-w-0 shrink text-xs text-foreground-secondary">
+              {identity.account.replace(/([^@\s]{1,3})[^@\s]*@/gu, "$1•••@")}
             </Text>
           ) : null}
+          <Text className="ml-auto text-xs tabular-nums text-foreground-secondary">
+            {timestampLabel}
+          </Text>
         </View>
       ) : null}
       {assistantContent}
       {showAssistantMeta ? (
-        <View
-          onTouchStart={props.onInteractiveTouch}
-          className="mt-1 flex-row flex-wrap items-center justify-between gap-x-2"
-        >
-          <View className="flex-row flex-wrap items-center">
-            <CopyTextButton
-              accessibilityLabel={m(msg("Copy message"))}
-              text={renderedText}
-              tintColor={iconSubtleColor}
-              buttonSize={actionSize}
-              iconSize={props.replyActionSize.icon}
-            />
-            <AssistantShareButton
-              text={renderedText}
-              iconColor={iconSubtleColor}
-              buttonSize={actionSize}
-              iconSize={props.replyActionSize.icon}
-            />
-            {message.projectedItem ? (
-              <AssistantForkButton
-                environmentId={props.environmentId}
-                iconColor={iconSubtleColor}
-                buttonSize={actionSize}
-                iconSize={props.replyActionSize.icon}
-                projectedItem={message.projectedItem}
-                sourceTitle={props.threadTitle}
-              />
-            ) : null}
-            {showRetryButton && props.onRetryAssistantReply ? (
-              <AssistantRetryButton
-                busy={props.retryingAssistantReply}
-                iconColor={iconSubtleColor}
-                buttonSize={actionSize}
-                iconSize={props.replyActionSize.icon}
-                onRetry={props.onRetryAssistantReply}
-              />
-            ) : null}
-          </View>
-          {runMetaText ? (
-            canOpenRunMeta ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={runMetaText}
-                onPress={handlePressRunMeta}
-                className="min-h-[44px] shrink flex-row items-center gap-1 active:opacity-60"
-              >
-                <Text
-                  numberOfLines={1}
-                  className="shrink text-xs tabular-nums text-foreground-muted"
-                >
-                  {runMetaText}
-                </Text>
-                <SymbolView
-                  name="chevron.right"
-                  size={11}
-                  tintColor={iconSubtleColor}
-                  type="monochrome"
-                />
-              </Pressable>
-            ) : (
-              <Text numberOfLines={1} className="shrink text-xs tabular-nums text-foreground-muted">
-                {runMetaText}
-              </Text>
-            )
-          ) : null}
-        </View>
+        <ReplyActions
+          text={renderedText}
+          iconColor={iconSubtleColor}
+          buttonSize={props.replyActionSize.button}
+          iconSize={props.replyActionSize.icon}
+          metric={runMetric}
+          onOpen={canOpenRunMeta ? handlePressRunMeta : undefined}
+          onInteractiveTouch={props.onInteractiveTouch}
+          busy={props.retryingAssistantReply}
+          onRetry={
+            source && props.onResendUserMessage
+              ? () => props.onResendUserMessage?.(source)
+              : undefined
+          }
+          fork={
+            message.projectedItem
+              ? {
+                  environmentId: props.environmentId,
+                  projectedItem: message.projectedItem,
+                  sourceTitle: props.threadTitle,
+                }
+              : undefined
+          }
+        />
       ) : null}
     </Animated.View>
   );
@@ -777,7 +716,7 @@ export function renderFeedEntry(
     if (isUser) {
       return renderUserMessageEntry(entry, presentation, timestampLabel, props);
     }
-    return renderAssistantMessageEntry(entry, presentation.text, props);
+    return renderAssistantMessageEntry(entry, presentation.text, timestampLabel, props);
   }
 
   return (

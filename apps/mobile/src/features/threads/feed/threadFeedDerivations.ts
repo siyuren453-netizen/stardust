@@ -1,5 +1,4 @@
 import type { LegendListRef } from "@legendapp/list/react-native";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { contextCompactionTokenCounts } from "@t3tools/client-runtime/work-log/presentation";
 import {
   isOrchestrationV2WorkActive,
@@ -15,7 +14,7 @@ import type {
   ThreadFeedLatestRun,
 } from "../../../lib/threadActivity";
 import type { ThreadFeedRow } from "../pending-thread-feed";
-import type { RunFooterMetric, ThreadFeedProps } from "./types";
+import type { RunFooterMetric } from "./types";
 
 /** Leads with why T3 Code compacted, when it did so without being asked. */
 export function compactionLabel(
@@ -48,44 +47,23 @@ export function feedContentEnd(state: ReturnType<LegendListRef["getState"]>): nu
   return position === undefined ? undefined : position + state.sizeAtIndex(last);
 }
 
-/**
- * Returns visible non-empty assistant message ids that should show a subtle model label.
- * When `runLabels` is provided, only the first visible reply of a run whose model differs
- * from the immediately preceding assistant reply is included.
- */
+/** Only the first visible message of each run gets a byline. */
 export function resolveFirstAssistantMessageIdsByRun(
   entries: ReadonlyArray<ThreadFeedRow>,
-  runLabels?: ThreadFeedProps["runLabels"],
 ): ReadonlySet<string> {
   const seenRunIds = new Set<RunId>();
   const shownIds = new Set<string>();
-  let previousIdentityKey: string | null = null;
   for (const entry of entries) {
-    if (entry.type !== "message" || entry.message.role !== "assistant" || !entry.message.runId) {
+    if (
+      entry.type !== "message" ||
+      entry.message.role !== "assistant" ||
+      !entry.message.runId ||
+      seenRunIds.has(entry.message.runId)
+    )
       continue;
-    }
-    const text = resolveUserMessagePresentation(entry.message).text;
-    const attachments = entry.message.attachments ?? [];
-    if (text.trim().length === 0 && attachments.length === 0) {
-      continue;
-    }
-    if (seenRunIds.has(entry.message.runId)) {
-      continue;
-    }
+    if (!entry.message.text.trim() && !entry.message.attachments.length) continue;
     seenRunIds.add(entry.message.runId);
-    if (!runLabels) {
-      shownIds.add(entry.message.id);
-      continue;
-    }
-    const identity = runLabels.get(entry.message.runId);
-    if (!identity) {
-      continue;
-    }
-    const identityKey = `${identity.provider}\u0000${identity.label}\u0000${identity.account ?? ""}`;
-    if (previousIdentityKey !== null && identityKey !== previousIdentityKey) {
-      shownIds.add(entry.message.id);
-    }
-    previousIdentityKey = identityKey;
+    shownIds.add(entry.message.id);
   }
   return shownIds;
 }
@@ -100,24 +78,6 @@ export function resolveTerminalAssistantMessageIds(
     }
   }
   return new Set(terminalIdsByTurn.values());
-}
-
-export function resolveLastCompletedAssistantMessageId(
-  presentedFeed: ReadonlyArray<ThreadFeedRow>,
-  unsettledTurnId: RunId | null,
-): string | null {
-  for (let index = presentedFeed.length - 1; index >= 0; index -= 1) {
-    const entry = presentedFeed[index]!;
-    if (entry.type !== "message") continue;
-    if (entry.message.role === "user") return null;
-    const text = resolveUserMessagePresentation(entry.message).text;
-    const attachments = entry.message.attachments ?? [];
-    if (text.trim().length === 0 && attachments.length === 0) continue;
-    if (entry.message.streaming) return null;
-    if (unsettledTurnId !== null && entry.message.runId === unsettledTurnId) return null;
-    return entry.message.id;
-  }
-  return null;
 }
 
 export function deriveRunMetricsByRunId(input: {

@@ -50,7 +50,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       label: gt("Decline", { $context: "verb, rejects the approval request" }),
     },
     { decision: "acceptForSession", label: gt("Allow for session") },
-    { decision: "accept", label: command ? gt("Run once") : gt("Allow once") },
+    { decision: "accept", label: gt("Approve") },
   ] satisfies ReadonlyArray<ProviderApprovalOption>;
   const orderedOptions = orderApprovalOptions(props.approval.options ?? defaultOptions);
   const warning = orderedOptions.find((option) => option.warning)?.warning;
@@ -82,13 +82,13 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         style={({ pressed }) => ({
           minHeight: 44,
           minWidth: 0,
-          paddingHorizontal: 10,
+          paddingHorizontal: 12,
           paddingVertical: 8,
-          borderRadius: 13,
+          borderRadius: 999,
           flex: isDecline ? undefined : 1,
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: isPrimary ? tokens.accent : tokens.sheet2,
+          backgroundColor: isPrimary ? tokens.accent : isDecline ? undefined : tokens.sheet2,
           opacity: buttonDisabled ? 0.45 : pressed ? 0.82 : 1,
         })}
       >
@@ -96,9 +96,9 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           style={{
             textAlign: "center",
             flexShrink: 1,
-            fontSize: 14,
-            fontWeight: isPrimary ? "600" : "500",
-            color: isPrimary ? tokens.accentFg : isDecline ? tokens.delText : tokens.t1,
+            fontSize: 17,
+            fontWeight: "600",
+            color: isPrimary ? tokens.accentFg : isDecline ? tokens.bad : tokens.t1,
           }}
         >
           {label}
@@ -117,18 +117,15 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
     <View
       testID="pending-approval-card"
       style={{
-        gap: 10,
+        gap: 12,
         borderRadius: 22,
         backgroundColor: tokens.sheet,
-        borderWidth: 1,
-        borderColor: tokens.line,
-        padding: 14,
-        ...tokens.cardShadow,
+        padding: 16,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <NeutralStatusMark kind="approval" appearance={themeAppearance} size={14} />
-        <Text style={{ fontSize: 14, fontWeight: "600", color: tokens.t1 }}>
+        <Text style={{ fontSize: 17, fontWeight: "600", color: tokens.t1 }}>
           {gt("Waiting for approval")}
         </Text>
       </View>
@@ -142,20 +139,20 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       ) : null}
 
       {props.approval.reason ? (
-        <Text testID="approval-reason" style={{ fontSize: 13.5, lineHeight: 19, color: tokens.t2 }}>
+        <Text testID="approval-reason" style={{ fontSize: 15, lineHeight: 20, color: tokens.t2 }}>
           {props.approval.reason}
         </Text>
       ) : null}
 
       {pushHooks ? (
-        <View style={{ gap: 6 }}>
+        <View style={{ gap: 8 }}>
           {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- rows never reorder
-            <View key={index} style={{ gap: 2 }}>
-              <Text style={{ fontSize: 12, color: tokens.t3 }}>{row.label}</Text>
-              <Text selectable style={{ fontSize: 13.5, color: tokens.t1 }}>
+            <View key={index} style={{ gap: 4 }}>
+              <Text style={{ fontSize: 13, color: tokens.t3 }}>{row.label}</Text>
+              <Text selectable style={{ fontSize: 15, color: tokens.t1 }}>
                 {row.name ? `${row.name}  ` : null}
-                <Text className="font-mono" style={{ fontSize: 13.5, color: tokens.t1 }}>
+                <Text className="font-mono" style={{ fontSize: 15, color: tokens.t1 }}>
                   {row.code}
                 </Text>
               </Text>
@@ -164,9 +161,12 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </View>
       ) : detail ? (
         detail.hiddenLength > 0 ? (
-          <View testID="approval-command-box" style={{ gap: 6 }}>
+          <View
+            testID="approval-command-box"
+            style={{ gap: 8, padding: 12, backgroundColor: tokens.sheet2, borderRadius: 8 }}
+          >
             <ApprovalTextParts parts={detail.parts} />
-            <Text style={{ fontSize: 12, color: tokens.t2 }}>
+            <Text style={{ fontSize: 13, color: tokens.t2 }}>
               {gt(
                 "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle is not shown.}} The text ends with:",
                 {
@@ -181,10 +181,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           <View
             testID="approval-command-box"
             style={{
-              borderRadius: 14,
+              borderRadius: 8,
               backgroundColor: tokens.sheet2,
               paddingHorizontal: 12,
-              paddingVertical: 10,
+              paddingVertical: 12,
             }}
           >
             <ApprovalTextParts parts={detail.parts} />
@@ -200,7 +200,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         >
           <Text
             style={{
-              fontSize: 12,
+              fontSize: 13,
               fontWeight: "600",
               color: tokens.t2,
               textDecorationLine: "underline",
@@ -209,7 +209,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             {m(FULL_ACCESS_OVERRIDE_QUESTION)}
           </Text>
           {explanationOpen ? (
-            <Text style={{ marginTop: 4, fontSize: 12, lineHeight: 17, color: tokens.t3 }}>
+            <Text style={{ marginTop: 4, fontSize: 13, lineHeight: 18, color: tokens.t3 }}>
               {fullAccessOverrideExplanation(props.approval.fullAccessOverride, m)}
             </Text>
           ) : null}
@@ -226,31 +226,22 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       ) : null}
 
       {warning ? (
-        <Text style={{ fontSize: 12, lineHeight: 17, color: tokens.delText }}>{warning}</Text>
+        <Text style={{ fontSize: 13, lineHeight: 18, color: tokens.bad }}>{warning}</Text>
       ) : null}
 
-      <View testID="approval-actions-row" style={{ gap: 10, paddingTop: 2 }}>
+      <View testID="approval-actions-row" style={{ gap: 4 }}>
         {allowOptions.length > 0 ? (
           <View testID="approval-allow-actions" style={{ flexDirection: "row", gap: 8 }}>
             {allowOptions.map(renderOption)}
           </View>
         ) : null}
         {declineOptions.length > 0 ? (
-          <View
-            testID="approval-decline-actions"
-            style={{
-              borderTopWidth: allowOptions.length > 0 ? 1 : 0,
-              borderColor: tokens.line,
-              paddingTop: allowOptions.length > 0 ? 10 : 0,
-            }}
-          >
-            {declineOptions.map(renderOption)}
-          </View>
+          <View testID="approval-decline-actions">{declineOptions.map(renderOption)}</View>
         ) : null}
       </View>
 
       {!props.canOperateThread ? (
-        <Text style={{ fontSize: 12, color: tokens.t3 }}>
+        <Text style={{ fontSize: 13, color: tokens.t3 }}>
           <T>This connection cannot respond to approvals.</T>
         </Text>
       ) : null}
@@ -262,11 +253,11 @@ function ApprovalTextParts(props: { readonly parts: ReadonlyArray<ApprovalTextPa
   const { themeAppearance, themeVariables } = useAppearancePreferences();
   const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   return (
-    <Text className="font-mono" style={{ fontSize: 13.5, lineHeight: 19, color: tokens.t1 }}>
+    <Text className="font-mono" style={{ fontSize: 15, lineHeight: 20, color: tokens.t1 }}>
       {props.parts.map((part, index) =>
         part.named ? (
           // oxlint-disable-next-line react/no-array-index-key -- parts never reorder
-          <Text key={index} style={{ color: tokens.delText }}>
+          <Text key={index} style={{ color: tokens.bad }}>
             {part.text}
           </Text>
         ) : (
