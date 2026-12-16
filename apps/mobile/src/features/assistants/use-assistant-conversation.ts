@@ -416,6 +416,8 @@ export function useAssistantConversation(
     enabled: isFocused && !sending && !operateDenied,
     onChangeDraftMessage: (text) => setComposerDraftText(draftKey, text),
     onOpenModelPicker: onOpenModelSettings,
+    pullRequestsEnabled:
+      props.connectionPhase === "connected" && serverConfig?.settings.pullRequestsEnabled === true,
   });
   const showSlashCommandPopover =
     composerMenu.trigger !== null &&

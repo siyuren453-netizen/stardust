@@ -70,7 +70,6 @@ import type { ModelOption } from "../../lib/modelOptions";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
-import { useThreadOptionalFeature } from "./thread-optional-features";
 
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
@@ -373,6 +372,7 @@ export function useComposerCommandMenu({
   modelProviders,
   onFreshSession,
   offersSideChat = false,
+  pullRequestsEnabled = false,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -400,6 +400,7 @@ export function useComposerCommandMenu({
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
+  readonly pullRequestsEnabled?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -454,7 +455,12 @@ export function useComposerCommandMenu({
     if (!enabled || selection.start !== selection.end) {
       return null;
     }
-    return detectMobileComposerTrigger(draftMessage, selection.end, providerSlashCommandNames);
+    const match = detectMobileComposerTrigger(
+      draftMessage,
+      selection.end,
+      providerSlashCommandNames,
+    );
+    return match?.kind === "pull-request" && !pullRequestsEnabled ? null : match;
   })();
   const pathSearch = useComposerPathSearch({
     environmentId,
@@ -468,19 +474,18 @@ export function useComposerCommandMenu({
     trigger?.kind === "path" ? trigger.query : "",
     { titlesOnly: true },
   );
-  const pullRequestsEnabled = useThreadOptionalFeature(environmentId, "pullRequestsEnabled");
   const pullRequestSearch = useComposerPullRequestSearch({
     environmentId: pullRequestsEnabled ? environmentId : null,
     projectId: pullRequestProjectId,
     repository: pullRequestRepository,
     threadPullRequests,
-    query: pullRequestsEnabled && trigger?.kind === "pull-request" ? trigger.query : null,
+    query: trigger?.kind === "pull-request" ? trigger.query : null,
   });
 
   const items = ((): ComposerCommandItem[] => {
     if (!trigger) return [];
 
-    if (trigger.kind === "pull-request" && pullRequestsEnabled) {
+    if (trigger.kind === "pull-request") {
       return pullRequestSearch.entries.map((entry) => ({
         id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
         type: "pull-request",
@@ -807,11 +812,9 @@ export function useComposerCommandMenu({
     items,
     skills,
     isLoading:
-      trigger?.kind === "pull-request" && pullRequestsEnabled
-        ? pullRequestSearch.isPending
-        : pathSearch.isPending,
+      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
     error:
-      trigger?.kind === "pull-request" && pullRequestsEnabled
+      trigger?.kind === "pull-request"
         ? pullRequestProjectId === null || pullRequestRepository === null
           ? gt("Pull requests are unavailable for this project.")
           : pullRequestSearch.error
