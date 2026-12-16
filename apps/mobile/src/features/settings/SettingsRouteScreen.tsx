@@ -284,15 +284,6 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
       connections: [
         ...shortcuts,
         {
-          id: "aiGuard",
-          icon: NAVIGATION_TAB_ICONS.aiGuard,
-          label: gt("AI Guard"),
-          onPress: () =>
-            primaryTabs.includes("aiGuard")
-              ? selectTab("aiGuard")
-              : pushSettings(navigation, "SettingsGuard"),
-        },
-        {
           id: "SettingsUsage",
           icon: NAVIGATION_TAB_ICONS.usage,
           label: usageLabel,

@@ -1,6 +1,6 @@
 import { msg } from "gt-react-native";
 
-export const PRIMARY_TAB_COUNT = 3;
+export const PRIMARY_TAB_COUNT = 4;
 export const NAVIGATION_TAB_ORDER = [
   "threads",
   "assistants",
@@ -103,7 +103,7 @@ export function resolveStoredHiddenNavigationTabs(
 ): readonly NavigationTab[] {
   return saved === undefined
     ? [...DEFAULT_HIDDEN_NAVIGATION_TABS]
-    : resolveHiddenNavigationTabs(saved);
+    : resolveHiddenNavigationTabs(saved).filter((tab) => tab !== "aiGuard");
 }
 
 export function toggleNavigationTabVisibility(
