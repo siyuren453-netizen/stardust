@@ -48,8 +48,8 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     }
     expect(itemsSource).toContain("RunningStatusRing");
     expect(heroSectionSource).toContain("LiveActivityLabel");
-    expect(heroSectionSource).toContain("secondTick");
-    expect(heroSectionSource).toContain('gt("Thinking · {elapsed}"');
+    expect(heroSectionSource).toContain("toServerClock");
+    expect(heroSectionSource).toContain("tokens.lampGlow");
   });
 
   it("removes full-width section rules, avatar hard borders, and stacked provider pills in thread rows", () => {

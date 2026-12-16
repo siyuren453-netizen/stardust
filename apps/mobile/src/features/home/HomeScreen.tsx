@@ -1034,7 +1034,6 @@ export function HomeScreen(props: HomeScreenProps) {
       ) : null}
       {showGlimmerHero ? (
         <HomeGlimmerHeroSection
-          visible={props.visible}
           nowMs={nowMs}
           getModel={(thread) =>
             formatModelChoiceLabel(
@@ -1044,17 +1043,12 @@ export function HomeScreen(props: HomeScreenProps) {
           }
           attentionThreads={heroPartition.attentionThreads}
           runningThreads={heroPartition.runningThreads}
-          getThreadSubtitle={(thread) => {
-            const key = scopedProjectKey(thread.environmentId, thread.projectId);
-            const project = resolveHomeProjectLabel(projectByKey.get(key), m);
-            const machine = listMachineLabel(thread.environmentId);
-            const model = formatModelChoiceLabel(
-              formatMobileModelDisplayName(thread.modelSelection.model) ??
-                thread.modelSelection.model,
-            );
-            const location = machine ? `${project} · ${machine}` : project;
-            return [model, location].filter(Boolean).join(" · ");
-          }}
+          getProject={(thread) =>
+            resolveHomeProjectLabel(
+              projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)),
+              m,
+            )
+          }
           onSelectThread={selectThread}
           onQuickReplyThread={props.onQuickReplyThread}
         />
