@@ -77,7 +77,9 @@ function renderNav(pathname = "/settings/general") {
 it("lists every grouped settings section directly with persistent search", async () => {
   await page.viewport(1280, 800);
   await using _screen = await renderNav("/usage");
-  const expectedPaths = settingsNavGroups(false).flatMap((group) => group.paths);
+  const expectedPaths = settingsNavGroups(false)
+    .flatMap((group) => group.paths)
+    .filter((path) => path !== "/settings/scheduled-tasks");
   const sections = Array.from(document.querySelectorAll("[data-settings-section]"));
   expect(sections.map((section) => section.getAttribute("data-settings-section"))).toEqual(
     expectedPaths,
@@ -132,6 +134,7 @@ it("moves Tab through every settings section", async () => {
 
   const sections = settingsNavGroups(false)
     .flatMap((group) => group.paths)
+    .filter((path) => path !== "/settings/scheduled-tasks")
     .map((to) => (to === "/settings/memory" ? "Memory settings" : SETTINGS_SECTION_LABELS[to]));
   const tabbed: string[] = [];
   for (let step = 0; step < sections.length; step += 1) {

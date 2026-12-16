@@ -17,6 +17,7 @@ import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
 } from "./settingsSearch";
+import { useOptionalFeatureEnabled } from "../optionalFeatures";
 
 /** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */
 export function useHasSecretProvidersEnvironment() {
@@ -63,6 +64,7 @@ export function useAvailableSettingsSearchItems() {
       environment.connection.phase === "connected" &&
       environment.serverConfig?.environment.capabilities.storageCleanupRun === true,
   );
+  const scheduledTasksEnabled = useOptionalFeatureEnabled("scheduledTasks");
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -99,5 +101,6 @@ export function useAvailableSettingsSearchItems() {
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
     hasStorageCleanupRunEnvironment,
+    scheduledTasksEnabled,
   });
 }

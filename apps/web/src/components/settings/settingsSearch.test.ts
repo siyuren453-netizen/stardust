@@ -132,8 +132,24 @@ describe("searchSettings", () => {
     }
   });
 
-  it("finds the Scheduled tasks page", () => {
-    expect(searchSettings("scheduled tasks")[0]).toMatchObject({
+  it("finds the Scheduled tasks page only when the feature is enabled", () => {
+    const availability = {
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    };
+    expect(
+      searchSettings("scheduled tasks", filterAvailableSettingsSearchItems(availability)),
+    ).toEqual([]);
+    expect(
+      searchSettings(
+        "scheduled tasks",
+        filterAvailableSettingsSearchItems({ ...availability, scheduledTasksEnabled: true }),
+      ).find((item) => item.id === "scheduled-tasks"),
+    ).toMatchObject({
       id: "scheduled-tasks",
       to: "/settings/scheduled-tasks",
     });
