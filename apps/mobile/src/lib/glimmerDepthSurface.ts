@@ -463,10 +463,9 @@ export function getGlimmerLargeTitleStyle(appearance: MobileThemeAppearance): Te
 export function getGlimmerHeaderTitleStyle(appearance: MobileThemeAppearance): TextStyle {
   const t = getGlimmerDepthTokens(appearance);
   return {
-    fontSize: 28,
-    lineHeight: 34,
+    fontSize: 34,
+    lineHeight: 41,
     fontWeight: "700",
-    letterSpacing: 0.2,
     color: t.t1,
     includeFontPadding: false,
   };

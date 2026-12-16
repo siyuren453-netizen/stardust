@@ -9,6 +9,7 @@ import { quotaWindowDayCopy } from "../i18n/quotaWindowCopy";
 const CODEX_POOL_ZH_CN = {
   ...quotaWindowDayCopy,
   "Codex (Smart Quota Pool · Auto-switch)": "Codex（智能额度池 · 自动切号）",
+  "Codex account pool": "Codex 账号池",
   "Codex Smart Quota Pool": "Codex 智能额度池",
   "Codex auto-switch": "Codex 智能切号",
   "Quota pool & fallback": "智能额度池与回退",
@@ -154,6 +155,7 @@ export function useCodexQuotaPoolText(): CodexQuotaPoolTranslator {
   const zh = isChineseLocale(locale);
   const resolve = useMessages();
   return (key, values) => {
+    if (key === "Codex account pool") return resolve(msg("Codex account pool"));
     if (key === "Running low") return resolve(msg("Running low"));
     if (key === "Almost out") return resolve(msg("Almost out"));
     return codexQuotaPoolText(key, values, zh ? "zh-CN" : "en");

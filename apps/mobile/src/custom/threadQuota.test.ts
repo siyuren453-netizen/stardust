@@ -496,8 +496,8 @@ describe("threadQuota", () => {
       });
       expect(overview.cards).toHaveLength(1);
       expect(overview.activeCard).toMatchObject({
-        shortLabel: "Magpie 智能",
-        title: "Magpie 智能",
+        shortLabel: "Codex 账号池",
+        title: "Codex 账号池",
         headlinePercent: 40,
         staleCheckedAt: summary.checkedAt,
       });

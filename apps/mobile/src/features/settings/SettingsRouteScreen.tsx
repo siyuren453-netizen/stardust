@@ -1,4 +1,5 @@
-import { AppText as Text } from "../../components/ui/AppText";
+import Constants from "expo-constants";
+import { openMobileReleaseNotes } from "../updates/mobileReleaseNotes";
 import { HomeGlimmerQuotaSummary } from "../home/HomeGlimmerQuotaCard";
 import { pushSettings } from "./push-settings";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
@@ -26,8 +27,8 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { use, useSyncExternalStore, type ComponentProps } from "react";
-import { Platform, Pressable, View } from "react-native";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { View } from "react-native";
+
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 
 import { isChineseLocale } from "../../custom/codexQuotaPool";
@@ -111,7 +112,7 @@ export function SettingsListScreen(props: {
     <SettingsSidebarContext value={props.sidebar ? { selected: props.selected } : null}>
       <View className="flex-1 bg-screen">
         <SettingsScreen
-          title={workspace && !props.sidebar ? gt("More") : gt("Settings")}
+          title={gt("Me", { $context: "personal settings tab" })}
           workspaceRoot={props.sidebar}
           menus={showEnvironmentFilter ? [environmentMenu] : undefined}
           search={
@@ -170,9 +171,7 @@ function useEnvironmentsRow(): SettingsListRow {
   return {
     id: "SettingsEnvironments",
     icon: "desktopcomputer",
-    label:
-      workspaceEnvironments.find((environment) => environment.connectionState === "connected")
-        ?.environmentLabel ?? gt("Environments"),
+    label: gt("Manage connections"),
     value: formatRainyOnlineStatus(connectedCount, totalCount, zh, gt("Offline")),
     valuePosition: "trailing",
     showOnlineDot: connectedCount > 0,
@@ -276,13 +275,19 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   const usageInBar = primaryTabs.includes("usage");
   const openUsage = () =>
     usageInBar ? selectTab("usage") : pushSettings(navigation, "SettingsUsage");
-  const usageLabel = gt("Usage", { $context: "screen title" });
-  const [firstSection, ...sections] = filterSettingsSections(
+  const usageLabel = gt("Quota", { $context: "navigation tab, provider usage limits" });
+  const sections = filterSettingsSections(
     buildSettingsListSections<SettingsListRow>({
       query: trimmedQuery,
       primaryTabs,
       connections: [
-        ...(trimmedQuery ? shortcuts : []),
+        ...shortcuts,
+        {
+          id: "aiGuard",
+          icon: NAVIGATION_TAB_ICONS.aiGuard,
+          label: gt("AI Guard"),
+          onPress: () => selectTab("aiGuard"),
+        },
         {
           id: "SettingsUsage",
           icon: NAVIGATION_TAB_ICONS.usage,
@@ -311,9 +316,11 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
       overflowRows,
       indexSections,
       titles: {
-        tools: gt("Tools and settings"),
-        workspace: gt("Workspace"),
-        connections: gt("Connections"),
+        computers: gt("Computers"),
+        tools: gt("Tools"),
+        accounts: gt("Accounts"),
+        settings: gt("Settings"),
+        about: gt("About"),
       },
     }),
     query,
@@ -321,6 +328,17 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   );
   const renderSection = (section: SettingsListSection) => (
     <SettingsSection key={section.rows[0]?.id} title={section.title} showDividers>
+      {!trimmedQuery && section.rows.some((row) => row.id === "aiGuard") ? (
+        <HomeGlimmerQuotaSummary
+          accounts
+          visible={screenActive}
+          appearance={themeAppearance}
+          selectedEnvironmentId={null}
+          onOpenUsage={(environmentId) =>
+            pushSettings(navigation, "SettingsUsage", { tab: "limits", environmentId })
+          }
+        />
+      ) : null}
       {section.rows.map(({ id, ...row }) => (
         <SettingsRow key={id} {...row} />
       ))}
@@ -337,45 +355,8 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
         className={`flex-1 ${listSurface}`}
         contentContainerClassName="gap-4 px-4 pb-4 pt-2"
       >
-        {!trimmedQuery && (
-          <SettingsSection showDividers>
-            {shortcuts.map(({ id, ...row }) => (
-              <SettingsRow key={id} {...row} />
-            ))}
-          </SettingsSection>
-        )}
-        {firstSection ? renderSection(firstSection) : null}
-        {!trimmedQuery && (
-          <View className="gap-1">
-            <View className="flex-row flex-wrap items-center justify-between gap-x-2 px-2">
-              <Text className="shrink font-t3-medium text-sm text-foreground-muted">
-                {gt("Accounts and quota")}
-              </Text>
-              {!usageInBar && (
-                <Pressable
-                  accessibilityRole="button"
-                  hitSlop={6}
-                  onPress={openUsage}
-                  className="min-h-8 flex-row items-center gap-1 active:opacity-70"
-                >
-                  <Text className="text-sm text-primary-text">{usageLabel}</Text>
-                  <SymbolView name="chevron.right" size={12} tintColorClassName="accent-primary" />
-                </Pressable>
-              )}
-            </View>
-            <HomeGlimmerQuotaSummary
-              accounts
-              visible={screenActive}
-              appearance={themeAppearance}
-              selectedEnvironmentId={null}
-              onOpenUsage={(environmentId) =>
-                pushSettings(navigation, "SettingsUsage", { tab: "limits", environmentId })
-              }
-            />
-          </View>
-        )}
         {sections.map(renderSection)}
-        {!firstSection ? (
+        {sections.length === 0 ? (
           <View style={{ paddingHorizontal: 16, paddingTop: 24 }}>
             <EmptyState
               variant="plain"
@@ -422,7 +403,6 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
   ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
   const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
     page(target, icon, label, { disabled: noServerTargets });
-  // The same pages and groups as Settings on web, minus what mobile has no setting for.
   return [
     {
       rows: [
@@ -433,16 +413,11 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
           valuePosition: "trailing",
         }),
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt("Chat")),
-        ...(Platform.OS === "ios" && navigationCustomizationAvailable()
+        ...(navigationCustomizationAvailable()
           ? [page("SettingsNavigation", "line.3.horizontal", gt("Navigation tabs"))]
           : []),
         page("SettingsKeyboard", "keyboard", gt("Keyboard")),
         page("SettingsVoice", "mic", gt("Voice")),
-      ],
-    },
-    {
-      title: gt("Agents"),
-      rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt("Providers")),
         serverPage(
           "SettingsQuotaPool",
@@ -463,11 +438,6 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
           onPress: () => navigation.navigate("DiscussionRoom", {}),
         },
         page("SettingsScheduledTasks", "clock", gt("Scheduled tasks")),
-      ],
-    },
-    {
-      title: gt("Code"),
-      rows: [
         page(
           "SettingsProjectOverview",
           "folder",
@@ -480,17 +450,22 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
           gt("Source control & issues"),
         ),
         serverPage("SettingsWorktrees", "square.on.square", gt("Worktrees")),
-      ],
-    },
-    {
-      rows: [
         serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt("Maintenance")),
         page("SettingsClientStorage", "internaldrive", gt("Storage"), {
           value: searching ? gt("Session data management and cleanup") : undefined,
           valuePosition: "below",
         }),
         page("SettingsLabs", "flask", gt("Labs")),
-        page("SettingsAbout", "info.circle", gt("About")),
+        page("SettingsAbout", "info.circle", gt("Version"), {
+          value: Constants.expoConfig?.version ?? "",
+          valuePosition: "trailing",
+        }),
+        {
+          id: "releaseNotes",
+          icon: "doc.text",
+          label: gt("Release notes"),
+          onPress: openMobileReleaseNotes,
+        },
         page("SettingsArchive", "archivebox", gt("Archive")),
       ],
     },
@@ -502,7 +477,8 @@ function useOverflowRows(): SettingsListRow[] {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   const tabs = overflowNavigationTabs(order, hidden).filter(
-    (tab) => tab !== "fileTransfer" && tab !== "systemMetrics" && tab !== "usage",
+    (tab) =>
+      tab !== "aiGuard" && tab !== "fileTransfer" && tab !== "systemMetrics" && tab !== "usage",
   );
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({

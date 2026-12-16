@@ -578,11 +578,16 @@ export function buildThreadQuotaOverview(input: {
     }));
     const { headlinePercent, soonestResetMs } = computeHeadlineAndReset(primaryWindows);
     const magpie = magpieQuotaSummary(source);
-    const sourceName =
-      magpie?.name ?? (isLocalUsageAddress(source.label) ? t("External source") : source.label);
-    const shortLabel =
-      magpie?.name ??
-      (inferredDriver ? shortProviderLabel(inferredDriver, sourceName) : sourceName);
+    const sourceName = magpie
+      ? t("Codex account pool")
+      : isLocalUsageAddress(source.label)
+        ? t("External source")
+        : source.label;
+    const shortLabel = magpie
+      ? sourceName
+      : inferredDriver
+        ? shortProviderLabel(inferredDriver, sourceName)
+        : sourceName;
     const stale =
       resetPassed ||
       quotaReadingStale(

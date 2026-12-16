@@ -178,7 +178,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 // Resolved in the rendered Navigator's screenOptions so each header title follows the UI language;
 // route options stay plain objects because registerPresentedRoutes reads them at load.
 const ROUTE_TITLES: Readonly<Record<string, string>> = {
-  Settings: msg("Settings"),
+  Settings: msg("Me", { $context: "personal settings tab" }),
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentNewThreads: msg("Threads"),
@@ -216,7 +216,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsUsageAccount: msg("Account"),
   SettingsOpenSourceLicenses: msg("Open source licenses"),
   SettingsOpenSourceLicense: msg("License notice"),
-  SettingsUsage: msg("Usage"),
+  SettingsUsage: msg("Quota", { $context: "navigation tab, provider usage limits" }),
   ComponentCatalog: msg("UI components"),
   AssistantSettings: msg("Bot settings"),
   DiscussionRoom: msg("Group chat"),

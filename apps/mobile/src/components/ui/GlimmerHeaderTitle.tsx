@@ -1,10 +1,10 @@
 import { Platform, View } from "react-native";
 
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+
 import { getGlimmerHeaderTitleStyle } from "../../lib/glimmerDepthSurface";
 import { brandTitleOffset } from "../CompactBrandTitle";
 import { AppText as Text } from "./AppText";
-import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
 const HEADER_TITLE_MAX_FONT_SCALE = 1.25;
 
@@ -19,11 +19,6 @@ export function GlimmerHeaderTitle(props: {
   readonly fit?: boolean;
 }) {
   const titleOffset = brandTitleOffset();
-  const { scale } = useAndroidControlSizing();
-  const baseStyle = getGlimmerHeaderTitleStyle(props.appearance);
-  const fontSize = Platform.OS === "android" ? Math.round(26 * scale) : baseStyle.fontSize;
-  const lineHeight = Platform.OS === "android" ? Math.round(32 * scale) : baseStyle.lineHeight;
-
   const heading = (
     <View
       aria-level={1}
@@ -40,7 +35,8 @@ export function GlimmerHeaderTitle(props: {
       <Text
         numberOfLines={1}
         maxFontSizeMultiplier={HEADER_TITLE_MAX_FONT_SCALE}
-        style={[baseStyle, { fontSize, lineHeight }]}
+        style={getGlimmerHeaderTitleStyle(props.appearance)}
+        adjustsFontSizeToFit
       >
         {props.title}
       </Text>

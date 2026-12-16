@@ -3,9 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { buildSettingsListSections } from "./SettingsRouteScreen.logic";
 
 const TITLES = {
-  tools: "Tools and settings",
-  workspace: "Workspace",
-  connections: "Connections",
+  tools: "Tools",
+  computers: "Computers",
+  accounts: "Accounts",
+  settings: "Settings",
+  about: "About",
 };
 
 describe("buildSettingsListSections", () => {
@@ -20,7 +22,7 @@ describe("buildSettingsListSections", () => {
         { id: "SystemMetrics" },
         { id: "SettingsNotifications" },
       ],
-      overflowRows: [],
+      overflowRows: [{ id: "aiGuard" }],
       indexSections: [
         {
           rows: [
@@ -37,16 +39,18 @@ describe("buildSettingsListSections", () => {
       titles: TITLES,
     });
 
+    expect(
+      sections.find((section) => section.title === TITLES.accounts)?.rows.map((row) => row.id),
+    ).toEqual(["account", "aiGuard"]);
     const tools = sections.find((section) => section.title === TITLES.tools);
-    const connections = sections.find((section) => section.title === TITLES.connections);
+    const connections = sections.find((section) => section.title === TITLES.computers);
 
     expect(tools?.rows.map((row) => row.id)).toEqual([
       "FileTransfer",
       "SystemMetrics",
       "SettingsScheduledTasks",
-      "SettingsAppearance",
     ]);
-    expect(connections?.rows.map((row) => row.id)).toEqual(["account", "SettingsNotifications"]);
+    expect(connections?.rows.map((row) => row.id)).toEqual(["SettingsEnvironments"]);
     expect(connections?.rows.some((row) => row.id === "SystemMetrics")).toBe(false);
     expect(
       sections
@@ -55,7 +59,7 @@ describe("buildSettingsListSections", () => {
     ).not.toContain("SystemMetrics");
   });
 
-  it("keeps shortcuts and pinned tools searchable without repeating them in More", () => {
+  it("keeps tools in their group and makes pinned quota searchable", () => {
     const input = {
       primaryTabs: ["fileTransfer", "systemMetrics", "usage"] as const,
       connections: [
@@ -74,7 +78,13 @@ describe("buildSettingsListSections", () => {
       buildSettingsListSections({ ...input, query }).flatMap(({ rows }) =>
         rows.map(({ id }) => id),
       );
-    expect(ids("  ")).toEqual(["SettingsNotifications"]);
+    expect(ids("  ")).toEqual([
+      "SettingsEnvironments",
+      "SettingsPhoneLocalControl",
+      "FileTransfer",
+      "SystemMetrics",
+      "SettingsNotifications",
+    ]);
     expect(ids("mac").sort()).toEqual(input.connections.map(({ id }) => id).sort());
   });
 });
