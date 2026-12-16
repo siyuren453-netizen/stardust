@@ -88,7 +88,6 @@ class T3ContextChip(
   companion object {
     // Matches the iOS chips, which use the system semibold face.
     private fun chipTypeface(): Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    }
 
     fun color(
       value: String,
