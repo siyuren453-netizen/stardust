@@ -70,7 +70,7 @@ function WorkspaceRootTitle(props: {
   if (!settingsOpen && enabled.length && state.selectedTab === "threads") {
     return (
       <View style={{ width: maxWidth }}>
-        <WorkspaceBrandTitle />
+        <WorkspaceBrandTitle onOpenEnvironments={props.onOpenEnvironments} />
       </View>
     );
   }

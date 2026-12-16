@@ -58,7 +58,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     <AppBar
       title={gt("Glimmer", { $context: "app brand name" })}
       hideBottomBorder
-      titleContent={<WorkspaceBrandTitle />}
+      titleContent={<WorkspaceBrandTitle onOpenEnvironments={props.onOpenEnvironments} />}
       search={{
         value: search.value,
         onChangeText: onSearchQueryChange,
