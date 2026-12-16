@@ -139,12 +139,6 @@ const iosBundleIdentifier = isIosPersonalTeamBuild
   : variant.iosBundleIdentifier;
 const androidPackage = isAndroidCustomPackageBuild ? customAndroidPackage! : variant.androidPackage;
 
-const dmSansFonts = {
-  regular: "@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf",
-  medium: "@expo-google-fonts/dm-sans/500Medium/DMSans_500Medium.ttf",
-  bold: "@expo-google-fonts/dm-sans/700Bold/DMSans_700Bold.ttf",
-} as const;
-
 const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
   "expo-widgets",
   {
@@ -395,35 +389,6 @@ const config: ExpoConfig = {
   },
   plugins: [
     "expo-asset",
-    [
-      "expo-font",
-      {
-        ios: {
-          fonts: [dmSansFonts.regular, dmSansFonts.medium, dmSansFonts.bold],
-        },
-        android: {
-          fonts: [
-            {
-              fontFamily: "DMSans-Regular",
-              fontDefinitions: [{ path: dmSansFonts.regular, weight: 400 }],
-            },
-            {
-              fontFamily: "DMSans-Medium",
-              fontDefinitions: [{ path: dmSansFonts.medium, weight: 500 }],
-            },
-            {
-              fontFamily: "DMSans-Bold",
-              // Android picks fallback glyphs (such as Vietnamese) at the requested weight, so bold text
-              // asks for 700; the 400 entry lets a relative bold step (Typeface.BOLD) land on 700 too.
-              fontDefinitions: [
-                { path: dmSansFonts.bold, weight: 400 },
-                { path: dmSansFonts.bold, weight: 700 },
-              ],
-            },
-          ],
-        },
-      },
-    ],
     "expo-secure-store",
     "expo-sqlite",
     ...(isIosPersonalTeamBuild

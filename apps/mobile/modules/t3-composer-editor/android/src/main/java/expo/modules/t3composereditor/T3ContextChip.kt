@@ -9,7 +9,6 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
-import com.facebook.react.common.assets.ReactFontManager
 import kotlin.math.ceil
 import kotlin.math.min
 
@@ -87,16 +86,8 @@ class T3ContextChip(
   }
 
   companion object {
-    private const val CHIP_FONT_FAMILY = "DMSans-Medium"
-
-    // Matches the iOS chips; builds without the bundled font keep the platform medium.
-    private fun chipTypeface(): Typeface {
-      val fonts = ReactFontManager.getInstance()
-      return if (CHIP_FONT_FAMILY in fonts.customFontFamilies) {
-        fonts.getTypeface(CHIP_FONT_FAMILY, Typeface.NORMAL, null)
-      } else {
-        Typeface.create("sans-serif-medium", Typeface.NORMAL)
-      }
+    // Matches the iOS chips, which use the system semibold face.
+    private fun chipTypeface(): Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
 
     fun color(
