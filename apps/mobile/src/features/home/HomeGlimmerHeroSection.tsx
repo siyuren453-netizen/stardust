@@ -7,6 +7,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { useState, useSyncExternalStore } from "react";
 import { LayoutAnimation, Pressable, StyleSheet, TextInput, View } from "react-native";
 
+import { HomeAttentionCard } from "./HomeAttentionCard";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
@@ -52,6 +53,8 @@ function LiveActivityLabel(props: {
 
 export interface HomeGlimmerHeroSectionProps {
   readonly visible: boolean;
+  readonly nowMs: number;
+  readonly getModel: (thread: EnvironmentThreadShell) => string;
   readonly attentionThreads: readonly EnvironmentThreadShell[];
   readonly runningThreads: readonly EnvironmentThreadShell[];
   readonly getThreadSubtitle: (thread: EnvironmentThreadShell) => string;
@@ -197,84 +200,35 @@ function ActivityRow(props: {
 
 export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
   const gt = useGT();
-  const [expanded, setExpanded] = useState(false);
-  const activities = [
-    ...props.attentionThreads.map((thread) => ({ thread, waiting: true })),
-    ...props.runningThreads.map((thread) => ({ thread, waiting: false })),
-  ];
-  if (activities.length === 0) return null;
-
-  const visible = expanded ? activities : activities.slice(0, 1);
-  const extra = activities.length - 1;
-  const waitingCount = props.attentionThreads.length;
-  const runningCount = props.runningThreads.length;
-  const waitingSummary = waitingCount > 0 ? `${gt("Needs attention")} · ${waitingCount}` : null;
-  const runningSummary =
-    runningCount > 0 ? gt("{running} in progress", { running: runningCount }) : null;
-  const toggleLabel = expanded
-    ? gt("Show fewer active conversations")
-    : gt(
-        "{count, plural, one {{count} more active conversation} other {{count} more active conversations}}",
-        { count: extra },
-      );
   return (
-    <View>
-      {visible.map(({ thread, waiting }) => (
+    <View className="mx-4">
+      {props.attentionThreads.length ? (
+        <View className="mt-4 gap-3">
+          <AppText accessibilityRole="header" className="text-xl font-t3-bold">
+            {gt("Needs attention", { $context: "conversations waiting for you" })}
+          </AppText>
+          {props.attentionThreads.map((thread) => (
+            <HomeAttentionCard
+              key={scopedThreadKey(thread.environmentId, thread.id)}
+              thread={thread}
+              model={props.getModel(thread)}
+              nowMs={props.nowMs}
+              onOpen={() => props.onSelectThread(thread)}
+            />
+          ))}
+        </View>
+      ) : null}
+      {props.runningThreads.map((thread) => (
         <ActivityRow
-          key={`${scopedThreadKey(thread.environmentId, thread.id)}:${waiting}`}
+          key={scopedThreadKey(thread.environmentId, thread.id)}
           thread={thread}
-          waiting={waiting}
+          waiting={false}
           visible={props.visible}
           subtitle={props.getThreadSubtitle(thread)}
           onSelectThread={props.onSelectThread}
           onQuickReplyThread={props.onQuickReplyThread}
         />
       ))}
-      {extra > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={toggleLabel}
-          accessibilityValue={
-            expanded
-              ? undefined
-              : { text: [waitingSummary, runningSummary].filter(Boolean).join(", ") }
-          }
-          accessibilityState={{ expanded }}
-          onPress={() => {
-            void Haptics.selectionAsync().catch(() => undefined);
-            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-            setExpanded(!expanded);
-          }}
-          className="mx-3.5 min-h-[44px] flex-row items-center justify-between gap-2 border-b-border py-1 active:opacity-70"
-          style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
-        >
-          <View className="min-w-0 flex-1 flex-row flex-wrap gap-x-3 gap-y-1">
-            {expanded ? (
-              <AppText className="max-w-full text-sm font-t3-medium text-foreground-secondary">
-                {toggleLabel}
-              </AppText>
-            ) : (
-              <>
-                {waitingSummary ? (
-                  <AppText className="max-w-full text-sm font-t3-medium text-warning-foreground">
-                    {waitingSummary}
-                  </AppText>
-                ) : null}
-                {runningSummary ? (
-                  <AppText className="max-w-full text-sm font-t3-medium text-foreground-secondary">
-                    {runningSummary}
-                  </AppText>
-                ) : null}
-              </>
-            )}
-          </View>
-          <SymbolView
-            name={expanded ? "chevron.up" : "chevron.down"}
-            size={12}
-            tintColorClassName="accent-icon-muted"
-          />
-        </Pressable>
-      ) : null}
     </View>
   );
 }

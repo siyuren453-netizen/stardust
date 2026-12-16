@@ -84,9 +84,9 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(read("WorkspaceRootScreen.android.tsx")).not.toContain("<OverviewScreen");
   });
 
-  it("shows one active conversation by default and keeps recent conversations below active sessions", () => {
-    expect(heroSectionSource).toContain("activities.slice(0, 1)");
-    expect(heroSectionSource).toContain('gt("Show fewer active conversations")');
+  it("shows all active conversations and keeps recent conversations below active sessions", () => {
+    expect(heroSectionSource).toContain("attentionThreads.map");
+    expect(heroSectionSource).toContain("runningThreads.map");
     expect(heroSectionSource).not.toContain("experimental_backgroundImage");
     expect(homeScreenSource).toMatch(
       /<HomeGlimmerHeroSection\b[\s\S]*?<HomeGlimmerThreadsSectionHeader\b/,

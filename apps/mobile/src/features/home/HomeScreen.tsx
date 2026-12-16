@@ -1035,6 +1035,13 @@ export function HomeScreen(props: HomeScreenProps) {
       {showGlimmerHero ? (
         <HomeGlimmerHeroSection
           visible={props.visible}
+          nowMs={nowMs}
+          getModel={(thread) =>
+            formatModelChoiceLabel(
+              formatMobileModelDisplayName(thread.modelSelection.model) ??
+                thread.modelSelection.model,
+            )
+          }
           attentionThreads={heroPartition.attentionThreads}
           runningThreads={heroPartition.runningThreads}
           getThreadSubtitle={(thread) => {

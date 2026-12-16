@@ -3,9 +3,14 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
-import { makeMagpieQuotaFixture } from "../../test-fixtures";
+import { HomeAttentionCard } from "./HomeAttentionCard";
+import { makeThreadShellFixture, makeMagpieQuotaFixture } from "../../test-fixtures";
 
 const harness = vi.hoisted(() => ({
+  respond: vi.fn(),
+  canOperate: true,
+  requests: {} as object,
+  children: [] as object[],
   presentations: new Map(),
   updateQuota: () => {},
   refresh: vi.fn(),
@@ -77,7 +82,14 @@ vi.mock("@effect/atom-react", async () => {
     };
   };
   return {
-    useAtomValue: () => useSyncExternalStore(subscribe, () => harness.presentations),
+    useAtomValue: (atom: unknown) =>
+      useSyncExternalStore(subscribe, () =>
+        atom === "requests"
+          ? harness.requests
+          : atom === "children"
+            ? harness.children
+            : harness.presentations,
+      ),
     useAtomMount: vi.fn(),
   };
 });
@@ -194,5 +206,112 @@ describe("Account quotas", () => {
       instanceId: backup.instanceId,
       model: "same-model",
     });
+  });
+});
+
+vi.mock("../../lib/useGlimmerDepthTokens", () => ({ useGlimmerDepthTokens: () => ({}) }));
+vi.mock("../../state/session", () => ({ useEnvironmentScope: () => harness.canOperate }));
+vi.mock("../../state/threads", () => ({
+  threadEnvironment: { respondToApproval: {} },
+  environmentThreadDetails: { pendingRequestsAtom: () => "requests" },
+  childThreadApprovalsAtom: () => "children",
+}));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.respond }));
+
+describe("Home requests", () => {
+  const approval = {
+    requestId: "request-a",
+    createdAt: "2026-06-01T00:00:00Z",
+    detail: "git status",
+    requestKind: "command",
+    responseCapability: "live",
+  };
+  const thread = makeThreadShellFixture({ hasPendingApprovals: true });
+  function renderRequest(screen: ReturnType<typeof setup>, shell = thread) {
+    const onOpen = vi.fn();
+    act(() =>
+      screen.root.render(
+        <HomeAttentionCard
+          thread={shell}
+          model="Opus"
+          nowMs={Date.parse("2026-06-01T00:03:00Z")}
+          onOpen={onOpen}
+        />,
+      ),
+    );
+    return {
+      onOpen,
+      button: (text: string) =>
+        [...screen.container.querySelectorAll("button")].find((b) => b.textContent === text),
+    };
+  }
+
+  it("submits only the displayed request once, allows retry after failure, and keeps View separate", async () => {
+    using screen = setup();
+    harness.canOperate = true;
+    harness.requests = { approvals: [approval] };
+    harness.respond
+      .mockReset()
+      .mockResolvedValueOnce({ _tag: "Failure" })
+      .mockResolvedValueOnce({ _tag: "Success" });
+    const { button, onOpen } = renderRequest(screen);
+    expect(screen.container.textContent).toContain("git status");
+    act(() => button("View")!.click());
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(harness.respond).not.toHaveBeenCalled();
+    await act(async () => button("Approve")!.click());
+    expect(harness.respond).toHaveBeenCalledWith({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, requestId: approval.requestId, decision: "accept" },
+    });
+    expect(screen.container.textContent).toContain("Failed to submit approval decision.");
+    await act(async () => button("Approve")!.click());
+    expect(button("Approve")!.disabled).toBe(true);
+    expect(screen.container.textContent).not.toContain("Failed to submit approval decision.");
+  });
+  it("directs the approval to the requesting child, not the parent", async () => {
+    using screen = setup();
+    harness.canOperate = true;
+    const target = { environmentId: thread.environmentId, threadId: "child" };
+    harness.children = [{ thread: target, title: "Child", approval }];
+    harness.respond.mockReset().mockResolvedValueOnce({ _tag: "Success" });
+    const { button } = renderRequest(
+      screen,
+      makeThreadShellFixture({ pendingSubagentRequest: "approval" }),
+    );
+    await act(async () => button("Approve")!.click());
+    expect(harness.respond).toHaveBeenCalledWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, requestId: approval.requestId, decision: "accept" },
+    });
+  });
+  it.each([
+    { canOperate: false, change: {} },
+    { canOperate: true, change: { responseCapability: "not_resumable" } },
+    { canOperate: true, change: { options: [{ decision: "acceptAlways" }] } },
+    { canOperate: true, change: { detail: "command".repeat(100) } },
+  ])(
+    "does not approve without permission, a live single-use decision and complete detail ($change)",
+    ({ canOperate, change }) => {
+      using screen = setup();
+      harness.canOperate = canOperate;
+      harness.requests = { approvals: [{ ...approval, ...change }] };
+      const { button } = renderRequest(screen);
+      expect(button("Approve")).toBeUndefined();
+      expect(button("View")).toBeDefined();
+    },
+  );
+  it("opens questions for an answer without sending an approval", () => {
+    using screen = setup();
+    harness.requests = { userInputs: [{ questions: [{ question: "Which project?" }] }] };
+    harness.respond.mockReset();
+    const { button, onOpen } = renderRequest(
+      screen,
+      makeThreadShellFixture({ hasPendingUserInput: true }),
+    );
+    expect(screen.container.textContent).toContain("Which project?");
+    act(() => button("Answer")!.click());
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(harness.respond).not.toHaveBeenCalled();
   });
 });
