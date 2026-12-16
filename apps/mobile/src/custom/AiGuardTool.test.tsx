@@ -999,6 +999,51 @@ it("weights Codex plans without omitting exhausted accounts, and never presents 
   }
 });
 
+it("leaves a used-up week's 5h quota out of the total until that week resets, like Magpie", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const data = await status(33).json();
+  const fiveReset = "2099-01-01T05:00:00Z";
+  probe.call.mockReset().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      ...data,
+      accounts: [
+        {
+          ...data.accounts[0],
+          id: "open",
+          five: { used: 20, resetsAt: fiveReset },
+          week: { used: 40, resetsAt: "2099-01-05T00:00:00Z" },
+        },
+        {
+          ...data.accounts[0],
+          id: "blocked",
+          five: { used: 0, resetsAt: fiveReset },
+          week: { used: 100, resetsAt: "2099-01-03T00:00:00Z" },
+        },
+        {
+          ...data.accounts[0],
+          id: "week-first",
+          five: { used: 50, resetsAt: fiveReset },
+          week: { used: 100, resetsAt: "2099-01-01T02:00:00Z" },
+        },
+      ],
+    }),
+  });
+  try {
+    await act(async () => root.render(<WorkspaceExtraTab tab="aiGuard" />));
+    const codex = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.textContent?.startsWith("Codex"),
+    );
+    expect(codex?.textContent).toContain("3 个 · 可用 1 · 本周用完 2");
+    expect(codex?.textContent).toMatch(/5 小时剩 43%.*7 天剩 20%/);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it("opens live guards from the summary, keeps real slots and logs, and never fabricates blocked counts", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();

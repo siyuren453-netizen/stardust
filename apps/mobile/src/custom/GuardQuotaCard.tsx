@@ -111,9 +111,13 @@ function summarize(
     }
     reported++;
     const weight = average ? 1 : (account.capacity ?? 1);
+    const week = key === "five" ? account.week : undefined;
+    // A used-up week that outlasts this 5h window leaves the 5h quota unusable until the week resets.
+    const blockedUntil = week?.left === 0 && !(week.at < reading.at) ? week.at : null;
     total += weight;
-    remaining += reading.left * weight;
-    if (reading.at < reset) reset = reading.at;
+    remaining += (blockedUntil === null ? reading.left : 0) * weight;
+    const at = blockedUntil ?? reading.at;
+    if (at < reset) reset = at;
   }
   if (pendingReset) return { left: quotaPending(true, gt) };
   if (!reported) return undefined;
@@ -343,10 +347,11 @@ export function GuardQuotaCard({
             const showPlan = !!plan && plan.toLowerCase() !== commonPlan;
             const showStatus = !!label && (open || group !== "available");
             const title = notes?.[a.id]?.trim() || accountTitle(a);
-            const fiveReset = !exhaustedResetsOnly || five?.left === 0 ? five : undefined;
-            const weekReset = !exhaustedResetsOnly || week?.left === 0 ? week : undefined;
+            const allResets = open || !exhaustedResetsOnly;
+            const fiveReset = allResets || five?.left === 0 ? five : undefined;
+            const weekReset = allResets || week?.left === 0 ? week : undefined;
             const showResets = exhaustedResetsOnly
-              ? (fiveReset && fiveReset.at > now) || (weekReset && weekReset.at > now)
+              ? [fiveReset, weekReset].some((r) => r && r.left !== null && r.at > now)
               : open;
             const warning = group === "busy" || group === "pending";
             const dot = group === "available" ? t.ok : warning ? t.warn : t.bad;
