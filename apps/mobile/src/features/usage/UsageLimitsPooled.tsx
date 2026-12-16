@@ -21,7 +21,7 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
-import { useRef, useState, type ComponentRef } from "react";
+import { useState, type ComponentProps } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -57,8 +57,10 @@ import { environmentPresentations } from "../../state/presentation";
 import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
 import { UsageV3LimitsCard } from "./UsageV3LimitsCard";
 import { UsageStatusCard } from "./UsageStatusCard";
-import { UsageDualRingSummaryCard } from "./UsageDualRingSummaryCard";
-import { MagpieQuotaDetailScreen } from "./MagpieQuotaDetailScreen";
+import { describeAccount, maskAccountEmail } from "../../custom/guardAccountStatus";
+import { useTabScreenActive } from "../../lib/useTabScreenActive";
+import { useEnvironmentQuery } from "../../state/query";
+import { magpieAccountsAtom, MagpieQuotaDetailScreen } from "./MagpieQuotaDetailScreen";
 
 function formatQuotaLabel(label: string, driver: string | null, zh: boolean): string {
   let next = label.trim();
@@ -79,7 +81,7 @@ function clampRemainingPercent(remainingPercentValue: number | null): number | n
 function resolveQuotaToneColor(tone: QuotaRemainingTone, tokens: GlimmerDepthTokens): string {
   switch (tone) {
     case "healthy":
-      return tokens.isDark ? tokens.accentText : tokens.accent;
+      return tokens.accent;
     case "warning":
       return tokens.warn;
     case "critical":
@@ -123,7 +125,14 @@ function formatMeterResetCopy(input: {
   return resetCopy ?? description ?? null;
 }
 
-const PROVIDER_DISPLAY_ORDER = ["codex", "claudeAgent", "antigravity", "cursor", "grok"] as const;
+const PROVIDER_DISPLAY_ORDER = [
+  "codex",
+  "claudeAgent",
+  "workBuddy",
+  "antigravity",
+  "cursor",
+  "grok",
+] as const;
 
 function providerOrderRank(driver: string | null): number {
   if (!driver) return PROVIDER_DISPLAY_ORDER.length + 1;
@@ -204,7 +213,6 @@ export function UsageLimitsSection({
   refreshing,
   onClearProvider,
   onRetry,
-  onRevealCard,
 }: {
   readonly now: number;
   readonly failedLabels: readonly string[];
@@ -213,10 +221,8 @@ export function UsageLimitsSection({
   readonly refreshing: boolean;
   readonly onClearProvider: () => void;
   readonly onRetry: (() => void) | undefined;
-  readonly onRevealCard: (node: ComponentRef<typeof View>) => void;
 }) {
   const navigation = useNavigation();
-  const cardNodes = useRef(new Map<string, ComponentRef<typeof View>>());
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const selected =
     selectedEnvironmentIds === null
@@ -230,9 +236,20 @@ export function UsageLimitsSection({
     [...presentations.values()].filter(
       (presentation) => presentation.connection.phase === "connected",
     ).length > 1;
-  const limitAccounts = collectLimitAccounts(selected, showEnvironmentNames);
-  const pools = collectLimitPools(limitAccounts, now);
   const quotaSources = collectHttpQuotaSources(selected, showEnvironmentNames);
+  const magpieHosts = new Map(
+    quotaSources
+      .filter((source) => magpieQuotaSummary(source))
+      .map((source) => ["http-source:" + source.key, source.environmentId]),
+  );
+  const aggregatedHosts = new Set(magpieHosts.values());
+  const limitAccounts = collectLimitAccounts(selected, showEnvironmentNames).filter(
+    (account) =>
+      account.driver !== "codex" ||
+      !account.environments.length ||
+      account.environments.some((env) => !aggregatedHosts.has(env.environmentId)),
+  );
+  const pools = collectLimitPools(limitAccounts, now);
   const sourceName = (label: string) =>
     isLocalUsageAddress(label) ? gt("External limits source") : label;
   const rawNotices = collectLimitNotices(selected, m, showEnvironmentNames, sourceName);
@@ -246,7 +263,7 @@ export function UsageLimitsSection({
   }> = [];
   for (const [environmentId, presentation] of selected) {
     const serverConfig = presentation.serverConfig;
-    if (!serverConfig) continue;
+    if (!serverConfig || aggregatedHosts.has(environmentId)) continue;
     const summary = buildCodexQuotaPoolSummary({
       providers: serverConfig.providers,
       settings: serverConfig.settings,
@@ -303,28 +320,24 @@ export function UsageLimitsSection({
     ),
     ...quotaSources
       .filter((source) => (source.quotaAccounts?.length ?? 0) > 0)
-      .map((source) =>
-        buildHttpQuotaSourceUnifiedCard({
+      .map((source) => ({
+        ...buildHttpQuotaSourceUnifiedCard({
           key: source.key,
-          label:
-            magpieQuotaSummary(source)?.name ??
-            (workBuddyQuotaAccount(source) ? "WorkBuddy" : sourceName(source.label)),
+          label: workBuddyQuotaAccount(source) ? "WorkBuddy" : sourceName(source.label),
           quotaAccounts: source.quotaAccounts ?? [],
           now,
           t,
           locale,
           messages: m,
         }),
-      ),
+        environmentLabel: showEnvironmentNames
+          ? selected.get(source.environmentId)?.entry.target.label
+          : undefined,
+      })),
   ];
 
-  // Order matching 手机-10-用量: Claude -> Gemini -> Codex -> others
-  const v3ProviderRank = (driver: string | null): number => {
-    if (driver === "claudeAgent") return 0;
-    if (driver === "antigravity") return 1;
-    if (driver === "codex") return 2;
-    return 3 + providerOrderRank(driver);
-  };
+  const rank = (card: UnifiedQuotaCardModel) =>
+    card.magpie ? -1 : providerOrderRank(card.workBuddy ? "workBuddy" : card.driver);
   const orderedCards = [...cards]
     .filter((card) => {
       if (!providerFilter || providerFilter === "all") return true;
@@ -334,7 +347,7 @@ export function UsageLimitsSection({
           providerFilter.toLowerCase()
       );
     })
-    .sort((left, right) => v3ProviderRank(left.driver) - v3ProviderRank(right.driver));
+    .sort((left, right) => rank(left) - rank(right));
 
   const openDetail = (target: UnifiedQuotaDetailTarget) => {
     navigation.navigate("SettingsUsageAccount", {
@@ -345,15 +358,6 @@ export function UsageLimitsSection({
 
   return (
     <View style={{ gap: 12 }}>
-      <UsageDualRingSummaryCard
-        cards={orderedCards}
-        environmentIds={environmentIdsParam}
-        onOpenDetail={openDetail}
-        onRevealCard={(id) => {
-          const node = cardNodes.current.get(id);
-          if (node) onRevealCard(node);
-        }}
-      />
       {failedLabels.length > 0 ? (
         <UsageStatusCard
           tokens={tokens}
@@ -393,45 +397,49 @@ export function UsageLimitsSection({
         ) : null
       ) : null}
 
-      {orderedCards.map((card) => (
-        <View
-          key={card.id}
-          collapsable={false}
-          ref={(node) => {
-            if (node) cardNodes.current.set(card.id, node);
-            else cardNodes.current.delete(card.id);
-          }}
-        >
-          <UsageV3LimitsCard
-            card={card}
-            environmentIds={environmentIdsParam}
-            onOpenDetail={openDetail}
-          />
+      {orderedCards.length > 0 ? (
+        <View className="overflow-hidden rounded-[22px] bg-grouped-card">
+          {orderedCards.map((card, index) => {
+            const host = magpieHosts.get(card.id);
+            const props = { card, environmentIds: environmentIdsParam, onOpenDetail: openDetail };
+            return (
+              <View key={card.id}>
+                {index ? <View className="mx-4 h-[0.5px] bg-border-subtle" /> : null}
+                {host ? (
+                  <MagpieSection {...props} host={host} now={now} />
+                ) : (
+                  <UsageV3LimitsCard {...props} />
+                )}
+              </View>
+            );
+          })}
         </View>
-      ))}
+      ) : null}
 
       {externalLinks.map((link) => (
         <View
           key={link.url}
           style={{
             backgroundColor: tokens.surfaceCard,
-            borderRadius: 16,
-            paddingHorizontal: 15,
-            paddingVertical: 13,
+            borderRadius: 22,
+            paddingHorizontal: 16,
+            paddingVertical: 12,
             gap: 6,
           }}
         >
-          <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>{link.label}</Text>
-          <Text style={{ fontSize: 12, color: tokens.t3 }}>{link.accounts.join(", ")}</Text>
+          <Text className="text-base font-t3-medium">{link.label}</Text>
+          <Text className="text-sm text-foreground-muted">
+            {link.accounts.map(maskAccountEmail).join(", ")}
+          </Text>
           {link.message ? (
-            <Text style={{ fontSize: 13, color: tokens.t2 }}>{link.message}</Text>
+            <Text className="text-xs text-foreground-muted">{link.message}</Text>
           ) : null}
           <Pressable
             accessibilityRole="link"
             className="min-h-11 justify-center self-start active:opacity-65"
             onPress={() => void tryOpenExternalUrl(link.url)}
           >
-            <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.accentText }}>
+            <Text className="text-base font-t3-medium text-primary-text">
               <T>Manage usage</T>
             </Text>
           </Pressable>
@@ -448,22 +456,44 @@ export function UsageLimitsSection({
             alignItems: "flex-start",
             gap: 10,
             backgroundColor: tokens.surfaceCard,
-            borderRadius: 16,
-            paddingHorizontal: 14,
+            borderRadius: 22,
+            paddingHorizontal: 16,
             paddingVertical: 12,
           }}
         >
           <SymbolView name="exclamationmark.triangle" size={15} tintColor={tokens.paceOverText} />
           <View className="min-w-0 flex-1 gap-1">
             {notices.map((notice) => (
-              <Text key={notice} style={{ fontSize: 13, lineHeight: 18, color: tokens.t2 }}>
-                {notice}
+              <Text key={notice} className="text-xs text-foreground-muted">
+                {maskAccountEmail(notice)}
               </Text>
             ))}
           </View>
         </View>
       ) : null}
     </View>
+  );
+}
+
+function MagpieSection({
+  host,
+  now,
+  ...props
+}: ComponentProps<typeof UsageV3LimitsCard> & { host: EnvironmentId; now: number }) {
+  const gt = useGT();
+  const active = useTabScreenActive();
+  const query = useEnvironmentQuery(active ? magpieAccountsAtom(host) : null);
+  const accounts = query.data?.accounts.map((account) => describeAccount(account, now, gt)) ?? [];
+  const weekly = accounts.filter((account) => account.group === "week").length;
+  const disconnected = accounts.filter(({ a }) => a.state === "守卫未就绪").length;
+  return (
+    <UsageV3LimitsCard
+      {...props}
+      alerts={[
+        ...(weekly ? [gt("Weekly quota used up: {count}", { count: weekly })] : []),
+        ...(disconnected ? [gt("Guard disconnected: {count}", { count: disconnected })] : []),
+      ]}
+    />
   );
 }
 
@@ -587,7 +617,7 @@ function UsageLimitAccountDetail({
                 </Text>
               ) : null}
             </View>
-            <View className="gap-3 rounded-2xl bg-grouped-card p-3.5">
+            <View className="gap-3 rounded-[22px] bg-grouped-card p-4">
               {orderedWindows.length > 0 ? (
                 <View className="gap-3">
                   {orderedWindows.map((reading) => (
@@ -637,7 +667,7 @@ function UsageLimitAccountDetail({
               ) : null}
             </View>
             {showSignedInComputers || account.sourceLabel ? (
-              <View className="gap-2 rounded-2xl bg-grouped-card p-3.5">
+              <View className="gap-2 rounded-[22px] bg-grouped-card p-4">
                 <Text className="text-sm font-t3-medium text-foreground">
                   {showSignedInComputers
                     ? gt("Signed in", {
@@ -661,7 +691,7 @@ function UsageLimitAccountDetail({
               </View>
             ) : null}
             {account.redeem && account.limits.resetCredits ? (
-              <View className="gap-2 rounded-2xl bg-grouped-card p-3.5">
+              <View className="gap-2 rounded-[22px] bg-grouped-card p-4">
                 <Text className="text-sm font-t3-medium text-foreground">
                   <T>Reset credits</T>
                 </Text>

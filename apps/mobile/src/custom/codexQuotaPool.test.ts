@@ -1027,12 +1027,17 @@ describe("unified quota card builders for mobile providers", () => {
     ] satisfies Parameters<typeof buildHttpQuotaSourceUnifiedCard>[0][];
     const [card, workBuddy] = sources.map(buildHttpQuotaSourceUnifiedCard);
     expect(card?.driver).toBe("codex");
+    expect(card?.magpie).toEqual({ total: 14, available: 11, pending: 0 });
     expect(card?.accounts[0]?.detailTarget).toEqual({ quotaSourceKey: key });
     expect(card?.windows.map((window) => window.percent)).toEqual([69, 79]);
     expect(workBuddy).toMatchObject({
       title: "WorkBuddy",
       driver: null,
-      workBuddySummary: "2 accounts · 7,053 credits left",
+      workBuddy: {
+        accountCount: 2,
+        remaining: "7,053",
+        balances: [{ amount: "1,000" }, { amount: "6,053" }],
+      },
       windows: [
         {
           label: "Monthly credits",

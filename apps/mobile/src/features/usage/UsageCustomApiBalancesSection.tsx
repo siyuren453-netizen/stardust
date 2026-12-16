@@ -35,7 +35,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { usePreparedConnection } from "../../state/session";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { isLocalUsageAddress } from "./usageSourceLabels";
-import { QuotaChevron } from "./UsageV3LimitsCard";
+import { SymbolView } from "../../components/ui/AppSymbol";
 
 interface UsageCustomApiBalanceMember extends CustomApiBalanceProviderMetadata {
   readonly environmentLabel: string;
@@ -155,7 +155,7 @@ function UsageCustomApiBalanceRow(props: {
           </Text>
         ) : null}
         <View style={{ transform: [{ rotate: expanded ? "90deg" : "0deg" }] }}>
-          <QuotaChevron color={tokens.t3} />
+          <SymbolView name="chevron.right" tintColor={tokens.t3} size={16} />
         </View>
       </Pressable>
       {expanded ? (

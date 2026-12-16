@@ -10,7 +10,6 @@ import {
 } from "@t3tools/shared/usageLimits";
 import {
   formatQuotaCreditBalance,
-  formatWorkBuddyQuotaSummary,
   workBuddyCreditWindowLabel,
 } from "@t3tools/shared/usageLimitsCopy";
 import type { MessageResolver } from "../i18n/messages";
@@ -214,7 +213,17 @@ export interface UnifiedQuotaCardModel {
   readonly environmentLabel?: string | null | undefined;
   readonly badges: ReadonlyArray<UnifiedQuotaBadge>;
   readonly authIssue?: string | undefined;
-  readonly workBuddySummary?: string | undefined;
+  readonly workBuddy?: {
+    readonly remaining: string;
+    readonly accountCount: number | null;
+    readonly pendingCount: number;
+    readonly balances: ReadonlyArray<{ id: string; label: string; amount: string }>;
+  };
+  readonly magpie?: {
+    readonly total: number;
+    readonly available: number;
+    readonly pending: number;
+  };
   readonly windows: ReadonlyArray<UnifiedQuotaWindowItem>;
   readonly accounts: ReadonlyArray<UnifiedQuotaAccountItem>;
   readonly singleAccountDetailTarget?: UnifiedQuotaDetailTarget | undefined;
@@ -544,6 +553,12 @@ export function buildLimitPoolUnifiedQuotaCard(input: {
   };
 }
 
+// Shared Magpie copy validates the aggregate before we read its counts.
+function magpieCounts(summary: string) {
+  const [available = 0, total = 0, pending = 0] = (summary.match(/[0-9]+/g) ?? []).map(Number);
+  return { available, total, pending };
+}
+
 const CANONICAL_HTTP_QUOTA_DRIVERS = new Set(["claudeAgent", "codex", "antigravity", "cursor"]);
 
 export function buildHttpQuotaSourceUnifiedCard(input: {
@@ -573,7 +588,22 @@ export function buildHttpQuotaSourceUnifiedCard(input: {
       id: `http-source:${input.key}`,
       driver: null,
       title: input.label,
-      workBuddySummary: formatWorkBuddyQuotaSummary(credits, format, input.messages),
+      workBuddy: {
+        remaining: format.format(credits.remaining),
+        accountCount: credits.accountCount,
+        pendingCount: credits.pendingCount,
+        balances: credits.windows.flatMap((window) =>
+          window.balance
+            ? [
+                {
+                  id: window.id,
+                  label: workBuddyCreditWindowLabel(window, input.messages),
+                  amount: format.format(window.balance.remaining),
+                },
+              ]
+            : [],
+        ),
+      },
       badges: [],
       windows: credits.windows.map((window) => ({
         key: `${window.kind}:${window.id}`,
@@ -666,7 +696,8 @@ export function buildHttpQuotaSourceUnifiedCard(input: {
   return {
     id: `http-source:${input.key}`,
     driver: inferredDriver,
-    title: input.label,
+    title: magpie ? t("Codex account pool") : input.label,
+    ...(magpie ? { magpie: magpieCounts(magpie.summary) } : {}),
     badges,
     windows,
     accounts,

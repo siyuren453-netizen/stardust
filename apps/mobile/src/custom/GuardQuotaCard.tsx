@@ -7,7 +7,7 @@ import {
 } from "@t3tools/shared/custom/guard";
 import { useGT, useLocale } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText as Text } from "../components/ui/AppText";
@@ -20,12 +20,13 @@ import {
   compareAccounts,
   describeAccount,
   majorityPlan,
+  maskAccountEmail,
   type Account,
   type WindowReading,
 } from "./guardAccountStatus";
 import { Card } from "./GuardLayout";
 
-const row = { flexDirection: "row", alignItems: "center", gap: 6 } as const;
+const row = { flexDirection: "row", alignItems: "center", gap: 8 } as const;
 const time = (value?: string) => (value ? Date.parse(value) : NaN);
 
 export function useGuardQuotaTime(accounts: readonly GuardAccount[]) {
@@ -150,7 +151,7 @@ function Reset({
   const text = guardText(useLocale());
   if (!reading || reading.left === null || !(reading.at > now)) return null;
   return (
-    <Text style={{ fontSize: 13, color: t.t2 }}>
+    <Text className="text-xs" style={{ color: t.t2 }}>
       {label} · {countdown(reading.at - now, text)}
     </Text>
   );
@@ -161,66 +162,39 @@ function Meter({ title, value, compact }: { title: string; value: MeterValue; co
   const t = useGlimmerDepthTokens();
   const { left, reset } = value;
   const amount = typeof left === "number" ? left : null;
-  const color = amount === null ? t.statusWarnColor : amount === 0 ? t.statusErrorColor : t.t1;
+  const color = amount === null ? t.warn : amount === 0 ? t.bad : t.t1;
   const label =
     amount === null
       ? left
       : amount === 0
         ? gt("Used up")
         : gt("{percent}% left", { percent: amount < 1 ? "<1" : Math.round(amount) });
-  const height = compact ? 3 : 5;
-  const lineHeight = compact ? 17 : 21;
   return (
-    <View style={compact ? { ...row, flex: 1 } : { flex: 1, gap: 4 }}>
-      <View
-        style={{
-          ...row,
-          gap: 4,
-          justifyContent: "space-between",
-          ...(compact && { flexShrink: 1, minWidth: 92 }),
-        }}
-      >
-        <Text numberOfLines={1} style={{ color: t.t2, fontSize: compact ? 12 : 13, lineHeight }}>
-          {title}
-        </Text>
+    <View className="min-w-0 flex-1 gap-1">
+      <View className="flex-row flex-wrap items-baseline justify-between gap-x-1">
+        <Text className="text-xs text-foreground-muted">{title}</Text>
         {value.exhaustedInTitle ? null : (
           <Text
-            className="tabular-nums"
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.85}
-            style={{
-              flexShrink: 1,
-              lineHeight,
-              fontSize: compact ? 12 : amount === null ? 13 : 16,
-              fontWeight: amount === null ? "500" : "600",
-              color,
-            }}
+            className={
+              compact
+                ? "text-xs font-t3-medium tabular-nums"
+                : "text-base font-t3-medium tabular-nums"
+            }
+            style={{ color }}
           >
             {label}
           </Text>
         )}
       </View>
-      <View
-        style={{
-          height,
-          borderRadius: 3,
-          backgroundColor: t.trackBg,
-          ...(compact && { flex: 1, minWidth: 20 }),
-        }}
-      >
+      <View className="h-1 overflow-hidden rounded-full" style={{ backgroundColor: t.trackBg }}>
         {amount !== null && amount > 0 ? (
           <View
-            style={{
-              height,
-              width: `${amount}%`,
-              borderRadius: 3,
-              backgroundColor: amount <= 10 ? t.warn : t.ok,
-            }}
+            className="h-full rounded-full"
+            style={{ width: `${amount}%`, backgroundColor: t.accent }}
           />
         ) : null}
       </View>
-      {reset ? <Text style={{ fontSize: 12, color: t.t2 }}>{reset}</Text> : null}
+      {reset ? <Text className="text-xs text-foreground-muted">{reset}</Text> : null}
     </View>
   );
 }
@@ -240,21 +214,15 @@ function Windows({
   const t = useGlimmerDepthTokens();
   if (!five && !week) {
     return empty ? (
-      <Text numberOfLines={1} style={{ fontSize: 13, color: t.t2 }}>
+      <Text className="text-xs" style={{ color: t.t2 }}>
         {empty}
       </Text>
     ) : null;
   }
   return (
-    <View style={{ ...row, columnGap: 14, alignItems: "flex-start" }}>
+    <View style={{ ...row, columnGap: 16, alignItems: "flex-start" }}>
       {five ? <Meter compact={compact} title={gt("5h")} value={five} /> : null}
-      {week ? (
-        <Meter
-          compact={compact}
-          title={gt("7d", { $context: "seven-day quota window" })}
-          value={week}
-        />
-      ) : null}
+      {week ? <Meter compact={compact} title={gt("This week")} value={week} /> : null}
     </View>
   );
 }
@@ -293,11 +261,10 @@ export function GuardQuotaCard({
   const commonPlan = majorityPlan(sorted);
   const current = sorted.filter((a) => !a.expired);
   const plans = [...new Set(current.map((a) => a.plan))];
-  // A mix of unweighted tiers has no known capacity ratio. Label the mean explicitly.
   const average =
     current.length > 1 && (plans.length !== 1 || !plans[0]) && current.some((a) => !a.capacity);
-  const planLabel = single ? single.plan : average ? text("Account average") : plans.join(" / ");
-  const divider = { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.hairlineStrong };
+  const planLabel = single ? single.plan : average ? null : plans.join(" / ");
+  const divider = { borderTopWidth: 0.5, borderTopColor: t.line };
   return (
     <Card>
       <Pressable
@@ -306,22 +273,20 @@ export function GuardQuotaCard({
         style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
         onPress={() => setShowAccounts((expanded) => !expanded)}
       >
-        <View style={{ ...row, minHeight: 46, gap: 8, paddingVertical: 5 }}>
+        <View style={{ ...row, minHeight: 48, gap: 8, paddingVertical: 8 }}>
           <GuardAccountIcon provider={provider} size={22} />
           <View
             style={{
               ...row,
               flex: 1,
               flexWrap: "wrap",
-              rowGap: 1,
+              rowGap: 4,
               justifyContent: "space-between",
             }}
           >
-            <Text style={{ color: t.t1, fontSize: 17, fontWeight: "600" }}>
-              {guardBrands[provider]}
-            </Text>
+            <Text className="text-base font-t3-medium">{guardBrands[provider]}</Text>
             {planLabel ? (
-              <Text style={{ flexShrink: 1, fontSize: 13, color: t.t2 }}>{planLabel}</Text>
+              <Text className="shrink text-xs text-foreground-muted">{planLabel}</Text>
             ) : null}
           </View>
           <SymbolView
@@ -330,10 +295,8 @@ export function GuardQuotaCard({
             tintColorClassName="accent-icon-muted"
           />
         </View>
-        <View style={{ paddingBottom: 12, gap: 9 }}>
-          <Text style={{ color: t.t1, fontSize: 13, fontWeight: "500" }}>
-            {accountSummary(sorted, gt)}
-          </Text>
+        <View style={{ paddingBottom: 12, gap: 8 }}>
+          <Text className="text-sm text-foreground-muted">{accountSummary(sorted, gt)}</Text>
           <Windows
             five={summarize(current, "five", average, now, text, gt, exhaustedResetsOnly)}
             week={summarize(current, "week", average, now, text, gt, exhaustedResetsOnly)}
@@ -346,17 +309,17 @@ export function GuardQuotaCard({
             const open = expandedAccount === a.id;
             const showPlan = !!plan && plan.toLowerCase() !== commonPlan;
             const showStatus = !!label && (open || group !== "available");
-            const title = notes?.[a.id]?.trim() || accountTitle(a);
+            const fullTitle = accountTitle(a);
+            const note = notes?.[a.id]?.trim();
+            const title = note || (open ? fullTitle : maskAccountEmail(fullTitle));
             const allResets = open || !exhaustedResetsOnly;
             const fiveReset = allResets || five?.left === 0 ? five : undefined;
             const weekReset = allResets || week?.left === 0 ? week : undefined;
             const showResets = exhaustedResetsOnly
               ? [fiveReset, weekReset].some((r) => r && r.left !== null && r.at > now)
               : open;
-            const warning = group === "busy" || group === "pending";
-            const dot = group === "available" ? t.ok : warning ? t.warn : t.bad;
-            const color =
-              group === "available" ? t.t2 : warning ? t.statusWarnColor : t.statusErrorColor;
+            const warning = group === "busy" || group === "pending" || a.state === "守卫未就绪";
+            const color = group === "available" ? t.t2 : warning ? t.warn : t.bad;
             return (
               <View key={a.id} style={divider}>
                 <Pressable
@@ -364,47 +327,34 @@ export function GuardQuotaCard({
                   accessibilityState={{ expanded: open }}
                   onPress={() => onToggleAccount(a.id)}
                   style={({ pressed }) => ({
-                    paddingVertical: 7,
-                    minHeight: 54,
+                    paddingVertical: 12,
+                    minHeight: 60,
                     gap: 4,
                     justifyContent: "center",
                     opacity: pressed ? 0.65 : 1,
                   })}
                 >
-                  <View style={row}>
-                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />
-                    <Text
-                      numberOfLines={open ? undefined : 1}
-                      ellipsizeMode="middle"
-                      style={{
-                        flex: 1,
-                        color: t.t1,
-                        fontSize: 14,
-                        lineHeight: 19,
-                        fontWeight: "500",
-                      }}
-                    >
-                      {title}
-                    </Text>
+                  <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+                    <Text className="grow shrink basis-36 text-base font-t3-medium">{title}</Text>
                     {showPlan ? (
-                      <Text
-                        numberOfLines={open ? undefined : 1}
-                        style={{ color: t.t2, fontSize: 12, maxWidth: "24%" }}
-                      >
-                        {plan}
-                      </Text>
+                      <Text className="text-xs text-foreground-muted">{plan}</Text>
                     ) : null}
                     {showStatus ? (
-                      <Text
-                        numberOfLines={open ? undefined : 1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.85}
-                        style={{ color, fontSize: 12, fontWeight: "600", maxWidth: "42%" }}
-                      >
+                      <Text className="shrink text-xs font-t3-medium" style={{ color }}>
                         {label}
                       </Text>
                     ) : null}
+                    <SymbolView
+                      name={open ? "chevron.down" : "chevron.right"}
+                      size={13}
+                      tintColor={t.t2}
+                    />
                   </View>
+                  {open && note && !renderDetails && note !== fullTitle ? (
+                    <Text selectable className="text-sm text-foreground-muted">
+                      {fullTitle}
+                    </Text>
+                  ) : null}
                   {!single && !expired ? (
                     <Windows
                       compact
@@ -414,13 +364,9 @@ export function GuardQuotaCard({
                     />
                   ) : null}
                   {showResets && !expired ? (
-                    <View style={{ ...row, flexWrap: "wrap", columnGap: 14 }}>
+                    <View style={{ ...row, flexWrap: "wrap", columnGap: 16 }}>
                       <Reset label={gt("5h")} reading={fiveReset} now={now} />
-                      <Reset
-                        label={gt("7d", { $context: "seven-day quota window" })}
-                        reading={weekReset}
-                        now={now}
-                      />
+                      <Reset label={gt("This week")} reading={weekReset} now={now} />
                     </View>
                   ) : null}
                 </Pressable>

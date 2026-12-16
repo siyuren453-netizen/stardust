@@ -62,7 +62,7 @@ export function GuardQuotaOverview({
     <>
       <View style={{ paddingHorizontal: 3 }}>
         <View style={{ ...row, justifyContent: "space-between", flexWrap: "wrap", rowGap: 0 }}>
-          <Text accessibilityRole="header" style={{ color: t.t1, fontSize: 19, fontWeight: "600" }}>
+          <Text accessibilityRole="header" className="text-xl font-t3-bold">
             {text("Remaining quota")}
           </Text>
           <Pressable
@@ -80,7 +80,7 @@ export function GuardQuotaOverview({
             onPress={onRefresh}
           >
             <SymbolView name="arrow.clockwise" tintColor={t.accentText} size={15} />
-            <Text style={{ color: t.accentText, fontSize: 14, fontWeight: "600" }}>
+            <Text style={{ color: t.accentText, fontSize: 15, fontWeight: "600" }}>
               {refreshing ? text("Refreshing…") : text("Refresh")}
             </Text>
           </Pressable>
@@ -119,7 +119,7 @@ export function GuardQuotaOverview({
           style={{
             ...row,
             backgroundColor: t.surfaceCardSolid,
-            borderRadius: 12,
+            borderRadius: 22,
             paddingHorizontal: 12,
             minHeight: 44,
           }}

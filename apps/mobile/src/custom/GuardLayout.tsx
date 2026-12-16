@@ -4,7 +4,7 @@ import {
   type GuardView,
 } from "@t3tools/shared/custom/guard";
 import { type ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { AppText as Text } from "../components/ui/AppText";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 
@@ -17,11 +17,9 @@ export function Card({ children }: { children: ReactNode }) {
     <View
       style={{
         backgroundColor: t.surfaceCardSolid,
-        borderRadius: 16,
+        borderRadius: 22,
         borderCurve: "continuous",
-        paddingHorizontal: 12,
-        borderColor: t.hairline,
-        borderWidth: StyleSheet.hairlineWidth,
+        paddingHorizontal: 16,
       }}
     >
       {children}
@@ -52,7 +50,7 @@ export function Link({
         justifyContent: "center",
       })}
     >
-      <Text style={{ fontSize: 14, fontWeight: "500", color: t.accentText }}>{label}</Text>
+      <Text style={{ fontSize: 15, fontWeight: "500", color: t.accentText }}>{label}</Text>
     </Pressable>
   );
 }

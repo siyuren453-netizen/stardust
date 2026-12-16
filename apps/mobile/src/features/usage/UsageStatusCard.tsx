@@ -16,15 +16,15 @@ export function UsageStatusCard(props: {
       accessibilityLiveRegion="polite"
       accessibilityState={{ busy: Boolean(props.busy) }}
       style={{
-        borderRadius: 16,
+        borderRadius: 22,
         backgroundColor: tokens.surfaceCard,
         paddingHorizontal: 16,
         paddingVertical: 12,
-        gap: 6,
+        gap: 8,
       }}
     >
       {[...new Set(props.messages)].map((message) => (
-        <Text key={message} style={{ fontSize: 14, color: tokens.t2 }}>
+        <Text key={message} className="text-sm" style={{ color: tokens.t2 }}>
           {message}
         </Text>
       ))}
@@ -36,9 +36,7 @@ export function UsageStatusCard(props: {
           onPress={action.onPress}
           className="min-h-11 min-w-11 justify-center self-start active:opacity-65"
         >
-          <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.accentText }}>
-            {action.label}
-          </Text>
+          <Text className="text-base font-t3-medium text-primary-text">{action.label}</Text>
         </Pressable>
       ) : null}
     </View>

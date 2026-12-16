@@ -44,7 +44,7 @@ export function guardStateLabel(state: string, gt: Translate) {
     case "未绑守卫":
       return gt("No guard assigned");
     case "守卫未就绪":
-      return gt("Guard not ready");
+      return gt("Guard disconnected");
     case "登录失效":
     case "登录已失效":
       return gt("Sign in again");
@@ -137,5 +137,13 @@ export function accountSummary(accounts: Account[], gt: Translate) {
     counts.pending && gt("Pending: {count}", { count: counts.pending }),
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
+}
+
+export function maskAccountEmail(value: string) {
+  return value.replace(
+    /([^\s@]+)@([^\s@]+)/gu,
+    (_, local: string, domain: string) =>
+      local.slice(0, Math.min(5, local.length - 1)) + "•••@" + domain,
+  );
 }

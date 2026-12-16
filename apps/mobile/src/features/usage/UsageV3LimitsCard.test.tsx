@@ -52,7 +52,6 @@ import {
   UsageAccountNavigationContext,
   UsageV3LimitsCard,
 } from "./UsageV3LimitsCard";
-import { UsageDualRingSummaryCard } from "./UsageDualRingSummaryCard";
 
 describe("computeUsageWindowMetrics", () => {
   it("flags windows whose remaining quota falls below the steady pace reference", () => {
@@ -112,85 +111,14 @@ function renderCard(accounts: UnifiedQuotaCardModel["accounts"], driver = "codex
   );
 }
 
-it("shows remaining quota in the card and disambiguates same-name accounts", () => {
-  const markup = renderCard(
-    [
-      account("a", "Antigravity", 100, "Mac Mini"),
-      account("b", "Antigravity", 99, "DESKTOP-GKL51MT"),
-    ],
-    "antigravity",
-  );
-  expect(markup).toContain("80% left");
-  expect(markup).not.toContain("20% left");
-  expect(markup).toContain("100% left");
-  expect(markup).toContain("99% left");
-  expect(markup).toContain("Antigravity · Mac Mini");
-  expect(markup).toContain("Antigravity · DESKTOP-GKL51MT");
-});
-
-it.each([4, 5, 6])("keeps the full list accessible with %i accounts in the grid", (count) => {
-  const markup = renderCard(
-    Array.from({ length: count }, (_, index) =>
-      account(String(index), `Account ${index + 1}`, 100),
-    ),
-  );
-  const rows = Math.ceil(count / 2);
-  expect(markup.match(/data-testid="usage-account-grid-row"><button/g)).toHaveLength(rows);
-  expect(markup.match(/data-testid="usage-account-grid-cell"/g)).toHaveLength(rows * 2);
-  expect(markup.match(/Account details/g)).toHaveLength(1);
-  expect(markup).toContain(`Account ${count}`);
-});
-
-it("previews the first five accounts in a larger pool", () => {
-  const markup = renderCard(
-    Array.from({ length: 7 }, (_, index) => account(String(index), `Account ${index + 1}`, 100)),
-  );
-  expect(markup.match(/data-testid="usage-account-grid-cell"/g)).toHaveLength(6);
-  expect(markup).toContain("All 7 accounts");
-  expect(markup).not.toContain("Account 6");
-});
-
-it("draws the weekly ring only when reported and opens the matching detail", () => {
-  pressable.mockClear();
-  const claude = account("a", "Claude", 80);
-  const openDetail = vi.fn();
-  const revealCard = vi.fn();
-  const markup = renderToStaticMarkup(
-    <UsageDualRingSummaryCard
-      cards={[
-        {
-          id: "claude",
-          driver: "claudeAgent",
-          title: "Claude",
-          accounts: [claude],
-          badges: [],
-          windows: [
-            { key: "weekly", label: "Weekly", percent: 69, resetsInMs: null },
-            sessionWindow,
-          ],
-        },
-        {
-          id: "codex",
-          driver: "codex",
-          title: "Codex",
-          accounts: [account("b", "Primary", 100), account("c", "Secondary", 100)],
-          badges: [],
-          windows: [{ ...sessionWindow, percent: 100 }],
-        },
-      ]}
-      environmentIds={null}
-      onOpenDetail={openDetail}
-      onRevealCard={revealCard}
-    />,
-  );
+it("keeps individual identities collapsed while reporting availability", () => {
+  const markup = renderCard([
+    account("a", "Account A", 80),
+    { ...account("b", "Account B", 0), usable: false },
+  ]);
   expect(markup).toContain("80%");
-  expect(markup).toContain("100%");
-  expect(markup).toContain("Week 69% left");
-  expect(markup.match(/<circle r="27"/g)).toHaveLength(2);
-  pressable.mock.calls[0]?.[0]();
-  pressable.mock.calls[1]?.[0]();
-  expect(openDetail).toHaveBeenCalledWith(claude.detailTarget);
-  expect(revealCard).toHaveBeenCalledWith("codex");
+  expect(markup).toContain("2 accounts, 1 available");
+  expect(markup).not.toContain("Account A");
 });
 
 it("shows the reported plan and opens the single account on the selected computer", () => {
@@ -236,42 +164,22 @@ it("shows the reported plan and opens the single account on the selected compute
   expect(fallback).not.toHaveBeenCalled();
 });
 
-it("keeps missing quota distinct from a reported zero in the overview", () => {
+it("keeps missing quota distinct from a reported zero", () => {
   const render = (percent: number | null) =>
     renderToStaticMarkup(
-      <UsageDualRingSummaryCard
-        cards={[
-          {
-            id: "codex",
-            driver: "codex",
-            title: "Codex",
-            accounts: [],
-            badges: [],
-            windows: [{ ...sessionWindow, percent }],
-          },
-        ]}
+      <UsageV3LimitsCard
+        card={{
+          id: "codex",
+          driver: "codex",
+          title: "Codex",
+          accounts: [],
+          badges: [],
+          windows: [{ ...sessionWindow, percent }],
+        }}
         environmentIds={null}
         onOpenDetail={vi.fn()}
-        onRevealCard={vi.fn()}
       />,
     );
-  expect(render(null)).not.toContain("<circle");
   expect(render(null)).not.toContain("0%");
   expect(render(0)).toContain("0%");
-  expect(render(0)).toContain("<circle");
-});
-
-it("keeps secondary windows visible for pooled accounts without a detail route", () => {
-  const markup = renderCard(
-    ["one", "two"].map((name, index) => ({
-      ...account(name, name, 30),
-      detailTarget: undefined,
-      windows: [
-        sessionWindow,
-        { key: "weekly", label: "Weekly", percent: 45 + index, resetsInMs: null },
-      ],
-    })),
-  );
-  expect(markup).toContain("45% left");
-  expect(markup).toContain("46% left");
 });

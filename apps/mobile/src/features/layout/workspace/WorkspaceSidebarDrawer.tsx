@@ -397,7 +397,8 @@ export function WorkspaceSidebarContent(props: {
           else openSettings(navigation, "SettingsUsage");
           return;
         case "aiGuard":
-          selectTab("aiGuard");
+          if (primaryTabs.includes("aiGuard")) selectTab("aiGuard");
+          else openSettings(navigation, "SettingsGuard");
           return;
         case "fileTransfer":
           if (primaryTabs.includes("fileTransfer")) {
@@ -1224,7 +1225,7 @@ export function WorkspaceSidebarContent(props: {
           <Pressable
             testID="drawer-settings-button"
             accessibilityRole="button"
-            accessibilityLabel={gt("Settings")}
+            accessibilityLabel={gt("Me", { $context: "personal settings tab" })}
             onPress={() =>
               navigateAndClose(() =>
                 navigation.dispatch(CommonActions.navigate({ name: "Settings" })),
@@ -1242,7 +1243,7 @@ export function WorkspaceSidebarContent(props: {
             })}
           >
             <Text style={{ fontSize: 13, fontWeight: "500", color: tokens.t1 }}>
-              {gt("Settings")}
+              {gt("Me", { $context: "personal settings tab" })}
             </Text>
             <SymbolView name="chevron.right" size={12} tintColor={tokens.t2} type="monochrome" />
           </Pressable>

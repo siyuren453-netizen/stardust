@@ -10,7 +10,7 @@ import {
   guardLogins,
   loginActions,
   guardDate,
-  guardTabs,
+  type GuardTab,
   warmAvailable,
   warmLabel,
   warmResult,
@@ -21,7 +21,7 @@ import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
 import * as Network from "expo-network";
 import { useState, useSyncExternalStore, useMemo } from "react";
-import { Pressable, View, StyleSheet } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../components/ui/AppText";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
@@ -30,7 +30,7 @@ import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { GuardSheet } from "./GuardSheet";
 import { GuardAccountIcon } from "./GuardAccountIcon";
-import { guardStateLabel } from "./guardAccountStatus";
+import { guardStateLabel, maskAccountEmail } from "./guardAccountStatus";
 import { useContentBottomInset, useContentTopInset } from "../components/ui/useBarInset";
 import { GuardQuotaOverview } from "./GuardQuotaOverview";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
@@ -116,7 +116,7 @@ function LoginActions({ entry, c, state }: { entry: GuardLogin } & Pick<Controls
               style={{
                 flexShrink: 1,
                 textAlign: "center",
-                fontSize: 14,
+                fontSize: 15,
                 fontWeight: primary ? "600" : "500",
                 color,
               }}
@@ -181,7 +181,7 @@ function Warm({ c, state, data }: Controls) {
     data.config.notify ? text("Reminders") : null,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
   const t = useGlimmerDepthTokens(),
     busy = state.busy || data.busy || state.statusStale;
   const accounts = data.accounts.filter((a) => a.provider === "codex");
@@ -222,15 +222,15 @@ function Warm({ c, state, data }: Controls) {
             style={{
               ...space,
               minHeight: 52,
-              borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
+              borderTopWidth: index ? 0.5 : 0,
               borderTopColor: t.hairline,
             }}
           >
             <GuardAccountIcon provider={a.provider} />
             <Text className="min-w-0 flex-1" numberOfLines={1} ellipsizeMode="middle">
-              {accountTitle(a)}
+              {data.notes[a.id]?.trim() || maskAccountEmail(accountTitle(a))}
             </Text>
-            <Text style={{ fontSize: 12, color: t.t2 }}>{guardStateLabel(a.state, gt)}</Text>
+            <Text style={{ fontSize: 13, color: t.t2 }}>{guardStateLabel(a.state, gt)}</Text>
             <Link
               label={text("Warm up")}
               disabled={!warmAvailable(a) || busy}
@@ -259,19 +259,19 @@ function Warm({ c, state, data }: Controls) {
                 ...space,
                 paddingVertical: 11,
                 borderBottomColor: t.hairline,
-                borderBottomWidth: StyleSheet.hairlineWidth,
+                borderBottomWidth: 0.5,
               }}
             >
               <View className="min-w-0 flex-1">
                 <Text numberOfLines={1} ellipsizeMode="middle">
                   {x.account}
                 </Text>
-                <Text style={{ color: t.t3, fontSize: 12 }}>
+                <Text style={{ color: t.t3, fontSize: 13 }}>
                   {guardDate(x.at)} ·{" "}
                   {!x.dry && x.mode === "cold" ? gt("Unused accounts") : warmLabel(x)}
                 </Text>
               </View>
-              <Text style={{ fontSize: 12, color: x.skip || x.dry ? t.t2 : x.ok ? t.ok : t.bad }}>
+              <Text style={{ fontSize: 13, color: x.skip || x.dry ? t.t2 : x.ok ? t.ok : t.bad }}>
                 {warmResult(x)} {x.status || ""}
               </Text>
             </View>
@@ -293,7 +293,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
     <>
       <View>
         <View style={{ ...space, flexWrap: "wrap", rowGap: 0 }}>
-          <Text accessibilityRole="header" style={{ color: t.t1, fontSize: 18, fontWeight: "600" }}>
+          <Text accessibilityRole="header" style={{ color: t.t1, fontSize: 17, fontWeight: "600" }}>
             {text("Saved logins")}　{saved.length}
           </Text>
           <Link label={text("Add login")} onPress={() => c.form({ kind: "saveLogin" })} />
@@ -318,7 +318,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
               accessibilityLabel={text("Backup and restore")}
               style={{ minHeight: 44, alignItems: "center", justifyContent: "center" }}
             >
-              <Text style={{ color: t.t2, fontSize: 14 }}>{text("Backup and restore")}</Text>
+              <Text style={{ color: t.t2, fontSize: 15 }}>{text("Backup and restore")}</Text>
             </Pressable>
           </Menu>
         </View>
@@ -334,7 +334,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
                   paddingTop: 6,
                   paddingBottom: open ? 12 : 6,
                   gap: 6,
-                  borderTopWidth: index ? StyleSheet.hairlineWidth : 0,
+                  borderTopWidth: index ? 0.5 : 0,
                   borderTopColor: t.hairline,
                 }}
               >
@@ -354,14 +354,14 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
                       <Text
                         numberOfLines={open ? undefined : 1}
                         ellipsizeMode="middle"
-                        style={{ color: t.t1, fontSize: 16, fontWeight: "600" }}
+                        style={{ color: t.t1, fontSize: 17, fontWeight: "600" }}
                       >
                         {title}
                       </Text>
                       <View style={{ ...row, flexWrap: "wrap", rowGap: 0 }}>
                         {hint ? <Text style={{ color: t.t2, fontSize: 13 }}>{hint}</Text> : null}
                         {!entry.hasPassword ? (
-                          <Text style={{ color: t.statusWarnColor, fontSize: 12 }}>
+                          <Text style={{ color: t.statusWarnColor, fontSize: 13 }}>
                             {text("No password saved")}
                           </Text>
                         ) : null}
@@ -442,14 +442,14 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
                 style={{
                   ...row,
                   minHeight: 48,
-                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopWidth: 0.5,
                   borderTopColor: t.hairline,
                 }}
                 onPress={() => c.form({ kind: "saveLogin", account })}
               >
                 <GuardAccountIcon provider={account.provider} />
                 <Text style={{ flex: 1, color: t.t1, fontSize: 15 }}>{title}</Text>
-                <Text style={{ color: t.accentText, fontSize: 14 }}>{text("Add")}</Text>
+                <Text style={{ color: t.accentText, fontSize: 15 }}>{text("Add")}</Text>
               </Pressable>
             ))}
         </Card>
@@ -462,12 +462,20 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
     </>
   );
 }
-export function AiGuardTool() {
+export function AiGuardTool({
+  environmentId,
+  initialTab,
+  onBack,
+}: {
+  environmentId?: EnvironmentId | undefined;
+  initialTab?: GuardTab | undefined;
+  onBack?: (() => void) | undefined;
+}) {
   const text = guardText(useLocale());
   const t = useGlimmerDepthTokens();
   const title = text("Guard");
   return (
-    <ToolHost title={title}>
+    <ToolHost title={title} requested={environmentId} onBack={onBack}>
       {(host) => {
         const canSelect = host.environments.length > 1;
         const badge = (
@@ -483,7 +491,7 @@ export function AiGuardTool() {
           >
             <SymbolView name="laptopcomputer" size={17} tintColor={t.t1} />
             <Text
-              style={{ color: t.t1, fontSize: 13.5, fontWeight: "500", flexShrink: 1 }}
+              style={{ color: t.t1, fontSize: 13, fontWeight: "500", flexShrink: 1 }}
               numberOfLines={1}
             >
               {host.label}
@@ -499,7 +507,7 @@ export function AiGuardTool() {
               adjustsFontSizeToFit
               style={{
                 color: t.t1,
-                fontSize: 32,
+                fontSize: 34,
                 fontWeight: "700",
                 flexShrink: 1,
                 letterSpacing: -0.5,
@@ -537,6 +545,7 @@ export function AiGuardTool() {
           <>
             <AppBar
               title={title}
+              onBack={onBack}
               titleContent={header}
               iosTitleContent={header}
               optionsVersion={host.environments.map((h) => [h.environmentId, h.label, h.connected])}
@@ -545,6 +554,7 @@ export function AiGuardTool() {
               key={host.environmentId}
               environmentId={host.environmentId}
               computer={host.label}
+              initialTab={initialTab}
             />
           </>
         );
@@ -552,11 +562,26 @@ export function AiGuardTool() {
     </ToolHost>
   );
 }
+function guardSubscription(c: Controls["c"], initialTab: GuardTab | undefined) {
+  if (!initialTab) return c.subscribe;
+  let opened = false;
+  return (notify: () => void) => {
+    const stop = c.subscribe(notify);
+    if (!opened) {
+      opened = true;
+      c.tab(initialTab);
+    }
+    return stop;
+  };
+}
+
 const pauseGuard = () => () => {};
 function GuardClient({
   environmentId,
   computer,
+  initialTab,
 }: {
+  initialTab?: GuardTab | undefined;
   environmentId: EnvironmentId;
   computer: string;
 }) {
@@ -611,7 +636,14 @@ function GuardClient({
       ),
     [prepared, text],
   );
-  const state = useSyncExternalStore(active ? c.subscribe : pauseGuard, c.snapshot);
+  const subscribe = useMemo(() => guardSubscription(c, initialTab), [c, initialTab]);
+  const guardTabs = [
+    { value: "accounts", label: gt("Accounts") },
+    { value: "guards", label: gt("Guard", { $context: "AI account guard navigation tab" }) },
+    { value: "warm", label: gt("Warm-up") },
+    { value: "codes", label: gt("Password vault") },
+  ] as const;
+  const state = useSyncExternalStore(active ? subscribe : pauseGuard, c.snapshot);
   const t = useGlimmerDepthTokens(),
     insets = useSafeAreaInsets(),
     bottom = useWorkspaceTabs()?.bottomClearance ?? 0;
@@ -632,10 +664,10 @@ function GuardClient({
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerStyle={{
-          paddingHorizontal: 17,
+          paddingHorizontal: 16,
           paddingTop: 4,
           paddingBottom: 12,
-          gap: 10,
+          gap: 12,
         }}
         refreshControl={
           <RefreshControl
@@ -719,11 +751,11 @@ function GuardClient({
         <View
           style={{
             ...space,
-            paddingHorizontal: 17,
+            paddingHorizontal: 16,
             paddingTop: 8,
             paddingBottom: 8,
             backgroundColor: t.surfaceCardSolid,
-            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopWidth: 0.5,
             borderTopColor: t.hairline,
           }}
         >
@@ -731,7 +763,7 @@ function GuardClient({
             selectable
             accessibilityRole={state.error ? "alert" : undefined}
             accessibilityLiveRegion="polite"
-            style={{ flex: 1, fontSize: 14, color: state.error ? t.bad : t.t1 }}
+            style={{ flex: 1, fontSize: 15, color: state.error ? t.bad : t.t1 }}
           >
             {feedback}
           </Text>

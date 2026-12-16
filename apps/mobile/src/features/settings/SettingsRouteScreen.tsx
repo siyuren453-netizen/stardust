@@ -1,3 +1,4 @@
+import { maskAccountEmail } from "../../custom/guardAccountStatus";
 import Constants from "expo-constants";
 import { openMobileReleaseNotes } from "../updates/mobileReleaseNotes";
 import { HomeGlimmerQuotaSummary } from "../home/HomeGlimmerQuotaCard";
@@ -239,7 +240,7 @@ function ConfiguredSettingsRouteScreen() {
         id: "account",
         icon: "person.crop.circle",
         label: gt("T3 Account"),
-        value: accountLabel,
+        value: maskAccountEmail(accountLabel),
         valuePosition: isSignedIn ? "below" : "trailing",
         disabled: !isLoaded,
         onPress: () => navigation.navigate("SettingsAuth"),
@@ -286,7 +287,10 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
           id: "aiGuard",
           icon: NAVIGATION_TAB_ICONS.aiGuard,
           label: gt("AI Guard"),
-          onPress: () => selectTab("aiGuard"),
+          onPress: () =>
+            primaryTabs.includes("aiGuard")
+              ? selectTab("aiGuard")
+              : pushSettings(navigation, "SettingsGuard"),
         },
         {
           id: "SettingsUsage",

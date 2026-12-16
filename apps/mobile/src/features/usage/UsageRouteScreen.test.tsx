@@ -100,6 +100,7 @@ vi.mock("../../custom/customApiClient", () => ({}));
 vi.mock("../../custom/GuardAccountIcon", () => ({ GuardAccountIcon: () => null }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: state.accountQuery }));
 vi.mock("../../state/session", () => ({}));
+vi.mock("./usageLimitsRefresh", () => ({}));
 vi.mock("./UsageLimitsSection", () => ({
   useRefreshLimits: state.limits,
   ResetCredits: () => null,
@@ -148,25 +149,106 @@ it("shows a Magpie recovery time only for the exhausted window", () => {
       ],
     },
   });
-  state.accountQuery.mockReturnValue({ data: accounts, isPending: false });
+  state.accountQuery.mockReturnValue({
+    data: { accounts, notes: { unused: "My note" } },
+    isPending: false,
+  });
   try {
     const html = renderToStaticMarkup(
       <UsageLimitAccountScreen
         route={{ params: { quotaSourceKey: "mac:magpie", environmentIds: [mac] } }}
       />,
     );
-    expect(html).toContain('data-title="Magpie"');
+    expect(html).toContain('data-title="Codex account pool"');
     expect(html).toContain("2 total");
     expect(html).toContain("100% left");
     expect(html).toContain("Resets in 1h");
     expect(html.match(/reset/gi)).toHaveLength(1);
-    expect(html.indexOf("exhausted@example.test")).toBeLessThan(
-      html.indexOf("unused@example.test"),
-    );
+    expect(html).not.toContain("exhausted@example.test");
+    expect(html).not.toContain("unused@example.test");
+    expect(html).toContain("exhau•••@example.test");
+    expect(html.indexOf("exhau•••@example.test")).toBeLessThan(html.indexOf("My note"));
   } finally {
     state.hosts.clear();
     state.accountQuery.mockReset();
     vi.useRealTimers();
+  }
+});
+
+it("shows one Codex pool with real account counts and guard alerts", () => {
+  const mac = EnvironmentId.make("mac");
+  const fixture = makeMagpieQuotaFixture();
+  state.params = undefined;
+  state.hosts.clear();
+  state.hosts.set(mac, {
+    entry: { target: { label: "Mac" } },
+    connection: { phase: "connected" },
+    serverConfig: {
+      settings: DEFAULT_SERVER_SETTINGS,
+      providers: [
+        {
+          ...fixture.providers[0],
+          usageLimits: {
+            checkedAt: new Date(fixture.now).toISOString(),
+            windows: [{ kind: "session", id: "primary", label: "Session", usedPercent: 1 }],
+          },
+        },
+      ],
+      usageLimitSources: [
+        {
+          kind: "http",
+          id: "pool",
+          label: "Pool",
+          accounts: [],
+          quotaAccounts: [
+            {
+              id: "magpie-codex",
+              providerInstanceId: "codex",
+              label: "Magpie 智能换号 · 14/17 个账号有额度",
+              windows: [
+                { kind: "session", id: "primary", label: "Session", usedPercent: 31 },
+                { kind: "weekly", id: "week", label: "Weekly", usedPercent: 34 },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  });
+  state.load.mockReturnValue({
+    merged: { daily: [], hourly: [] },
+    environments: [{ environmentId: mac }],
+    selectedEnvironments: [
+      { environmentId: mac, label: "Mac", summary: null, isPending: true, error: null },
+    ],
+  });
+  state.limits.mockReturnValue({
+    now: fixture.now,
+    failedLabels: [],
+    hasConnectedEnvironments: true,
+    refresh: state.refresh,
+  });
+  state.accountQuery.mockReturnValue({
+    data: {
+      accounts: [
+        { state: "周额度用完", week: { used: 100 } },
+        { state: "周额度用完", week: { used: 100 } },
+        { state: "守卫未就绪" },
+      ],
+    },
+  });
+  try {
+    const html = renderToStaticMarkup(<UsageRouteScreen workspace />);
+    expect(html.match(/usage-v3-card-/g)).toHaveLength(1);
+    expect(html).toContain("17 accounts, 14 available");
+    expect(html).toContain("Weekly quota used up: 2");
+    expect(html).toContain("Guard disconnected: 1");
+    expect(html).not.toContain("Magpie");
+    expect(html).toContain("69%");
+    expect(html).toContain("66%");
+  } finally {
+    state.accountQuery.mockReset();
+    state.hosts.clear();
   }
 });
 
@@ -204,7 +286,9 @@ it.each(["workspace", "linked"])(
     });
     state.refresh.mockClear();
     const html = renderToStaticMarkup(<UsageRouteScreen workspace />);
-    expect(html).toContain("usage-dual-ring-summary");
+    expect(html).not.toContain("usage-dual-ring-summary");
+    expect(html).toContain("Usage statistics");
+    expect(html).not.toContain("window-selector");
     expect(html).toContain("96%");
     expect(html).not.toContain("Business");
     expect(state.load).toHaveBeenLastCalledWith(expect.anything(), new Set([selected]), false);

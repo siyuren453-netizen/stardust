@@ -13,6 +13,7 @@ import { WorkspacePageBar } from "./WorkspacePageBar";
 
 type ToolHostProps = {
   title: string;
+  onBack?: (() => void) | undefined;
   requested?: string | readonly string[] | undefined;
   children: (host: {
     environmentId: EnvironmentId;
@@ -71,7 +72,7 @@ function HostSelection(props: ToolHostProps & { initial: EnvironmentId | null })
   }
   return (
     <View className="flex-1 bg-screen">
-      <WorkspacePageBar title={props.title} />
+      <WorkspacePageBar title={props.title} onBack={props.onBack} />
       <ScreenScrollView style={scrollInsets} contentInsetAdjustmentBehavior="never">
         <AppText className="p-4 text-foreground-muted">
           {selected

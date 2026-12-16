@@ -72,7 +72,7 @@ export function SegmentedControl<Value extends string | number>(
         {selectedIndex >= 0 && width > 0 ? (
           <Animated.View
             pointerEvents="none"
-            className="absolute bottom-[3px] start-[3px] top-1"
+            className="absolute bottom-1 start-1 top-1"
             style={[
               {
                 borderRadius: thumbRadius,

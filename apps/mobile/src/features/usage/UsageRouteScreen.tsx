@@ -1,3 +1,4 @@
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -41,14 +42,7 @@ import {
 } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import * as Haptics from "expo-haptics";
-import {
-  use,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ComponentRef,
-  type ReactNode,
-} from "react";
+import { use, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
@@ -86,7 +80,6 @@ import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usagePro
 
 type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [
-  { value: "limits", label: msg("Limits", { $context: "usage view tab, subscription limits" }) },
   { value: "tokens", label: msg("Text usage", { $context: "usage view tab, tokens" }) },
   { value: "cost", label: msg("Cost", { $context: "usage view tab" }) },
 ] as const satisfies readonly { value: UsageView; label: string }[];
@@ -123,6 +116,7 @@ const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
 type UsageRouteParams = {
   readonly tab?: string;
+  readonly environmentIds?: readonly EnvironmentId[] | null;
   readonly environmentId?: EnvironmentId | undefined;
 };
 
@@ -134,6 +128,7 @@ export function UsageRouteScreen(
     <UsageScreen
       workspace={"workspace" in props && props.workspace}
       tabParam={route.params?.tab}
+      initialIds={route.params?.environmentIds}
       environmentIdParam={route.params?.environmentId}
     />
   );
@@ -141,16 +136,14 @@ export function UsageRouteScreen(
 
 function UsageScreen(props: {
   readonly workspace?: boolean;
+  readonly initialIds: readonly EnvironmentId[] | null | undefined;
   readonly tabParam: string | undefined;
   readonly environmentIdParam: EnvironmentId | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const reduceMotion = useReduceMotionEnabled();
   const scrollInsets = useWorkspaceScrollInsets();
-  const scrollContent = useRef<ComponentRef<typeof View>>(null);
-  const usageScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const tokens = useGlimmerDepthTokens();
   const viewOptions = VIEW_OPTIONS.map((option) => ({
     ...option,
@@ -161,7 +154,6 @@ function UsageScreen(props: {
     label: m(option.label),
     accessibilityLabel: m(option.accessibilityLabel),
   }));
-  const largeTitle = gt("Usage", { $context: "screen title" });
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [providerFilter, setProviderFilter] = useState<string>("all");
   const initialView: UsageView =
@@ -200,7 +192,15 @@ function UsageScreen(props: {
     ReadonlySet<EnvironmentId> | null | undefined
   >();
   const selectedEnvironmentIds =
-    manualIds === undefined ? (preferred ? new Set([preferred]) : null) : manualIds;
+    manualIds !== undefined
+      ? manualIds
+      : props.initialIds !== undefined
+        ? props.initialIds === null
+          ? null
+          : new Set(props.initialIds)
+        : preferred
+          ? new Set([preferred])
+          : null;
   const screenActive = useTabScreenActive();
   const { merged, environments, selectedEnvironments, refresh } = useUsage(
     window,
@@ -233,6 +233,10 @@ function UsageScreen(props: {
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
+  const statsTitle = gt("Usage statistics");
+  const largeTitle = showingLimits
+    ? gt("Quota", { $context: "navigation tab, provider usage limits" })
+    : statsTitle;
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
@@ -339,14 +343,6 @@ function UsageScreen(props: {
     },
   };
 
-  const revealQuotaCard = (node: ComponentRef<typeof View>) => {
-    const content = scrollContent.current;
-    if (!content) return;
-    node.measureLayout(content, (_x, y) => {
-      usageScroll.current?.scrollTo({ y: y, animated: !reduceMotion });
-    });
-  };
-
   const usageControls = (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
       <View
@@ -421,19 +417,32 @@ function UsageScreen(props: {
           opacity: pressed ? 0.65 : 1,
         })}
       >
-        <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.accentText }}>
-          {gt("Manage accounts")}
-        </Text>
+        <Text className="text-sm font-t3-medium text-primary-text">{gt("Manage accounts")}</Text>
       </Pressable>
     </View>
   );
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
-      <WorkspacePageBar title={largeTitle} actions={[refreshAction]} />
+      <WorkspacePageBar
+        title={largeTitle}
+        titleContent={
+          props.workspace ? (
+            <Text
+              accessibilityRole="header"
+              className="shrink text-3xl font-t3-bold"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              {largeTitle}
+            </Text>
+          ) : undefined
+        }
+        onBack={props.workspace ? undefined : () => navigation.goBack()}
+        actions={[refreshAction]}
+      />
       {headerOnly ? null : (
         <ScrollView
-          ref={usageScroll}
           style={scrollInsets}
           contentInsetAdjustmentBehavior="never"
           maxContentWidth={null}
@@ -456,63 +465,21 @@ function UsageScreen(props: {
           }
         >
           <View
-            ref={scrollContent}
             collapsable={false}
             className="w-full self-center"
             style={{ maxWidth: MAX_CONTENT_WIDTH, gap: 8 }}
           >
-            <View
-              testID="usage-v3-segment-control"
-              style={{
-                flexDirection: "row",
-                padding: 3,
-                gap: 3,
-                borderRadius: 12,
-                backgroundColor: tokens.seg,
-              }}
-            >
-              {viewOptions.map((option) => {
-                const active = view === option.value;
-                return (
-                  <Pressable
-                    key={option.value}
-                    testID={`usage-tab-${option.value}`}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                    hitSlop={{ top: 4, bottom: 4 }}
-                    onPress={() => {
-                      void Haptics.selectionAsync().catch(() => undefined);
-                      setView(option.value);
-                    }}
-                    style={({ pressed }) => ({
-                      flex: 1,
-                      minHeight: 34,
-                      paddingVertical: 5,
-                      paddingHorizontal: 6,
-                      borderRadius: 9,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      opacity: pressed ? 0.78 : 1,
-                      backgroundColor: active ? tokens.segOn : "transparent",
-                    })}
-                  >
-                    <Text
-                      numberOfLines={2}
-                      style={{
-                        textAlign: "center",
-                        fontSize: 14,
-                        fontWeight: active ? "600" : "500",
-                        color: active ? tokens.accentText : tokens.t2,
-                      }}
-                    >
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {usageControls}
+            {!showingLimits ? (
+              <>
+                <SegmentedControl
+                  options={viewOptions}
+                  role="tab"
+                  selected={view}
+                  onSelect={setView}
+                />
+                {usageControls}
+              </>
+            ) : null}
             {!showingLimits ? (
               <View style={{ width: "100%", maxWidth: 460, alignSelf: "center" }}>
                 <SegmentedControl
@@ -562,7 +529,6 @@ function UsageScreen(props: {
                     refreshing={limits.refreshing}
                     onClearProvider={() => setProviderFilter("all")}
                     onRetry={limits.hasConnectedEnvironments ? limits.refresh : undefined}
-                    onRevealCard={revealQuotaCard}
                   />
                 </UsageAccountNavigationContext.Provider>
               ) : (
@@ -678,6 +644,26 @@ function UsageScreen(props: {
                 </>
               )}
             </Animated.View>
+            {showingLimits ? (
+              <>
+                {usageControls}
+                <Pressable
+                  accessibilityRole="button"
+                  className="min-h-11 android:min-h-12 flex-row items-center gap-3 rounded-[22px] bg-grouped-card px-4 py-2 active:opacity-70"
+                  onPress={() =>
+                    pushSettings(navigation, "SettingsUsage", {
+                      tab: "tokens",
+                      environmentIds:
+                        selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds],
+                    })
+                  }
+                >
+                  <SymbolView name="chart.bar.xaxis" size={22} tintColor={tokens.t1} />
+                  <Text className="flex-1 text-base font-t3-medium">{statsTitle}</Text>
+                  <SymbolView name="chevron.right" size={16} tintColor={tokens.t2} />
+                </Pressable>
+              </>
+            ) : null}
             {view === "cost" ? (
               <UsageCustomApiBalancesSection
                 selectedEnvironmentIds={effectiveEnvironmentIds}
@@ -718,10 +704,10 @@ function UsageFilterMenu(props: {
     >
       <View
         style={{
-          minHeight: 34,
-          paddingHorizontal: 10,
-          paddingVertical: 6,
-          borderRadius: 10,
+          minHeight: 44,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+          borderRadius: 999,
           backgroundColor: active ? tokens.chipActiveBg : tokens.surfaceCard,
           flexDirection: "row",
           alignItems: "center",
@@ -729,11 +715,7 @@ function UsageFilterMenu(props: {
           gap: 4,
         }}
       >
-        <Text
-          numberOfLines={1}
-          ellipsizeMode="middle"
-          style={{ fontSize: 14, flexShrink: 1, color }}
-        >
+        <Text numberOfLines={1} ellipsizeMode="middle" className="shrink text-sm" style={{ color }}>
           {props.label}
         </Text>
         <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">
@@ -904,7 +886,7 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
         numberOfLines={1}
         adjustsFontSizeToFit
         className={cn(
-          "text-[32px] leading-10 font-t3-bold tabular-nums",
+          "text-3xl font-t3-bold tabular-nums",
           unpriced ? "text-foreground-muted" : "text-primary-text",
         )}
       >
@@ -1003,13 +985,13 @@ function BreakdownSection(props: {
                     className="size-2 rounded-full"
                     style={{ backgroundColor: colors[row.provider] }}
                   />
-                  <Text className="shrink text-[15px] font-t3-medium text-foreground">{title}</Text>
+                  <Text className="shrink text-sm font-t3-medium text-foreground">{title}</Text>
                 </View>
                 <Text
                   numberOfLines={1}
                   adjustsFontSizeToFit
                   className={cn(
-                    "ml-auto max-w-full text-[16px] font-t3-semibold tabular-nums",
+                    "ml-auto max-w-full text-base font-t3-medium tabular-nums",
                     unknown && metric === "cost" ? "text-foreground-muted" : "text-foreground",
                   )}
                 >
@@ -1243,11 +1225,11 @@ function MetricCell(props: {
 }) {
   return (
     <View className="gap-0.5 px-2 py-2.5" style={{ width: `${100 / props.columns}%` }}>
-      <Text className="text-[13px] text-foreground-muted">{props.label}</Text>
+      <Text className="text-xs text-foreground-muted">{props.label}</Text>
       <Text
         numberOfLines={1}
         adjustsFontSizeToFit
-        className="text-[21px] leading-7 font-t3-semibold tabular-nums text-foreground"
+        className="text-xl font-t3-bold tabular-nums text-foreground"
       >
         {props.value}
       </Text>

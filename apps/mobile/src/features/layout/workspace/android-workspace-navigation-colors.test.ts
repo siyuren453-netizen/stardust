@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { Hct, SchemeTonalSpot, argbFromHex, hexFromArgb } from "@material/material-color-utilities";
 
-import { MOBILE_THEME_IDS } from "../../../lib/mobileTheme";
+import { MOBILE_THEME_IDS, themeColorWithContrast } from "../../../lib/mobileTheme";
 import { getMobileThemeRuntimeVariables } from "../../../lib/mobileThemeVariables";
 import { materialYouPaletteToMobileThemeVariables } from "../../../lib/materialYouTheme.android";
 import type { MaterialYouPalette } from "../../../lib/materialYouPalette";
@@ -55,10 +55,9 @@ describe("Android workspace navigation colors", () => {
     }
   });
 
-  it("aligns rainy-window navigation bar colors with Night Voyage (stardust) graphite surfaces", () => {
+  it("uses the Glimmer accent for the active navigation label", () => {
     for (const appearance of ["dark", "light"] as const) {
       const rainyVars = getMobileThemeRuntimeVariables("rainy-window", appearance, "android");
-      const stardustVars = getMobileThemeRuntimeVariables("stardust", appearance, "android");
       for (const [rail, floating] of [
         [false, false],
         [true, false],
@@ -70,13 +69,12 @@ describe("Android workspace navigation colors", () => {
           floating,
           "rainy-window",
         );
-        const stardustColors = androidWorkspaceNavigationColors(
-          stardustVars,
-          rail,
-          floating,
-          "stardust",
+        expect(rainyColors.selectedColor).toEqual(
+          themeColorWithContrast(rainyVars["--color-primary-text"], [
+            rainyColors.indicatorColor,
+            rainyColors.containerColor,
+          ]),
         );
-        expect(rainyColors).toEqual(stardustColors);
         expectVisibleSelection(rainyColors);
       }
     }

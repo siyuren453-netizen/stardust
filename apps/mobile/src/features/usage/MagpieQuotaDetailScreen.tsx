@@ -21,10 +21,13 @@ import { useWorkspaceScrollInsets } from "../layout/workspace/useWorkspaceScroll
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { UsageStatusCard } from "./UsageStatusCard";
 
-const MAGPIE_NAME = "Magpie";
+import { useNavigation } from "@react-navigation/native";
+import { pushSettings } from "../settings/push-settings";
+import { limitsLatestRefreshedAtAtom } from "./usageLimitsRefresh";
 
-const magpieAccountsAtom = Atom.family((environmentId: EnvironmentId) =>
+export const magpieAccountsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
+    get(limitsLatestRefreshedAtAtom(environmentId));
     const prepared = Option.getOrNull(
       get(environmentSession.preparedConnectionValueAtom(environmentId)),
     );
@@ -44,7 +47,10 @@ const magpieAccountsAtom = Atom.family((environmentId: EnvironmentId) =>
         if (!response.ok) return null;
         const data = (await response.json()) as Partial<GuardOverview>;
         return Array.isArray(data?.accounts)
-          ? data.accounts.filter(({ provider }) => provider === "codex")
+          ? {
+              accounts: data.accounts.filter(({ provider }) => provider === "codex"),
+              notes: data.notes ?? {},
+            }
           : null;
       },
       catch: () => null,
@@ -54,6 +60,8 @@ const magpieAccountsAtom = Atom.family((environmentId: EnvironmentId) =>
 
 export function MagpieQuotaDetailScreen({ sourceKey }: { readonly sourceKey: string }) {
   const gt = useGT();
+  const navigation = useNavigation();
+  const title = gt("Codex account pool");
   const tokens = useGlimmerDepthTokens();
   const { marginTop, marginBottom } = useWorkspaceScrollInsets();
   const active = useTabScreenActive();
@@ -64,11 +72,49 @@ export function MagpieQuotaDetailScreen({ sourceKey }: { readonly sourceKey: str
   const accountQuery = useEnvironmentQuery(
     active && source && summary ? magpieAccountsAtom(source.environmentId) : null,
   );
-  const accounts = accountQuery.data ?? [];
+  const accounts = accountQuery.data?.accounts ?? [];
   const now = useGuardQuotaTime(accounts);
 
   return (
-    <SettingsScreen title={MAGPIE_NAME}>
+    <SettingsScreen
+      title={title}
+      menus={
+        source && summary
+          ? [
+              {
+                icon: "ellipsis",
+                title: gt("More"),
+                items: [
+                  ...(
+                    [
+                      { id: "warm", title: gt("Warm-up") },
+                      {
+                        id: "guards",
+                        title: gt("Guard", { $context: "AI account guard navigation tab" }),
+                      },
+                      { id: "codes", title: gt("Password vault") },
+                    ] as const
+                  ).map((item) => ({
+                    ...item,
+                    onPress: () =>
+                      pushSettings(navigation, "SettingsGuard", {
+                        environmentId: source.environmentId,
+                        tab: item.id,
+                      }),
+                  })),
+                  {
+                    id: "refresh",
+                    title: gt("Refresh"),
+                    icon: "arrow.clockwise",
+                    disabled: accountQuery.isPending,
+                    onPress: accountQuery.refresh,
+                  },
+                ],
+              },
+            ]
+          : undefined
+      }
+    >
       <ScreenScrollView
         className="flex-1"
         style={{ marginTop }}
@@ -80,6 +126,7 @@ export function MagpieQuotaDetailScreen({ sourceKey }: { readonly sourceKey: str
           <GuardQuotaCard
             provider="codex"
             accounts={accounts}
+            notes={accountQuery.data?.notes ?? {}}
             now={now}
             expandedAccount={expandedAccount}
             onToggleAccount={(id) => setExpandedAccount((current) => (current === id ? null : id))}
@@ -93,8 +140,8 @@ export function MagpieQuotaDetailScreen({ sourceKey }: { readonly sourceKey: str
               accountQuery.isPending
                 ? gt("Refreshing limits…")
                 : accountQuery.data
-                  ? gt("{source}: No accounts reported.", { source: MAGPIE_NAME })
-                  : gt("Could not read Magpie account details."),
+                  ? gt("{source}: No accounts reported.", { source: title })
+                  : gt("Could not load Codex accounts."),
             ]}
             action={
               summary && !accountQuery.isPending
