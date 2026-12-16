@@ -1,4 +1,4 @@
-import { useLocale } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import { ChevronDownIcon, RefreshCwIcon } from "lucide-react";
 import {
   guardText,
@@ -6,7 +6,9 @@ import {
   guardLogResult,
   guardLogTime,
   guardMetrics,
-  guardSlotLabel,
+  guardSlotDisplay,
+  type GuardSlot,
+  guardSummary,
   slotDetails,
 } from "@t3tools/shared/custom/guard";
 import { Button } from "../components/ui/button";
@@ -14,9 +16,121 @@ import { type Controls, line, title, Card, Pairs, Provider } from "./GuardLayout
 
 export function GuardStatus({ c, data, state }: Controls) {
   const text = guardText(useLocale());
+  const gt = useGT();
+  const resolve = useMessages();
+  const summary = guardSummary(data, state.statusStale, state.displayTime, resolve);
   const guard = data.guards.find((item) => item.id === state.selected);
   const multi = state.selected === "codex";
   const stale = state.statusStale || !guard?.online;
+  const online = data.guards.filter((g) => g.online).length;
+  const standby = guard?.slots.filter((s) => s.standby) ?? [];
+  const slots = guard?.slots.filter((s) => !s.standby) ?? [];
+  function renderSlot(s: GuardSlot) {
+    const open = state.expanded === String(s.id);
+    const display = guardSlotDisplay(s, stale || !data.gateway, state.displayTime, text, resolve);
+    const tone = {
+      muted: "text-muted-foreground",
+      ok: "text-(--glimmer-ok-text)",
+      warn: "text-(--glimmer-warn)",
+      bad: "text-destructive",
+    }[display.tone];
+    return (
+      <div key={s.id}>
+        <button
+          type="button"
+          aria-expanded={open}
+          className={
+            "grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-4 px-4 text-left hover:bg-muted/20 @lg/guard:px-5 @xl/guard:grid-cols-[minmax(0,1fr)_auto_auto] " +
+            (multi ? "py-3" : "py-5")
+          }
+          onClick={() => c.expand(String(s.id))}
+        >
+          <span className="grid min-w-0 gap-1 text-xs wrap-anywhere">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 font-medium">
+              {multi && <span>{text("Slot {id}", { id: s.id })}</span>}
+              <span className={"inline-flex items-center gap-1.5 " + tone}>
+                <span className="size-1.5 rounded-full bg-current" />
+                {display.label}
+              </span>
+              {display.time && <span className="text-muted-foreground">{display.time}</span>}
+              {display.expiry && <span className="text-(--glimmer-warn)">{display.expiry}</span>}
+              {!stale && !!s.browserGrants?.length && (
+                <span className="text-(--glimmer-warn)">{text("Check permissions")}</span>
+              )}
+            </span>
+            {display.exit && (
+              <span className="text-sm font-semibold tabular-nums">{display.exit}</span>
+            )}
+            {display.risk && (
+              <span className="text-muted-foreground tabular-nums">{display.risk}</span>
+            )}
+            {display.reason && <span className={tone}>{display.reason}</span>}
+            <span className={tone}>{display.action}</span>
+          </span>
+          <span
+            className={
+              "col-span-2 row-start-2 grid-cols-3 gap-3 @xl/guard:col-span-1 @xl/guard:row-start-auto @xl/guard:text-right " +
+              (multi
+                ? open
+                  ? "grid @xl/guard:w-60"
+                  : "hidden @xl/guard:grid @xl/guard:w-60"
+                : "grid @xl/guard:gap-6")
+            }
+          >
+            {guardMetrics(s, text).map(([name, value]) => (
+              <span key={name} className="min-w-0">
+                <span
+                  className={
+                    "block text-xs text-muted-foreground " + (multi ? "@xl/guard:sr-only" : "")
+                  }
+                >
+                  {name}
+                </span>
+                <span
+                  className={
+                    "mt-1 block font-semibold tabular-nums " + (multi ? "text-sm" : "text-lg")
+                  }
+                >
+                  {stale ? "–" : value}
+                </span>
+              </span>
+            ))}
+          </span>
+          <ChevronDownIcon
+            className={
+              "size-4 text-muted-foreground transition-transform " + (open ? "rotate-180" : "")
+            }
+          />
+        </button>
+        {open ? (
+          <div className="space-y-4 border-t border-border/60 bg-muted/20 p-4 @lg/guard:p-5">
+            <Pairs rows={slotDetails(s, stale)} />
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={stale || !s.ready || s.standby || state.busy}
+                onClick={() => c.browser(s)}
+              >
+                {text("Isolated browser")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={stale || !s.ip || state.busy}
+                onClick={() => c.form({ kind: "adopt", slot: s })}
+              >
+                {text("Use this exit")}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => c.form({ kind: "edit", slot: s })}>
+                {text("Edit policy")}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <Card>
@@ -48,24 +162,37 @@ export function GuardStatus({ c, data, state }: Controls) {
             {text("Refresh checks")}
           </Button>
         </div>
-        {!state.statusStale && (!data.gateway || !guard?.online || !guard.slots.length) ? (
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 bg-muted/10 px-4 py-2 text-sm @lg/guard:px-5">
+          <strong
+            role="status"
+            className={summary.ok ? "text-(--glimmer-ok-text)" : "text-(--glimmer-warn)"}
+          >
+            {summary.text}
+          </strong>
+          {!state.statusStale ? (
+            <span className="text-xs text-muted-foreground">
+              {[
+                data.gateway ? text("Gateway online") : text("Gateway offline"),
+                online === 1
+                  ? text("1 guard online")
+                  : text("{count} guards online", { count: online }),
+              ].join(" · ")}
+            </span>
+          ) : null}
+        </div>
+        {!state.statusStale && (!guard?.online || !guard.slots.length) ? (
           <p className="px-5 py-3 text-sm text-(--glimmer-warn)">
-            {[
-              !data.gateway && text("Gateway offline"),
-              !guard?.online ? text("Guard offline") : !guard.slots.length && text("No slots"),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            {!guard?.online
+              ? text("Guard offline") + " · " + text("Wait for reconnection")
+              : text("No slots")}
           </p>
         ) : null}
-        {multi && guard?.slots[0] && (
+        {multi && guard?.slots[0] && !stale && (
           <div className="flex items-center justify-between bg-muted/15 px-4 py-2 text-xs text-muted-foreground @lg/guard:px-5">
             <span>
-              {stale
-                ? text("Status unavailable")
-                : guard.blocked == null
-                  ? text("Blocked count unknown")
-                  : text("Blocked {count}", { count: guard.blocked })}
+              {guard.blocked == null
+                ? text("Blocked count unknown")
+                : text("Blocked {count}", { count: guard.blocked })}
             </span>
             <span className="mr-8 hidden w-60 grid-cols-3 gap-3 text-right @xl/guard:grid">
               {guardMetrics(guard.slots[0], text).map(([name]) => (
@@ -74,132 +201,19 @@ export function GuardStatus({ c, data, state }: Controls) {
             </span>
           </div>
         )}
-        {guard?.slots.map((s) => {
-          const open = state.expanded === String(s.id);
-          const good = s.ready && !s.rechecking && !s.restartRequired && !s.pathMismatch;
-          const tone =
-            stale || s.standby
-              ? "text-muted-foreground"
-              : good
-                ? "text-(--glimmer-ok-text)"
-                : s.ready
-                  ? "text-(--glimmer-warn)"
-                  : "text-destructive";
-          return (
-            <div key={s.id}>
-              <button
-                type="button"
-                aria-expanded={open}
-                className={
-                  "grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-4 px-4 text-left hover:bg-muted/20 @lg/guard:px-5 @xl/guard:grid-cols-[minmax(0,1fr)_auto_auto] " +
-                  (multi ? "py-3" : "py-5")
-                }
-                onClick={() => c.expand(String(s.id))}
-              >
-                <span
-                  className={
-                    multi
-                      ? "min-w-0 @xl/guard:grid @xl/guard:grid-cols-[6.5rem_minmax(0,1fr)] @xl/guard:items-center @xl/guard:gap-x-3"
-                      : "min-w-0"
-                  }
-                >
-                  <span
-                    className={
-                      "flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium " +
-                      (multi ? "@xl/guard:row-span-2 @xl/guard:flex-col @xl/guard:items-start" : "")
-                    }
-                  >
-                    {multi && <span>{text("Slot {id}", { id: s.id })}</span>}
-                    <span className={"inline-flex items-center gap-1.5 " + tone}>
-                      <span className="size-1.5 rounded-full bg-current" />
-                      {guardSlotLabel(s, stale, text)}
-                    </span>
-                    {!stale && !!s.browserGrants?.length && (
-                      <span className="text-(--glimmer-warn)">{text("Check permissions")}</span>
-                    )}
-                  </span>
-                  <span
-                    className={
-                      "mt-1 block truncate font-semibold tracking-tight tabular-nums " +
-                      (multi ? "text-sm @xl/guard:mt-0" : "text-2xl")
-                    }
-                  >
-                    {stale ? text("Status unavailable") : s.ip || text("Not verified")}
-                  </span>
-                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                    {[s.country?.split(" · ")[0], s.node].filter(Boolean).join(" · ")}
-                  </span>
-                </span>
-                <span
-                  className={
-                    "col-span-2 row-start-2 grid-cols-3 gap-3 @xl/guard:col-span-1 @xl/guard:row-start-auto @xl/guard:text-right " +
-                    (multi
-                      ? open
-                        ? "grid @xl/guard:w-60"
-                        : "hidden @xl/guard:grid @xl/guard:w-60"
-                      : "grid @xl/guard:gap-6")
-                  }
-                >
-                  {guardMetrics(s, text).map(([name, value]) => (
-                    <span key={name} className="min-w-0">
-                      <span
-                        className={
-                          "block text-xs text-muted-foreground " +
-                          (multi ? "@xl/guard:sr-only" : "")
-                        }
-                      >
-                        {name}
-                      </span>
-                      <span
-                        className={
-                          "mt-1 block font-semibold tabular-nums " + (multi ? "text-sm" : "text-lg")
-                        }
-                      >
-                        {stale ? "–" : value}
-                      </span>
-                    </span>
-                  ))}
-                </span>
-                <ChevronDownIcon
-                  className={
-                    "size-4 text-muted-foreground transition-transform " +
-                    (open ? "rotate-180" : "")
-                  }
-                />
-              </button>
-              {open ? (
-                <div className="space-y-4 border-t border-border/60 bg-muted/20 p-4 @lg/guard:p-5">
-                  <Pairs rows={slotDetails(s, stale)} />
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={stale || !s.ready || s.standby || state.busy}
-                      onClick={() => c.browser(s)}
-                    >
-                      {text("Isolated browser")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={stale || !s.ip || state.busy}
-                      onClick={() => c.form({ kind: "adopt", slot: s })}
-                    >
-                      {text("Use this exit")}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => c.form({ kind: "edit", slot: s })}
-                    >
-                      {text("Edit policy")}
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
+        {slots.map(renderSlot)}
+        {standby.length ? (
+          <button
+            type="button"
+            aria-expanded={state.showStandby}
+            onClick={c.toggleStandby}
+            className="flex min-h-11 w-full cursor-pointer items-center justify-between px-4 text-sm text-muted-foreground hover:bg-muted/20 @lg/guard:px-5"
+          >
+            {gt("Standby slots ({count})", { count: standby.length })}
+            <ChevronDownIcon className={state.showStandby ? "size-4 rotate-180" : "size-4"} />
+          </button>
+        ) : null}
+        {state.showStandby && standby.map(renderSlot)}
       </Card>
       <GuardLogs state={state} c={c} />
     </div>

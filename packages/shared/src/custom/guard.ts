@@ -1,4 +1,6 @@
 // @effect-diagnostics globalTimers:off globalDate:off -- This React store runs outside Effect. Local display times and polling follow the screen lifecycle.
+import { msg, mFallback } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
 import {
   accountTitle,
   prepareGuardLoginImport,
@@ -35,12 +37,9 @@ const guardChinese = {
   "{providers} quotas did not fully update": "{providers} 额度未完全更新",
   "Update and restart Glimmer on the selected computer to refresh quotas.":
     "请在所选电脑上更新并重启微光，再刷新额度",
-  "Running normally": "运行正常",
   "Needs attention": "待检查",
-  "No guards": "暂无守卫",
   "Slot status": "槽位状态",
   "No slots": "暂无槽位",
-  "Current exit": "当前出口",
   "{count} guards online": "{count} 个守卫在线",
   "1 guard online": "1 个守卫在线",
   "Blocked count unknown": "阻断次数未知",
@@ -72,7 +71,6 @@ const guardChinese = {
   "Saved logins": "已保存的登录信息",
   "Ready to warm up": "可预热",
   "Checking status…": "正在核验…",
-  "Status unavailable": "状态待核验",
   "No saved logins": "暂无登录信息",
   "Connecting time": "建连耗时",
   "Connection duration": "连接时长",
@@ -92,6 +90,7 @@ const guardChinese = {
   "Gateway online": "网关在线",
   "Gateway offline": "网关离线",
   "Guard offline": "守卫离线",
+  "Wait for reconnection": "等待恢复连接",
   "Not verified": "未核验",
   "Use this exit": "采纳出口",
   "Edit policy": "编辑策略",
@@ -456,32 +455,155 @@ export function guardLogTime(value: string | number) {
     : guardDate(value);
 }
 
-export function guardSummary(data: GuardOverview, stale = false) {
-  if (stale) return { ok: false, text: "状态待核验" };
-  if (!data.guards.length) return { ok: false, text: "暂无守卫" };
-  const down = data.guards
-    .filter(
-      (g) =>
-        !g.online ||
-        !g.slots.length ||
-        g.slots.some(
-          (s) => !s.standby && (!s.ready || s.rechecking || s.pathMismatch || s.restartRequired),
-        ),
-    )
-    .map((g) => g.name);
-  if (!data.gateway) down.unshift("网关");
-  return down.length
-    ? { ok: false, text: down.join("、") + " 待检查" }
-    : { ok: true, text: data.guards.length + " 个守卫在线" };
+// Match the verification leases of the Claude and Codex gateways, independent of status polling.
+function verificationLifetime(s: GuardSlot) {
+  return s.guard === "codex" ? (s.standby ? 120_000 : 45_000) : 30_000;
 }
-export function guardSlotLabel(s: GuardSlot, stale = false, text = guardText("zh")) {
-  if (stale) return text("Check pending");
-  if (s.standby) return "备用";
-  if (!s.ready) return "已阻断";
+
+function verificationAge(s: GuardSlot, now: number) {
+  if (!s.verified || !Number.isFinite(s.verified) || s.verified < 0 || s.verified > now + 5000)
+    return null;
+  return Math.max(0, now - s.verified);
+}
+
+function slotState(s: GuardSlot, stale: boolean, now: number) {
+  if (stale) return "pending";
+  if (s.standby) return "standby";
+  if (!s.ready) return "blocked";
+  if (s.restartRequired) return "restart";
+  if (s.pathMismatch) return "path";
+  if (s.rechecking) return "checking";
+  const age = verificationAge(s, now);
+  if (age === null) return "pending";
+  return age >= verificationLifetime(s) ? "expired" : "ready";
+}
+
+type SlotState = ReturnType<typeof slotState>;
+
+export function guardSummary(
+  data: Pick<GuardOverview, "guards" | "gateway">,
+  stale: boolean,
+  now: number,
+  resolve: MFunctionType = mFallback,
+) {
+  const pending = { ok: false, text: resolve(msg("Verification pending")) };
+  if (stale || !data.gateway || !data.guards.some((g) => g.online)) return pending;
+  let active = false;
+  let unverified = false;
+  for (const g of data.guards) {
+    if (!g.online) continue;
+    if (!g.slots.length) {
+      unverified = true;
+      continue;
+    }
+    for (const s of g.slots) {
+      if (s.standby) continue;
+      active = true;
+      const status = slotState(s, false, now);
+      if (status === "blocked" || status === "path" || status === "restart")
+        return { ok: false, text: resolve(msg("Partially blocked")) };
+      if (status !== "ready") unverified = true;
+    }
+  }
+  if (!active || unverified) return pending;
+  if (data.guards.some((g) => !g.online))
+    return { ok: false, text: resolve(msg("Partially blocked")) };
+  return { ok: true, text: resolve(msg("Normal", { $context: "Overall guard status" })) };
+}
+
+function guardSlotLabel(
+  status: SlotState,
+  text: ReturnType<typeof guardText>,
+  resolve: MFunctionType,
+) {
+  switch (status) {
+    case "standby":
+      return resolve(msg("Standby", { $context: "Guard slot status" }));
+    case "blocked":
+      return resolve(msg("Blocked", { $context: "Guard exit status" }));
+    case "checking":
+      return text("Checking again");
+    case "ready":
+      return text("Exit verified");
+    case "expired":
+      return resolve(msg("Verification expired"));
+    case "path":
+    case "restart":
+      return text("Needs attention");
+    case "pending":
+      return text("Check pending");
+  }
+}
+
+function guardSlotAction(
+  status: SlotState,
+  s: GuardSlot,
+  text: ReturnType<typeof guardText>,
+  resolve: MFunctionType,
+) {
+  if (status === "standby") return resolve(msg("Enable when needed"));
+  if (status === "ready") return resolve(msg("Available now"));
   if (s.restartRequired) return text("Restart Claude");
   if (s.pathMismatch) return text("Check app path");
-  if (s.rechecking) return text("Checking again");
-  return text("Exit verified");
+  if (s.rechecking) return resolve(msg("Wait for the check to finish"));
+  if (status === "blocked" && s.reason?.trim())
+    return resolve(msg("Check the exit and upstream node"));
+  return resolve(msg("Verify the exit again"));
+}
+
+function verificationTime(age: number, resolve: MFunctionType) {
+  if (age < 5_000) return resolve(msg("Verified just now"));
+  if (age < 60_000)
+    return resolve(msg("Verified {seconds} s ago", { seconds: Math.floor(age / 1000) }));
+  if (age < 3_600_000)
+    return resolve(msg("Verified {minutes} min ago", { minutes: Math.floor(age / 60_000) }));
+  if (age < 86_400_000)
+    return resolve(msg("Verified {hours} h ago", { hours: Math.floor(age / 3_600_000) }));
+  return resolve(msg("Verified {days} d ago", { days: Math.floor(age / 86_400_000) }));
+}
+
+export function guardSlotDisplay(
+  s: GuardSlot,
+  stale: boolean,
+  now: number,
+  text: ReturnType<typeof guardText>,
+  resolve: MFunctionType = mFallback,
+) {
+  const status = slotState(s, stale, now);
+  const age = verificationAge(s, now);
+  const expired = age !== null && age >= verificationLifetime(s);
+  const reported = status === "blocked" ? s.reason?.trim() : "";
+  const reason =
+    reported?.replace(/^guard:\s*/iu, "").replace(/^出口核验失败[：:]?\s*/u, "") || reported;
+  const tone =
+    stale || s.standby
+      ? "muted"
+      : status === "ready"
+        ? "ok"
+        : status === "blocked"
+          ? "bad"
+          : "warn";
+  return {
+    tone,
+    label: guardSlotLabel(status, text, resolve),
+    action: stale
+      ? resolve(msg("Wait for reconnection"))
+      : guardSlotAction(status, s, text, resolve),
+    reason,
+    time: stale || age === null ? "" : verificationTime(age, resolve),
+    expiry: !stale && expired && status !== "expired" ? resolve(msg("Verification expired")) : "",
+    exit: stale
+      ? ""
+      : [s.ip, s.country, s.node].filter(Boolean).join(" · ") || text("Not verified"),
+    risk: stale
+      ? ""
+      : [
+          s.risk != null && resolve(msg("Risk score {score}", { score: s.risk })),
+          s.changes != null && resolve(msg("IP changes in 24 h: {count}", { count: s.changes })),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+  };
 }
 
 export function guardMetrics(s: GuardSlot, text = guardText("zh")) {
@@ -576,7 +698,6 @@ export function slotDetails(s: GuardSlot, stale = false) {
     ["节点", s.node],
     ["允许出口", s.allowed || "–"],
     ["类型", s.mode === "dynamic_residential" ? "动态家宽" : "固定出口"],
-    ["核验时间", guardDate(s.verified)],
     ["专用浏览器权限", stale ? "未核验" : permissionSummary(s)],
     ["手机硬件访问", "电脑守卫无法核验"],
   ];
@@ -586,7 +707,7 @@ export function slotDetails(s: GuardSlot, stale = false) {
       ["网络", p.allowedAsns?.join("、") || "–"],
       ["允许类型", p.allowedIpTypes?.join("、") || "–"],
       ["风险 / 上限", (s.risk ?? "–") + " / " + (p.maxRiskScore ?? "–")],
-      ["24h 变更", (s.changes ?? 0) + " / " + (p.maxChangesPer24h ?? "–")],
+      ["24h 变更", (s.changes ?? "–") + " / " + (p.maxChangesPer24h ?? "–")],
       [
         "限制",
         [p.rejectHosting ? "拒绝机房" : "", p.rejectProxy ? "拒绝代理" : ""]
@@ -594,7 +715,7 @@ export function slotDetails(s: GuardSlot, stale = false) {
           .join("、") || "–",
       ],
     );
-  if (!stale && s.reason) rows.push(["说明", s.reason]);
+  if (!stale && s.reason && (s.ready || s.standby)) rows.push(["说明", s.reason]);
   return rows;
 }
 export function warmAvailable(a: GuardAccount) {
@@ -825,6 +946,8 @@ export function formDescription(f: GuardForm, text = guardText("zh")) {
 }
 export interface GuardView {
   statusStale: boolean;
+  displayTime: number;
+  showStandby: boolean;
   logError: boolean;
   refreshingQuotas: boolean;
   updatedAt?: number;
@@ -855,6 +978,8 @@ export function createGuardView(
 ) {
   let state: GuardView = {
     statusStale: true,
+    displayTime: 0,
+    showStandby: false,
     logError: false,
     refreshingQuotas: false,
     data: null,
@@ -911,6 +1036,7 @@ export function createGuardView(
               : null,
           statusStale: false,
           updatedAt: lastStatusAt,
+          displayTime: lastStatusAt,
           error: state.form ? state.error : "",
         });
         if (quotas && state.tab === "accounts" && !state.form) {
@@ -1128,6 +1254,7 @@ export function createGuardView(
     } else {
       ticks = elapsed;
     }
+    if (state.data) patch({ displayTime: lastTick });
     if (state.tab === "guards") void logs();
     const timer = setInterval(() => {
       const now = Date.now();
@@ -1139,6 +1266,30 @@ export function createGuardView(
         return;
       }
       ticks++;
+      if (
+        !state.statusStale &&
+        state.data?.guards?.some((g) =>
+          g.slots.some((s) => {
+            const age = verificationAge(s, now);
+            if (age === null) return false;
+            const previous = verificationAge(s, state.displayTime);
+            if (
+              previous === null ||
+              (previous < verificationLifetime(s) && age >= verificationLifetime(s))
+            )
+              return true;
+            if (
+              state.tab !== "guards" ||
+              state.selected !== g.id ||
+              (s.standby && !state.showStandby)
+            )
+              return false;
+            const interval = previous < 60_000 ? 5_000 : 60_000;
+            return Math.floor(age / interval) !== Math.floor(previous / interval);
+          }),
+        )
+      )
+        patch({ displayTime: now });
       if (
         state.updatedAt &&
         now - state.updatedAt >= statusIntervalSeconds * 1000 &&
@@ -1196,6 +1347,9 @@ export function createGuardView(
     expand(key: string) {
       patch({ expanded: key === state.expanded ? "" : key });
     },
+    toggleStandby() {
+      patch({ showStandby: !state.showStandby, displayTime: Date.now(), expanded: "" });
+    },
     toggleAccount(id: string) {
       patch({ expandedAccount: state.expandedAccount === id ? null : id });
     },
@@ -1205,6 +1359,8 @@ export function createGuardView(
       importItems = [];
       patch({
         tab,
+        displayTime: Date.now(),
+        showStandby: false,
         expanded: "",
         expandedAccount: null,
         message: "",
@@ -1217,6 +1373,8 @@ export function createGuardView(
     guard(selected: GuardId, channel: GuardView["channel"] = "connections") {
       patch({
         selected,
+        displayTime: Date.now(),
+        showStandby: state.selected === selected && state.showStandby,
         channel,
         logError: false,
         logs: [],

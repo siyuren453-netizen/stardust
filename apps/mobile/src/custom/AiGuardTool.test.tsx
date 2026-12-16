@@ -16,7 +16,7 @@ const probe = vi.hoisted(() => ({
   connection: { id: "mac", httpBaseUrl: "https://mac.example.org" },
 }));
 vi.mock("gt-react-native", async (importOriginal) => {
-  const { gtFallback } = await importOriginal<typeof import("gt-react-native")>();
+  const { gtFallback, decodeOptions } = await importOriginal<typeof import("gt-react-native")>();
   const { default: en } = await import("../i18n/translations/en.json");
   const { default: zh } = await import("../i18n/translations/zh.json");
   const translations = new Map(
@@ -24,6 +24,15 @@ vi.mock("gt-react-native", async (importOriginal) => {
   );
   return {
     useLocale: () => "zh-CN",
+    useMessages: () => (message: string) => {
+      const options = decodeOptions(message);
+      const key = options?.$_hash;
+      const translation = key ? zh[key as keyof typeof zh] : translations.get(message);
+      return gtFallback(typeof translation === "string" ? translation : message, {
+        ...options,
+        $locale: "zh",
+      });
+    },
     useGT: () => (message: string, values: Record<string, string | number>) => {
       const translated = translations.get(message);
       return gtFallback(typeof translated === "string" ? translated : message, {
@@ -1085,14 +1094,24 @@ it("opens live guards from the summary, keeps real slots and logs, and never fab
             name: "Claude 1",
             online: true,
             blocked: 2,
-            slots: [{ id: 1, ready: true, node: "work", ip: "192.0.2.1" }],
+            slots: [
+              {
+                id: 1,
+                guard: "claude1",
+                ready: true,
+                verified: Date.now() - 29_000,
+                node: "work",
+                country: "KR",
+                ip: "192.0.2.1",
+              },
+            ],
           },
           {
             id: "codex",
             name: "Codex",
             online: true,
             blocked: null,
-            slots: [{ id: 2, ready: false, standby: true, node: "spare" }],
+            slots: [{ id: 2, guard: "codex", ready: false, standby: true, node: "spare" }],
           },
         ],
       }),
@@ -1107,17 +1126,26 @@ it("opens live guards from the summary, keeps real slots and logs, and never fab
   try {
     await act(async () => root.render(<WorkspaceExtraTab tab="aiGuard" />));
     expect(el.querySelector("header")?.textContent).toContain("Mac Mini");
-    await tap("2 个守卫在线");
-    expect(el.textContent).toContain("运行正常");
+    await tap("正常");
+    expect(el.textContent).toContain("2 个守卫在线");
+    expect(el.textContent).toContain("当前可用");
+    expect(el.textContent).toContain("29 秒前核验");
+    expect(el.textContent).toContain("KR · work");
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(el.textContent).toContain("核验已过期");
+    expect(el.textContent).not.toContain("当前可用");
     expect(el.textContent).toContain("累计阻断2");
     expect(el.textContent).toContain("fixture.test");
     expect(el.textContent).toContain("已连接");
     expect(el.textContent).toContain("142 ms");
-    expect(el.textContent).not.toContain("192.0.2.1");
-    await tap("work");
     expect(el.textContent).toContain("192.0.2.1");
+    await tap("work");
+    expect(el.textContent).toContain("编辑策略");
     await tap("Codex");
+    expect(el.textContent).not.toContain("spare");
+    await tap("备用槽位");
     expect(el.textContent).toContain("spare");
+    expect(el.textContent).toContain("按需启用");
     expect(el.textContent).toContain("备用");
     expect(el.textContent).not.toMatch(/已阻断 0|142 ms|192\.0\.2\.1/);
     await tap("事件");
@@ -1136,9 +1164,80 @@ it("opens live guards from the summary, keeps real slots and logs, and never fab
     await act(async () => network({ isConnected: true, type: "CELLULAR" }));
     expect(probe.call).toHaveBeenCalledTimes(before + 1);
     await act(async () => network({ isConnected: false }));
-    expect(el.textContent).toContain("状态待核验");
+    expect(el.textContent).toContain("待核验");
     await act(async () => network({ isConnected: true, type: "WIFI" }));
     expect(probe.call).toHaveBeenCalledTimes(before + 2);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the overall result when switching to an offline guard and hides cached actions", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const data = await status(33).json();
+  const verified = 1_700_000_000_000;
+  vi.useFakeTimers();
+  vi.setSystemTime(verified);
+  const slot = { id: 1, ready: true, verified, node: "fixture" };
+  probe.call
+    .mockReset()
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ...data,
+        guards: [
+          {
+            id: "claude1",
+            name: "Claude 1",
+            online: false,
+            slots: [{ ...slot, guard: "claude1" }],
+          },
+          {
+            id: "codex",
+            name: "Codex",
+            online: true,
+            slots: [
+              {
+                ...slot,
+                guard: "codex",
+                ready: false,
+                reason: "出口核验失败：国家不符",
+                risk: 7,
+                changes: 0,
+              },
+              { ...slot, guard: "codex", id: 2 },
+            ],
+          },
+        ],
+      }),
+    })
+    .mockResolvedValue({ ok: true, json: async () => [] });
+  const tap = (label: string) =>
+    act(async () => {
+      const button = Array.from(el.querySelectorAll("button")).find((b) => b.textContent === label);
+      expect(button).toBeDefined();
+      button?.click();
+    });
+  try {
+    await act(async () => root.render(<AiGuardTool />));
+    await tap("部分阻断");
+    expect(el.textContent).toContain("部分阻断");
+    expect(el.textContent).toContain("守卫离线");
+    expect(el.textContent).not.toContain("当前可用");
+    await tap("Codex");
+    expect(el.textContent).toContain("部分阻断");
+    expect(el.textContent).toContain("国家不符");
+    expect(el.textContent).toContain("请检查出口和上游节点");
+    expect(el.textContent).toContain("风险分 7 · 24 小时换址 0 次");
+    expect(el.textContent).toContain("当前可用");
+    await act(async () => probe.listen.mock.calls.at(-1)?.[0]({ isConnected: false }));
+    expect(el.textContent).not.toContain("当前可用");
+    expect(el.textContent).not.toContain("部分阻断");
+    expect(el.textContent).toContain("等待恢复连接");
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();

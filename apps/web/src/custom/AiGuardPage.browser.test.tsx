@@ -6,6 +6,7 @@ import { render } from "../../test/render";
 import { AiGuardPage } from "./AiGuardPage";
 
 const fixture = vi.hoisted(() => ({
+  offline: false,
   save: vi.fn(),
   importLogins: vi.fn(),
   requests: vi.fn(),
@@ -62,20 +63,28 @@ vi.mock("./customHttpClient", () => ({
       guards: ["Claude 1", "Claude 2", "Codex"].map((name, i) => ({
         id: ["claude1", "claude2", "codex"][i],
         name,
-        online: true,
+        online: !(fixture.offline && i === 0),
         blocked: 113,
-        slots: Array.from({ length: i === 2 ? 7 : 1 }, (_, slot) => ({
-          guard: ["claude1", "claude2", "codex"][i],
-          id: i === 1 ? 2 : slot + 1,
-          ip: "203.0.113.24",
-          country: "KR",
-          node: "韩国 · 家宽 03",
-          active: 8,
-          total: 2684,
-          blocked: 113,
-          ready: true,
-          browserGrants: i === 1 ? ["geolocation"] : [],
-        })),
+        slots: Array.from(
+          { length: i === 2 ? 7 : fixture.offline && i === 0 ? 0 : 1 },
+          (_, slot) => ({
+            guard: ["claude1", "claude2", "codex"][i],
+            id: i === 1 ? 2 : slot + 1,
+            ip: "203.0.113.24",
+            country: "KR",
+            node: "韩国 · 家宽 03",
+            active: 8,
+            total: 2684,
+            blocked: 113,
+            ready: i !== 2 || slot !== 0,
+            verified: Date.now() - (i === 2 && slot === 1 ? 120000 : 5000),
+            standby: i === 2 && slot === 6,
+            reason: i === 2 && slot === 0 ? "出口核验失败：出口国家不符" : "",
+            risk: i === 2 && slot === 0 ? 0 : undefined,
+            changes: i === 2 && slot === 0 ? 3 : undefined,
+            browserGrants: i === 1 ? ["geolocation"] : [],
+          }),
+        ),
       })),
       accounts: Array.from({ length: 12 }, (_, i) => {
         const provider = i === 0 ? "claude" : i === 2 ? "devin" : "codex";
@@ -332,17 +341,37 @@ it("saves the selected account and keeps vault actions independent of the accoun
   expect(edited).not.toHaveProperty("password");
 });
 
+it("keeps the global status and gives an action when an offline guard has no slots", async () => {
+  using _locale = testUiLocale("zh-CN");
+  fixture.offline = true;
+  try {
+    await using screen = await render(<AiGuardPage />);
+    await page.getByText("守卫", { exact: true }).click();
+    await expect.element(page.getByRole("status")).toHaveTextContent("部分阻断");
+    await expect.element(page.getByText(/守卫离线.*等待恢复连接/)).toBeVisible();
+    expect(screen.container.textContent).not.toContain("当前可用");
+    await page.getByRole("button", { name: "Claude 2", exact: true }).click();
+    await expect.element(page.getByRole("status")).toHaveTextContent("部分阻断");
+    await expect.element(page.getByText("当前可用")).toBeVisible();
+  } finally {
+    fixture.offline = false;
+  }
+});
+
 it("keeps network status separate from browser permissions and labels each log result", async () => {
   using _locale = testUiLocale("zh-CN");
   await page.viewport(390, 820);
   await using screen = await render(<AiGuardPage />);
   await page.getByText("守卫", { exact: true }).click();
   await expect.element(page.getByText("出口已核验")).toBeVisible();
+  await expect.element(page.getByRole("status")).toHaveTextContent("部分阻断");
+  await expect.element(page.getByText("当前可用")).toBeVisible();
   await expect.element(page.getByText("api.example.org")).toBeVisible();
   await expect.element(page.getByText("82 ms")).toBeVisible();
   window.dispatchEvent(new Event("offline"));
-  await expect.element(page.getByText("状态待核验")).toBeVisible();
+  await expect.element(page.getByRole("status")).toHaveTextContent("待核验");
   expect(screen.container.textContent).not.toContain("出口已核验");
+  expect(screen.container.textContent).not.toContain("当前可用");
   window.dispatchEvent(new Event("online"));
   await expect.element(page.getByText("出口已核验")).toBeVisible();
   expect(screen.container.textContent).not.toContain("tunnel");
@@ -354,8 +383,42 @@ it("keeps network status separate from browser permissions and labels each log r
   await expect.element(page.getByText("有允许记录：位置")).toBeVisible();
   await expect.element(page.getByText("电脑守卫无法核验")).toBeVisible();
   await page.getByRole("button", { name: "Codex", exact: true }).click();
-  await expect.element(page.getByText("槽位 7", { exact: true })).toBeVisible();
+  const blockedSlot = page.getByRole("button", { name: /槽位 1/ });
+  await expect.element(blockedSlot.getByText("出口国家不符")).toBeVisible();
+  expect(blockedSlot.element().textContent).toContain("请检查出口和上游节点");
+  expect(blockedSlot.element().textContent).toContain("风险分 0");
+  expect(blockedSlot.element().textContent).toContain("24 小时换址 3 次");
+  const expired = page.getByRole("button", { name: /槽位 2/ });
+  await expect.element(expired.getByText("核验已过期")).toBeVisible();
+  expect(expired.element().textContent).toContain("2 分钟前核验");
+  expect(expired.element().textContent).not.toContain("当前可用");
+  const standby = page.getByRole("button", { name: /备用槽位/ });
+  const seventh = page.getByText("槽位 7", { exact: true });
+  await expect.element(seventh).not.toBeInTheDocument();
+  await standby.click();
+  await expect.element(seventh).toBeVisible();
+  await standby.click();
+  await expect.element(seventh).not.toBeInTheDocument();
   await expect.element(page.getByText("已阻断 113")).toBeVisible();
+  for (const width of [390, 1120]) {
+    await page.viewport(width, 820);
+    const row = blockedSlot.element();
+    expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth + 1);
+    const status = blockedSlot.getByText("已阻断", { exact: true }).element();
+    const reason = blockedSlot.getByText("出口国家不符").element();
+    const exit = blockedSlot.getByText(/203\.0\.113\.24 · KR · 韩国/).element();
+    expect(status.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      exit.getBoundingClientRect().top,
+    );
+    expect(exit.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      reason.getBoundingClientRect().top,
+    );
+    expect(getComputedStyle(reason).color).toBe(getComputedStyle(status).color);
+    expect(getComputedStyle(reason).color).not.toBe(
+      getComputedStyle(expired.getByText("核验已过期").element()).color,
+    );
+  }
+  await page.viewport(390, 820);
   const table = screen.container.querySelector("table")!;
   expect(table.scrollWidth).toBeLessThanOrEqual(table.clientWidth + 1);
   await page.getByText("预热", { exact: true }).first().click();
