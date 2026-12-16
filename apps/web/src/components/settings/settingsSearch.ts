@@ -96,6 +96,7 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasStorageCleanupRunEnvironment?: boolean;
+  readonly scheduledTasksEnabled?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -1793,7 +1794,9 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.storageCleanupRunOnly || availability.hasStorageCleanupRunEnvironment === true),
+      (!item.storageCleanupRunOnly || availability.hasStorageCleanupRunEnvironment === true) &&
+      ((item.id !== "scheduled-tasks" && item.id !== "optional-scheduled-tasks") ||
+        availability.scheduledTasksEnabled === true),
   );
 }
 
