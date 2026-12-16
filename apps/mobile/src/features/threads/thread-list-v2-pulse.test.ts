@@ -68,10 +68,10 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(itemsSource).not.toContain("slimProviderBadge");
   });
 
-  it("keeps the transfer shortcut reachable from the unified drawer and Android header", () => {
+  it("keeps transfer in the drawer and out of the Android home header", () => {
     expect(drawerSource).toContain('"fileTransfer"');
-    expect(androidHeaderSource).toContain("GlimmerHeaderTitle");
-    expect(androidHeaderSource).toContain("props.onOpenFileTransfer");
+    expect(androidHeaderSource).toContain("WorkspaceBrandTitle");
+    expect(androidHeaderSource).not.toContain("FileTransfer");
   });
 
   it("keeps the iPhone thread list in retained native tabs and confines the fullscreen drawer to Android", () => {

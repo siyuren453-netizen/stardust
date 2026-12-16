@@ -1,14 +1,8 @@
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
-import {
-  useFocusEffect,
-  useIsFocused,
-  useNavigation,
-  useNavigationState,
-} from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigationState } from "@react-navigation/native";
 import { use, useCallback, useEffect, useRef } from "react";
-import { useFileTransferActionState } from "../../../custom/useFileTransferActionState";
 import { isDuoDevice } from "../../../lib/device-type";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { createNativeHeaderMenu } from "../../../components/ui/nativeHeaderMenu.ios";
@@ -28,7 +22,6 @@ import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { isSinglePageWorkspaceTab, shouldRestoreNativeSearch } from "./workspace-tabs-state";
 import { useFloatingWorkspaceTabs, useSidebarWorkspaceTabs } from "./useSystemWorkspaceTabBar";
 import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
-import { usePrimaryWorkspaceTabs } from "./navigation-tabs";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 
 const SEARCH_LABELS = {
@@ -44,7 +37,6 @@ export function WorkspaceToolbar(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const navigation = useNavigation();
   const workspace = useWorkspaceTabs()!;
   const activeNewTask = useActiveNewTask();
   const deviceType = useDeviceType();
@@ -69,9 +61,6 @@ export function WorkspaceToolbar(props: {
   const settingsMenu = useSettingsEnvironmentMenu();
   // The Settings list takes the selected tab's place, so search follows it.
   const selectedTab = workspace.settingsOpen ? "settings" : workspace.state.selectedTab;
-  const primaryTabs = usePrimaryWorkspaceTabs();
-  const showTransferShortcut = selectedTab === "threads" && !primaryTabs.includes("fileTransfer");
-  const fileTransfer = useFileTransferActionState(showTransferShortcut && tabActive && focused);
   const tab = workspace.state.tabs[selectedTab];
   const searchLabel = m(
     SEARCH_LABELS[
@@ -224,20 +213,6 @@ export function WorkspaceToolbar(props: {
         </Toolbar>
       ) : (
         <Toolbar placement="right">
-          {showTransferShortcut && !searchOpen ? (
-            <Toolbar.Button
-              identifier="workspace-file-transfer"
-              accessibilityLabel={fileTransfer.accessibilityLabel}
-              icon={
-                fileTransfer.highlighted
-                  ? "arrow.left.arrow.right.circle.fill"
-                  : "arrow.left.arrow.right"
-              }
-              visibilityPriority="high"
-              onPress={() => navigation.navigate("FileTransfer")}
-            />
-          ) : null}
-          {searchButton}
           {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
           {composeButton}
           {compose === null ||
@@ -253,6 +228,7 @@ export function WorkspaceToolbar(props: {
               onPress={compose.onPress}
             />
           )}
+          {searchButton}
           {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
             <Toolbar.Button
               accessibilityLabel={searchLabel}

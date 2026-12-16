@@ -37,6 +37,7 @@ import {
   WorkspaceTabsProvider,
   useWorkspaceTabs,
 } from "./WorkspaceTabsContext";
+import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
 import {
   WORKSPACE_DOCK,
@@ -66,6 +67,13 @@ function WorkspaceRootTitle(props: {
   const { state, settingsOpen } = useWorkspaceTabs()!;
   const maxWidth = Math.max(0, props.columnWidth - (use(HeaderItemsWidthContext) ?? 160));
   const enabled = useEnabledNavigationTabs();
+  if (!settingsOpen && enabled.length && state.selectedTab === "threads") {
+    return (
+      <View style={{ width: maxWidth }}>
+        <WorkspaceBrandTitle />
+      </View>
+    );
+  }
   const tabTitle = settingsOpen
     ? gt("More")
     : enabled.length
@@ -74,11 +82,7 @@ function WorkspaceRootTitle(props: {
   const isSharedSlot = !settingsOpen && isSharedSlotTab(state.selectedTab);
   const useRainyHeaderTitle = themeId === "rainy-window" && !props.sidebar && !isSharedSlot;
   const brandName = gt("Glimmer", { $context: "app brand name" });
-  const rainyHeaderTitle = settingsOpen
-    ? gt("More")
-    : state.selectedTab === "threads"
-      ? brandName
-      : tabTitle;
+  const rainyHeaderTitle = tabTitle;
   return (
     <View
       style={{

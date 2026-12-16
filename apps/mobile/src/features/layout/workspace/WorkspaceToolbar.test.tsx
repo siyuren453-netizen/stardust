@@ -8,11 +8,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
 
 const harness = vi.hoisted(() => ({
-  activeTask: null as { percent: number | null } | null,
-  transferInBar: false,
   searchMode: "resting",
   query: "",
-  hasUnread: false,
   items: [] as NativeStackHeaderItem[],
 }));
 
@@ -26,12 +23,6 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("expo-glass-effect", () => ({ GlassContainer: () => null }));
 vi.mock("react-native", () => ({}));
 vi.mock("../../../state/active-new-task", () => ({ useActiveNewTask: () => null }));
-vi.mock("../../../custom/useFileTransferBadge", () => ({
-  useFileTransferBadge: () => harness.hasUnread,
-}));
-vi.mock("../../../custom/fileTransferManager", () => ({
-  useFileTransferManagerSnapshot: () => ({ activeTask: harness.activeTask }),
-}));
 vi.mock("../../../native/native-layout-metrics", () => ({ useDeviceType: () => "phone" }));
 vi.mock("../../../native/native-glass", () => ({ NATIVE_LIQUID_GLASS_SUPPORTED: true }));
 vi.mock("../../../native/StackHeader", () => ({
@@ -62,9 +53,6 @@ vi.mock("../AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
   useWorkspacePaneState: () => ({ panes: { primarySidebarVisible: false } }),
 }));
-vi.mock("./navigation-tabs", () => ({
-  usePrimaryWorkspaceTabs: () => (harness.transferInBar ? ["fileTransfer"] : []),
-}));
 vi.mock("./WorkspaceTabsContext", () => ({
   useWorkspaceTabs: () => ({
     settingsOpen: false,
@@ -84,59 +72,21 @@ vi.mock("./useWorkspaceCompose", () => ({
 }));
 
 it.each([
-  { hasUnread: false, activeTask: null, label: "File Transfer" },
-  { hasUnread: true, activeTask: null, label: "File Transfer, new items" },
-  { hasUnread: false, activeTask: { percent: 23 }, label: "File Transfer, 23% complete" },
+  { mode: "resting", query: "", searchButton: true },
+  { mode: "expanded", query: "", searchButton: true },
+  { mode: "expanded", query: "project", searchButton: false },
 ])(
-  "keeps all three phone header actions native with $label",
-  ({ hasUnread, activeTask, label }) => {
-    harness.transferInBar = false;
-    harness.hasUnread = hasUnread;
-    harness.activeTask = activeTask;
+  "shares a native capsule and yields search to the active field ($mode $query)",
+  ({ mode, query, searchButton }) => {
+    harness.searchMode = mode;
+    harness.query = query;
     harness.items = [];
     renderToStaticMarkup(<WorkspaceToolbar onNewTask={vi.fn()} />);
-
     expect(harness.items).toMatchObject([
-      {
-        type: "button",
-        identifier: "workspace-file-transfer",
-        accessibilityLabel: label,
-        icon: {
-          name:
-            hasUnread || activeTask
-              ? "arrow.left.arrow.right.circle.fill"
-              : "arrow.left.arrow.right",
-        },
-        sharesBackground: true,
-        visibilityPriority: "high",
-      },
-      { type: "button", identifier: "workspace-search", sharesBackground: true },
       { type: "button", identifier: "workspace-compose", sharesBackground: true },
+      ...(searchButton
+        ? [{ type: "button", identifier: "workspace-search", sharesBackground: true }]
+        : []),
     ]);
-    harness.transferInBar = true;
-    renderToStaticMarkup(<WorkspaceToolbar onNewTask={vi.fn()} />);
-    expect(harness.items).not.toContainEqual(
-      expect.objectContaining({ identifier: "workspace-file-transfer" }),
-    );
   },
 );
-
-it("restores transfer after leaving an empty search to compose, without obscuring live search", () => {
-  harness.transferInBar = false;
-  harness.searchMode = "expanded";
-  try {
-    for (const query of ["", "project"]) {
-      harness.query = query;
-      harness.items = [];
-      renderToStaticMarkup(<WorkspaceToolbar onNewTask={vi.fn()} />);
-      expect(
-        harness.items.some(
-          (item) => item.type === "button" && item.identifier === "workspace-file-transfer",
-        ),
-      ).toBe(!query);
-    }
-  } finally {
-    harness.searchMode = "resting";
-    harness.query = "";
-  }
-});
