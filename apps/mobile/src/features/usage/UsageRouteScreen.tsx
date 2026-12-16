@@ -343,7 +343,7 @@ function UsageScreen(props: {
     },
   };
 
-  const usageControls = (
+  const usageFilters = (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
       <View
         style={{
@@ -400,14 +400,21 @@ function UsageScreen(props: {
           />
         ) : null}
       </View>
+    </View>
+  );
 
+  const manageAccounts = () => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    pushSettings(navigation, "SettingsProviderAccounts");
+  };
+
+  const usageControls = (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
+      {usageFilters}
       <Pressable
         testID="usage-manage-accounts-button"
         accessibilityRole="button"
-        onPress={() => {
-          void Haptics.selectionAsync().catch(() => undefined);
-          pushSettings(navigation, "SettingsProviderAccounts");
-        }}
+        onPress={manageAccounts}
         style={({ pressed }) => ({
           minHeight: 44,
           marginLeft: "auto",
@@ -646,22 +653,41 @@ function UsageScreen(props: {
             </Animated.View>
             {showingLimits ? (
               <>
-                {usageControls}
-                <Pressable
-                  accessibilityRole="button"
-                  className="min-h-11 android:min-h-12 flex-row items-center gap-3 rounded-[22px] bg-grouped-card px-4 py-2 active:opacity-70"
-                  onPress={() =>
-                    pushSettings(navigation, "SettingsUsage", {
-                      tab: "tokens",
-                      environmentIds:
-                        selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds],
-                    })
-                  }
-                >
-                  <SymbolView name="chart.bar.xaxis" size={22} tintColor={tokens.t1} />
-                  <Text className="flex-1 text-base font-t3-medium">{statsTitle}</Text>
-                  <SymbolView name="chevron.right" size={16} tintColor={tokens.t2} />
-                </Pressable>
+                {environments.length > 1 || providerFilter !== "all" ? usageFilters : null}
+                <View className="overflow-hidden rounded-[22px] bg-grouped-card">
+                  <Pressable
+                    accessibilityRole="button"
+                    className="min-h-11 android:min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70"
+                    onPress={() =>
+                      pushSettings(navigation, "SettingsUsage", {
+                        tab: "tokens",
+                        environmentIds:
+                          selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds],
+                      })
+                    }
+                  >
+                    <SymbolView name="chart.bar.xaxis" size={22} tintColor={tokens.t1} />
+                    <Text className="flex-1 text-base font-t3-medium">{statsTitle}</Text>
+                    <SymbolView name="chevron.right" size={16} tintColor={tokens.t2} />
+                  </Pressable>
+                  <View
+                    style={{
+                      height: StyleSheet.hairlineWidth,
+                      marginStart: 50,
+                      backgroundColor: tokens.hairline,
+                    }}
+                  />
+                  <Pressable
+                    testID="usage-manage-accounts-button"
+                    accessibilityRole="button"
+                    className="min-h-11 android:min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70"
+                    onPress={manageAccounts}
+                  >
+                    <SymbolView name="person.2" size={22} tintColor={tokens.t1} />
+                    <Text className="flex-1 text-base font-t3-medium">{gt("Manage accounts")}</Text>
+                    <SymbolView name="chevron.right" size={16} tintColor={tokens.t2} />
+                  </Pressable>
+                </View>
               </>
             ) : null}
             {view === "cost" ? (

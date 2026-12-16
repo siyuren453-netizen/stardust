@@ -335,7 +335,13 @@ export function GuardQuotaCard({
                   })}
                 >
                   <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-                    <Text className="grow shrink basis-36 text-base font-t3-medium">{title}</Text>
+                    <Text
+                      numberOfLines={open ? undefined : 1}
+                      ellipsizeMode="middle"
+                      className="grow shrink basis-36 text-base font-t3-medium"
+                    >
+                      {title}
+                    </Text>
                     {showPlan ? (
                       <Text className="text-xs text-foreground-muted">{plan}</Text>
                     ) : null}
