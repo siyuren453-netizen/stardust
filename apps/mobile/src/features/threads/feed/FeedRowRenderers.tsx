@@ -380,7 +380,7 @@ function renderAssistantMessageEntry(
           metric={runMetric}
           onOpen={canOpenRunMeta ? handlePressRunMeta : undefined}
           onInteractiveTouch={props.onInteractiveTouch}
-          busy={props.retryingAssistantReply}
+          busy={source?.id === props.retryingMessageId}
           onRetry={
             source && props.onResendUserMessage
               ? () => props.onResendUserMessage?.(source)

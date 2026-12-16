@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadProjection, RunId } from "@t3tools/contracts";
+import type { OrchestrationV2Run, RunId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { findMobileRetrySourceUserMessage } from "../../../custom/FailureDiagnosticCard";
 import type {
@@ -19,9 +19,22 @@ export function isReplyStep(activity: ThreadFeedActivity) {
   );
 }
 
+type ReplyRun = Pick<
+  OrchestrationV2Run,
+  | "id"
+  | "ordinal"
+  | "status"
+  | "userMessageId"
+  | "manualContinuationOfRunId"
+  | "providerFallbackOfRunId"
+  | "workStartedAt"
+  | "startedAt"
+  | "completedAt"
+>;
+
 export function deriveReplyDetails(
   feed: readonly ThreadFeedEntry[],
-  runs: OrchestrationV2ThreadProjection["runs"] | undefined,
+  runs: readonly ReplyRun[] | undefined,
 ) {
   const userMessages = feed.flatMap((entry) =>
     entry.type === "message" && entry.message.role === "user" ? [entry.message] : [],
@@ -30,7 +43,7 @@ export function deriveReplyDetails(
   const retrySources = new Map<RunId, ThreadFeedMessage>();
   const runDurationMsByRunId = new Map<RunId, number>();
   for (const run of runs ?? []) {
-    const source = run.userMessageId ? messagesById.get(run.userMessageId) : undefined;
+    const source = messagesById.get(run.userMessageId);
     if (source && findMobileRetrySourceUserMessage([source])) retrySources.set(run.id, source);
     const start = run.workStartedAt ?? run.startedAt;
     if (!start || !run.completedAt) continue;

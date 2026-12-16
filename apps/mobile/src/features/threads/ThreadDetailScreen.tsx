@@ -1603,7 +1603,7 @@ function ThreadDetailBody(
   const [stepsSheetTarget, setStepsSheetTarget] = useState<
     { readonly kind: "all" } | { readonly kind: "run"; readonly runId: RunId } | null
   >(null);
-  const [retryingAssistantReply, setRetryingAssistantReply] = useState(false);
+  const [retryingMessageId, setRetryingMessageId] = useState<MessageId | null>(null);
   const [topOverlayLayout, setTopOverlayLayout] = useState<{
     readonly threadKey: string;
     readonly height: number;
@@ -1928,11 +1928,9 @@ function ThreadDetailBody(
             }
           },
         };
-  const handleResendUserMessage = async (
-    source: Pick<ThreadFeedMessage, "text" | "attachments" | "context">,
-  ) => {
-    if (!props.canOperateThread || props.activeThreadBusy || retryingAssistantReply) return;
-    setRetryingAssistantReply(true);
+  const handleResendUserMessage = async (source: ThreadFeedMessage) => {
+    if (!props.canOperateThread || props.activeThreadBusy || retryingMessageId !== null) return;
+    setRetryingMessageId(source.id);
     const result = await startThreadTurn({
       environmentId: props.environmentId,
       input: buildMobileFailureRetryTurnInput({
@@ -1943,16 +1941,11 @@ function ThreadDetailBody(
         interactionMode: props.selectedThread.interactionMode,
         resumableRunId: null,
         canResume: false,
-        sourceUserMessage: {
-          role: "user",
-          text: source.text,
-          attachments: source.attachments,
-          context: source.context,
-        },
+        sourceUserMessage: source,
         fallbackText: gt("Retry the previous step."),
       }),
     });
-    setRetryingAssistantReply(false);
+    setRetryingMessageId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(gt("Could not retry thread"), errorDisplayMessage(error, m) ?? gt("Try again."));
@@ -2201,7 +2194,7 @@ function ThreadDetailBody(
                   runDurationMsByRunId={runDurationMsByRunId}
                   onOpenRunSteps={(runId) => setStepsSheetTarget({ kind: "run", runId })}
                   retrySources={retrySources}
-                  retryingAssistantReply={retryingAssistantReply}
+                  retryingMessageId={retryingMessageId}
                   onResendUserMessage={
                     !props.draftMode &&
                     !isProviderSubagent &&

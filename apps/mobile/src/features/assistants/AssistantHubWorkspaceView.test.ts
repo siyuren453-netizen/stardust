@@ -1519,10 +1519,11 @@ describe("AssistantHubWorkspaceView sticky-bottom scroll & runtime phase helpers
 
     expect(workspaceSource).toContain('import { Sheet } from "../../components/ui/Sheet";');
     expect(workspaceSource).toContain("clock.arrow.circlepath");
-    expect(workspaceSource).toContain('accessibilityLabel: gt("Switch conversation")');
-    expect(workspaceSource).toContain("badgeText: conversationCountBadge");
+    expect(workspaceSource).toContain('gt("Switch conversation")');
+    expect(workspaceSource).toContain(
+      'gt("Switch conversation ({count})", { count: conversations.length })',
+    );
     expect(workspaceSource).toMatch(/id: "conversations",[\s\S]*?onPress: openConversationSheet,/);
-    expect(workspaceSource).toContain("Switch conversation ({count})");
     expect(workspaceSource).toContain("Conversation history · {count}");
     expect(workspaceSource).toContain("主对话");
     expect(workspaceSource).toContain("<AssistantConversationSheet");

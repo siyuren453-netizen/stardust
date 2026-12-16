@@ -151,7 +151,7 @@ export interface ThreadFeedProps {
   readonly runDurationMsByRunId?: ReadonlyMap<RunId, number>;
   readonly onOpenRunSteps?: ((runId: RunId) => void) | undefined;
   readonly retrySources: ReadonlyMap<RunId, ThreadFeedMessage>;
-  readonly retryingAssistantReply?: boolean;
+  readonly retryingMessageId?: MessageId | null;
   readonly onResendUserMessage?: ((message: ThreadFeedMessage) => void) | undefined;
   readonly onInteractiveTouch?: (() => void) | undefined;
   readonly hasPendingApproval?: boolean | undefined;
@@ -277,7 +277,7 @@ export type ThreadFeedEntryRenderProps = Pick<
   readonly hasPendingApproval: boolean;
   readonly onOpenRunSteps?: ((runId: RunId) => void) | undefined;
   readonly retrySources: ReadonlyMap<RunId, ThreadFeedMessage>;
-  readonly retryingAssistantReply: boolean;
+  readonly retryingMessageId: MessageId | null;
   readonly onResendUserMessage?: ((message: ThreadFeedMessage) => void) | undefined;
   readonly onInteractiveTouch?: (() => void) | undefined;
   readonly duoColumns: boolean;

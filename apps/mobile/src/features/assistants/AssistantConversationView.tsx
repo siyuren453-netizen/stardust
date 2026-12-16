@@ -180,7 +180,10 @@ export function AssistantConversationView({
     items: [
       {
         id: "conversations",
-        title: gt("Switch conversation"),
+        title:
+          conversations.length > 1
+            ? gt("Switch conversation ({count})", { count: conversations.length })
+            : gt("Switch conversation"),
         icon: "bubble.left.and.bubble.right",
         onPress: openConversationSheet,
       },
@@ -259,7 +262,7 @@ export function AssistantConversationView({
             markdownStyles,
             replyMetrics: conversation.replyMetrics,
             activeRun: conversation.activeRunId,
-            sending: conversation.sending,
+            retryingRun: conversation.retryingRunId,
             operateDenied,
             contentWidth,
             iconColor,
@@ -451,7 +454,7 @@ export function AssistantConversationView({
                     buttonSize={Platform.OS === "android" ? 48 : 44}
                     metric={metric}
                     onOpen={metric?.stepCount ? () => setStepsRunId(runId) : undefined}
-                    busy={conversation.sending}
+                    busy={conversation.retryingRunId === runId}
                     onRetry={
                       !operateDenied &&
                       !conversation.runtimeActive &&
