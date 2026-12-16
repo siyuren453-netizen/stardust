@@ -1,6 +1,22 @@
 import { fakeTimers } from "../test/render";
 import { expect, it, vi } from "vite-plus/test";
 import { refreshTaskBoard, startTaskBoardPolling, useTaskBoard } from "./taskBoard";
+import { nextSwarmPollFailureState } from "./custom/ThreadSwarmBoardDrawer";
+
+it("pauses Swarm polling after three failures and resets after recovery", () => {
+  expect(nextSwarmPollFailureState({ consecutiveFailures: 0, succeeded: false })).toEqual({
+    consecutiveFailures: 1,
+    pollingBlocked: false,
+  });
+  expect(nextSwarmPollFailureState({ consecutiveFailures: 2, succeeded: false })).toEqual({
+    consecutiveFailures: 3,
+    pollingBlocked: true,
+  });
+  expect(nextSwarmPollFailureState({ consecutiveFailures: 3, succeeded: true })).toEqual({
+    consecutiveFailures: 0,
+    pollingBlocked: false,
+  });
+});
 
 it("does not publish identical polls, slows blurred windows and stops hidden timers", async () => {
   using _timers = fakeTimers();

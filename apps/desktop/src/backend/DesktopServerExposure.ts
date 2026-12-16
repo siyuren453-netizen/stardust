@@ -35,6 +35,13 @@ import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 
 const TAILSCALE_STATUS_CACHE_TTL = Duration.seconds(60);
+const TAILSCALE_NOT_LOGGED_IN_CACHE_TTL = Duration.minutes(5);
+
+const isTailscaleNotLoggedIn = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  "stderrDiagnostic" in error &&
+  error.stderrDiagnostic === "not-logged-in";
 
 const DESKTOP_LOOPBACK_HOST = "127.0.0.1";
 const DESKTOP_LAN_BIND_HOST = "0.0.0.0";
@@ -518,6 +525,7 @@ export const make = Effect.gen(function* () {
   // Key status by interface addresses so network changes bypass stale DNS and
   // identity. Cache unchanged addresses to avoid repeated macOS TCC prompts.
   const tailscaleNotInstalled = yield* Ref.make(false);
+  const tailscaleNotLoggedIn = yield* Ref.make(false);
   const tailscaleStatusCache = yield* Cache.make({
     capacity: 1,
     timeToLive: TAILSCALE_STATUS_CACHE_TTL,
@@ -527,10 +535,34 @@ export const make = Effect.gen(function* () {
           missing
             ? Effect.succeed(null)
             : readTailscaleStatus.pipe(
+                Effect.tap(() => Ref.set(tailscaleNotLoggedIn, false)),
                 Effect.catch((error) =>
                   (isTailscaleMissing(error)
                     ? Ref.set(tailscaleNotInstalled, true)
                     : Effect.void
+                  ).pipe(Effect.as(null)),
+                ),
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+              ),
+        ),
+      ),
+  });
+  const tailscaleNotLoggedInStatusCache = yield* Cache.make({
+    capacity: 1,
+    timeToLive: TAILSCALE_NOT_LOGGED_IN_CACHE_TTL,
+    lookup: (_addresses: string) =>
+      Ref.get(tailscaleNotInstalled).pipe(
+        Effect.flatMap((missing) =>
+          missing
+            ? Effect.succeed(null)
+            : readTailscaleStatus.pipe(
+                Effect.tap(() => Ref.set(tailscaleNotLoggedIn, false)),
+                Effect.catch((error) =>
+                  (isTailscaleMissing(error)
+                    ? Ref.set(tailscaleNotInstalled, true)
+                    : isTailscaleNotLoggedIn(error)
+                      ? Ref.set(tailscaleNotLoggedIn, true)
+                      : Effect.void
                   ).pipe(Effect.as(null)),
                 ),
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
@@ -564,7 +596,12 @@ export const make = Effect.gen(function* () {
     const interfaces = yield* readNetworkInterfaces;
     const state = yield* readCurrentState(interfaces);
     if (state.mode === "network-accessible" || state.tailscaleServeEnabled) {
-      yield* Cache.get(tailscaleStatusCache, tailscaleIpv4AddressKey(interfaces));
+      const statusCache = yield* Ref.get(tailscaleNotLoggedIn).pipe(
+        Effect.map((notLoggedIn) =>
+          notLoggedIn ? tailscaleNotLoggedInStatusCache : tailscaleStatusCache,
+        ),
+      );
+      yield* Cache.get(statusCache, tailscaleIpv4AddressKey(interfaces));
       if (yield* Ref.get(tailscaleNotInstalled)) {
         return { ...toContractState(state), tailscaleNotInstalled: true };
       }

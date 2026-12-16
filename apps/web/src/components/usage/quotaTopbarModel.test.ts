@@ -1693,7 +1693,8 @@ describe("sidebar quota popover model", () => {
     ).toMatchObject([
       {
         shortLabel: "Gemini",
-        remainingPercent: null,
+        remainingPercent: 75,
+        lastReadMinutesAgo: 0,
         health: "error",
         statusMessage: "Temporarily unreadable",
       },

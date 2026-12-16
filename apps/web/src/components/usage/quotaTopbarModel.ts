@@ -962,7 +962,14 @@ export interface SidebarQuotaSummaryRow {
   readonly usableAccountCount?: number | undefined;
   readonly statusMessage?: string | undefined;
   readonly probeFailed?: true;
+  readonly lastReadMinutesAgo?: number | undefined;
   readonly tooltip: string;
+}
+
+function lastReadMinutesAgo(checkedAt: string | undefined, now: number): number | undefined {
+  const checkedMs = Date.parse(checkedAt ?? "");
+  if (!Number.isFinite(checkedMs)) return undefined;
+  return Math.max(0, Math.floor(Math.max(0, now - checkedMs) / 60_000));
 }
 
 export interface SidebarHttpQuotaCardItem {
@@ -1186,7 +1193,10 @@ export function buildSidebarQuotaSummaryRows(input: {
             quotaPanelText("Temporarily unreadable"))
           : undefined;
     const hasError = Boolean(statusMessage);
-    const remaining = hasError ? null : card.minRemaining;
+    const remaining =
+      card.authIssue || card.blocked || (probeFailed && card.windows.length === 0)
+        ? null
+        : card.minRemaining;
     const tightestWindow = leastRemainingWindow(card.windows, (window) => window.remainingPercent);
     const accountCount =
       card.isCodexPool && card.totalCount !== undefined && card.totalCount > 1
@@ -1201,6 +1211,9 @@ export function buildSidebarQuotaSummaryRows(input: {
       window: tightestWindow?.window,
       health: classifySidebarQuotaHealth(remaining, hasError),
       ...(probeFailed ? { probeFailed: true } : {}),
+      ...(probeFailed && account?.limits?.checkedAt
+        ? { lastReadMinutesAgo: lastReadMinutesAgo(account.limits.checkedAt, input.now) }
+        : {}),
       ...(accountCount !== undefined ? { accountCount } : {}),
       ...(usableAccountCount !== undefined ? { usableAccountCount } : {}),
       ...(statusMessage !== undefined ? { statusMessage } : {}),
@@ -1232,9 +1245,17 @@ export function buildSidebarQuotaSummaryRows(input: {
       id: account.id,
       provider: account.driver,
       shortLabel,
-      remainingPercent: null,
+      remainingPercent: account.limits?.windows?.length
+        ? (account.limits.windows
+            .map(remainingPercent)
+            .filter((value): value is number => value !== null)
+            .sort((a, b) => a - b)[0] ?? null)
+        : null,
       health: classifySidebarQuotaHealth(null, hasError),
       ...(hasError ? { probeFailed: true } : {}),
+      ...(hasError && account.limits?.checkedAt
+        ? { lastReadMinutesAgo: lastReadMinutesAgo(account.limits.checkedAt, input.now) }
+        : {}),
       ...(statusMessage !== undefined ? { statusMessage } : {}),
       tooltip: formatSummaryTooltip({
         label: shortLabel,
