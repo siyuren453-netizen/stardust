@@ -14,7 +14,7 @@ describe("segmentedControlColors", () => {
     expect(standalone.trackColor).toBe(glimmer.seg);
     expect(card.trackColor).toBe(glimmer.seg);
     expect(standalone.selectedColor).toBe(glimmer.segOn);
-    expect(standalone.selectedTextColor).toBe(glimmer.t1);
+    expect(standalone.selectedTextColor).toBe(glimmer.accentText);
     expect(standalone.mutedColor).toBe(glimmer.t2);
     expect(standalone.trackBorderColor).toBeUndefined();
     expect(card.trackBorderColor).toBeUndefined();
@@ -31,7 +31,7 @@ describe("segmentedControlColors", () => {
     expect(standalone.trackColor).toBe(glimmer.seg);
     expect(card.trackColor).toBe(glimmer.seg);
     expect(standalone.selectedColor).toBe(glimmer.segOn);
-    expect(standalone.selectedTextColor).toBe(glimmer.t1);
+    expect(standalone.selectedTextColor).toBe(glimmer.accentText);
     expect(standalone.mutedColor).toBe(glimmer.t2);
     expect(standalone.trackBorderColor).toBeUndefined();
     expect(card.trackBorderColor).toBeUndefined();

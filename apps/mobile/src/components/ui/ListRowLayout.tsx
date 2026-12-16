@@ -36,8 +36,10 @@ export function ListRowLayout({
   return (
     <View
       className={cn(
-        "min-h-14 flex-row items-center gap-3 px-4 py-3",
-        description && "min-h-18",
+        "flex-row items-center gap-3 px-4 py-2",
+        description || meta || (detail && stackDetail)
+          ? "min-h-[60px]"
+          : "min-h-11 android:min-h-12",
         disabled && "opacity-45",
       )}
     >
@@ -57,7 +59,10 @@ export function ListRowLayout({
       <View className="min-w-0 flex-1 gap-1">
         <AppText
           textRole="body"
-          className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
+          className={cn(
+            "font-t3-medium",
+            tone === "danger" ? "text-danger-foreground" : "text-foreground",
+          )}
         >
           {label}
         </AppText>
@@ -68,13 +73,13 @@ export function ListRowLayout({
         ) : null}
         {meta}
         {(detail || detailDotColor) && stackDetail ? (
-          <View className="flex-row items-center gap-1.5">
+          <View className="flex-row items-center gap-1">
             {detailDotColor ? (
               <View
                 style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: 3.5,
+                  width: 8,
+                  height: 8,
+                  borderRadius: 4,
                   backgroundColor: detailDotColor,
                 }}
               />
@@ -88,24 +93,19 @@ export function ListRowLayout({
         ) : null}
       </View>
       {(detail || detailDotColor) && !stackDetail ? (
-        <View className="max-w-[44%] shrink flex-row items-center justify-end gap-1.5">
+        <View className="max-w-[44%] shrink flex-row items-center justify-end gap-1">
           {detailDotColor ? (
             <View
               style={{
-                width: 7,
-                height: 7,
-                borderRadius: 3.5,
+                width: 8,
+                height: 8,
+                borderRadius: 4,
                 backgroundColor: detailDotColor,
               }}
             />
           ) : null}
           {detail ? (
-            <AppText
-              textRole="footnote"
-              className="shrink text-right text-foreground-muted"
-              numberOfLines={1}
-              ellipsizeMode="middle"
-            >
+            <AppText textRole="footnote" className="shrink text-right text-foreground-muted">
               {detail}
             </AppText>
           ) : null}

@@ -51,8 +51,9 @@ export function SelectionRow(props: {
         accessibilityRole={role}
         accessibilityState={{ checked: props.selected }}
         className={cn(
-          "min-h-14 flex-row items-center gap-3 bg-grouped-card px-4 py-3 active:bg-subtle",
-          !props.isLast && "border-b border-border-subtle",
+          "flex-row items-center gap-3 bg-grouped-card px-4 py-2 active:bg-subtle",
+          props.subtitle ? "min-h-[60px]" : "min-h-11",
+          !props.isLast && "border-b-[0.5px] border-border-subtle",
         )}
         disabled={props.disabled}
         onPress={props.onPress}
@@ -69,13 +70,9 @@ export function SelectionRow(props: {
           (props.leading ?? null)
         )}
         <View className="min-w-0 flex-1 gap-0.5">
-          <Text className="text-base font-t3-medium text-foreground" numberOfLines={1}>
-            {props.title}
-          </Text>
+          <Text className="text-base font-t3-medium text-foreground">{props.title}</Text>
           {props.subtitle ? (
-            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {props.subtitle}
-            </Text>
+            <Text className="text-sm text-foreground-muted">{props.subtitle}</Text>
           ) : null}
         </View>
         {props.selected ? (
@@ -94,8 +91,8 @@ export function SelectionRow(props: {
     <View
       className={cn(
         "overflow-hidden",
-        props.isFirst && (Platform.OS === "android" ? "rounded-t-[28px]" : "rounded-t-2xl"),
-        props.isLast && (Platform.OS === "android" ? "rounded-b-[28px]" : "rounded-b-2xl"),
+        props.isFirst && "rounded-t-[22px]",
+        props.isLast && "rounded-b-[22px]",
       )}
     >
       {row}

@@ -20,7 +20,7 @@ import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
 export function Button(props: ButtonProps) {
   const { colors } = useControlTheme();
-  const typography = useScaledTextRole("footnote");
+  const typography = useScaledTextRole("body");
   const { scale, mediumIconSize } = useAndroidControlSizing();
   const tone = props.tone ?? "secondary";
   const Component =
@@ -106,7 +106,7 @@ export function Button(props: ButtonProps) {
                   <Box modifiers={[size(8 * scale, 1)]} />
                 </>
               ) : null}
-              <Text style={{ ...typography, fontWeight: "500" }}>{props.label}</Text>
+              <Text style={{ ...typography, fontWeight: "600" }}>{props.label}</Text>
             </Row>
           </Component>
         </NativeThemeHost>

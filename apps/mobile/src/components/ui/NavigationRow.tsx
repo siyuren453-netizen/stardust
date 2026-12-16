@@ -36,22 +36,22 @@ export function NavigationRow({
       unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
       {...props}
       className={cn(
-        "flex-row items-center gap-4 overflow-hidden bg-card px-4 py-3",
-        subtitle ? "min-h-18" : "min-h-14",
+        "flex-row items-center gap-3 overflow-hidden bg-grouped-card px-4 py-2",
+        subtitle ? "min-h-[60px]" : "min-h-11 android:min-h-12",
         props.disabled && "opacity-45",
         className,
       )}
     >
       {leading ? <View className="size-6 items-center justify-center">{leading}</View> : null}
       <View className="min-w-0 flex-1 gap-1">
-        <AppText className={cn("text-base text-foreground", titleClassName)} numberOfLines={2}>
+        <AppText className={cn("text-base font-t3-medium text-foreground", titleClassName)}>
           {title}
         </AppText>
         {subtitle ? (
           <AppText
             className="text-sm text-foreground-muted"
             ellipsizeMode={subtitleEllipsizeMode}
-            numberOfLines={subtitleNumberOfLines ?? 2}
+            numberOfLines={subtitleNumberOfLines}
           >
             {subtitle}
           </AppText>

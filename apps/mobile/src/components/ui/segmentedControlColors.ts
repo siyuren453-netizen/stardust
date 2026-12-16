@@ -34,7 +34,7 @@ export function segmentedControlColors(
     return {
       trackColor: glimmer.seg,
       selectedColor: glimmer.segOn,
-      selectedTextColor: glimmer.t1,
+      selectedTextColor: glimmer.accentText,
       mutedColor: glimmer.t2,
     };
   }
@@ -53,8 +53,6 @@ export function segmentedControlColors(
   if (dark && (!card || themeId === "t3-code")) {
     selectedColor = flattenThemeColor(themeColorWithAlpha(accent, 0.32), colors["--color-screen"]);
   }
-  let selectedTextColor =
-    colors[!card && dark ? "--color-foreground" : "--color-secondary-foreground"];
   if (!card && !dark && platform === "android") {
     const selection = colors["--color-thread-selected"];
     if (
@@ -62,13 +60,12 @@ export function segmentedControlColors(
       themeColorContrastRatio(selectedColor, trackColor)
     ) {
       selectedColor = selection;
-      selectedTextColor = colors["--color-thread-selected-foreground"];
     }
   }
   return {
     trackColor,
     selectedColor,
-    selectedTextColor: themeColorWithContrast(selectedTextColor, selectedColor),
+    selectedTextColor: themeColorWithContrast(colors["--color-primary-text"], selectedColor),
     mutedColor: themeColorWithContrast(
       colors["--color-foreground-muted"],
       trackColor,

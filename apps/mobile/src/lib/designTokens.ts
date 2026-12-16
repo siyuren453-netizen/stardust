@@ -1,6 +1,6 @@
 export const MOBILE_SHAPE = {
   radius: { sm: 12, md: 16, lg: 20 },
-  group: { ios: 24, android: 28 },
+  group: 22,
   toast: 26,
   glass: 32,
 } as const;

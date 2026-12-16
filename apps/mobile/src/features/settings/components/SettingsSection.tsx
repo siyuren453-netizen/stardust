@@ -1,5 +1,5 @@
 import { Children, createContext, Fragment, isValidElement, use, type ComponentProps } from "react";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ListSection } from "../../../components/ui/ListSection";
@@ -29,7 +29,7 @@ export function SettingsSection(
           <View className="flex-row items-center justify-between gap-3 px-2">
             <View className="min-w-0 flex-1 flex-row items-center gap-2">
               {props.titleIcon}
-              <Text textRole="footnote" className="shrink font-t3-medium text-foreground-muted">
+              <Text textRole="label" className="shrink text-foreground-muted">
                 {props.title}
               </Text>
             </View>
@@ -38,7 +38,7 @@ export function SettingsSection(
         ) : null}
         <View>{props.children}</View>
         {props.footer ? (
-          <Text textRole="footnote" className="px-2 text-foreground-muted">
+          <Text textRole="label" className="px-2 text-foreground-muted">
             {props.footer}
           </Text>
         ) : null}
@@ -65,7 +65,7 @@ export function SettingsSection(
                   <View
                     className="bg-border-subtle"
                     style={{
-                      height: StyleSheet.hairlineWidth,
+                      height: 0.5,
                       marginLeft: insetLeft,
                     }}
                   />

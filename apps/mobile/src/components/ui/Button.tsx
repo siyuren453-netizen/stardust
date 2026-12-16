@@ -38,7 +38,8 @@ export function Button(props: ButtonProps) {
       onPress={props.onPress}
       className={cn(
         "flex-row items-center justify-center gap-2 rounded-full active:opacity-70",
-        props.size === "compact" ? "min-h-10 px-5" : "min-h-[44px] px-6 android:min-h-[48px]",
+        "min-h-11 android:min-h-12 py-2",
+        props.size === "compact" ? "px-4" : "px-6",
         props.fullWidth ? "w-full" : "self-start",
         disabled ? "bg-subtle-strong" : containerClassName,
       )}
@@ -56,7 +57,7 @@ export function Button(props: ButtonProps) {
       ) : null}
       <AppText
         className={cn(
-          "min-w-0 shrink text-center font-t3-medium",
+          "min-w-0 shrink text-center text-base font-t3-medium",
           disabled ? "text-foreground-muted" : labelClassName,
         )}
       >

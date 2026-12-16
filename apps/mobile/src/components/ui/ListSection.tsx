@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Platform, View } from "react-native";
+import { View } from "react-native";
 
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { AppText as Text } from "./AppText";
@@ -23,7 +23,7 @@ export function ListSection(props: {
             }
           >
             {props.titleIcon}
-            <Text textRole="footnote" className="shrink font-t3-medium text-foreground-muted">
+            <Text textRole="label" className="shrink text-foreground-muted">
               {props.title}
             </Text>
           </View>
@@ -33,14 +33,13 @@ export function ListSection(props: {
       <View
         className="overflow-hidden border-continuous bg-grouped-card"
         style={{
-          borderRadius:
-            Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
+          borderRadius: MOBILE_SHAPE.group,
         }}
       >
         {props.children}
       </View>
       {props.footer ? (
-        <Text textRole="footnote" className="px-4 text-foreground-muted">
+        <Text textRole="label" className="px-4 text-foreground-muted">
           {props.footer}
         </Text>
       ) : null}

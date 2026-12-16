@@ -6,5 +6,5 @@ export const READABLE_WIDTH_STYLE = undefined;
 
 /** Insets for a scroll view of grouped list sections. */
 export function groupedListInsets(inInspector: boolean) {
-  return { paddingHorizontal: inInspector ? 12 : 20, gap: 14 };
+  return { paddingHorizontal: inInspector ? 12 : 16, gap: 16 };
 }

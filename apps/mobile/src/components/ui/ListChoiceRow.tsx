@@ -30,7 +30,7 @@ export function ListChoiceRow(props: {
       android_ripple={{ color: rippleStyle.backgroundColor }}
       unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
       // Like UIKit and Material lists, only the checkmark or radio marks the selected row.
-      className={cn("bg-grouped-card", props.separated && "border-t border-border-subtle")}
+      className={cn("bg-grouped-card", props.separated && "border-t-[0.5px] border-border-subtle")}
     >
       <ListRowLayout
         label={props.label}
