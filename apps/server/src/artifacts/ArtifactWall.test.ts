@@ -1,10 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off preferSchemaOverJson:off - fictional persistence fixture.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
@@ -14,8 +16,10 @@ import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ArtifactWall from "./ArtifactWall.ts";
+import { makeScanner } from "./artifactScanner.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 
+vi.mock("node:child_process", { spy: true });
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
   return {
@@ -24,7 +28,12 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-const db = NodeSqliteClient.layer({ filename: ":memory:" });
+const db = Layer.unwrap(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    return NodeSqliteClient.layer({ filename: config.dbPath });
+  }),
+);
 const config = Layer.unwrap(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -41,6 +50,10 @@ const layer = ArtifactWall.layer.pipe(
   Layer.provideMerge(config),
   Layer.provideMerge(NodeServices.layer),
 );
+const localScanner = Effect.gen(function* () {
+  const { dbPath, baseDir, attachmentsDir } = yield* ServerConfig.ServerConfig;
+  return yield* makeScanner({ dbPath, baseDir, attachmentsDir, extraRoots: [] });
+});
 const fixture = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const config = yield* ServerConfig.ServerConfig;
@@ -82,7 +95,98 @@ const fixture = Effect.gen(function* () {
   yield* put("other", "other.pdf", "./other.pdf");
   return { cwd, sql };
 });
+const watchSpawns = Effect.gen(function* () {
+  const actual = yield* Effect.promise(() =>
+    vi.importActual<typeof NodeChildProcess>("node:child_process"),
+  );
+  const spawn = vi.mocked(NodeChildProcess.spawn);
+  spawn.mockClear();
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      spawn.mockReset();
+    }),
+  );
+  const onNextSpawn = (handle: (child: NodeChildProcess.ChildProcess) => void) => {
+    spawn.mockImplementationOnce((...args) => {
+      const child = actual.spawn(...args);
+      handle(child);
+      return child;
+    });
+  };
+  return { spawn, onNextSpawn };
+});
+
 describe("ArtifactWall service", () => {
+  it.effect("isolates a killed scan and runs the queued project request on a new worker", () =>
+    Effect.gen(function* () {
+      yield* fixture;
+      const wall = yield* ArtifactWall.ArtifactWall;
+      const { spawn, onNextSpawn } = yield* watchSpawns;
+      onNextSpawn((child) => child.once("spawn", () => child.kill("SIGKILL")));
+      const [error, project] = yield* Effect.all(
+        [wall.list("one", "thread").pipe(Effect.flip), wall.list("one", "project")],
+        { concurrency: "unbounded" },
+      );
+      expect(error._tag).toBe("ArtifactWallError");
+      expect(project.map((file) => file.name).sort()).toEqual(["clip.mov", "one.pdf", "two.pdf"]);
+      const [thread, all] = yield* Effect.all(
+        [wall.list("one", "thread"), wall.list("one", "project")],
+        { concurrency: "unbounded" },
+      );
+      expect(thread.map((file) => file.name)).toEqual(["one.pdf"]);
+      expect(all).toEqual(project);
+      expect(thread[0]?.id).toBe(all.find((file) => file.name === "one.pdf")?.id);
+      expect(spawn).toHaveBeenCalledTimes(2);
+      yield* TestClock.adjust("3 minutes");
+      expect(yield* wall.list("one", "thread")).toEqual(thread);
+      expect(spawn).toHaveBeenCalledTimes(3);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "blocks only the failing thread and scope until five minutes after the second crash",
+    () =>
+      Effect.gen(function* () {
+        yield* fixture;
+        const wall = yield* ArtifactWall.ArtifactWall;
+        const { spawn, onNextSpawn } = yield* watchSpawns;
+        const list = wall.list("one", "thread");
+        for (let i = 0; i < 2; i++) {
+          onNextSpawn((child) => child.once("spawn", () => child.kill("SIGKILL")));
+        }
+        const failure = list.pipe(Effect.flip);
+        const errors = yield* Effect.all([failure, failure, failure], { concurrency: "unbounded" });
+        for (const error of errors) expect(error._tag).toBe("ArtifactWallError");
+        expect(spawn).toHaveBeenCalledTimes(2);
+        expect(yield* wall.list("one", "project")).toHaveLength(3);
+        expect(yield* wall.list("two", "thread")).toHaveLength(2);
+        yield* TestClock.adjust("299 seconds");
+        expect((yield* list.pipe(Effect.flip))._tag).toBe("ArtifactWallError");
+        expect(spawn).toHaveBeenCalledTimes(3);
+        yield* TestClock.adjust("1 second");
+        expect(yield* list).toHaveLength(1);
+        expect(spawn).toHaveBeenCalledTimes(4);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("kills an unresponsive worker at the request deadline and recovers", () =>
+    Effect.gen(function* () {
+      yield* fixture;
+      const wall = yield* ArtifactWall.ArtifactWall;
+      const { spawn, onNextSpawn } = yield* watchSpawns;
+      onNextSpawn((child) => child.stdin!.cork());
+      const list = wall.list("one", "thread");
+      const pending = yield* list.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("19 seconds");
+      expect(spawn.mock.results[0]?.value.killed).toBe(false);
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(pending))._tag).toBe("ArtifactWallError");
+      expect(spawn.mock.results[0]?.value.killed).toBe(true);
+      expect(yield* list).toHaveLength(1);
+      expect(spawn).toHaveBeenCalledTimes(2);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("discovers new siblings and removes missing ones on the next listing", () =>
     Effect.gen(function* () {
       const { cwd, sql } = yield* fixture;
@@ -153,13 +257,13 @@ describe("ArtifactWall service", () => {
   it.effect("skips file realpath calls on the second listing of unchanged paths", () =>
     Effect.gen(function* () {
       const { cwd } = yield* fixture;
-      const wall = yield* ArtifactWall.ArtifactWall;
+      const scan = yield* localScanner;
       const path = NodePath.join(cwd, "two.pdf");
       vi.mocked(NodeFSP.realpath).mockClear();
-      const first = yield* wall.list("two", "thread");
+      const first = yield* scan("two", "thread");
       expect(NodeFSP.realpath).toHaveBeenCalledWith(path);
       vi.mocked(NodeFSP.realpath).mockClear();
-      expect(yield* wall.list("two", "thread")).toEqual(first);
+      expect(yield* scan("two", "thread")).toEqual(first);
       expect(vi.mocked(NodeFSP.realpath).mock.calls).toEqual([[cwd]]);
     }).pipe(Effect.provide(layer)),
   );
@@ -207,15 +311,15 @@ describe("ArtifactWall service", () => {
       yield* sql`UPDATE orchestration_v2_projection_messages
         SET payload_json=${JSON.stringify({ role: "assistant", text: "./created-later/later.pdf" })}
         WHERE thread_id='one'`;
-      const wall = yield* ArtifactWall.ArtifactWall;
-      expect(yield* wall.list("one", "thread")).toEqual([]);
+      const scan = yield* localScanner;
+      expect(yield* scan("one", "thread")).toEqual([]);
       yield* Effect.promise(async () => {
         await NodeFSP.mkdir(directory);
         await NodeFSP.writeFile(path, "created");
       });
-      expect(yield* wall.list("one", "thread")).toEqual([]);
+      expect(yield* scan("one", "thread")).toEqual([]);
       yield* TestClock.adjust("2 seconds");
-      expect((yield* wall.list("one", "thread")).map((artifact) => artifact.name)).toEqual([
+      expect((yield* scan("one", "thread")).map(({ artifact }) => artifact.name)).toEqual([
         "later.pdf",
       ]);
     }).pipe(Effect.provide(layer)),
@@ -246,8 +350,11 @@ describe("ArtifactWall service", () => {
         expect((yield* wall.recordCheck(input)).status).toBe("passed");
         expect((yield* wall.recordCheck(input)).status).toBe("passed");
         // A fresh service reads the same private receipt after a restart.
-        const restarted = yield* ArtifactWall.ArtifactWall.pipe(Effect.provide(ArtifactWall.layer));
-        expect((yield* restarted.list("one", "thread"))[0]?.verification?.status).toBe("passed");
+        const restarted = yield* Effect.gen(function* () {
+          const fresh = yield* ArtifactWall.ArtifactWall;
+          return yield* fresh.list("one", "thread");
+        }).pipe(Effect.provide(ArtifactWall.layer));
+        expect(restarted[0]?.verification?.status).toBe("passed");
         yield* Effect.promise(() => NodeFSP.writeFile(artifact.path, "updated after validation"));
         expect(yield* Effect.scoped(wall.open(artifact.id))).toBeNull();
         const changed = (yield* wall.list("one", "thread"))[0]!;
@@ -326,21 +433,24 @@ describe("ArtifactWall service", () => {
           await NodeFSP.writeFile(attachmentPath, "fiction");
           await NodeFSP.writeFile(NodePath.join(cwd, "new.pdf"), "fiction");
           await NodeFSP.writeFile(NodePath.join(cwd, "changed.pdf"), "fiction");
+          await NodeFSP.writeFile(NodePath.join(cwd, "second.pdf"), "fiction");
           const old = Date.parse("2026-09-24T00:00:00Z") / 1000,
             fresh = Date.parse("2026-10-06T10:01:00Z") / 1000;
           await NodeFSP.utimes(attachmentPath, old, old);
           await NodeFSP.utimes(NodePath.join(cwd, "one.pdf"), old, old);
           await NodeFSP.utimes(NodePath.join(cwd, "changed.pdf"), old, old);
+          await NodeFSP.utimes(NodePath.join(cwd, "second.pdf"), old, old);
           await NodeFSP.utimes(NodePath.join(cwd, "new.pdf"), fresh, fresh);
         });
         yield* sql`INSERT INTO orchestration_v2_projection_messages (thread_id,role,created_at,payload_json) VALUES ('one','user','2026-10-06T12:00:00Z',${JSON.stringify({ role: "user", text: "./one.pdf ./new.pdf", attachments: [attachment] })})`;
-        yield* sql`INSERT INTO orchestration_v2_projection_turn_items VALUES ('one','file_change','2026-10-06T12:00:00Z',${JSON.stringify({ type: "file_change", fileName: "changed.pdf" })})`;
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items VALUES ('one','file_change','2026-10-06T12:00:00Z',${JSON.stringify({ type: "file_change", fileName: "changed.pdf", changes: [{ path: "second.pdf" }] })})`;
         const wall = yield* ArtifactWall.ArtifactWall;
         const results = yield* wall.list("one", "thread");
         expect(results.map((a) => a.name).sort()).toEqual([
           "changed.pdf",
           "new.pdf",
           "old-attachment.pdf",
+          "second.pdf",
         ]);
         expect(results.find((a) => a.name === "old-attachment.pdf")?.source).toBe("attachment");
         expect(results.find((a) => a.name === "new.pdf")?.source).toBe("path_reference");
@@ -394,8 +504,17 @@ describe("ArtifactWall service", () => {
         },
       });
       const wall = yield* ArtifactWall.ArtifactWall;
-      const list = wall.list("one", "thread").pipe(Effect.withTracer(tracer));
+      const image = wall
+        .list("one", "thread")
+        .pipe(Effect.map((files) => files.find((file) => file.name === "image.png")!));
+      const scan = yield* localScanner;
+      const list = scan("one", "thread").pipe(
+        Effect.map((files) => files.map((file) => file.artifact)),
+        Effect.withTracer(tracer),
+      );
       const first = (yield* list).find((a) => a.name === "image.png")!;
+      const original = yield* image;
+      expect(original).toMatchObject(first);
       expect(first).toMatchObject({ width: 32, height: 64 });
       expect(opens).toBe(1);
       expect((yield* list).find((a) => a.name === "image.png")).toEqual(first);
@@ -409,11 +528,13 @@ describe("ArtifactWall service", () => {
       const changed = (yield* list).find((a) => a.name === "image.png")!;
       expect(changed).toMatchObject({ width: 96, height: 64 });
       expect(changed.revision).not.toBe(first.revision);
-      expect(changed.id).not.toBe(first.id);
       expect(opens).toBe(2);
+      const updated = yield* image;
+      expect(updated).toMatchObject(changed);
+      expect(updated.id).not.toBe(original.id);
       yield* Effect.promise(() => NodeFSP.unlink(path));
       expect((yield* list).some((a) => a.name === "image.png")).toBe(false);
-      expect(yield* Effect.scoped(wall.open(changed.id))).toBeNull();
+      expect(yield* Effect.scoped(wall.open(updated.id))).toBeNull();
     }).pipe(Effect.provide(layer)),
   );
 

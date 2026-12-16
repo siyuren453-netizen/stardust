@@ -108,6 +108,7 @@ export default mergeConfig(
           ? ["src/binMain.ts"]
           : [
               "src/bin.ts",
+              "src/artifact-worker.ts",
               "src/claude-history-worker.ts",
               "src/process-launcher.ts",
               "src/spotlight-search-worker.ts",

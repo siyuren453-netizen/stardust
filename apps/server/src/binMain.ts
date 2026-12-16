@@ -8,7 +8,10 @@ export async function runCliCommand() {
   // Install the socket guard before importing code that can open outbound connections.
   const { ignoreMacosTypeOfServiceEinval } = await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();
-  if (command === "__spotlight-search") {
+  if (command === "__artifact-worker") {
+    const { runArtifactWorker } = await import("./artifacts/artifactWorker.ts");
+    await runArtifactWorker(process.argv[3]!);
+  } else if (command === "__spotlight-search") {
     const { runSpotlightSearchWorker } = await import("./spotlightSearchWorker.ts");
     await runSpotlightSearchWorker(process.argv[3]!);
   } else if (command === "__document-text") {
