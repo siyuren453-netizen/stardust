@@ -6,10 +6,14 @@ import { validateSettingsRouteSearch } from "../components/settings/settingsScop
 import { type EnvironmentId, type ScheduledTaskId } from "@t3tools/contracts";
 import type { SettingsScopeSearch } from "../components/settings/settingsScope";
 import { validateScheduledTasksSearch } from "../components/settings/scheduledTasksSettings.logic";
+import { OptionalFeatureOffPage } from "../components/OptionalFeatureOffPage";
+import { useOptionalFeatureEnabled } from "../components/optionalFeatures";
 
 function ScheduleRoute() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: "/schedule" });
+  if (!useOptionalFeatureEnabled("scheduledTasks"))
+    return <OptionalFeatureOffPage feature="Scheduled tasks" />;
   return (
     <SettingsScopeProvider
       search={search}

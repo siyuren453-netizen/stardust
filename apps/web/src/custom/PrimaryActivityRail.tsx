@@ -32,6 +32,7 @@ import { useEnvironments } from "../state/environments";
 import { usePrimaryNavigationState } from "./AssistantSidebarEntry";
 import { isGuardHost } from "./AiGuardPage";
 import { useCustomText } from "./i18n/customText";
+import { useOptionalFeatureEnabled } from "../components/optionalFeatures";
 
 function assistantGlyphStatus(
   kind: "waiting" | "error" | "working" | "unread",
@@ -69,6 +70,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
   };
   const account = gt("Me", { $context: "personal settings navigation" });
   const quota = gt("Quota");
+  const scheduledTasksEnabled = useOptionalFeatureEnabled("scheduledTasks");
   return (
     <>
       <div className="flex shrink-0 items-center gap-1 px-3 pb-1">
@@ -314,24 +316,26 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
                   </span>
                 ) : null}
               </SharedTooltipTrigger>
-              <SharedTooltipTrigger
-                side="right"
-                label={nav.scheduleLabel}
-                render={
-                  <Link
-                    to="/schedule"
-                    draggable={false}
-                    onClick={closeDrawer}
-                    aria-label={nav.scheduleLabel}
-                    aria-current={nav.isSchedule ? "page" : undefined}
-                    data-activity-rail-item="schedule"
-                    data-mode-dock-item="schedule"
-                  />
-                }
-              >
-                <ClockIcon aria-hidden="true" />
-                <span className="truncate">{nav.scheduleLabel}</span>
-              </SharedTooltipTrigger>
+              {scheduledTasksEnabled ? (
+                <SharedTooltipTrigger
+                  side="right"
+                  label={nav.scheduleLabel}
+                  render={
+                    <Link
+                      to="/schedule"
+                      draggable={false}
+                      onClick={closeDrawer}
+                      aria-label={nav.scheduleLabel}
+                      aria-current={nav.isSchedule ? "page" : undefined}
+                      data-activity-rail-item="schedule"
+                      data-mode-dock-item="schedule"
+                    />
+                  }
+                >
+                  <ClockIcon aria-hidden="true" />
+                  <span className="truncate">{nav.scheduleLabel}</span>
+                </SharedTooltipTrigger>
+              ) : null}
               <SharedTooltipTrigger
                 side="right"
                 label={nav.metricsLabel}
