@@ -586,7 +586,11 @@ function sidebarRowTone(health: SidebarQuotaHealthLevel): QuotaVisualTone {
 }
 
 function formatSummaryPercentText(row: SidebarQuotaSummaryRow): string {
-  if (row.remainingPercent !== null) return `${row.remainingPercent}%`;
+  if (row.remainingPercent !== null) {
+    return row.probeFailed && row.lastReadMinutesAgo !== undefined
+      ? `${row.remainingPercent}% · ${copy("Read {minutes} minutes ago", { minutes: row.lastReadMinutesAgo })}`
+      : `${row.remainingPercent}%`;
+  }
   return row.health === "error" ? "!" : "–";
 }
 
@@ -778,7 +782,8 @@ export function SidebarQuotaSummaryCardView({
                     {httpCard?.stale ? (
                       <span className="text-warning-foreground">{text("Cached")}</span>
                     ) : null}
-                    {row.health === "error" || windows.length === 0 ? (
+                    {(row.health === "error" && row.remainingPercent === null) ||
+                    windows.length === 0 ? (
                       <span>
                         {row.probeFailed ? text("Quota read failed") : text("Unavailable")}
                       </span>
@@ -803,6 +808,11 @@ export function SidebarQuotaSummaryCardView({
                         </span>
                       ))
                     )}
+                    {row.probeFailed && row.lastReadMinutesAgo !== undefined ? (
+                      <span className="text-warning-foreground">
+                        {copy("Read {minutes} minutes ago", { minutes: row.lastReadMinutesAgo })}
+                      </span>
+                    ) : null}
                   </span>
                 );
               })}

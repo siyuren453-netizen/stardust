@@ -749,6 +749,7 @@ export const zhCN: Record<string, string> = {
   Unknown: "未知操作",
   "just now": "刚刚",
   "Updated {time}": "更新于 {time}",
+  "Read {minutes} minutes ago": "{minutes} 分钟前读取",
   "Loading live processes...": "正在加载实时进程...",
   "No live descendant processes found.": "未找到实时子进程。",
   "Collecting process resource samples...": "正在收集进程资源样本...",
