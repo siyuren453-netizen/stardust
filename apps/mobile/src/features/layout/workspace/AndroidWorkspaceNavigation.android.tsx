@@ -70,7 +70,7 @@ interface NativeNavigationProps extends ViewProps {
 const TAB_TITLES = {
   ...NAVIGATION_TAB_LABELS,
   threads: msg("Chats", { $context: "navigation tab, list of chat threads" }),
-  settings: msg("More"),
+  settings: msg("Me", { $context: "personal settings tab" }),
 };
 
 const NativeNavigation = requireNativeView<NativeNavigationProps>("T3WorkspaceNavigation");
@@ -107,7 +107,7 @@ export function AndroidWorkspaceNavigation(props: {
   const window = useWindowDimensions();
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
-  const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
+  const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : undefined), "settings" as const];
   const { threads: attentionCount, fileTransfer: transferUnread } = useWorkspaceTabBadges(tabs);
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating, themeId);
@@ -119,7 +119,7 @@ export function AndroidWorkspaceNavigation(props: {
     workspace.state.selectedTab,
     root?.settingsOpen ?? false,
     hidden,
-    rail ? 5 : 4,
+    rail ? 5 : undefined,
   );
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
   const barWidth =

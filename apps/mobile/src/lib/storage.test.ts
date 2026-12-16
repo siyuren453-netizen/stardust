@@ -121,19 +121,34 @@ describe("mobile connection storage", () => {
     });
   });
 
+  it("retires the five-tab layout once and preserves subsequent customizations", async () => {
+    mocks.setPreferencesJson(
+      JSON.stringify({
+        navigationTabOrder: ["threads", "assistants", "aiGuard", "usage"],
+        hiddenNavigationTabs: ["usage"],
+        baseFontSize: 18,
+      }),
+      1,
+    );
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 18 });
+    const workspaceTabOrder = ["threads", "assistants", "aiGuard", "usage"];
+    await savePreferencesPatch({ workspaceTabOrder });
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 18, workspaceTabOrder });
+  });
+
   it("filters invalid navigation-tab entries without dropping other saved preferences", async () => {
     mocks.setPreferencesJson(
       JSON.stringify({
-        navigationTabOrder: ["usage", null, 4, "threads"],
-        hiddenNavigationTabs: ["home", null],
+        workspaceTabOrder: ["usage", null, 4, "threads"],
+        hiddenWorkspaceTabs: ["home", null],
         baseFontSize: 18,
       }),
       1,
     );
     await expect(loadPreferences()).resolves.toEqual({
       baseFontSize: 18,
-      navigationTabOrder: ["usage", "threads"],
-      hiddenNavigationTabs: ["home"],
+      workspaceTabOrder: ["usage", "threads"],
+      hiddenWorkspaceTabs: ["home"],
     });
   });
 

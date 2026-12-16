@@ -18,7 +18,7 @@ import { View, type NativeSyntheticEvent } from "react-native";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
 import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
-import type { NavigationTab } from "./navigation-tab-order";
+import { PRIMARY_TAB_COUNT, type NavigationTab } from "./navigation-tab-order";
 import {
   NATIVE_WORKSPACE_TAB_SLOTS,
   workspaceTabForNativeSlot,
@@ -105,7 +105,7 @@ function RetainedWorkspaceTab(props: {
     return () => cancelAnimationFrame(frame);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each header write re-arms the frame
   }, [mounted, optionsByRoute, slot, setMountedSlots]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a replacement slot (e.g. a re-enabled fourth tab) must report its own mount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a replacement slot (e.g. a re-enabled third tab) must report its own mount
   useEffect(
     () => () =>
       setMountedSlots((current) => {
@@ -148,10 +148,10 @@ export function WorkspaceNativeTabs(props: {
   const m = useMessages();
   const workspace = useWorkspaceTabs()!;
   const order = useEnabledNavigationTabs();
-  const primaryTabs = order.slice(0, 4);
+  const primaryTabs = order.slice(0, PRIMARY_TAB_COUNT);
   const { threads: pendingCount, fileTransfer: transferUnread } =
     useWorkspaceTabBadges(primaryTabs);
-  const overflow = order[4];
+  const overflow = order[PRIMARY_TAB_COUNT];
   const selectTab = useSelectWorkspaceTab();
   const [provenance, setProvenance] = useState(0);
   const systemTabBar = useSystemWorkspaceTabBar();
@@ -166,7 +166,7 @@ export function WorkspaceNativeTabs(props: {
     workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen) &&
     !panes.primarySidebarVisible;
   const { colors, colorScheme } = useControlTheme();
-  const tabBarTintColor = colors["--color-primary"];
+  const tabBarTintColor = colors["--color-primary-text"];
   const selectedTab = workspace.state.selectedTab;
   const selectedSlot = workspace.settingsOpen ? -1 : primaryTabs.indexOf(selectedTab);
   const selectedScreenKey =
@@ -233,7 +233,11 @@ export function WorkspaceNativeTabs(props: {
                 // Stable slot controllers keep UIKit's stacks attached when a section moves into Settings.
                 key={slot}
                 screenKey={slot}
-                title={settings ? gt("More") : m(WORKSPACE_TAB_LABELS[tab])}
+                title={
+                  settings
+                    ? gt("Me", { $context: "personal settings tab" })
+                    : m(WORKSPACE_TAB_LABELS[tab])
+                }
                 badgeValue={
                   !settings && tab === "threads" && pendingCount > 0
                     ? String(pendingCount)
@@ -241,13 +245,17 @@ export function WorkspaceNativeTabs(props: {
                       ? String(transferUnread)
                       : undefined
                 }
-                tabBarItemAccessibilityLabel={settings ? gt("More") : m(WORKSPACE_TAB_LABELS[tab])}
+                tabBarItemAccessibilityLabel={
+                  settings
+                    ? gt("Me", { $context: "personal settings tab" })
+                    : m(WORKSPACE_TAB_LABELS[tab])
+                }
                 ios={{
                   experimental_userInterfaceStyle: colorScheme,
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,
                   contentReady: mountedSlots.has(slot),
                   icon: settings
-                    ? { type: "sfSymbol", name: "ellipsis.circle" }
+                    ? { type: "sfSymbol", name: "person.crop.circle" }
                     : tab === "pullRequests"
                       ? {
                           type: "imageSource",
@@ -262,7 +270,7 @@ export function WorkspaceNativeTabs(props: {
                           }
                         : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
                   selectedIcon: settings
-                    ? { type: "sfSymbol", name: "ellipsis.circle.fill" }
+                    ? { type: "sfSymbol", name: "person.crop.circle.fill" }
                     : tab === "threads"
                       ? { type: "sfSymbol", name: "text.bubble.fill" }
                       : tab === "assistants"

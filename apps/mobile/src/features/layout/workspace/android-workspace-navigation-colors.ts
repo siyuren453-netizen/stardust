@@ -37,7 +37,7 @@ export function androidWorkspaceNavigationColors(
   const indicatorColor = themeColorWithContrast(
     floating && isDarkThemeColor(screen)
       ? containerColor
-      : flattenThemeColor(colors["--color-secondary"], containerColor),
+      : flattenThemeColor(colors["--color-thread-selected"], containerColor),
     containerColor,
     1.5,
   );
@@ -45,7 +45,7 @@ export function androidWorkspaceNavigationColors(
     containerColor,
     indicatorColor,
     selectedColor: themeColorWithContrast(
-      flattenThemeColor(colors["--color-secondary-foreground"], indicatorColor),
+      flattenThemeColor(colors["--color-primary-text"], indicatorColor),
       [indicatorColor, containerColor],
     ),
     unselectedColor: floating

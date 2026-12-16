@@ -1,10 +1,11 @@
 import { msg } from "gt-react-native";
 
+export const PRIMARY_TAB_COUNT = 3;
 export const NAVIGATION_TAB_ORDER = [
   "threads",
   "assistants",
-  "aiGuard",
   "usage",
+  "aiGuard",
   "fileTransfer",
   "pullRequests",
   "issues",
@@ -14,7 +15,7 @@ export const NAVIGATION_TAB_ORDER = [
 type UnlistedTab = "workflows";
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
 
-/** Optional utility sections kept hidden by default so the 5-tab bar stays clean until enabled. */
+/** Optional utility sections kept hidden by default so the tab bar stays clean until enabled. */
 export const DEFAULT_HIDDEN_NAVIGATION_TABS = [
   "systemMetrics",
 ] as const satisfies readonly NavigationTab[];
@@ -52,7 +53,7 @@ export function sharedSlotAbsentee(selected: NavigationTab, last: unknown): Shar
 export function navigationCustomizationAvailable(
   registeredSections: number = NAVIGATION_TAB_ORDER.length - 1,
 ) {
-  return registeredSections > 4;
+  return registeredSections > PRIMARY_TAB_COUNT;
 }
 
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
@@ -61,7 +62,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
   pullRequests: msg("Pulls", { $context: "navigation tab, pull requests" }),
   issues: msg("Issues", { $context: "navigation tab, issues from an issue tracker" }),
   workflows: msg("Workflows", { $context: "navigation tab, durable workflow runs" }),
-  usage: msg("Usage", { $context: "navigation tab, provider usage limits" }),
+  usage: msg("Quota", { $context: "navigation tab, provider usage limits" }),
   aiGuard: msg("Guard", { $context: "AI account guard navigation tab" }),
   fileTransfer: msg("Transfer", {
     $context: "navigation tab, phone and computer file transfer",
@@ -77,14 +78,6 @@ function isNavigationTab(value: unknown): value is NavigationTab {
 export function resolveNavigationTabOrder(saved?: readonly unknown[]): readonly NavigationTab[] {
   if (!saved?.length) return NAVIGATION_TAB_ORDER;
   const order = [...new Set(saved.filter(isNavigationTab))];
-  // Migrate a previously pinned transfer slot once. Later custom orders stay intact.
-  if (!order.includes("aiGuard")) {
-    const previous = order.indexOf("fileTransfer");
-    if (previous >= 0 && previous < 4) {
-      order.splice(previous, 1, "aiGuard");
-      order.splice(4, 0, "fileTransfer");
-    } else if (order.length >= 4) order.splice(2, 0, "aiGuard");
-  }
   return [...new Set([...order, ...NAVIGATION_TAB_ORDER])];
 }
 
@@ -129,13 +122,13 @@ export function enabledNavigationTabs(saved?: readonly unknown[], hidden?: reado
 export function visibleNavigationTabs(
   saved?: readonly unknown[],
   hidden?: readonly unknown[],
-  capacity = 4,
+  capacity = PRIMARY_TAB_COUNT,
 ) {
   return enabledNavigationTabs(saved, hidden).slice(0, capacity);
 }
 
 export function overflowNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
-  return enabledNavigationTabs(saved, hidden).slice(4);
+  return enabledNavigationTabs(saved, hidden).slice(PRIMARY_TAB_COUNT);
 }
 
 export function selectedNavigationTab(
@@ -143,7 +136,7 @@ export function selectedNavigationTab(
   selected: NavigationTab,
   settingsOpen: boolean,
   hidden?: readonly unknown[],
-  capacity = 4,
+  capacity = PRIMARY_TAB_COUNT,
 ): NavigationTab | "settings" {
   return settingsOpen || !visibleNavigationTabs(saved, hidden, capacity).includes(selected)
     ? "settings"

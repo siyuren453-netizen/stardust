@@ -452,7 +452,7 @@ export function WorkspaceSidebarContent(props: {
       case "discussionRoom":
         return gt("Group chat", { $context: "mobile drawer more tile" });
       case "usage":
-        return gt("Usage", { $context: "mobile drawer more tile" });
+        return gt("Quota", { $context: "navigation tab, provider usage limits" });
       case "aiGuard":
         return gt("Guard", { $context: "AI account guard navigation tab" });
       case "fileTransfer":

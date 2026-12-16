@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import {
   DEFAULT_HIDDEN_NAVIGATION_TABS,
+  PRIMARY_TAB_COUNT,
   moveNavigationTab,
   resolveStoredHiddenNavigationTabs,
   navigationCustomizationAvailable,
@@ -34,12 +35,12 @@ export function SettingsNavigationRouteScreen() {
   const insets = useSafeAreaInsets();
   const order = useNavigationTabOrder();
   const { layout } = useAdaptiveWorkspaceLayout();
-  const capacity = Platform.OS === "android" && layout.usesSplitView ? 5 : 4;
+  const capacity = Platform.OS === "android" && layout.usesSplitView ? 5 : PRIMARY_TAB_COUNT;
   const enabled = useEnabledNavigationTabs();
   const preferences = useAtomValue(mobilePreferencesAtom);
   // A shared tab can be temporarily out of the bar while still enabled by the user.
   const hidden = resolveStoredHiddenNavigationTabs(
-    AsyncResult.isSuccess(preferences) ? preferences.value.hiddenNavigationTabs : undefined,
+    AsyncResult.isSuccess(preferences) ? preferences.value.hiddenWorkspaceTabs : undefined,
   );
   const customizable = navigationCustomizationAvailable();
   const ready = customizable && AsyncResult.isSuccess(preferences) && !preferences.waiting;
@@ -54,11 +55,10 @@ export function SettingsNavigationRouteScreen() {
         <Text className="px-2 text-sm text-foreground-muted">
           {customizable
             ? gt(
-                "The first four enabled sections appear in the tab bar. The rest appear in More. Your order is saved on this device.",
+                "The first {count} enabled sections appear in navigation. Find the rest in Me. Your order is saved on this device.",
+                { count: capacity },
               )
-            : gt(
-                "Tab customization becomes available when there are six sections, including Settings.",
-              )}
+            : gt("Tab customization becomes available when there are five sections, including Me.")}
         </Text>
         <SettingsSection title={gt("Tab order")} showDividers>
           {order.map((tab, index) => {
@@ -87,7 +87,7 @@ export function SettingsNavigationRouteScreen() {
                           ? gt("Shared tab")
                           : pinned
                             ? gt("Tab {position}", { position: position + 1 })
-                            : gt("More")}
+                            : gt("Me", { $context: "personal settings tab" })}
                     </Text>
                   </View>
                 </View>
@@ -101,8 +101,8 @@ export function SettingsNavigationRouteScreen() {
                     onPress={() => {
                       void save({
                         transform: (current) => ({
-                          hiddenNavigationTabs: toggleNavigationTabVisibility(
-                            current.hiddenNavigationTabs,
+                          hiddenWorkspaceTabs: toggleNavigationTabVisibility(
+                            current.hiddenWorkspaceTabs,
                             tab,
                           ),
                         }),
@@ -116,8 +116,8 @@ export function SettingsNavigationRouteScreen() {
                     onPress={() => {
                       void save({
                         transform: (current) => ({
-                          navigationTabOrder: moveNavigationTab(
-                            resolveWorkspaceTabOrder(current.navigationTabOrder),
+                          workspaceTabOrder: moveNavigationTab(
+                            resolveWorkspaceTabOrder(current.workspaceTabOrder),
                             tab,
                             index - 1,
                           ),
@@ -132,8 +132,8 @@ export function SettingsNavigationRouteScreen() {
                     onPress={() => {
                       void save({
                         transform: (current) => ({
-                          navigationTabOrder: moveNavigationTab(
-                            resolveWorkspaceTabOrder(current.navigationTabOrder),
+                          workspaceTabOrder: moveNavigationTab(
+                            resolveWorkspaceTabOrder(current.workspaceTabOrder),
                             tab,
                             index + 1,
                           ),
@@ -152,8 +152,8 @@ export function SettingsNavigationRouteScreen() {
           disabled={!ready}
           onPress={() => {
             void save({
-              navigationTabOrder: [],
-              hiddenNavigationTabs: [...DEFAULT_HIDDEN_NAVIGATION_TABS],
+              workspaceTabOrder: [],
+              hiddenWorkspaceTabs: [...DEFAULT_HIDDEN_NAVIGATION_TABS],
             });
           }}
         />

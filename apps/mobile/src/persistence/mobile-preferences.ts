@@ -134,8 +134,8 @@ const ThreadProject = Schema.Struct({
 const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
-  readonly navigationTabOrder?: readonly string[];
-  readonly hiddenNavigationTabs?: readonly string[];
+  readonly workspaceTabOrder?: readonly string[];
+  readonly hiddenWorkspaceTabs?: readonly string[];
   /** Whether pull requests or issues last held the tab bar slot they share. */
   readonly sharedSlotTab?: "pullRequests" | "issues";
   readonly pullRequestHideTestFiles?: boolean;
@@ -240,8 +240,8 @@ const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
-    navigationTabOrder?: readonly string[];
-    hiddenNavigationTabs?: readonly string[];
+    workspaceTabOrder?: readonly string[];
+    hiddenWorkspaceTabs?: readonly string[];
     sharedSlotTab?: "pullRequests" | "issues";
     pullRequestHideTestFiles?: boolean;
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
@@ -291,14 +291,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     lastSeenReleaseNotesVersion?: string;
   } = {};
 
-  if (Array.isArray(parsed.hiddenNavigationTabs)) {
-    preferences.hiddenNavigationTabs = parsed.hiddenNavigationTabs.filter(
+  if (Array.isArray(parsed.hiddenWorkspaceTabs)) {
+    preferences.hiddenWorkspaceTabs = parsed.hiddenWorkspaceTabs.filter(
       (tab): tab is string => typeof tab === "string",
     );
   }
 
-  if (Array.isArray(parsed.navigationTabOrder)) {
-    preferences.navigationTabOrder = parsed.navigationTabOrder.filter(
+  if (Array.isArray(parsed.workspaceTabOrder)) {
+    preferences.workspaceTabOrder = parsed.workspaceTabOrder.filter(
       (tab): tab is string => typeof tab === "string",
     );
   }

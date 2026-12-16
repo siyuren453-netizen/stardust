@@ -73,8 +73,8 @@ describe("workspace root navigation", () => {
     expect(resolveWorkspaceTabOrder(undefined)).toEqual([
       "threads",
       "assistants",
-      "aiGuard",
       "usage",
+      "aiGuard",
       "fileTransfer",
       "pullRequests",
       "issues",

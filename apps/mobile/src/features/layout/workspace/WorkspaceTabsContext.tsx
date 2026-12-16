@@ -47,10 +47,10 @@ function resolveWorkspaceTabsSelection(
 ): WorkspaceTabsState {
   if (Platform.OS === "android") return state;
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
-  const order = resolveWorkspaceTabOrder(saved?.navigationTabOrder);
+  const order = resolveWorkspaceTabOrder(saved?.workspaceTabOrder);
   const hidden = [
     ...(navigationCustomizationAvailable()
-      ? resolveStoredHiddenNavigationTabs(saved?.hiddenNavigationTabs)
+      ? resolveStoredHiddenNavigationTabs(saved?.hiddenWorkspaceTabs)
       : []),
     sharedSlotAbsentee(state.selectedTab, saved?.sharedSlotTab),
   ];

@@ -67,7 +67,7 @@ function WorkspaceRootTitle(props: {
   const maxWidth = Math.max(0, props.columnWidth - (use(HeaderItemsWidthContext) ?? 160));
   const enabled = useEnabledNavigationTabs();
   const tabTitle = settingsOpen
-    ? gt("More")
+    ? gt("Me", { $context: "personal settings tab" })
     : enabled.length
       ? m(TAB_TITLES[state.selectedTab])
       : gt("Navigation", { $context: "screen title when every navigation tab is hidden" });
@@ -75,7 +75,7 @@ function WorkspaceRootTitle(props: {
   const useRainyHeaderTitle = themeId === "rainy-window" && !props.sidebar && !isSharedSlot;
   const brandName = gt("Glimmer", { $context: "app brand name" });
   const rainyHeaderTitle = settingsOpen
-    ? gt("More")
+    ? gt("Me", { $context: "personal settings tab" })
     : state.selectedTab === "threads"
       ? brandName
       : tabTitle;
@@ -183,7 +183,7 @@ function WorkspaceRootContent() {
             title: rainyWindowOwnedHeader
               ? ""
               : settingsOpen
-                ? gt("More")
+                ? gt("Me", { $context: "personal settings tab" })
                 : enabled.length
                   ? m(TAB_TITLES[state.selectedTab])
                   : gt("Navigation", {

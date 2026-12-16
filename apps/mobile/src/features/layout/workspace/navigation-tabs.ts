@@ -4,6 +4,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Platform } from "react-native";
 import {
   NAVIGATION_TAB_LABELS,
+  PRIMARY_TAB_COUNT,
   navigationCustomizationAvailable,
   resolveStoredHiddenNavigationTabs,
   enabledNavigationTabs,
@@ -43,7 +44,7 @@ export const NAVIGATION_TAB_ICONS = {
 export function useNavigationTabOrder() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const saved = AsyncResult.isSuccess(preferences)
-    ? preferences.value.navigationTabOrder
+    ? preferences.value.workspaceTabOrder
     : undefined;
   return resolveWorkspaceTabOrder(saved);
 }
@@ -54,7 +55,7 @@ export function useHiddenNavigationTabs() {
   const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
   return [
     ...(navigationCustomizationAvailable()
-      ? resolveStoredHiddenNavigationTabs(saved?.hiddenNavigationTabs)
+      ? resolveStoredHiddenNavigationTabs(saved?.hiddenWorkspaceTabs)
       : []),
     sharedSlotAbsentee(selected, saved?.sharedSlotTab),
   ];
@@ -71,11 +72,11 @@ export function usePrimaryWorkspaceTabs() {
   const { layout } = useAdaptiveWorkspaceLayout();
   const enabled = useEnabledNavigationTabs();
   return workspace && (Platform.OS !== "android" || !layout.usesSplitView)
-    ? enabled.slice(0, 4)
+    ? enabled.slice(0, PRIMARY_TAB_COUNT)
     : [];
 }
 
 export function useHasJsOnlyPrimaryNavigationTab() {
   const enabled = useEnabledNavigationTabs();
-  return usesJsOnlyNativeDockTab(enabled.slice(0, 4));
+  return usesJsOnlyNativeDockTab(enabled.slice(0, PRIMARY_TAB_COUNT));
 }

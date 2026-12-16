@@ -30,7 +30,7 @@ export function WorkspaceTabToolbarButtons() {
     hidden,
   );
   const tabs = visibleNavigationTabs(order, hidden);
-  const selectedTint = useControlTheme().colors["--color-primary"];
+  const selectedTint = useControlTheme().colors["--color-primary-text"];
   return (
     <>
       {tabs.map((tab) => (
@@ -51,8 +51,8 @@ export function WorkspaceTabToolbarButtons() {
       ))}
       <Toolbar.Button
         identifier="workspace-tab-settings"
-        accessibilityLabel={gt("More")}
-        icon="gearshape"
+        accessibilityLabel={gt("Me", { $context: "personal settings tab" })}
+        icon="person.crop.circle"
         tintColor={selected === "settings" ? selectedTint : undefined}
         onPress={() => selectTab("settings")}
       />
