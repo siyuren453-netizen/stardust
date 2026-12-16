@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EnvironmentId, DEFAULT_SERVER_SETTINGS, USAGE_CONTRACT_VERSION } from "@t3tools/contracts";
+import type { GuardAccount } from "@t3tools/shared/custom/guard";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import { expect, it, vi } from "vite-plus/test";
 import { makeMagpieQuotaFixture } from "../../test-fixtures";
+import { UsageLimitAccountScreen } from "./UsageLimitsPooled";
 import { UsageRouteScreen } from "./UsageRouteScreen";
 
 const state = vi.hoisted(() => ({
@@ -11,6 +13,7 @@ const state = vi.hoisted(() => ({
   hosts: new Map(),
   load: vi.fn(),
   limits: vi.fn(),
+  accountQuery: vi.fn(),
   refresh: vi.fn(),
   width: 390,
   press: undefined as (() => void) | undefined,
@@ -81,7 +84,11 @@ vi.mock("../layout/workspace/WorkspacePageBar", () => ({
     return null;
   },
 }));
-vi.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: Box }));
+vi.mock("../settings/components/SettingsScreen", () => ({
+  SettingsScreen: ({ children, title }: { children: ReactNode; title: string }) => (
+    <div data-title={title}>{children}</div>
+  ),
+}));
 vi.mock("../settings/components/SettingsSection", () => ({ SettingsSection: Box }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light" }),
@@ -89,11 +96,79 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 vi.mock("./ChatGptUsageSummary", () => ({ ChatGptUsageSummary: () => null }));
 vi.mock("./UsageDailyChart", () => ({ UsageDailyChart: () => null }));
 vi.mock("./UsageCustomApiBalancesSection", () => ({ UsageCustomApiBalancesSection: () => null }));
-vi.mock("./MagpieQuotaDetailScreen", () => ({ MagpieQuotaDetailScreen: () => null }));
+vi.mock("../../custom/customApiClient", () => ({}));
+vi.mock("../../custom/GuardAccountIcon", () => ({ GuardAccountIcon: () => null }));
+vi.mock("../../state/query", () => ({ useEnvironmentQuery: state.accountQuery }));
+vi.mock("../../state/session", () => ({}));
 vi.mock("./UsageLimitsSection", () => ({
   useRefreshLimits: state.limits,
   ResetCredits: () => null,
 }));
+
+it("shows a Magpie recovery time only for the exhausted window", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-01-01T10:00:00Z"));
+  const accounts: GuardAccount[] = [
+    {
+      id: "unused",
+      ref: "unused",
+      name: "unused@example.test",
+      ready: true,
+      provider: "codex",
+      state: "冷号",
+      five: { used: 0, stale: false, resetsAt: "2026-01-01T12:00:00Z" },
+      week: { used: 0, stale: false, resetsAt: "2026-01-05T10:00:00Z" },
+    },
+    {
+      id: "exhausted",
+      ref: "exhausted",
+      name: "exhausted@example.test",
+      ready: true,
+      provider: "codex",
+      state: "周额度用完",
+      five: { used: 20, stale: false, resetsAt: "2026-01-01T13:00:00Z" },
+      week: { used: 100, stale: false, resetsAt: "2026-01-01T11:00:00Z" },
+    },
+  ];
+  const mac = EnvironmentId.make("mac");
+  state.hosts.set(mac, {
+    serverConfig: {
+      usageLimitSources: [
+        {
+          id: "magpie",
+          kind: "http",
+          quotaAccounts: [
+            {
+              id: "magpie-codex",
+              providerInstanceId: "codex",
+              label: "Magpie 智能换号 · 1/2 个账号有额度",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  state.accountQuery.mockReturnValue({ data: accounts, isPending: false });
+  try {
+    const html = renderToStaticMarkup(
+      <UsageLimitAccountScreen
+        route={{ params: { quotaSourceKey: "mac:magpie", environmentIds: [mac] } }}
+      />,
+    );
+    expect(html).toContain('data-title="Magpie"');
+    expect(html).toContain("2 total");
+    expect(html).toContain("100% left");
+    expect(html).toContain("Resets in 1h");
+    expect(html.match(/reset/gi)).toHaveLength(1);
+    expect(html.indexOf("exhausted@example.test")).toBeLessThan(
+      html.indexOf("unused@example.test"),
+    );
+  } finally {
+    state.hosts.clear();
+    state.accountQuery.mockReset();
+    vi.useRealTimers();
+  }
+});
 
 it.each(["workspace", "linked"])(
   "opens %s limits and refreshes only the displayed computer without loading bills",
