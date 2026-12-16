@@ -82,6 +82,11 @@ const DESKTOP_THEME_SUBTITLES: Readonly<Record<string, Parameters<typeof uiText>
   stardust: "Neutral graphite · Default",
   "glimmer-paper": "Warm ivory paper",
   "glimmer-celadon": "Quiet green-gray",
+  ink: "Ink black · Focused",
+  graphite: "Graphite gray · Balanced",
+  mist: "Mist blue · Calm",
+  harbor: "Harbor blue · Clear",
+  grove: "Pine green · Grounded",
 };
 
 function ThemeLibraryCard({

@@ -172,7 +172,7 @@ export function FileTransferDropboxPane({
               <UploadIcon aria-hidden className="size-3.5" />
             </span>
             <span className="text-stardust-body text-muted-foreground">
-              <strong className="font-medium text-foreground">{t("Upload title")}</strong>
+              <strong className="font-medium text-foreground">{t(isTouch ? "Upload title touch" : "Upload title")}</strong>
               {" · "}
               {t(isTouch ? "Upload subtitle touch" : "Upload subtitle", { limit: maxLimitLabel })}
             </span>
