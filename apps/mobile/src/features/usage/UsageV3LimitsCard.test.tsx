@@ -34,6 +34,7 @@ vi.mock("../../components/ProviderIcon", () => ({
   ProviderIcon: () => null,
   resolveAgentProductName: ({ provider }: { provider: string }) => provider,
 }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
