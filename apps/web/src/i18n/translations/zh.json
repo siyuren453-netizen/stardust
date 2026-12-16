@@ -8900,8 +8900,6 @@
   "aee0fa9d6542a0e7": "显示议题列表和关联。关闭后，这台电脑也不再同步议题。",
   "2ab325baee3ec9a3": "定时任务",
   "9bbb2fdeaffe1090": "显示定时任务。关闭后，已有的定时任务会暂停，不会删除。",
-  "3a678332fc7142f7": "将侧边栏会话按项目文件夹分组。置顶会话保留在顶部，已暂缓和已收尾会话显示在文件夹下方。",
-  "e4e91d155cb6a9b4": "简洁侧边栏（按项目分组）",
   "0c7d3b3f4edd3ac2": "Switch the sidebar between status and project views.",
   "395d2551e33d310b": "Sidebar view: by project",
   "ca5f3afad59a930a": "Choose the order of projects in the sidebar.",
