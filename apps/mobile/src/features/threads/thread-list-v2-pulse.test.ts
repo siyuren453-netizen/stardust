@@ -11,16 +11,8 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     NodePath.resolve(threadsDir, "./thread-list-v2-items.tsx"),
     "utf8",
   );
-  const statusBarSource = NodeFS.readFileSync(
-    NodePath.resolve(homeDir, "./HomeGlimmerStatusBar.tsx"),
-    "utf8",
-  );
   const heroSectionSource = NodeFS.readFileSync(
     NodePath.resolve(homeDir, "./HomeGlimmerHeroSection.tsx"),
-    "utf8",
-  );
-  const commandDeckSource = NodeFS.readFileSync(
-    NodePath.resolve(homeDir, "./HomeCommandDeck.tsx"),
     "utf8",
   );
   const homeThreadListSource = NodeFS.readFileSync(
@@ -49,29 +41,29 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
   );
 
   it("bans both Reanimated withRepeat and Animated.loop directly inside home and thread list items, using clock-driven live activity labels", () => {
-    for (const source of [itemsSource, statusBarSource, heroSectionSource, commandDeckSource]) {
+    for (const source of [itemsSource, heroSectionSource]) {
       expect(source).not.toContain("react-native-reanimated");
       expect(source).not.toContain("withRepeat");
       expect(source).not.toContain("Animated.loop");
     }
     expect(itemsSource).toContain("RunningStatusRing");
     expect(heroSectionSource).toContain("LiveActivityLabel");
-    expect(heroSectionSource).toContain("secondTick");
-    expect(heroSectionSource).toContain('gt("Thinking · {elapsed}"');
-    expect(statusBarSource).toContain("GlimmerLampDot");
+    expect(heroSectionSource).toContain("toServerClock");
+    expect(heroSectionSource).toContain("tokens.lampGlow");
   });
 
-  it("removes full-width section rules, avatar hard borders, and stacked provider pills in thread rows", () => {
+  it("removes full-width section rules, letter avatars, and stacked provider pills in thread rows", () => {
     expect(itemsSource).not.toContain("h-px flex-1");
-    expect(itemsSource).toContain("borderWidth: 0");
+    expect(itemsSource).not.toContain("ThreadRowAvatar");
+    expect(itemsSource).not.toContain("ProjectFavicon");
     expect(itemsSource).not.toContain("cardProviderBadge");
     expect(itemsSource).not.toContain("slimProviderBadge");
   });
 
-  it("keeps the transfer shortcut reachable from the unified drawer and Android header", () => {
+  it("keeps transfer in the drawer and out of the Android home header", () => {
     expect(drawerSource).toContain('"fileTransfer"');
-    expect(androidHeaderSource).toContain("GlimmerHeaderTitle");
-    expect(androidHeaderSource).toContain("props.onOpenFileTransfer");
+    expect(androidHeaderSource).toContain("WorkspaceBrandTitle");
+    expect(androidHeaderSource).not.toContain("FileTransfer");
   });
 
   it("keeps the iPhone thread list in retained native tabs and confines the fullscreen drawer to Android", () => {
@@ -93,15 +85,12 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(read("WorkspaceRootScreen.android.tsx")).not.toContain("<OverviewScreen");
   });
 
-  it("shows one active conversation by default and keeps recent conversations below the command deck", () => {
-    expect(heroSectionSource).toContain("activities.slice(0, 1)");
-    expect(heroSectionSource).toContain('gt("Show fewer active conversations")');
+  it("shows all active conversations and keeps recent conversations below active sessions", () => {
+    expect(heroSectionSource).toContain("attentionThreads.map");
+    expect(heroSectionSource).toContain("runningThreads.map");
     expect(heroSectionSource).not.toContain("experimental_backgroundImage");
-    expect(commandDeckSource).toContain("<HomeGlimmerStatusBar");
-    expect(commandDeckSource).toContain("<HomeCommandDeckQuota");
-    expect(commandDeckSource).toContain("<HomeGlimmerHeroSection");
     expect(homeScreenSource).toMatch(
-      /<HomeCommandDeck\b[\s\S]*?<HomeGlimmerThreadsSectionHeader\b/,
+      /<HomeGlimmerHeroSection\b[\s\S]*?<HomeGlimmerThreadsSectionHeader\b/,
     );
     expect(homeScreenSource).not.toContain("HomeGlimmerActiveAssistantsCard");
     expect(homeScreenSource).not.toContain("HomeScopeSegmentedSwitch");

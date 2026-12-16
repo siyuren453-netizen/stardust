@@ -17,8 +17,6 @@ import {
   hasHomeListActivity,
   isAssistantOwnedThread,
   resolveHomeAssistantChatTarget,
-  resolveHomeGlimmerStatusEnvironment,
-  shouldCollapseHomeQuotaCard,
 } from "./homeThreadList";
 import { homeListFilterProjects } from "./home-list-filter-menu";
 import { makeThreadShellFixture } from "../../test-fixtures";
@@ -519,36 +517,6 @@ describe("home project scopes", () => {
     );
     expect(hero.runningThreads.map((t) => t.id)).toEqual([ThreadId.make("regular-running")]);
     expect(hero.attentionThreads).toEqual([]);
-  });
-
-  it("does not borrow another online environment in the status bar when the selected environment is offline", () => {
-    const offlineHost = EnvironmentId.make("env-offline");
-    const onlineHost = EnvironmentId.make("env-online");
-    const environments = [
-      { environmentId: offlineHost, connection: { phase: "offline" } },
-      { environmentId: onlineHost, connection: { phase: "connected" } },
-    ] as const;
-
-    expect(resolveHomeGlimmerStatusEnvironment(environments, offlineHost)).toBeNull();
-    expect(resolveHomeGlimmerStatusEnvironment(environments, onlineHost)?.environmentId).toBe(
-      onlineHost,
-    );
-    expect(resolveHomeGlimmerStatusEnvironment(environments, null)?.environmentId).toBe(onlineHost);
-  });
-
-  it("collapses the home quota card into a compact strip whenever hero or active assistant cards coexist", () => {
-    expect(
-      shouldCollapseHomeQuotaCard({ hasHeroCard: false, hasActiveAssistantsCard: false }),
-    ).toBe(false);
-    expect(shouldCollapseHomeQuotaCard({ hasHeroCard: true, hasActiveAssistantsCard: false })).toBe(
-      true,
-    );
-    expect(shouldCollapseHomeQuotaCard({ hasHeroCard: false, hasActiveAssistantsCard: true })).toBe(
-      true,
-    );
-    expect(shouldCollapseHomeQuotaCard({ hasHeroCard: true, hasActiveAssistantsCard: true })).toBe(
-      true,
-    );
   });
 });
 

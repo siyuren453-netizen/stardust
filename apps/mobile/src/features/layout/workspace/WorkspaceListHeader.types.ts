@@ -2,12 +2,13 @@ import type { AppBarMenuItem } from "../../../components/ui/AppBar.types";
 
 /** The header of the workspace thread list, on Home and in the sidebar column. */
 export interface WorkspaceListHeaderProps {
-  /** Spoken for the brand title, such as "T3 Code, Threads". */
-  readonly accessibilityLabel: string;
+  readonly onStartNewTask: () => void;
   /** The connection status beside the brand opens environment settings. */
   readonly onOpenEnvironments: () => void;
   readonly search: {
     readonly value: string;
+    readonly active: boolean;
+    readonly onActiveChange: (active: boolean) => void;
     readonly onChangeText: (value: string) => void;
     readonly placeholder: string;
     readonly accessibilityLabel: string;
@@ -18,12 +19,6 @@ export interface WorkspaceListHeaderProps {
   };
   /** iOS: a settings button. Android reaches Settings from the workspace navigation. */
   readonly onOpenSettings?: () => void;
-  /** Opens the Assistant Hub screen. */
-  readonly onOpenAssistants?: () => void;
-  /** Opens the cross-device File Transfer screen. */
-  readonly onOpenFileTransfer?: () => void;
-  /** Opens the host System Metrics screen. */
-  readonly onOpenSystemMetrics?: () => void;
   /**
    * Set when the list is the workspace's sidebar column, which draws its own bar on iOS. Without
    * it the iOS workspace root's toolbar draws the list's bar and search.

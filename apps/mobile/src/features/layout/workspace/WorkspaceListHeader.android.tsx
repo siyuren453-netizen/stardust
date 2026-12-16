@@ -1,50 +1,37 @@
 import { useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { BackHandler, Keyboard } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
-import { GlimmerHeaderTitle } from "../../../components/ui/GlimmerHeaderTitle";
-import { useFileTransferActionState } from "../../../custom/useFileTransferActionState";
-import { useWorkspaceConnectionState } from "../../../state/workspace";
-import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
-import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
-import {
-  workspaceListFilterIcon,
-  type WorkspaceListHeaderProps,
-} from "./WorkspaceListHeader.types";
+import type { WorkspaceListHeaderProps } from "./WorkspaceListHeader.types";
 
 export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const gt = useGT();
   const navigation = useNavigation();
-  const { themeId, themeAppearance } = useAppearancePreferences();
-  const isRainyWindow = themeId === "rainy-window";
   const workspace = useWorkspaceTabs();
   const isTabActive = workspace?.isTabActive;
   const homeFocused = useNavigationState((state) => state.routes[state.index]?.name === "Home");
   const listFocused =
     homeFocused && (workspace === null || workspace.state.selectedTab === "threads");
-  const connectionState = useWorkspaceConnectionState();
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
-  const [searchOpen, setSearchOpen] = useState(false);
-  const searching = searchOpen || search.value.length > 0;
+  const searching = search.active;
   const openSearch = () => {
     sidebar?.onRequestVisibility();
-    setSearchOpen(true);
+    search.onActiveChange(true);
     return true;
   };
   useHardwareKeyboardCommand("focusSearch", openSearch);
 
   const closeSearch = () => {
     onSearchQueryChange("");
-    setSearchOpen(false);
+    search.onActiveChange(false);
     Keyboard.dismiss();
   };
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to BackHandler while searching to close search on Android back
   useEffect(() => {
     if (!searching || !listFocused) return;
@@ -64,43 +51,11 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     return () => subscription.remove();
   }, [closeSearch, searching, listFocused, navigation, isTabActive]);
 
-  const fileTransfer = useFileTransferActionState(listFocused && !!props.onOpenFileTransfer);
-  const actions = props.onOpenFileTransfer
-    ? [
-        {
-          icon: "arrow.left.arrow.right" as const,
-          accessibilityLabel: fileTransfer.accessibilityLabel,
-          badgeDot: fileTransfer.highlighted,
-          selected: fileTransfer.transferring,
-          onPress: props.onOpenFileTransfer,
-        },
-      ]
-    : [];
-
   return (
     <AppBar
       title={gt("Glimmer", { $context: "app brand name" })}
-      hideBottomBorder={isRainyWindow && (!sidebar || themeAppearance === "dark")}
-      titleContent={
-        isRainyWindow && !sidebar ? (
-          <WorkspaceConnectionTitle
-            grow
-            onPress={props.onOpenEnvironments}
-            brand={
-              <GlimmerHeaderTitle
-                title={gt("Glimmer", { $context: "app brand name" })}
-                appearance={themeAppearance}
-                fit
-              />
-            }
-          />
-        ) : (
-          <WorkspaceBrandTitle
-            accessibilityLabel={props.accessibilityLabel}
-            onOpenEnvironments={props.onOpenEnvironments}
-          />
-        )
-      }
+      hideBottomBorder
+      titleContent={<WorkspaceBrandTitle />}
       search={{
         value: search.value,
         onChangeText: onSearchQueryChange,
@@ -110,13 +65,21 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onOpen: openSearch,
         onClose: closeSearch,
       }}
-      actions={actions.length > 0 ? actions : undefined}
+      actions={[
+        {
+          icon: "square.and.pencil",
+          accessibilityLabel: gt("New chat"),
+          onPress: props.onStartNewTask,
+        },
+      ]}
       menus={
-        connectionState.hasConnections
+        props.filter.items.length > 0
           ? [
               {
                 title: gt("Filter threads"),
-                icon: workspaceListFilterIcon(props.filter.customized),
+                icon: props.filter.customized
+                  ? "line.3.horizontal.decrease.circle.fill"
+                  : "line.3.horizontal.decrease.circle",
                 items: props.filter.items,
               },
             ]

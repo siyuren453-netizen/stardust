@@ -1,0 +1,202 @@
+import { useAtomValue } from "@effect/atom-react";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { displayThreadTitle } from "@t3tools/client-runtime/operations";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  approvalTextParts,
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
+import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { useGT, useMessages } from "gt-react-native";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+
+import { AppText } from "../../components/ui/AppText";
+import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { relativeTime } from "../../lib/time";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
+import { useEnvironmentScope } from "../../state/session";
+import {
+  childThreadApprovalsAtom,
+  environmentThreadDetails,
+  threadEnvironment,
+} from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+
+interface AttentionProps {
+  readonly thread: EnvironmentThreadShell;
+  readonly model: string;
+  readonly nowMs: number;
+  readonly onOpen: () => void;
+}
+
+export function HomeAttentionCard(props: AttentionProps) {
+  const { thread } = props;
+  const ref = { environmentId: thread.environmentId, threadId: thread.id };
+  if (thread.hasPendingApprovals || thread.hasPendingUserInput) {
+    return <ThreadRequest {...props} target={ref} />;
+  }
+  if (thread.pendingSubagentRequest === "approval") {
+    return <ChildRequest {...props} target={ref} />;
+  }
+  return <RequestCard {...props} target={ref} />;
+}
+
+function ThreadRequest(props: AttentionProps & { readonly target: ScopedThreadRef }) {
+  const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(props.target));
+  const approval = props.thread.hasPendingApprovals ? requests?.approvals[0] : undefined;
+  const input = props.thread.hasPendingUserInput ? requests?.userInputs[0] : undefined;
+  return (
+    <RequestCard
+      {...props}
+      key={approval?.requestId ?? input?.requestId}
+      approval={approval}
+      input={input}
+    />
+  );
+}
+
+function ChildRequest(props: AttentionProps & { readonly target: ScopedThreadRef }) {
+  const child = useAtomValue(childThreadApprovalsAtom(props.target))[0];
+  return (
+    <RequestCard
+      {...props}
+      key={JSON.stringify([child?.thread.threadId, child?.approval.requestId])}
+      target={child?.thread ?? props.target}
+      model={child?.title || props.model}
+      approval={child?.approval}
+    />
+  );
+}
+
+function RequestCard(
+  props: AttentionProps & {
+    readonly target: ScopedThreadRef;
+    readonly approval?: ThreadPendingApproval | undefined;
+    readonly input?: ThreadPendingUserInput | undefined;
+  },
+) {
+  const gt = useGT();
+  const m = useMessages();
+  const tokens = useGlimmerDepthTokens();
+  const { thread, target, approval, input, model, onOpen } = props;
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
+  const [state, setState] = useState<"idle" | "submitting" | "failed" | "sent">("idle");
+  const busy = state === "submitting" || state === "sent";
+  const asking =
+    !approval && (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input");
+  const command = approval?.requestKind === "command" && !approval.pushHooks;
+  const detail =
+    approval?.detail &&
+    approvalTextParts(approval.detail, {
+      length: 400,
+      tailLength: 64,
+      namedRuns: 8,
+      tailNamedRuns: 2,
+    });
+  // One tap can only grant the exact one-time action shown here. Keep warnings and
+  // multi-part requests with their full explanation in the conversation.
+  const canApprove =
+    canOperate &&
+    approval?.responseCapability === "live" &&
+    !approval.pushHooks &&
+    !approval.fullAccessOverride &&
+    (!approval.options || approval.options.some((option) => option.decision === "accept")) &&
+    !approval.options?.some((option) => option.warning) &&
+    detail &&
+    !detail.hiddenLength &&
+    !detail.parts.some((part) => part.named);
+  const approve = async () => {
+    if (!canApprove || busy) return;
+    setState("submitting");
+    const result = await respond({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, requestId: approval.requestId, decision: "accept" },
+    });
+    setState(result._tag === "Failure" ? "failed" : "sent");
+  };
+  const summary = approval
+    ? command && detail
+      ? gt("{model} wants to run", { model })
+      : (approval.appName ?? gt("{model} needs your approval", { model }))
+    : asking
+      ? (input?.questions[0]?.question ?? gt("Needs your input"))
+      : thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval"
+        ? gt("Waiting for approval")
+        : thread.hasActionableProposedPlan
+          ? gt("Review plan")
+          : gt("Review guest messages");
+  return (
+    <View className="gap-3 rounded-[22px] bg-card p-4">
+      <View className="flex-row items-start gap-2">
+        <AppText className="flex-1 text-base font-t3-medium">
+          {displayThreadTitle(thread.title, m)}
+        </AppText>
+        <AppText
+          className="max-w-[40%] text-xs text-foreground-secondary"
+          style={GLIMMER_TABULAR_NUM_STYLE}
+        >
+          {relativeTime(
+            approval?.createdAt ?? input?.createdAt ?? thread.updatedAt,
+            toServerClock(target.environmentId, props.nowMs),
+            m,
+          )}
+        </AppText>
+      </View>
+      <View className="flex-row flex-wrap items-center gap-1">
+        <AppText className="max-w-full text-base">{summary}</AppText>
+        {detail ? (
+          <View className="max-w-full rounded-lg bg-subtle px-2 py-1">
+            <AppText className={command ? "font-mono text-sm" : "text-sm"}>
+              {detail.parts.map((part) => part.text).join("")}
+              {detail.hiddenLength ? "…" + detail.tail.map((part) => part.text).join("") : null}
+            </AppText>
+          </View>
+        ) : null}
+      </View>
+      {approval?.reason ? (
+        <AppText className="text-sm text-foreground-secondary">{approval.reason}</AppText>
+      ) : null}
+      <View className="flex-row gap-3">
+        {canApprove || asking ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            accessibilityState={{ busy }}
+            onPress={asking ? onOpen : approve}
+            className="min-h-[48px] flex-1 items-center justify-center rounded-full bg-primary px-3 py-2 active:opacity-70 disabled:opacity-50"
+          >
+            <AppText
+              className="text-center text-base font-t3-medium"
+              style={{ color: tokens.accentFg }}
+            >
+              {asking
+                ? gt("Answer", { $context: "answer a question" })
+                : gt("Approve", { $context: "allow this action once" })}
+            </AppText>
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          onPress={onOpen}
+          className="min-h-[48px] flex-1 items-center justify-center rounded-full bg-subtle px-3 py-2 active:opacity-70"
+        >
+          <AppText className="text-center text-base font-t3-medium">
+            {gt("View", { $context: "open conversation to review a request" })}
+          </AppText>
+        </Pressable>
+      </View>
+      {state === "failed" ? (
+        <AppText
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          className="text-sm text-danger-foreground"
+        >
+          {gt("Failed to submit approval decision.")}
+        </AppText>
+      ) : null}
+    </View>
+  );
+}

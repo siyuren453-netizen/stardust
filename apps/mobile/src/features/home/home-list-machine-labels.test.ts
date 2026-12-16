@@ -5,7 +5,7 @@ import { m } from "../../i18n/messages";
 import { resolveSingleMachineLabel } from "../../lib/machineLabels";
 import { makeThreadShellFixture } from "../../test-fixtures";
 import { homeListFilterEnvironments } from "./home-list-filter-menu";
-import { buildHomeListMachineContext } from "./home-list-machine-labels";
+import { buildHomeListMachineContext, disconnectedHomeComputer } from "./home-list-machine-labels";
 
 it("labels both home list rows when only the Mac is available and the Windows PC is disabled", () => {
   const windows = EnvironmentId.make("windows");
@@ -33,6 +33,20 @@ it("labels both home list rows when only the Mac is available and the Windows PC
         connectionErrorTraceId: null,
       }) as const,
   );
+  const phone = { ...paired[1]!, environmentId: EnvironmentId.make(PHONE_LOCAL_ENV_ID) };
+  const offlineMac = { ...paired[1]!, connectionState: "offline" as const };
+  expect(disconnectedHomeComputer(homeListFilterEnvironments(paired))).toBeNull();
+  expect(disconnectedHomeComputer(homeListFilterEnvironments([paired[0]!, phone]))).toBeNull();
+  expect(disconnectedHomeComputer(homeListFilterEnvironments([offlineMac, phone]))).toBe("Mac");
+  expect(
+    disconnectedHomeComputer(
+      homeListFilterEnvironments([
+        offlineMac,
+        { ...paired[0]!, isEnabled: true, connectionState: "connected" },
+      ]),
+    ),
+  ).toBeNull();
+
   const threads = [windows, mac].map((environmentId) => makeThreadShellFixture({ environmentId }));
   const context = buildHomeListMachineContext({
     environments: homeListFilterEnvironments(paired),

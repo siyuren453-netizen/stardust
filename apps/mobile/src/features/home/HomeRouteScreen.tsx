@@ -39,7 +39,10 @@ import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
-import { AndroidHomeFabLayout } from "./AndroidHomeFab";
+import { shouldRestoreNativeSearch } from "../layout/workspace/workspace-tabs-state";
+import { useDeviceType } from "../../native/native-layout-metrics";
+import { isDuoDevice } from "../../lib/device-type";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { HomeScreen } from "./HomeScreen";
 import { useHomeListOptions } from "./home-list-options";
 import {
@@ -57,7 +60,6 @@ import {
 } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
 import { useThreadListActions } from "./useThreadListActions";
-import { usePrimaryWorkspaceTabs } from "../layout/workspace/navigation-tabs";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { pushSettings } from "../settings/push-settings";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
@@ -86,14 +88,24 @@ export function HomeRouteScreen() {
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const navigation = useNavigation();
-  const primaryTabs = usePrimaryWorkspaceTabs();
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabs();
   const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const [androidSearchOpen, setAndroidSearchOpen] = useState(false);
+  const deviceType = useDeviceType();
   const searchQuery =
     Platform.OS === "android"
       ? primarySidebarSearchQuery
       : (workspace?.state.tabs.threads.query ?? localSearchQuery);
+  const searchActive =
+    searchQuery.length > 0 ||
+    (Platform.OS === "android"
+      ? androidSearchOpen
+      : workspace !== null &&
+        shouldRestoreNativeSearch(
+          workspace.state.tabs.threads,
+          NATIVE_LIQUID_GLASS_SUPPORTED && isDuoDevice(deviceType),
+        ));
   const setSearchQuery = (query: string) => {
     if (Platform.OS === "android") setPrimarySidebarSearchQuery(query);
     else if (workspace) workspace.dispatch({ type: "query", query, tab: "threads" });
@@ -258,11 +270,6 @@ export function HomeRouteScreen() {
       selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
     );
   };
-  const handleOpenFileTransfer = () =>
-    navigation.navigate(
-      "FileTransfer",
-      selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
-    );
   const handleOpenPhoneLocalControl = () => pushSettings(navigation, "SettingsPhoneLocalControl");
   const handleStartPhoneLocalChat = () => {
     void preparePhoneLocalChatReady({
@@ -304,85 +311,80 @@ export function HomeRouteScreen() {
   );
 
   return (
-    <AndroidHomeFabLayout onStartNewTask={startNewTask}>
-      <>
-        <WorkspaceListHeader
-          accessibilityLabel={gt("Glimmer, Threads")}
-          onOpenEnvironments={() => pushSettings(navigation, "SettingsEnvironments")}
-          {...(!primaryTabs.includes("fileTransfer") && {
-            onOpenFileTransfer: handleOpenFileTransfer,
-          })}
-          search={{
-            value: searchQuery,
-            onChangeText: setSearchQuery,
-            placeholder: gt("Search", { $context: "search field placeholder" }),
-            accessibilityLabel: gt("Search threads"),
-          }}
-          filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
-            items: filterItems,
-          }}
-        />
+    <>
+      <WorkspaceListHeader
+        onStartNewTask={startNewTask}
+        onOpenEnvironments={() => pushSettings(navigation, "SettingsEnvironments")}
+        search={{
+          value: searchQuery,
+          active: searchActive,
+          onActiveChange: setAndroidSearchOpen,
+          onChangeText: setSearchQuery,
+          placeholder: gt("Search", { $context: "search field placeholder" }),
+          accessibilityLabel: gt("Search threads"),
+        }}
+        filter={{
+          customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+          items: filterItems,
+        }}
+      />
 
-        <HomeScreen
-          catalogState={catalogState}
-          environments={environments}
-          pairedEnvironments={pairedEnvironments}
-          onAddConnection={() => pushSettings(navigation, "SettingsEnvironmentNew")}
-          onOpenEnvironments={() => pushSettings(navigation, "SettingsEnvironments")}
-          onOpenAssistants={handleOpenAssistants}
-          onOpenPhoneLocalControl={handleOpenPhoneLocalControl}
-          onStartPhoneLocalChat={handleStartPhoneLocalChat}
-          onOpenUsage={(environmentId) =>
-            pushSettings(navigation, "SettingsUsage", { tab: "limits", environmentId })
-          }
-          onArchiveThread={archiveThread}
-          onDeleteThread={confirmDeleteThread}
-          onSettleThread={settleThread}
-          onSnoozeThread={snoozeThread}
-          onUnsnoozeThread={unsnoozeThread}
-          onUnsettleThread={unsettleThread}
-          onPinThread={pinThread}
-          onUnpinThread={unpinThread}
-          onSetThreadAutoSettle={setThreadAutoSettle}
-          onMoveThread={moveThread}
-          onRenameThread={renameThread}
-          onRegenerateThreadTitle={regenerateThreadTitle}
-          onEnvironmentChange={setSelectedEnvironmentId}
-          onProjectChange={setSelectedProjectKey}
-          onOpenSettings={() => selectTab("settings")}
-          onSearchQueryChange={setSearchQuery}
-          onSelectThread={handleSelectThread}
-          onSelectPendingTask={openPendingTask}
-          onDeletePendingTask={confirmDeletePendingTask}
-          onNewThreadOnBranch={handleNewThreadOnBranch}
-          onNewThreadInProject={(project) => {
-            selectThreadRoute({
-              draft: {
-                requestId: uuidv4(),
-                environmentId: String(project.environmentId),
-                projectId: String(project.id),
-                title: project.title,
-              },
-            });
-          }}
-          onStartNewTask={startNewTask}
-          onQuickReplyThread={handleQuickReplyThread}
-          onOpenArchivedThread={handleOpenArchivedThread}
-          onOpenArchive={handleOpenArchive}
-          pendingTasks={pendingTasks}
-          filterProjects={projectFilterOptions}
-          projects={projects}
-          sessionThreads={sessionThreads}
-          savedConnectionsById={savedConnectionsById}
-          searchQuery={searchQuery}
-          selectedEnvironmentId={selectedEnvironmentId}
-          selectedProjectScope={selectedProjectScope}
-          threads={threads}
-          visible={visible}
-        />
-        <ThreadUndoNotice visible={visible} />
-      </>
-    </AndroidHomeFabLayout>
+      <HomeScreen
+        catalogState={catalogState}
+        environments={environments}
+        pairedEnvironments={pairedEnvironments}
+        onAddConnection={() => pushSettings(navigation, "SettingsEnvironmentNew")}
+        onOpenEnvironments={() => pushSettings(navigation, "SettingsEnvironments")}
+        onOpenAssistants={handleOpenAssistants}
+        onOpenPhoneLocalControl={handleOpenPhoneLocalControl}
+        onStartPhoneLocalChat={handleStartPhoneLocalChat}
+        onArchiveThread={archiveThread}
+        onDeleteThread={confirmDeleteThread}
+        onSettleThread={settleThread}
+        onSnoozeThread={snoozeThread}
+        onUnsnoozeThread={unsnoozeThread}
+        onUnsettleThread={unsettleThread}
+        onPinThread={pinThread}
+        onUnpinThread={unpinThread}
+        onSetThreadAutoSettle={setThreadAutoSettle}
+        onMoveThread={moveThread}
+        onRenameThread={renameThread}
+        onRegenerateThreadTitle={regenerateThreadTitle}
+        onEnvironmentChange={setSelectedEnvironmentId}
+        onProjectChange={setSelectedProjectKey}
+        onOpenSettings={() => selectTab("settings")}
+        onSearchQueryChange={setSearchQuery}
+        onSelectThread={handleSelectThread}
+        onSelectPendingTask={openPendingTask}
+        onDeletePendingTask={confirmDeletePendingTask}
+        onNewThreadOnBranch={handleNewThreadOnBranch}
+        onNewThreadInProject={(project) => {
+          selectThreadRoute({
+            draft: {
+              requestId: uuidv4(),
+              environmentId: String(project.environmentId),
+              projectId: String(project.id),
+              title: project.title,
+            },
+          });
+        }}
+        onStartNewTask={startNewTask}
+        onQuickReplyThread={handleQuickReplyThread}
+        onOpenArchivedThread={handleOpenArchivedThread}
+        onOpenArchive={handleOpenArchive}
+        pendingTasks={pendingTasks}
+        filterProjects={projectFilterOptions}
+        projects={projects}
+        sessionThreads={sessionThreads}
+        savedConnectionsById={savedConnectionsById}
+        searchQuery={searchQuery}
+        searchActive={searchActive}
+        selectedEnvironmentId={selectedEnvironmentId}
+        selectedProjectScope={selectedProjectScope}
+        threads={threads}
+        visible={visible}
+      />
+      <ThreadUndoNotice visible={visible} />
+    </>
   );
 }

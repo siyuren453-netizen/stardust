@@ -1,20 +1,16 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  EnvironmentId,
-  PHONE_LOCAL_ENV_ID,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { act, useState, type ReactNode } from "react";
+import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
-import { HomeCommandDeck } from "./HomeCommandDeck";
-import { makeMagpieQuotaFixture, makeThreadShellFixture } from "../../test-fixtures";
-import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
-import { HomeGlimmerStatusBar, type HomeGlimmerStatusBarProps } from "./HomeGlimmerStatusBar";
+import { HomeAttentionCard } from "./HomeAttentionCard";
+import { makeThreadShellFixture, makeMagpieQuotaFixture } from "../../test-fixtures";
 
 const harness = vi.hoisted(() => ({
+  respond: vi.fn(),
+  canOperate: true,
+  requests: {} as object,
+  children: [] as object[],
   presentations: new Map(),
   updateQuota: () => {},
   refresh: vi.fn(),
@@ -22,11 +18,6 @@ const harness = vi.hoisted(() => ({
   models: [] as { selection: { instanceId: string; model: string }; label: string }[],
   platform:
     process.env.T3_MOBILE_TEST_PLATFORM === "android" ? ("android" as const) : ("ios" as const),
-  changeText: (_text: string) => {},
-  providerListeners: new Set<() => void>(),
-  providers: [] as readonly { enabled: boolean; models: readonly string[] }[],
-  settings: { localRuntimeEnabled: false, remoteControlEnabled: false, emergencyStopped: false },
-  bridge: { activeHostCount: 0 },
 }));
 
 vi.mock("react-native", () => ({
@@ -39,16 +30,6 @@ vi.mock("react-native", () => ({
   StyleSheet: { hairlineWidth: 0.5 },
   LayoutAnimation: { configureNext: vi.fn(), Presets: { easeInEaseOut: {} } },
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  TextInput: ({
-    placeholder,
-    onChangeText,
-  }: {
-    placeholder?: string;
-    onChangeText: (text: string) => void;
-  }) => {
-    harness.changeText = onChangeText;
-    return <input placeholder={placeholder} />;
-  },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ScrollView: ({ children }: { children?: ReactNode }) => <div data-horizontal>{children}</div>,
   Pressable: ({
@@ -83,23 +64,6 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../../components/ui/GlimmerLampDot", () => ({ GlimmerLampDot: () => null }));
-vi.mock("../../custom/phoneControl/phoneControlSettings", () => ({
-  getPhoneControlSettings: () => harness.settings,
-  subscribePhoneControlSettings: () => () => undefined,
-}));
-vi.mock("../../custom/phoneControl/phoneControlBridge", () => ({
-  getPhoneControlBridgeStatus: () => harness.bridge,
-  subscribePhoneControlBridgeStatus: () => () => undefined,
-}));
-vi.mock("../../custom/phoneLocal/phoneLocalDb", () => ({
-  getLocalProvidersSnapshot: () => harness.providers,
-  subscribeLocalProviders: (listener: () => void) => {
-    harness.providerListeners.add(listener);
-    return () => harness.providerListeners.delete(listener);
-  },
-}));
-
 vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("../../lib/modelOptions", () => ({ buildModelOptions: () => harness.models }));
@@ -118,7 +82,14 @@ vi.mock("@effect/atom-react", async () => {
     };
   };
   return {
-    useAtomValue: () => useSyncExternalStore(subscribe, () => harness.presentations),
+    useAtomValue: (atom: unknown) =>
+      useSyncExternalStore(subscribe, () =>
+        atom === "requests"
+          ? harness.requests
+          : atom === "children"
+            ? harness.children
+            : harness.presentations,
+      ),
     useAtomMount: vi.fn(),
   };
 });
@@ -135,35 +106,9 @@ vi.mock("../../custom/customApiBalanceStore", () => ({
   useMobileCustomApiBalances: () => ({ summary: { sites: [] } }),
 }));
 
-const phoneDevice = harness.platform === "android" ? "Android" : "iPhone";
 const mac = EnvironmentId.make("mac");
-const windows = EnvironmentId.make("windows");
-const environments = [
-  { environmentId: mac, label: "Mac Mini", connectionState: "connected" },
-  { environmentId: windows, label: "Windows", connectionState: "connected" },
-] satisfies HomeGlimmerStatusBarProps["environments"];
-
-function TestDevices(props: Partial<HomeGlimmerStatusBarProps>) {
-  const [selected, setSelected] = useState<EnvironmentId | null>(null);
-  return (
-    <HomeGlimmerStatusBar
-      appearance="light"
-      environments={environments}
-      runningThreads={[]}
-      attentionThreads={[]}
-      {...props}
-      selectedEnvironmentId={selected}
-      onEnvironmentChange={(environment) => {
-        setSelected(environment);
-        props.onEnvironmentChange?.(environment);
-      }}
-    />
-  );
-}
-
 function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  harness.providers = [];
   harness.models = [];
   harness.changeModel.mockClear();
   const container = document.createElement("div");
@@ -171,209 +116,11 @@ function setup() {
   return {
     root,
     container,
-    render: (props: Partial<HomeGlimmerStatusBarProps>) =>
-      act(() => root.render(<TestDevices {...props} />)),
-    button: (label: string) =>
-      container.querySelector<HTMLButtonElement>(`button[aria-label^="${label},"]`)!,
     [Symbol.dispose]: () => act(() => root.unmount()),
   };
 }
 
-describe("HomeGlimmerStatusBar", () => {
-  it("shows real device activity, switches filters and clears the selected device on a second tap", () => {
-    using screen = setup();
-    const onEnvironmentChange = vi.fn();
-    const onOpenEnvironments = vi.fn();
-    screen.render({
-      onEnvironmentChange,
-      onOpenEnvironments,
-      runningThreads: [makeThreadShellFixture({ environmentId: mac })],
-      attentionThreads: [
-        makeThreadShellFixture({ environmentId: windows, hasPendingApprovals: true }),
-      ],
-    });
-
-    const macButton = screen.button("Mac Mini");
-    const windowsButton = screen.button("Windows");
-    expect(macButton.textContent).toContain("1 in progress");
-    expect(windowsButton.textContent).toContain("Needs approval");
-    act(() => macButton.click());
-    expect(macButton.getAttribute("aria-pressed")).toBe("true");
-    act(() => windowsButton.click());
-    expect(macButton.getAttribute("aria-pressed")).toBe("false");
-    expect(windowsButton.getAttribute("aria-pressed")).toBe("true");
-    act(() => windowsButton.click());
-    expect(windowsButton.getAttribute("aria-pressed")).toBe("false");
-    expect(onEnvironmentChange.mock.calls).toEqual([[mac], [windows], [null]]);
-    act(() => macButton.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
-    expect(onOpenEnvironments).toHaveBeenCalledOnce();
-
-    screen.render({
-      environments: environments.map((entry) => ({ ...entry, connectionState: "reconnecting" })),
-    });
-    expect(screen.button("Mac Mini").textContent).toContain("Reconnecting");
-
-    screen.render({
-      environments: environments.map((entry) => ({ ...entry, connectionState: "offline" })),
-      onOpenEnvironments,
-      onEnvironmentChange,
-    });
-    act(() => screen.button("Mac Mini").click());
-    expect(onOpenEnvironments).toHaveBeenCalledTimes(2);
-    expect(onEnvironmentChange).toHaveBeenCalledTimes(3);
-  });
-
-  it("opens local setup without an enabled model and starts a local chat after configuration", () => {
-    using screen = setup();
-    const onOpenPhoneLocalControl = vi.fn();
-    const onStartPhoneLocalChat = vi.fn();
-    const props = { onOpenPhoneLocalControl, onStartPhoneLocalChat };
-    screen.render(props);
-    expect(screen.button(phoneDevice).textContent).toContain("Quick setup");
-    act(() => screen.button(phoneDevice).click());
-    expect(onOpenPhoneLocalControl).toHaveBeenCalledOnce();
-    expect(onStartPhoneLocalChat).not.toHaveBeenCalled();
-
-    act(() => {
-      harness.providers = [{ enabled: true, models: ["local-model"] }];
-      for (const listener of harness.providerListeners) listener();
-    });
-    expect(screen.button(phoneDevice).textContent).toContain("Chat locally");
-    act(() => screen.button(phoneDevice).click());
-    expect(onStartPhoneLocalChat).toHaveBeenCalledOnce();
-    act(() =>
-      screen.button(phoneDevice).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })),
-    );
-    expect(onOpenPhoneLocalControl).toHaveBeenCalledTimes(2);
-  });
-  it("keeps all paired computers and the local chip in the scrollable strip", () => {
-    using screen = setup();
-    screen.render({
-      environments: [
-        ...environments,
-        { environmentId: EnvironmentId.make("linux"), label: "Linux", connectionState: "offline" },
-      ],
-      onOpenPhoneLocalControl: vi.fn(),
-    });
-
-    expect(screen.container.querySelectorAll("[data-horizontal] button")).toHaveLength(4);
-    expect(screen.button("Linux").textContent).toContain("Offline");
-    expect(screen.button(phoneDevice).textContent).toContain("Quick setup");
-  });
-});
-describe("HomeGlimmerHeroSection", () => {
-  it("prioritizes approval, expands the running rows, and sends a note from the activity card", () => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    const attentionThread = makeThreadShellFixture({
-      id: ThreadId.make("waiting"),
-      title: "Review mobile layout",
-      hasPendingApprovals: true,
-    });
-    const runningThread = makeThreadShellFixture({
-      id: ThreadId.make("running"),
-      title: "Check device list",
-    });
-    const onSelectThread = vi.fn();
-    const onQuickReplyThread = vi.fn();
-    const render = (
-      attentionThreads: EnvironmentThreadShell[],
-      runningThreads: EnvironmentThreadShell[],
-    ) => {
-      act(() =>
-        root.render(
-          <HomeGlimmerHeroSection
-            visible={false}
-            attentionThreads={attentionThreads}
-            runningThreads={runningThreads}
-            getThreadSubtitle={() => "Stardust · Mac Mini"}
-            onSelectThread={onSelectThread}
-            onQuickReplyThread={onQuickReplyThread}
-          />,
-        ),
-      );
-    };
-    const button = (label: string) =>
-      [...container.querySelectorAll("button")].find(
-        (button) => button.textContent === label || button.getAttribute("aria-label") === label,
-      )!;
-    try {
-      render([attentionThread], [runningThread]);
-      expect(container.textContent).toContain("Waiting for approval");
-      expect(container.textContent).toContain("Stardust · Mac Mini");
-      expect(container.textContent).not.toContain("Check device list");
-      expect(container.textContent).toContain("1 in progress");
-      expect(container.querySelectorAll("button")).toHaveLength(2);
-      act(() => container.querySelector("button")!.click());
-      expect(onSelectThread).toHaveBeenCalledWith(attentionThread);
-      act(() => button("1 more active conversation").click());
-      expect(container.textContent).toContain("Thinking");
-      expect(container.textContent).toContain("Check device list");
-      act(() => button("Add a note").click());
-      expect(container.querySelector("input")).not.toBeNull();
-      expect(button("Send quick reply").disabled).toBe(true);
-      act(() => harness.changeText("  Keep the existing filters.  "));
-      act(() => button("Send quick reply").click());
-      expect(onQuickReplyThread).toHaveBeenCalledWith(runningThread, "Keep the existing filters.");
-      expect(container.querySelector("input")).toBeNull();
-
-      act(() => button("Show fewer active conversations").click());
-      expect(container.textContent).not.toContain("Check device list");
-      render([], [runningThread, makeThreadShellFixture({ id: ThreadId.make("second") })]);
-      expect(container.textContent).toContain("2 in progress");
-      render([], [runningThread]);
-      expect(container.textContent).toContain("Check device list");
-      expect(container.textContent).not.toContain("Review approval");
-      render([], []);
-      expect(container.innerHTML).toBe("");
-    } finally {
-      act(() => root.unmount());
-    }
-  });
-});
-
-describe("HomeCommandDeck quota", () => {
-  it("identifies the computer behind a pooled reading when no host filter is set", () => {
-    using screen = setup();
-    const { providers, usageLimitSources } = makeMagpieQuotaFixture();
-    harness.presentations = new Map([
-      [mac, { connection: { phase: "connected" }, serverConfig: { providers, usageLimitSources } }],
-      [windows, { connection: { phase: "connected" }, serverConfig: { providers: [] } }],
-    ]);
-    const render = (selected: EnvironmentId | null) =>
-      act(() =>
-        screen.root.render(
-          <HomeCommandDeck
-            appearance="light"
-            isRainyWindow={false}
-            visible
-            selectedEnvironmentId={selected}
-            devices={{
-              environments,
-              attentionThreads: [],
-              runningThreads: [],
-              onEnvironmentChange: vi.fn(),
-            }}
-            activity={{
-              attentionThreads: [],
-              runningThreads: [],
-              getThreadSubtitle: () => "",
-              onSelectThread: vi.fn(),
-            }}
-          />,
-        ),
-      );
-    render(null);
-    const summary = () =>
-      screen.container.querySelector<HTMLButtonElement>('button[aria-label^="Remaining quota"]')!;
-    expect(summary().textContent).toContain("Mac Mini");
-    expect(summary().textContent).toContain("70%");
-    render(windows);
-    expect(screen.container.textContent).not.toContain("70%");
-    expect(summary().textContent).toContain("No limits available");
-  });
-
+describe("Account quotas", () => {
   it("opens the limits for the same pooled account shown in settings", () => {
     using screen = setup();
     const { providers, usageLimitSources } = makeMagpieQuotaFixture();
@@ -460,124 +207,111 @@ describe("HomeCommandDeck quota", () => {
       model: "same-model",
     });
   });
+});
 
-  it("expands readings for one host, opens its limits and pauses refresh while hidden or offline", () => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    using _cleanup = { [Symbol.dispose]: () => act(() => root.unmount()) };
-    const onOpenUsage = vi.fn();
-    const summary = () => container.querySelector("button")!;
-    const render = (selected: EnvironmentId | null = null, visible = true) =>
-      act(() => {
-        harness.updateQuota();
-        root.render(
-          <HomeCommandDeck
-            appearance="dark"
-            isRainyWindow={false}
-            visible={visible}
-            selectedEnvironmentId={selected}
-            devices={{
-              environments: [],
-              runningThreads: [],
-              attentionThreads: [],
-              onEnvironmentChange: vi.fn(),
-            }}
-            activity={{
-              attentionThreads: [],
-              runningThreads: [],
-              getThreadSubtitle: () => "",
-              onSelectThread: vi.fn(),
-            }}
-            onOpenUsage={onOpenUsage}
-          />,
-        );
-      });
+vi.mock("../../lib/useGlimmerDepthTokens", () => ({ useGlimmerDepthTokens: () => ({}) }));
+vi.mock("../../state/session", () => ({ useEnvironmentScope: () => harness.canOperate }));
+vi.mock("../../state/threads", () => ({
+  threadEnvironment: { respondToApproval: {} },
+  environmentThreadDetails: { pendingRequestsAtom: () => "requests" },
+  childThreadApprovalsAtom: () => "children",
+}));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.respond }));
 
-    const { providers, usageLimitSources } = makeMagpieQuotaFixture();
-    const first = EnvironmentId.make("mac-mini");
-    harness.presentations = new Map([
-      [
-        first,
-        {
-          connection: { phase: "connected" },
-          serverConfig: { providers, usageLimitSources },
-        },
-      ],
-    ]);
-    render();
-    expect(summary().getAttribute("aria-expanded")).toBe("false");
-    expect(summary().textContent).toContain("Codex");
-    expect(summary().textContent).toContain("70%");
-    expect(container.textContent).not.toContain("96%");
-    expect(harness.refresh).toHaveBeenLastCalledWith("mac-mini");
-    act(() => summary().click());
-    expect(onOpenUsage).not.toHaveBeenCalled();
-    expect(summary().getAttribute("aria-expanded")).toBe("true");
-    expect(container.textContent).toContain("96%");
-    act(() => container.querySelectorAll("button")[1]!.click());
-    expect(onOpenUsage).toHaveBeenCalledOnce();
-    expect(onOpenUsage).toHaveBeenLastCalledWith(first);
-    act(() => summary().click());
-    expect(container.textContent).not.toContain("96%");
+describe("Home requests", () => {
+  const approval = {
+    requestId: "request-a",
+    createdAt: "2026-06-01T00:00:00Z",
+    detail: "git status",
+    requestKind: "command",
+    responseCapability: "live",
+  };
+  const thread = makeThreadShellFixture({ hasPendingApprovals: true });
+  function renderRequest(screen: ReturnType<typeof setup>, shell = thread) {
+    const onOpen = vi.fn();
+    act(() =>
+      screen.root.render(
+        <HomeAttentionCard
+          thread={shell}
+          model="Opus"
+          nowMs={Date.parse("2026-06-01T00:03:00Z")}
+          onOpen={onOpen}
+        />,
+      ),
+    );
+    return {
+      onOpen,
+      button: (text: string) =>
+        [...screen.container.querySelectorAll("button")].find((b) => b.textContent === text),
+    };
+  }
 
-    render(first, false);
-    expect(harness.refresh).toHaveBeenLastCalledWith("");
-    render(EnvironmentId.make(PHONE_LOCAL_ENV_ID));
-    expect(summary()).toBeNull();
-    expect(harness.refresh).toHaveBeenLastCalledWith("");
-
-    const second = EnvironmentId.make("second");
-    render(second);
-    expect(summary()).toBeNull();
-    expect(harness.refresh).toHaveBeenLastCalledWith("");
-    harness.presentations = new Map(harness.presentations).set(second, {
-      connection: { phase: "connected" },
-      serverConfig: { providers: [] },
+  it("submits only the displayed request once, allows retry after failure, and keeps View separate", async () => {
+    using screen = setup();
+    harness.canOperate = true;
+    harness.requests = { approvals: [approval] };
+    harness.respond
+      .mockReset()
+      .mockResolvedValueOnce({ _tag: "Failure" })
+      .mockResolvedValueOnce({ _tag: "Success" });
+    const { button, onOpen } = renderRequest(screen);
+    expect(screen.container.textContent).toContain("git status");
+    act(() => button("View")!.click());
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(harness.respond).not.toHaveBeenCalled();
+    await act(async () => button("Approve")!.click());
+    expect(harness.respond).toHaveBeenCalledWith({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, requestId: approval.requestId, decision: "accept" },
     });
-    render(second);
-    expect(summary().textContent).toContain("No limits available");
-    expect(summary().hasAttribute("aria-expanded")).toBe(false);
-    expect(container.textContent).not.toContain("70%");
-    expect(harness.refresh).toHaveBeenLastCalledWith("second");
-    act(() => summary().click());
-    expect(onOpenUsage).toHaveBeenCalledTimes(2);
-    expect(onOpenUsage).toHaveBeenLastCalledWith(second);
-
-    harness.presentations = new Map(harness.presentations).set(first, {
-      connection: { phase: "reconnecting" },
-      serverConfig: { providers, usageLimitSources },
+    expect(screen.container.textContent).toContain("Failed to submit approval decision.");
+    await act(async () => button("Approve")!.click());
+    expect(button("Approve")!.disabled).toBe(true);
+    expect(screen.container.textContent).not.toContain("Failed to submit approval decision.");
+  });
+  it("directs the approval to the requesting child, not the parent", async () => {
+    using screen = setup();
+    harness.canOperate = true;
+    const target = { environmentId: thread.environmentId, threadId: "child" };
+    harness.children = [{ thread: target, title: "Child", approval }];
+    harness.respond.mockReset().mockResolvedValueOnce({ _tag: "Success" });
+    const { button } = renderRequest(
+      screen,
+      makeThreadShellFixture({ pendingSubagentRequest: "approval" }),
+    );
+    await act(async () => button("Approve")!.click());
+    expect(harness.respond).toHaveBeenCalledWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, requestId: approval.requestId, decision: "accept" },
     });
-    render(first);
-    expect(summary().textContent).toContain("Reconnecting");
-    expect(container.textContent).not.toContain("70%");
-    expect(harness.refresh).toHaveBeenLastCalledWith("");
-
-    harness.presentations = new Map(harness.presentations).set(first, {
-      connection: { phase: "offline" },
-      serverConfig: { providers, usageLimitSources },
-    });
-    render(first);
-    expect(summary().textContent).toContain("Offline");
-    expect(summary().getAttribute("aria-label")).not.toContain("70%");
-    expect(container.textContent).not.toContain("70%");
-    expect(harness.refresh).toHaveBeenLastCalledWith("");
-    act(() => summary().click());
-    expect(container.textContent).toContain("Offline");
-    expect(container.textContent).toContain("70%");
-    act(() => container.querySelectorAll("button")[1]!.click());
-    expect(onOpenUsage).toHaveBeenCalledTimes(3);
-    expect(onOpenUsage).toHaveBeenLastCalledWith(first);
-
-    harness.presentations = new Map(harness.presentations).set(second, {
-      connection: { phase: "connected" },
-      serverConfig: { providers, usageLimitSources },
-    });
-    render(second);
-    expect(summary().getAttribute("aria-expanded")).toBe("false");
-
-    harness.presentations = new Map();
-    render();
-    expect(summary()).toBeNull();
+  });
+  it.each([
+    { canOperate: false, change: {} },
+    { canOperate: true, change: { responseCapability: "not_resumable" } },
+    { canOperate: true, change: { options: [{ decision: "acceptAlways" }] } },
+    { canOperate: true, change: { detail: "command".repeat(100) } },
+  ])(
+    "does not approve without permission, a live single-use decision and complete detail ($change)",
+    ({ canOperate, change }) => {
+      using screen = setup();
+      harness.canOperate = canOperate;
+      harness.requests = { approvals: [{ ...approval, ...change }] };
+      const { button } = renderRequest(screen);
+      expect(button("Approve")).toBeUndefined();
+      expect(button("View")).toBeDefined();
+    },
+  );
+  it("opens questions for an answer without sending an approval", () => {
+    using screen = setup();
+    harness.requests = { userInputs: [{ questions: [{ question: "Which project?" }] }] };
+    harness.respond.mockReset();
+    const { button, onOpen } = renderRequest(
+      screen,
+      makeThreadShellFixture({ hasPendingUserInput: true }),
+    );
+    expect(screen.container.textContent).toContain("Which project?");
+    act(() => button("Answer")!.click());
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(harness.respond).not.toHaveBeenCalled();
   });
 });

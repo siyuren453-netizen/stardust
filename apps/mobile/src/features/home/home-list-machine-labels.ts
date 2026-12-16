@@ -1,7 +1,15 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { isPhoneLocalEnvironmentId, preferredMac, type EnvironmentId } from "@t3tools/contracts";
 
 import { buildMobileMachineContext } from "../../lib/machineLabels";
-import type { HomeDeviceEnvironment } from "./HomeGlimmerStatusBar";
+import type { homeListFilterEnvironments } from "./home-list-filter-menu";
+
+export type HomeDeviceEnvironment = ReturnType<typeof homeListFilterEnvironments>[number];
+
+export function disconnectedHomeComputer(enabled: readonly HomeDeviceEnvironment[]) {
+  const computers = enabled.filter((env) => !isPhoneLocalEnvironmentId(env.environmentId));
+  if (computers.some((env) => env.connectionState === "connected")) return null;
+  return preferredMac(computers) ? "Mac" : computers[0]?.label || null;
+}
 
 export function buildHomeListMachineContext(input: {
   readonly environments: readonly HomeDeviceEnvironment[];

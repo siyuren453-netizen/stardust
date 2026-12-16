@@ -1,60 +1,48 @@
-import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
+import IconActivity from "@tabler/icons-react-native/IconActivity";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
-import { useState, useSyncExternalStore } from "react";
-import { LayoutAnimation, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { useState } from "react";
+import { Pressable, TextInput, View } from "react-native";
 
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
+import { HomeAttentionCard } from "./HomeAttentionCard";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 
-const SUBSCRIBE_NEVER = () => () => undefined;
-
 function LiveActivityLabel(props: {
   readonly thread: EnvironmentThreadShell;
-  readonly visible: boolean;
+  readonly nowMs: number;
 }) {
   const gt = useGT();
-  const startedAtMs = Date.parse(resolveThreadWorkingStartedAt(props.thread) ?? "");
-  const hasStart = Number.isFinite(startedAtMs);
-  const nowMs = useSyncExternalStore(
-    props.visible && hasStart ? secondTick.subscribe : SUBSCRIBE_NEVER,
-    secondTick.getSnapshot,
-    secondTick.getSnapshot,
+  const start = Date.parse(resolveThreadWorkingStartedAt(props.thread) ?? "");
+  if (!Number.isFinite(start)) return null;
+  const count = Math.floor(
+    (toServerClock(props.thread.environmentId, props.nowMs) - start) / 60_000,
   );
-  const totalSeconds = hasStart
-    ? Math.max(
-        0,
-        Math.floor((toServerClock(props.thread.environmentId, nowMs) - startedAtMs) / 1000),
-      )
-    : 0;
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const elapsed =
-    hours > 0
-      ? gt("{hours}h {minutes}m {seconds}s", { hours, minutes, seconds })
-      : gt("{minutes}m {seconds}s", { minutes, seconds });
-
   return (
     <AppText
-      className="min-w-0 shrink text-2xs font-t3-medium text-foreground-secondary"
+      className="max-w-[35%] text-right text-sm text-foreground-secondary"
       style={GLIMMER_TABULAR_NUM_STYLE}
     >
-      {hasStart ? gt("Thinking · {elapsed}", { elapsed }) : gt("Thinking")}
+      {count < 1
+        ? gt("Less than a minute")
+        : gt("{count, plural, one {{count} minute} other {{count} minutes}}", { count })}
     </AppText>
   );
 }
 
 export interface HomeGlimmerHeroSectionProps {
-  readonly visible: boolean;
+  readonly nowMs: number;
+  readonly getModel: (thread: EnvironmentThreadShell) => string;
   readonly attentionThreads: readonly EnvironmentThreadShell[];
   readonly runningThreads: readonly EnvironmentThreadShell[];
-  readonly getThreadSubtitle: (thread: EnvironmentThreadShell) => string;
+  readonly getProject: (thread: EnvironmentThreadShell) => string;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onQuickReplyThread?:
     | ((thread: EnvironmentThreadShell, text: string) => void)
@@ -63,9 +51,10 @@ export interface HomeGlimmerHeroSectionProps {
 
 function ActivityRow(props: {
   readonly thread: EnvironmentThreadShell;
-  readonly waiting: boolean;
-  readonly visible: boolean;
-  readonly subtitle: string;
+  readonly nowMs: number;
+  readonly divider: boolean;
+  readonly project: string;
+  readonly model: string;
   readonly onSelectThread: HomeGlimmerHeroSectionProps["onSelectThread"];
   readonly onQuickReplyThread: HomeGlimmerHeroSectionProps["onQuickReplyThread"];
 }) {
@@ -73,98 +62,74 @@ function ActivityRow(props: {
   const m = useMessages();
   const [replyOpen, setReplyOpen] = useState(false);
   const [draft, setDraft] = useState("");
-  const { thread, waiting } = props;
+  const { thread } = props;
+  const tokens = useGlimmerDepthTokens();
   const openThread = () => props.onSelectThread(thread);
   const submit = () => {
     const message = draft.trim();
     if (!message || !props.onQuickReplyThread) return;
     void Haptics.selectionAsync().catch(() => undefined);
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setDraft("");
     setReplyOpen(false);
     props.onQuickReplyThread(thread, message);
   };
   const title = displayThreadTitle(thread.title, m);
 
+  const toggleReply = () => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    setReplyOpen(!replyOpen);
+  };
   return (
-    <View
-      className="mx-3.5 border-b-border"
-      style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
-    >
-      <View className="flex-row items-center gap-2">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityHint={
-            waiting
-              ? thread.hasPendingApprovals
-                ? gt("Review approval")
-                : gt("Respond")
-              : undefined
-          }
-          onPress={openThread}
-          className="min-h-[48px] min-w-0 flex-1 flex-row items-center gap-2 py-2.5 active:opacity-70"
+    <View className="mx-4 border-b-border" style={{ borderBottomWidth: props.divider ? 0.5 : 0 }}>
+      <Pressable
+        accessibilityRole="button"
+        onPress={openThread}
+        onLongPress={props.onQuickReplyThread ? toggleReply : undefined}
+        accessibilityActions={
+          props.onQuickReplyThread ? [{ name: "longpress", label: gt("Add a note") }] : undefined
+        }
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === "longpress") toggleReply();
+        }}
+        className="min-h-[60px] flex-row items-center gap-3 py-3 active:opacity-70"
+      >
+        <View
+          className="size-9 items-center justify-center rounded-full"
+          style={{ backgroundColor: tokens.lampGlow }}
         >
-          <View className="min-w-0 flex-1 gap-0.5">
-            <AppText numberOfLines={2} className="text-base font-t3-semibold text-foreground">
-              {title}
-            </AppText>
-            <View className="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
-              <View className="max-w-full shrink flex-row items-center gap-1.5">
-                <View
-                  className={
-                    waiting
-                      ? "size-[7px] rounded-full bg-warning-foreground"
-                      : "size-[7px] rounded-full bg-adaptive-emerald-600-400"
-                  }
-                />
-                {waiting ? (
-                  <AppText className="shrink text-2xs font-t3-medium text-warning-foreground">
-                    {thread.hasPendingApprovals
-                      ? gt("Waiting for approval")
-                      : gt("Needs your input")}
-                  </AppText>
-                ) : (
-                  <LiveActivityLabel thread={thread} visible={props.visible} />
-                )}
-              </View>
-              {props.subtitle ? (
-                <AppText
-                  numberOfLines={1}
-                  className="min-w-0 basis-16 grow shrink text-2xs text-foreground-muted"
-                >
-                  {props.subtitle}
-                </AppText>
-              ) : null}
-            </View>
-          </View>
-          {waiting ? (
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-          ) : null}
-        </Pressable>
-        {!waiting && props.onQuickReplyThread ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt("Add a note")}
-            accessibilityHint={title}
-            accessibilityState={{ expanded: replyOpen }}
-            onPress={() => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-              setReplyOpen(!replyOpen);
-            }}
-            className="size-11 items-center justify-center active:opacity-70"
+          <View
+            className="size-7 items-center justify-center rounded-full"
+            style={{ borderWidth: 1, borderColor: tokens.accent }}
           >
-            <SymbolView
-              name={replyOpen ? "xmark" : "text.bubble"}
-              size={18}
-              tintColorClassName={replyOpen ? "accent-primary" : "accent-icon-muted"}
-            />
-          </Pressable>
-        ) : null}
-      </View>
+            <IconActivity size={20} color={tokens.accentText} strokeWidth={2} />
+          </View>
+        </View>
+        <View className="min-w-0 flex-1 gap-1">
+          <AppText numberOfLines={2} className="text-base font-t3-medium">
+            {title}
+          </AppText>
+          <View className="flex-row items-center gap-2">
+            <AppText numberOfLines={1} className="max-w-[45%] text-sm text-foreground-secondary">
+              {props.project}
+            </AppText>
+            {props.model ? (
+              <>
+                <View className="h-3 w-px bg-border" />
+                <AppText numberOfLines={1} className="shrink text-sm text-foreground-secondary">
+                  {props.model}
+                </AppText>
+              </>
+            ) : null}
+          </View>
+        </View>
+        <LiveActivityLabel thread={thread} nowMs={props.nowMs} />
+      </Pressable>
       {replyOpen ? (
-        <View className="mb-2 flex-row items-center gap-1 rounded-[12px] bg-subtle pl-3">
+        <View className="mb-2 flex-row items-center gap-1 rounded-[22px] bg-subtle pl-3">
           <TextInput
+            onBlur={() => {
+              if (!draft.trim()) setReplyOpen(false);
+            }}
             autoFocus
             value={draft}
             onChangeText={setDraft}
@@ -173,14 +138,14 @@ function ActivityRow(props: {
             accessibilityLabel={gt("Add a note")}
             returnKeyType="send"
             onSubmitEditing={submit}
-            className="min-h-[44px] min-w-0 flex-1 text-base text-foreground"
+            className="min-h-[48px] min-w-0 flex-1 text-base text-foreground"
           />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt("Send quick reply")}
             disabled={!draft.trim()}
             onPress={submit}
-            className="size-11 items-center justify-center active:opacity-75 disabled:opacity-40"
+            className="size-12 items-center justify-center active:opacity-75 disabled:opacity-40"
           >
             <SymbolView
               name="arrow.up"
@@ -197,83 +162,44 @@ function ActivityRow(props: {
 
 export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
   const gt = useGT();
-  const [expanded, setExpanded] = useState(false);
-  const activities = [
-    ...props.attentionThreads.map((thread) => ({ thread, waiting: true })),
-    ...props.runningThreads.map((thread) => ({ thread, waiting: false })),
-  ];
-  if (activities.length === 0) return null;
-
-  const visible = expanded ? activities : activities.slice(0, 1);
-  const extra = activities.length - 1;
-  const waitingCount = props.attentionThreads.length;
-  const runningCount = props.runningThreads.length;
-  const waitingSummary = waitingCount > 0 ? `${gt("Needs attention")} · ${waitingCount}` : null;
-  const runningSummary =
-    runningCount > 0 ? gt("{running} in progress", { running: runningCount }) : null;
-  const toggleLabel = expanded
-    ? gt("Show fewer active conversations")
-    : gt(
-        "{count, plural, one {{count} more active conversation} other {{count} more active conversations}}",
-        { count: extra },
-      );
   return (
-    <View>
-      {visible.map(({ thread, waiting }) => (
-        <ActivityRow
-          key={`${scopedThreadKey(thread.environmentId, thread.id)}:${waiting}`}
-          thread={thread}
-          waiting={waiting}
-          visible={props.visible}
-          subtitle={props.getThreadSubtitle(thread)}
-          onSelectThread={props.onSelectThread}
-          onQuickReplyThread={props.onQuickReplyThread}
-        />
-      ))}
-      {extra > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={toggleLabel}
-          accessibilityValue={
-            expanded
-              ? undefined
-              : { text: [waitingSummary, runningSummary].filter(Boolean).join(", ") }
-          }
-          accessibilityState={{ expanded }}
-          onPress={() => {
-            void Haptics.selectionAsync().catch(() => undefined);
-            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-            setExpanded(!expanded);
-          }}
-          className="mx-3.5 min-h-[44px] flex-row items-center justify-between gap-2 border-b-border py-1 active:opacity-70"
-          style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
-        >
-          <View className="min-w-0 flex-1 flex-row flex-wrap gap-x-3 gap-y-1">
-            {expanded ? (
-              <AppText className="max-w-full text-sm font-t3-medium text-foreground-secondary">
-                {toggleLabel}
-              </AppText>
-            ) : (
-              <>
-                {waitingSummary ? (
-                  <AppText className="max-w-full text-sm font-t3-medium text-warning-foreground">
-                    {waitingSummary}
-                  </AppText>
-                ) : null}
-                {runningSummary ? (
-                  <AppText className="max-w-full text-sm font-t3-medium text-foreground-secondary">
-                    {runningSummary}
-                  </AppText>
-                ) : null}
-              </>
-            )}
+    <View className="mx-4">
+      {props.attentionThreads.length ? (
+        <View className="mt-4 gap-3">
+          <AppText accessibilityRole="header" className="text-xl font-t3-bold">
+            {gt("Needs attention", { $context: "conversations waiting for you" })}
+          </AppText>
+          {props.attentionThreads.map((thread) => (
+            <HomeAttentionCard
+              key={scopedThreadKey(thread.environmentId, thread.id)}
+              thread={thread}
+              model={props.getModel(thread)}
+              nowMs={props.nowMs}
+              onOpen={() => props.onSelectThread(thread)}
+            />
+          ))}
+        </View>
+      ) : null}
+      {props.runningThreads.length ? (
+        <View className="mt-5 gap-2">
+          <AppText accessibilityRole="header" className="text-xl font-t3-bold">
+            {gt("In progress")}
+          </AppText>
+          <View className="rounded-[22px] bg-card">
+            {props.runningThreads.map((thread, index) => (
+              <ActivityRow
+                key={scopedThreadKey(thread.environmentId, thread.id)}
+                thread={thread}
+                nowMs={props.nowMs}
+                divider={index < props.runningThreads.length - 1}
+                project={props.getProject(thread)}
+                model={props.getModel(thread)}
+                onSelectThread={props.onSelectThread}
+                onQuickReplyThread={props.onQuickReplyThread}
+              />
+            ))}
           </View>
-          <SymbolView
-            name={expanded ? "chevron.up" : "chevron.down"}
-            size={12}
-            tintColorClassName="accent-icon-muted"
-          />
-        </Pressable>
+        </View>
       ) : null}
     </View>
   );

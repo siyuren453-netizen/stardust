@@ -23,7 +23,11 @@ vi.mock("../../lib/glimmerDepthSurface", () => ({
 
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
 import { makeThreadShellFixture } from "../../test-fixtures";
-import { buildThreadListV2ListItems, type ThreadListV2ListItem } from "../threads/threadListV2";
+import {
+  buildThreadListV2ListItems,
+  threadListV2ListItemsAreEqual,
+  type ThreadListV2ListItem,
+} from "../threads/threadListV2";
 import {
   buildHomeDisplayListItems,
   resolveHomeQuotaThemeColors,
@@ -107,6 +111,55 @@ describe("Recent rows and quota colors", () => {
     ]);
     expect(displayed[0]?.type === "v2-thread" && displayed[0].showTrailingDivider).toBe(true);
     expect(displayed[1]?.type === "v2-thread" && displayed[1].showTrailingDivider).toBe(false);
+  });
+
+  it("groups by local midnight, keeps pins first and updates recycled headings after midnight", () => {
+    const times = [
+      new Date(2026, 1, 25),
+      new Date(2026, 2, 1, 23, 59),
+      new Date(2026, 2, 2),
+      new Date(2026, 2, 2, 0, 1),
+      new Date(2026, 1, 28, 23, 59),
+    ];
+    const items = buildThreadListV2ListItems({
+      items: times.map((time, index) => ({
+        thread: makeThreadShellFixture({
+          id: ThreadId.make(String(index)),
+          latestUserMessageAt: time.toISOString(),
+        }),
+        pinned: index === 0,
+        snoozed: false,
+        variant: "card",
+        wokeAt: null,
+        isLast: false,
+      })),
+      pendingTasks: [],
+    });
+    const display = (day: number, showGlimmerHero = true) =>
+      buildHomeDisplayListItems({
+        items,
+        heroThreadKeys: new Set(),
+        showGlimmerHero,
+        isRainyWindow: false,
+        nowMs: new Date(2026, 2, day, 1).getTime(),
+      });
+    const today = display(2);
+    expect(today).toMatchObject([
+      { item: { pinned: true }, groupPosition: "solo", showTrailingDivider: false },
+      { dayHeading: "today", groupPosition: "first", showTrailingDivider: true },
+      { groupPosition: "last", showTrailingDivider: false },
+      { dayHeading: "yesterday", groupPosition: "solo", showTrailingDivider: false },
+      { dayHeading: "earlier", groupPosition: "solo", showTrailingDivider: false },
+    ]);
+    expect(today[2]).not.toHaveProperty("dayHeading", "today");
+    expect(display(2, false).some((item) => item.type === "v2-thread" && item.dayHeading)).toBe(
+      false,
+    );
+    const tomorrow = display(3);
+    expect(tomorrow[1]).toMatchObject({ dayHeading: "yesterday" });
+    const row = today[1]!;
+    if (row.type !== "v2-thread") throw new Error("Expected a conversation");
+    expect(threadListV2ListItemsAreEqual(row, { ...row, dayHeading: "yesterday" })).toBe(false);
   });
 
   it("gates Glimmer depth tokens to rainy-window in resolveHomeQuotaThemeColors", () => {

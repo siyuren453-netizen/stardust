@@ -374,23 +374,6 @@ export function filterHomeThreadsByAssistantVisibility(
   return threads.filter((thread) => !isAssistantOwnedThread(thread));
 }
 
-export function resolveHomeGlimmerStatusEnvironment<
-  T extends {
-    readonly environmentId: EnvironmentId;
-    readonly connection: { readonly phase: string };
-  },
->(environments: ReadonlyArray<T>, selectedEnvironmentId: EnvironmentId | null): T | null {
-  if (selectedEnvironmentId !== null) {
-    return (
-      environments.find(
-        (entry) =>
-          entry.environmentId === selectedEnvironmentId && entry.connection.phase === "connected",
-      ) ?? null
-    );
-  }
-  return environments.find((entry) => entry.connection.phase === "connected") ?? null;
-}
-
 export interface HomeActiveAssistantPartition {
   readonly attentionAssistants: ReadonlyArray<EnvironmentThreadShell>;
   readonly runningAssistants: ReadonlyArray<EnvironmentThreadShell>;
@@ -508,13 +491,6 @@ export function findHomeProjectScope(
     ) ??
     null
   );
-}
-
-export function shouldCollapseHomeQuotaCard(input: {
-  readonly hasHeroCard: boolean;
-  readonly hasActiveAssistantsCard: boolean;
-}): boolean {
-  return input.hasHeroCard || input.hasActiveAssistantsCard;
 }
 
 export function sortHomeProjectScopes(input: {
