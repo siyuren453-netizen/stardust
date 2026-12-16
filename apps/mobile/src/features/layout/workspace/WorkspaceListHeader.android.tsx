@@ -4,6 +4,7 @@ import { useNavigation, useNavigationState } from "@react-navigation/native";
 import { BackHandler, Keyboard } from "react-native";
 
 import { AppBar } from "../../../components/ui/AppBar";
+import { useFileTransferActionState } from "../../../custom/useFileTransferActionState";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
@@ -51,6 +52,8 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
     return () => subscription.remove();
   }, [closeSearch, searching, listFocused, navigation, isTabActive]);
 
+  const fileTransfer = useFileTransferActionState(listFocused && !!props.onOpenFileTransfer);
+
   return (
     <AppBar
       title={gt("Glimmer", { $context: "app brand name" })}
@@ -66,6 +69,17 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onClose: closeSearch,
       }}
       actions={[
+        ...(props.onOpenFileTransfer
+          ? [
+              {
+                icon: "arrow.left.arrow.right" as const,
+                accessibilityLabel: fileTransfer.accessibilityLabel,
+                badgeDot: fileTransfer.highlighted,
+                selected: fileTransfer.transferring,
+                onPress: props.onOpenFileTransfer,
+              },
+            ]
+          : []),
         {
           icon: "square.and.pencil",
           accessibilityLabel: gt("New chat"),

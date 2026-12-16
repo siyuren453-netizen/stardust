@@ -60,6 +60,7 @@ import {
 } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
 import { useThreadListActions } from "./useThreadListActions";
+import { usePrimaryWorkspaceTabs } from "../layout/workspace/navigation-tabs";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { pushSettings } from "../settings/push-settings";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
@@ -90,6 +91,7 @@ export function HomeRouteScreen() {
   const navigation = useNavigation();
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabs();
+  const primaryTabs = usePrimaryWorkspaceTabs();
   const [localSearchQuery, setLocalSearchQuery] = useState("");
   const [androidSearchOpen, setAndroidSearchOpen] = useState(false);
   const deviceType = useDeviceType();
@@ -270,6 +272,11 @@ export function HomeRouteScreen() {
       selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
     );
   };
+  const handleOpenFileTransfer = () =>
+    navigation.navigate(
+      "FileTransfer",
+      selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
+    );
   const handleOpenPhoneLocalControl = () => pushSettings(navigation, "SettingsPhoneLocalControl");
   const handleStartPhoneLocalChat = () => {
     void preparePhoneLocalChatReady({
@@ -315,6 +322,9 @@ export function HomeRouteScreen() {
       <WorkspaceListHeader
         onStartNewTask={startNewTask}
         onOpenEnvironments={() => pushSettings(navigation, "SettingsEnvironments")}
+        {...(!primaryTabs.includes("fileTransfer") && {
+          onOpenFileTransfer: handleOpenFileTransfer,
+        })}
         search={{
           value: searchQuery,
           active: searchActive,
