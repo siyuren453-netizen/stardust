@@ -15,10 +15,10 @@
 }
 
 html:root[data-theme-id="stardust"]:not(.dark) {
-  --glimmer-ok: #167c42;
+  --glimmer-ok: #248a3d;
 }
 html:root[data-theme-id="stardust"].dark {
-  --glimmer-ok: #4cc38a;
+  --glimmer-ok: #30d158;
 }
 html:root[data-theme-id="glimmer-paper"]:not(.dark) {
   --glimmer-ok: #2e6a3c;
@@ -61,8 +61,8 @@ html:root:is(
   --glimmer-warn-soft: color-mix(in srgb, var(--glimmer-warn) 16%, transparent);
   --glimmer-del: var(--app-theme-error);
   --glimmer-bad: var(--app-theme-error);
-  --glimmer-lamp-text: var(--app-theme-accent);
-  --glimmer-pick-shadow: inset 0 0 0 1px var(--glimmer-line-strong);
+  --glimmer-lamp-text: var(--app-theme-accent-surface-foreground);
+  --glimmer-pick-shadow: none;
   --warning-foreground: var(--app-theme-warning-foreground);
   --v9-warn-text: var(--warning-foreground);
   --success: var(--glimmer-ok);
@@ -114,21 +114,8 @@ html:root:is(
 .shell-list-heading,
 .shell-secondary-heading,
 .shell-status-bar {
-  font-family:
-    "Segoe UI Variable Text", "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei UI",
-    "Microsoft YaHei", sans-serif;
+  font-family: var(--font-sans);
   color: var(--glimmer-t1);
-}
-/* A Mac with Segoe UI installed (Office, font packs) must still render SF and PingFang. */
-html[data-platform="mac"]
-  :is(
-    .shell-brand,
-    .shell-primary-nav,
-    .shell-list-heading,
-    .shell-secondary-heading,
-    .shell-status-bar
-  ) {
-  font-family: -apple-system, "PingFang SC", sans-serif;
 }
 .shell-brand {
   position: relative;
@@ -154,11 +141,7 @@ html[data-platform="mac"]
   padding: 5px;
   border-radius: 7px;
   color: var(--primary-foreground);
-  background: linear-gradient(
-    160deg,
-    color-mix(in oklab, var(--primary) 84%, white),
-    color-mix(in oklab, var(--primary) 86%, black)
-  );
+  background: var(--primary);
 }
 .shell-brand > [data-slot="sidebar-header-collapse"] {
   margin-inline-start: auto;
@@ -875,10 +858,6 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-stardust-body {
   .shell-quota-service[data-magpie] .shell-quota-icon {
     display: none;
   }
-}
-
-html:root[data-theme-id="stardust"]:not(.dark) {
-  --glimmer-sub: var(--app-theme-chrome);
 }
 
 /* Keep the split pair together as the header narrows. */

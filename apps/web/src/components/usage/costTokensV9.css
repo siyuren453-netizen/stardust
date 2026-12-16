@@ -10,7 +10,6 @@
 [data-ctv9-root] {
   --font: var(
     --font-sans,
-    "Inter Variable",
     -apple-system,
     BlinkMacSystemFont,
     "SF Pro Display",
@@ -137,28 +136,17 @@
 
 html:root[data-theme-id="stardust"] [data-ctv9-root] {
   --ac: var(--glimmer-accent);
-  --ac-text: #005bb5;
-  --ac-soft: rgba(0, 113, 227, 0.11);
-  --ac-glow: rgba(0, 113, 227, 0.24);
-  --fg-3: #5e6674;
-  --ok: #15803d;
-  --ok-text: #166534;
-  --warn: #9a4306;
-  --bad: #b91c1c;
-  --blue: #005bb5;
-}
-
-html:root[data-theme-id="stardust"].dark [data-ctv9-root] {
-  --ac: var(--glimmer-accent);
-  --ac-text: #66b3ff;
-  --ac-soft: rgba(59, 158, 255, 0.16);
-  --ac-glow: rgba(59, 158, 255, 0.28);
-  --fg-3: #858e9e;
-  --ok: #34d399;
-  --ok-text: #34d399;
-  --warn: #fbbf24;
-  --bad: #f97066;
-  --blue: #66b3ff;
+  --ac-text: var(--glimmer-lamp-text);
+  --ac-soft: var(--glimmer-accent-soft);
+  --ac-glow: transparent;
+  --v9-on-ac: var(--primary-foreground);
+  --fg-3: var(--glimmer-t2);
+  --ok: var(--glimmer-ok);
+  --ok-text: var(--glimmer-ok);
+  --warn: var(--glimmer-warn);
+  --bad: var(--glimmer-bad);
+  --blue: var(--ac-text);
+  --v9-blue: var(--ac-text);
 }
 
 @keyframes ctv9PanelFade {

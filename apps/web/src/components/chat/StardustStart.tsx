@@ -295,8 +295,6 @@ export function StardustSky() {
       data-stardust-sky
       aria-hidden
       className="pointer-events-none absolute inset-0 overflow-hidden"
-    >
-      <div className="stardust-nebula absolute inset-0" />
-    </div>
+    ></div>
   );
 }

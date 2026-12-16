@@ -17,7 +17,7 @@ describe("Glimmer v2.7 theme isolation and contrast guards", () => {
     const limitsCss = readWebFile("components/usage/limitsV9.css");
 
     expect(appleCss).not.toContain('data-theme-id="stardust"');
-    expect(appleCss).toContain("Inter Variable");
+    expect(indexCss).not.toContain("Inter Variable");
     expect(stardustCss).not.toContain('data-theme-id="apple"');
 
     const sharedSelector = /:is\(\[data-theme-id="apple"\],\s*\[data-theme-id="stardust"\]\)/;

@@ -1,6 +1,5 @@
+import { DESKTOP_THEMES } from "../../themes/nativePalette";
 import { uiText } from "~/i18n";
-
-import { DESKTOP_THEMES } from "@t3tools/shared/themePalettes";
 
 import {
   CheckIcon,

@@ -1,54 +1,25 @@
 html:root[data-theme-id="stardust"] {
   --surface-grain: none;
   --radius: 0.75rem;
-  --control-radius: 0.5rem;
+  --control-radius: 999px;
   --apple-spring: cubic-bezier(0.3, 0.7, 0.2, 1);
   --apple-ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
-  --glimmer-bg: #f5f6f8;
-  --glimmer-desk: #ffffff;
-  --glimmer-sub: #f5f6f8;
-  --glimmer-sub-header: #f2f2f4;
-  --glimmer-elev: #ffffff;
-  --glimmer-raise: #eef0f3;
-  --glimmer-raise-strong: #ffffff;
-  --glimmer-line: rgba(15, 23, 36, 0.095);
-  --glimmer-line-strong: rgba(15, 23, 36, 0.16);
-  --glimmer-hair: rgba(15, 23, 36, 0.065);
-  --glimmer-t1: #111317;
-  --glimmer-t2: #4e5562;
-  --glimmer-t3: #5e6674;
-  /* Non-text only (rails and icon borders, 3.04:1). Never use for text. */
-  --glimmer-t4: #8b8d94;
-  --glimmer-pick: #ffffff;
-  --glimmer-pick-shadow: 0 0 0 0.5px rgba(15, 23, 36, 0.09), 0 1px 3px rgba(15, 23, 36, 0.07);
-  --glimmer-pick-desk: rgba(15, 23, 36, 0.065);
-  --glimmer-hover: rgba(15, 23, 36, 0.055);
-  --glimmer-seg: rgba(15, 23, 36, 0.07);
-  --glimmer-seg-on: rgba(15, 23, 36, 0.115);
-  --glimmer-sheet-shadow:
-    0 0 0 1px rgba(15, 23, 36, 0.085), 0 1px 3px rgba(15, 23, 36, 0.045),
-    0 6px 18px -8px rgba(15, 23, 36, 0.06);
-  --glimmer-accent: #0071e3;
-  --glimmer-accent-fg: #ffffff;
-  --glimmer-accent-soft: rgba(0, 113, 227, 0.095);
-  --glimmer-accent-ring: color-mix(in srgb, var(--glimmer-accent) 24%, transparent);
-  --glimmer-ok: #12945b;
-  --glimmer-ok-text: #0d7a4a;
-  --glimmer-ok-soft: rgba(18, 148, 91, 0.1);
-  --glimmer-warn: #9a4306;
-  --glimmer-warn-soft: rgba(154, 67, 6, 0.1);
-  --glimmer-del: #b91c1c;
-  --glimmer-del-soft: rgba(185, 28, 28, 0.09);
-  --glimmer-track: rgba(15, 23, 36, 0.12);
+  --glimmer-sub-header: var(--glimmer-raise);
+  --glimmer-raise-strong: var(--glimmer-elev);
+  --glimmer-t4: var(--app-theme-placeholder);
+  --glimmer-sheet-shadow: none;
+  --glimmer-accent-ring: var(--glimmer-accent-soft);
+  --glimmer-ok-text: var(--glimmer-ok);
+  --glimmer-ok-soft: color-mix(in srgb, var(--glimmer-ok) 12%, transparent);
+  --glimmer-del-soft: color-mix(in srgb, var(--glimmer-del) 12%, transparent);
+  --glimmer-track: var(--glimmer-line);
   --glimmer-lamp: var(--glimmer-accent);
   --glimmer-lamp-ring: var(--glimmer-accent-ring);
   --glimmer-lamp-glow: var(--glimmer-accent-ring);
-  --glimmer-lamp-text: #0066cc;
   --glimmer-inv: #181d26;
   --glimmer-inv-ink: #ffffff;
   --glimmer-inv-ink2: rgba(255, 255, 255, 0.78);
   --glimmer-inv-tint: rgba(255, 255, 255, 0.13);
-  --glimmer-bad: #b91c1c;
 
   --fable-desk: var(--glimmer-desk);
   --fable-raise: var(--glimmer-raise);
@@ -71,7 +42,7 @@ html:root[data-theme-id="stardust"] {
   --fable-inv-alert: color-mix(in srgb, var(--glimmer-bad) 62%, var(--glimmer-inv-ink));
   --fable-bad: var(--glimmer-bad);
   --fable-composer-shadow:
-    0 0 0 1px rgba(15, 23, 36, 0.11), 0 0 0 0 rgba(0, 113, 227, 0),
+    0 0 0 1px rgba(15, 23, 36, 0.11), 0 0 0 0 rgba(255, 182, 41, 0),
     0 2px 6px -1px rgba(15, 23, 36, 0.06), 0 14px 34px -12px rgba(15, 23, 36, 0.13);
   --fable-diff-add: var(--glimmer-ok-soft);
   --fable-diff-add-num: rgba(18, 148, 91, 0.17);
@@ -79,7 +50,7 @@ html:root[data-theme-id="stardust"] {
   --fable-diff-del-num: rgba(185, 28, 28, 0.16);
 
   --stardust-accent: var(--glimmer-accent);
-  --stardust-accent-hover: #0064cc;
+  --stardust-accent-hover: var(--primary);
   --stardust-focus: var(--glimmer-accent-ring);
   --success: var(--glimmer-ok);
   --success-foreground: var(--glimmer-ok-text);
@@ -99,7 +70,7 @@ html:root[data-theme-id="stardust"] {
   --apple-fill-hover: var(--glimmer-seg-on);
   --apple-line: var(--glimmer-line);
   --apple-hair: var(--glimmer-hair);
-  --apple-glass-strong: #ffffff;
+  --apple-glass-strong: var(--card);
   --apple-secondary: var(--glimmer-sub);
   --apple-slider: #ffffff;
   --apple-slider-shadow: 0 0 0 0.5px rgba(15, 23, 36, 0.09), 0 1px 3px rgba(15, 23, 36, 0.11);
@@ -121,51 +92,22 @@ html:root[data-theme-id="stardust"] {
 }
 
 html:root[data-theme-id="stardust"].dark {
-  --glimmer-bg: #0a0b0d;
-  --glimmer-desk: #111215;
-  --glimmer-sub: #111215;
-  --glimmer-sub-header: #1e1f23;
-  --glimmer-elev: #1c1d21;
-  --glimmer-raise: #1c1d21;
-  --glimmer-raise-strong: #27292e;
-  --glimmer-line: #1c1d21;
-  --glimmer-line-strong: #2a2c31;
-  --glimmer-hair: var(--glimmer-line);
-  --glimmer-t1: #f3f5f8;
-  --glimmer-t2: #a0a7b4;
-  --glimmer-t3: #858e9e;
-  /* Non-text only (rails and icon borders, 3.01:1). Never use for text. */
-  --glimmer-t4: #5d6068;
-  --glimmer-pick: #1c1d21;
-  --glimmer-pick-shadow:
-    0 0 0 0.5px rgba(255, 255, 255, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  --glimmer-pick-desk: #1c1d21;
-  --glimmer-hover: rgba(255, 255, 255, 0.052);
-  --glimmer-seg: rgba(255, 255, 255, 0.06);
-  --glimmer-seg-on: rgba(255, 255, 255, 0.1);
-  --glimmer-sheet-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.035);
-  --glimmer-accent: #3b9eff;
-  --glimmer-accent-fg: #08111f;
-  --glimmer-accent-soft: rgba(59, 158, 255, 0.14);
-  --glimmer-accent-ring: color-mix(in srgb, var(--glimmer-accent) 28%, transparent);
-  --glimmer-ok: #32d583;
-  --glimmer-ok-text: #32d583;
-  --glimmer-ok-soft: rgba(50, 213, 131, 0.12);
-  --glimmer-warn: #fbbf24;
-  --glimmer-warn-soft: rgba(251, 191, 36, 0.14);
-  --glimmer-del: #f97066;
-  --glimmer-del-soft: rgba(249, 112, 102, 0.12);
-  --glimmer-track: rgba(255, 255, 255, 0.12);
+  --glimmer-sub-header: var(--glimmer-raise);
+  --glimmer-raise-strong: var(--glimmer-elev);
+  --glimmer-t4: var(--app-theme-placeholder);
+  --glimmer-sheet-shadow: none;
+  --glimmer-accent-ring: var(--glimmer-accent-soft);
+  --glimmer-ok-text: var(--glimmer-ok);
+  --glimmer-ok-soft: color-mix(in srgb, var(--glimmer-ok) 12%, transparent);
+  --glimmer-del-soft: color-mix(in srgb, var(--glimmer-del) 12%, transparent);
+  --glimmer-track: var(--glimmer-line);
   --glimmer-lamp: var(--glimmer-accent);
   --glimmer-lamp-ring: var(--glimmer-accent-ring);
   --glimmer-lamp-glow: var(--glimmer-accent-ring);
-  --glimmer-lamp-text: #3b9eff;
   --glimmer-inv: #f3f5f8;
   --glimmer-inv-ink: #0a0b0d;
   --glimmer-inv-ink2: rgba(12, 13, 16, 0.68);
   --glimmer-inv-tint: rgba(12, 13, 16, 0.08);
-  --glimmer-bad: #f97066;
 
   --fable-desk: var(--glimmer-desk);
   --fable-raise: var(--glimmer-raise);
@@ -196,7 +138,7 @@ html:root[data-theme-id="stardust"].dark {
   --fable-diff-del-num: rgba(249, 112, 102, 0.18);
 
   --stardust-accent: var(--glimmer-accent);
-  --stardust-accent-hover: #5eb0ff;
+  --stardust-accent-hover: var(--primary);
   --stardust-focus: var(--glimmer-accent-ring);
   --success: var(--glimmer-ok);
   --success-foreground: var(--glimmer-ok-text);
@@ -216,7 +158,7 @@ html:root[data-theme-id="stardust"].dark {
   --apple-fill-hover: var(--glimmer-seg-on);
   --apple-line: var(--glimmer-line);
   --apple-hair: var(--glimmer-hair);
-  --apple-glass-strong: #1c1d21;
+  --apple-glass-strong: var(--card);
   --apple-secondary: var(--glimmer-elev);
   --apple-slider: #2a2c31;
   --apple-slider-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 1px 3px rgba(0, 0, 0, 0.35);
@@ -233,14 +175,15 @@ html:root[data-theme-id="stardust"].dark {
 html:root[data-theme-id="stardust"] {
   body {
     font-family: var(--font-sans);
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    font-variant-numeric: tabular-nums;
+    font-size: 0.875rem;
     -webkit-font-smoothing: antialiased;
   }
 
   /* Crisp 500 weight for headings and sidebar captions so Windows Microsoft YaHei never snaps to 700 bold. */
   [data-sidebar-cap],
   [data-sidebar="group-label"] {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--glimmer-t3);
   }
@@ -294,10 +237,9 @@ html:root[data-theme-id="stardust"] {
     background: var(--glimmer-accent-fg);
   }
 
-  /* Clean matte cards, popovers, controls & focus states (Web 4-tier radii: 8 / 12 / 16 / 999px). */
   [data-thread-details-card] {
     border: 0;
-    border-radius: 16px;
+    border-radius: 22px;
     background: var(--glimmer-elev);
     background-image: none;
     box-shadow: var(--apple-card-shadow);
@@ -309,7 +251,7 @@ html:root[data-theme-id="stardust"] {
   [data-resume-card] {
     background: var(--glimmer-elev);
     border: 0;
-    border-radius: 16px;
+    border-radius: 22px;
     box-shadow: var(--apple-card-shadow);
   }
 
@@ -391,9 +333,9 @@ html:root[data-theme-id="stardust"] {
   [data-slot="input-control"]:not([data-unstyled]):focus-within,
   [data-slot="textarea-control"]:not([data-unstyled]):focus-within {
     background: var(--glimmer-elev);
-    border-color: rgba(0, 113, 227, 0.42);
+    border-color: rgba(255, 182, 41, 0.42);
     box-shadow:
-      0 0 0 3px rgba(0, 113, 227, 0.1),
+      0 0 0 3px rgba(255, 182, 41, 0.1),
       0 1px 3px rgba(15, 23, 36, 0.05);
   }
 
@@ -421,9 +363,9 @@ html:root[data-theme-id="stardust"] {
 
   [data-slot="combobox-search"]:focus-within {
     background: var(--glimmer-elev);
-    border-color: rgba(0, 113, 227, 0.42);
+    border-color: rgba(255, 182, 41, 0.42);
     box-shadow:
-      0 0 0 3px rgba(0, 113, 227, 0.1),
+      0 0 0 3px rgba(255, 182, 41, 0.1),
       0 1px 3px rgba(15, 23, 36, 0.05);
   }
 
@@ -454,9 +396,9 @@ html:root[data-theme-id="stardust"] {
     ):focus-visible {
     outline: none;
     background: var(--glimmer-elev);
-    border-color: rgba(0, 113, 227, 0.42);
+    border-color: rgba(255, 182, 41, 0.42);
     box-shadow:
-      0 0 0 3px rgba(0, 113, 227, 0.1),
+      0 0 0 3px rgba(255, 182, 41, 0.1),
       0 1px 3px rgba(15, 23, 36, 0.05);
   }
 
@@ -692,7 +634,7 @@ html:root[data-theme-id="stardust"] {
 
   /* Inline code, code blocks & command outputs: crisp Gallery Porcelain slate separation. */
   .chat-markdown :not(pre) > code {
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 18px;
     padding: 1.5px 5.5px;
     border-radius: 6px;
@@ -703,7 +645,7 @@ html:root[data-theme-id="stardust"] {
 
   :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock {
     border-color: var(--glimmer-line);
-    background-color: var(--glimmer-sub);
+    background-color: var(--glimmer-raise);
   }
 
   :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
@@ -960,63 +902,6 @@ html:root[data-theme-id="stardust"] {
     --fable-diff-add-num-bg: var(--fable-diff-add-num);
     --fable-diff-del-bg: var(--fable-diff-del);
     --fable-diff-del-num-bg: var(--fable-diff-del-num);
-  }
-}
-
-/* Gallery Porcelain light-only structural polish (keeps dark mode untouched). */
-html:root[data-theme-id="stardust"]:not(.dark) {
-  [data-slot="sidebar-container"][data-app-sidebar] {
-    border-inline-end-color: var(--glimmer-line);
-  }
-
-  @media (min-width: 768px) {
-    [data-slot="sidebar-inset"] {
-      box-shadow: -1px 0 0 rgba(15, 23, 36, 0.055);
-    }
-  }
-
-  &:not([data-stardust-wallpaper="on"]) [data-chat-header] {
-    box-shadow: inset 0 -1px 0 var(--glimmer-line);
-  }
-
-  [data-message-role="user"] .bg-message,
-  [data-message-role="user"] [data-user-message-bubble].bg-message {
-    box-shadow: inset 0 0 0 1px rgba(15, 23, 36, 0.065);
-  }
-
-  .chat-markdown.user-message-markdown :not(pre) > code {
-    background: rgba(15, 23, 36, 0.075);
-    border-color: rgba(15, 23, 36, 0.07);
-  }
-
-  :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock {
-    box-shadow: 0 1px 2px rgba(15, 23, 36, 0.03);
-  }
-
-  .chat-markdown blockquote {
-    border-inline-start: 2.5px solid rgba(0, 113, 227, 0.36);
-    background: rgba(237, 241, 247, 0.52);
-    border-radius: 0 8px 8px 0;
-    padding: 0.45rem 0.85rem;
-  }
-
-  .chat-markdown thead th {
-    border-bottom-color: var(--glimmer-line-strong);
-    color: var(--glimmer-t1);
-  }
-
-  .combo-decision,
-  .trail-approval,
-  [data-fable-inverted-ask="true"] {
-    box-shadow:
-      0 0 0 1px rgba(15, 23, 36, 0.14),
-      0 10px 26px -10px rgba(15, 23, 36, 0.24);
-  }
-
-  [data-composer-banner-surface][data-variant="inverted"]::before {
-    box-shadow:
-      0 0 0 1px rgba(15, 23, 36, 0.14),
-      0 10px 26px -10px rgba(15, 23, 36, 0.24);
   }
 }
 

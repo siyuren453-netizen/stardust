@@ -1,3 +1,4 @@
+import { DESKTOP_THEMES } from "./themes/nativePalette";
 import { pipe } from "effect/Function";
 import { THEME_CSS_MAX_LENGTH, type EnvironmentTheme } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
@@ -8,7 +9,6 @@ import { msg } from "gt-react";
 import "culori/css";
 import { converter, parse } from "culori/fn";
 import {
-  DESKTOP_THEMES,
   ENABLE_STARDUST_THEME_MIGRATION,
   LEGACY_DESKTOP_THEMES,
   HIDDEN_DESKTOP_THEMES,
@@ -1995,7 +1995,9 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   if (palette) {
     root.dataset.themeId = palette.id;
     const mode = appearance ?? legacyThemeMode(theme) ?? palette.appearance;
-    const colors = guardThemeColorsContrast(getThemeColorsForMode(palette, mode) ?? palette.colors);
+    const selected = getThemeColorsForMode(palette, mode) ?? palette.colors;
+    // The native palette pairs a light button fill with dark ink and uses a separate link color.
+    const colors = palette.id === STARDUST_THEME_ID ? selected : guardThemeColorsContrast(selected);
     for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
