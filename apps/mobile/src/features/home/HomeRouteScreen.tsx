@@ -323,9 +323,6 @@ export function HomeRouteScreen() {
           onOpenAssistants={handleOpenAssistants}
           onOpenPhoneLocalControl={handleOpenPhoneLocalControl}
           onStartPhoneLocalChat={handleStartPhoneLocalChat}
-          onOpenUsage={(environmentId) =>
-            pushSettings(navigation, "SettingsUsage", { tab: "limits", environmentId })
-          }
           onArchiveThread={archiveThread}
           onDeleteThread={confirmDeleteThread}
           onSettleThread={settleThread}

@@ -11,16 +11,8 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     NodePath.resolve(threadsDir, "./thread-list-v2-items.tsx"),
     "utf8",
   );
-  const statusBarSource = NodeFS.readFileSync(
-    NodePath.resolve(homeDir, "./HomeGlimmerStatusBar.tsx"),
-    "utf8",
-  );
   const heroSectionSource = NodeFS.readFileSync(
     NodePath.resolve(homeDir, "./HomeGlimmerHeroSection.tsx"),
-    "utf8",
-  );
-  const commandDeckSource = NodeFS.readFileSync(
-    NodePath.resolve(homeDir, "./HomeCommandDeck.tsx"),
     "utf8",
   );
   const homeThreadListSource = NodeFS.readFileSync(
@@ -49,7 +41,7 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
   );
 
   it("bans both Reanimated withRepeat and Animated.loop directly inside home and thread list items, using clock-driven live activity labels", () => {
-    for (const source of [itemsSource, statusBarSource, heroSectionSource, commandDeckSource]) {
+    for (const source of [itemsSource, heroSectionSource]) {
       expect(source).not.toContain("react-native-reanimated");
       expect(source).not.toContain("withRepeat");
       expect(source).not.toContain("Animated.loop");
@@ -58,7 +50,6 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(heroSectionSource).toContain("LiveActivityLabel");
     expect(heroSectionSource).toContain("secondTick");
     expect(heroSectionSource).toContain('gt("Thinking · {elapsed}"');
-    expect(statusBarSource).toContain("GlimmerLampDot");
   });
 
   it("removes full-width section rules, avatar hard borders, and stacked provider pills in thread rows", () => {
@@ -93,15 +84,12 @@ describe("thread-list-v2 Teal Glimmer & zero-looping-animation guards", () => {
     expect(read("WorkspaceRootScreen.android.tsx")).not.toContain("<OverviewScreen");
   });
 
-  it("shows one active conversation by default and keeps recent conversations below the command deck", () => {
+  it("shows one active conversation by default and keeps recent conversations below active sessions", () => {
     expect(heroSectionSource).toContain("activities.slice(0, 1)");
     expect(heroSectionSource).toContain('gt("Show fewer active conversations")');
     expect(heroSectionSource).not.toContain("experimental_backgroundImage");
-    expect(commandDeckSource).toContain("<HomeGlimmerStatusBar");
-    expect(commandDeckSource).toContain("<HomeCommandDeckQuota");
-    expect(commandDeckSource).toContain("<HomeGlimmerHeroSection");
     expect(homeScreenSource).toMatch(
-      /<HomeCommandDeck\b[\s\S]*?<HomeGlimmerThreadsSectionHeader\b/,
+      /<HomeGlimmerHeroSection\b[\s\S]*?<HomeGlimmerThreadsSectionHeader\b/,
     );
     expect(homeScreenSource).not.toContain("HomeGlimmerActiveAssistantsCard");
     expect(homeScreenSource).not.toContain("HomeScopeSegmentedSwitch");

@@ -1,4 +1,3 @@
-import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import { Menu } from "../../components/ui/Menu";
 import { buildModelOptions } from "../../lib/modelOptions";
 import {
@@ -6,16 +5,15 @@ import {
   useStickyComposerModelSelection,
 } from "../../state/use-composer-drafts";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { isPhoneLocalEnvironmentId, type EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { useGT, useLocale, useMessages } from "gt-react-native";
-import { useContext, useMemo, useState, type ReactNode } from "react";
+import { useGT, useLocale } from "gt-react-native";
+import { useMemo, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text as RNText, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { isChineseLocale, useCodexQuotaPoolText } from "../../custom/codexQuotaPool";
-import { inferWindowPacePercent } from "../../custom/quotaPaceModel";
 import { useMobileCustomApiBalances } from "../../custom/customApiBalanceStore";
 import { buildThreadQuotaOverview, type ThreadQuotaProviderCard } from "../../custom/threadQuota";
 import { useAppActive } from "../../lib/appState";
@@ -24,8 +22,6 @@ import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { environmentPresentations } from "../../state/presentation";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { connectionTone } from "../connection/connectionTone";
-import { refreshEnvironmentLimits } from "../usage/usageLimitsRefresh";
 import { useConversationLimits } from "../usage/useConversationLimits";
 import {
   resolveHomeQuotaThemeColors,
@@ -138,240 +134,6 @@ export interface HomeGlimmerQuotaSummaryProps {
   readonly onOpenUsage?: ((environmentId: EnvironmentId) => void) | undefined;
 }
 
-function QuotaRetry({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const registry = useContext(RegistryContext);
-  const gt = useGT();
-  const [busy, setBusy] = useState(false);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt("Refresh limits")}
-      accessibilityState={{ busy }}
-      disabled={busy}
-      onPress={() => {
-        if (busy) return;
-        setBusy(true);
-        void refreshEnvironmentLimits(registry, environmentId).finally(() => setBusy(false));
-      }}
-      className="min-h-11 min-w-11 flex-row items-center justify-end gap-1 active:opacity-60"
-    >
-      <SymbolView name="arrow.clockwise" size={14} tintColorClassName="accent-primary-text" />
-      <RNText className="text-sm font-t3-medium text-primary-text">
-        {busy ? gt("Refreshing…") : gt("Retry")}
-      </RNText>
-    </Pressable>
-  );
-}
-
-function HomeQuotaDeckBar(props: {
-  readonly environmentId: EnvironmentId;
-  readonly cards: ReadonlyArray<ThreadQuotaProviderCard>;
-  readonly host: string | null;
-  readonly connectionLabel: string | null;
-  readonly colors: HomeQuotaThemeColors;
-  readonly onOpenUsage: (() => void) | undefined;
-}) {
-  const gt = useGT();
-  const [open, setOpen] = useState(false);
-  const t = useCodexQuotaPoolText();
-  const measured = props.cards.filter((card) => card.headlinePercent !== null);
-  const staleCards = measured.filter((card) => card.staleCheckedAt !== undefined);
-  const saved = staleCards.length > 0;
-  const rings = selectHomeQuotaRings(measured);
-  const expandable = rings.length > 0;
-  const expanded = expandable && open;
-  const label = gt("Remaining quota");
-  const status = props.connectionLabel ?? (!expandable ? gt("No limits available") : null);
-  const summary = !expanded && !status ? selectCompactHomeQuotaRing(rings)?.ring : null;
-  const cached = saved && summary && staleCards.some((card) => card.id === summary.id);
-  const summaryText = summary && (cached ? `${summary.label} · ${gt("Cached")}` : summary.label);
-  const actionable = expandable || !!props.onOpenUsage;
-  return (
-    <View className="mx-3.5 border-t-border" style={{ borderTopWidth: StyleSheet.hairlineWidth }}>
-      <Pressable
-        accessibilityRole={actionable ? "button" : "text"}
-        accessibilityLabel={[
-          label,
-          props.host,
-          status,
-          summary && `${summaryText} ${summary.percent}%`,
-        ]
-          .filter(Boolean)
-          .join(", ")}
-        accessibilityState={expandable ? { expanded } : undefined}
-        disabled={!actionable}
-        onPress={() => {
-          void Haptics.selectionAsync().catch(() => undefined);
-          if (expandable) setOpen(!expanded);
-          else props.onOpenUsage?.();
-        }}
-        className="min-h-[44px] flex-row items-center gap-2 py-2 active:opacity-75"
-      >
-        <View className="min-w-0 flex-1 flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          <View className="min-w-0 max-w-full flex-row flex-wrap items-center gap-x-1.5">
-            <RNText className="max-w-full text-sm text-foreground-secondary">{label}</RNText>
-            {props.host ? (
-              <RNText numberOfLines={1} className="min-w-0 shrink text-2xs text-foreground-muted">
-                {props.host}
-              </RNText>
-            ) : null}
-          </View>
-          {status ? (
-            <RNText className="max-w-full text-2xs text-foreground-muted">{status}</RNText>
-          ) : summary ? (
-            <View className="max-w-full flex-row items-center gap-1.5">
-              <RNText
-                numberOfLines={1}
-                className="min-w-0 shrink text-sm text-foreground-secondary"
-              >
-                {summaryText}
-              </RNText>
-              <RNText
-                className="text-sm font-t3-semibold"
-                style={[
-                  GLIMMER_TABULAR_NUM_STYLE,
-                  { color: resolveRingValueColor(summary, props.colors) },
-                ]}
-              >
-                {`${summary.percent}%`}
-              </RNText>
-            </View>
-          ) : null}
-        </View>
-        {actionable ? (
-          <SymbolView
-            name={!expandable ? "chevron.right" : expanded ? "chevron.up" : "chevron.down"}
-            size={12}
-            tintColor={props.colors.t3}
-          />
-        ) : null}
-      </Pressable>
-      {expanded ? (
-        <View className="gap-2 pb-2.5">
-          {rings.map((ring) => {
-            const percent = Math.max(0, Math.min(100, Math.round(ring.percent ?? 0)));
-            const card = measured.find((item) => item.id === ring.id);
-            if (card?.magpieSummary && card.primaryWindows.length > 0) {
-              return (
-                <View
-                  key={ring.id}
-                  className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1"
-                >
-                  <RNText className="text-sm font-t3-medium text-foreground">{ring.label}</RNText>
-                  <View className="flex-row flex-wrap items-center gap-x-3">
-                    {card.primaryWindows.slice(0, 2).map((window) => (
-                      <View key={window.key} className="flex-row items-center gap-1">
-                        <RNText className="text-2xs text-foreground-secondary">
-                          {window.label}
-                        </RNText>
-                        <RNText
-                          className="text-sm font-t3-semibold"
-                          style={[
-                            GLIMMER_TABULAR_NUM_STYLE,
-                            {
-                              color: resolveRingValueColor(
-                                { ...ring, percent: window.percent },
-                                props.colors,
-                              ),
-                            },
-                          ]}
-                        >
-                          {window.percent == null ? "–" : `${window.percent}%`}
-                        </RNText>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              );
-            }
-            const limitingWindow = card?.primaryWindows.find(
-              (window) => window.percent === ring.percent,
-            );
-            const pace = inferWindowPacePercent(
-              limitingWindow?.resetsInMs ?? null,
-              limitingWindow?.key,
-            );
-            const color =
-              percent <= 15
-                ? props.colors.bad
-                : percent <= 30 || (pace !== null && 100 - percent > pace)
-                  ? props.colors.warn
-                  : props.colors.t3;
-            return (
-              <View key={ring.id} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-                <RNText
-                  numberOfLines={1}
-                  className="min-w-0 basis-20 grow shrink text-sm text-foreground"
-                >
-                  {ring.label}
-                </RNText>
-                <View className="min-w-0 basis-32 grow-[2] shrink flex-row items-center gap-3">
-                  <View
-                    className="h-1 min-w-0 flex-1 overflow-hidden rounded-full"
-                    style={{ backgroundColor: props.colors.mutedDot }}
-                  >
-                    <View
-                      className="h-full rounded-full"
-                      style={{ width: `${percent}%`, backgroundColor: color }}
-                    />
-                  </View>
-                  <RNText
-                    className="min-w-11 text-right text-sm font-t3-medium"
-                    style={[
-                      GLIMMER_TABULAR_NUM_STYLE,
-                      { color: resolveRingValueColor(ring, props.colors) },
-                    ]}
-                  >
-                    {`${percent}%`}
-                  </RNText>
-                </View>
-              </View>
-            );
-          })}
-        </View>
-      ) : null}
-      {expanded && saved ? (
-        <View className="flex-row items-center gap-2">
-          <View className="min-w-0 flex-1">
-            {staleCards.map((card) => {
-              const checked = Date.parse(card.staleCheckedAt ?? "");
-              return (
-                <RNText key={card.id} className="text-2xs text-foreground-secondary">
-                  {card.shortLabel} ·{" "}
-                  {Number.isFinite(checked)
-                    ? t("Updated at {time}", {
-                        time: new Date(checked).toLocaleTimeString(undefined, {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        }),
-                      })
-                    : gt("Cached")}
-                </RNText>
-              );
-            })}
-          </View>
-          {props.connectionLabel === null ? (
-            <QuotaRetry environmentId={props.environmentId} />
-          ) : null}
-        </View>
-      ) : null}
-      {expanded && props.onOpenUsage ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={props.onOpenUsage}
-          className="min-h-[44px] flex-row items-center justify-between gap-2 border-t-border active:opacity-70"
-          style={{ borderTopWidth: StyleSheet.hairlineWidth }}
-        >
-          <RNText className="shrink text-sm font-t3-medium text-foreground">
-            {gt("Usage limits")}
-          </RNText>
-          <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
 type HomeQuotaSourceProps = Pick<
   HomeGlimmerQuotaSummaryProps,
   "visible" | "appearance" | "isRainyWindow" | "selectedEnvironmentId"
@@ -431,41 +193,6 @@ function useHomeQuotaSource(props: HomeQuotaSourceProps) {
   );
 
   return { overview, tokens, connected, appActive, activeEntry, serverConfig };
-}
-
-export function HomeCommandDeckQuota(
-  props: HomeQuotaSourceProps & {
-    readonly environments: readonly HomeListFilterMenuEnvironment[];
-    readonly onOpenUsage?: ((environmentId: EnvironmentId) => void) | undefined;
-  },
-) {
-  const gt = useGT();
-  const m = useMessages();
-  const { overview, tokens, activeEntry, connected } = useHomeQuotaSource(props);
-  if (!activeEntry) return null;
-  const { phase, awaitingApproval } = activeEntry.presentation.connection;
-  const hosts = props.environments.filter((env) => !isPhoneLocalEnvironmentId(env.environmentId));
-  const host =
-    props.selectedEnvironmentId === null && hosts.length > 1
-      ? hosts.find((env) => env.environmentId === activeEntry.environmentId)?.label.trim()
-      : null;
-  return (
-    <HomeQuotaDeckBar
-      key={activeEntry.environmentId}
-      environmentId={activeEntry.environmentId}
-      host={host || null}
-      cards={overview.cards}
-      colors={tokens}
-      connectionLabel={
-        connected
-          ? null
-          : phase === "available"
-            ? gt("Offline", { $context: "compact host status" })
-            : connectionTone(phase, awaitingApproval, m).label
-      }
-      onOpenUsage={props.onOpenUsage && (() => props.onOpenUsage?.(activeEntry.environmentId))}
-    />
-  );
 }
 
 function AccountRow(props: {

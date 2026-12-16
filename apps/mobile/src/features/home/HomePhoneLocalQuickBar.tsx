@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useSyncExternalStore } from "react";
-import { Platform, Pressable, View, type ViewStyle } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
@@ -20,8 +20,6 @@ import {
 import { cn } from "../../lib/cn";
 
 export function HomePhoneLocalQuickBar(props: {
-  readonly chipStyle?: ViewStyle | undefined;
-  readonly compactMargin?: boolean | undefined;
   readonly onOpenSetup: () => void;
   readonly onStartLocalChat?: (() => void) | undefined;
 }) {
@@ -71,55 +69,8 @@ export function HomePhoneLocalQuickBar(props: {
   const startChat = hasConfiguredModels ? props.onStartLocalChat : undefined;
   const canStartLocalChat = startChat !== undefined;
 
-  if (props.chipStyle) {
-    const device = Platform.select({
-      ios: "iPhone",
-      android: "Android",
-      default: gt("Phone Local"),
-    });
-    const action = startChat ? gt("Chat locally") : gt("Quick setup");
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${device}, ${action}`}
-        accessibilityActions={[{ name: "longpress", label: gt("On-Device & Phone Control") }]}
-        onAccessibilityAction={({ nativeEvent }) => {
-          if (nativeEvent.actionName === "longpress") props.onOpenSetup();
-        }}
-        onPress={() => {
-          void Haptics.selectionAsync().catch(() => undefined);
-          (startChat ?? props.onOpenSetup)();
-        }}
-        onLongPress={props.onOpenSetup}
-        className="min-h-[44px] justify-center rounded-xl px-2 py-1 active:opacity-70"
-        style={props.chipStyle}
-      >
-        <View className="flex-row items-center gap-1.5">
-          <View className={cn("size-[7px] shrink-0 rounded-full", dotClass)} />
-          <AppText
-            numberOfLines={1}
-            className="min-w-0 shrink text-sm font-t3-medium text-foreground"
-          >
-            {device}
-          </AppText>
-        </View>
-        <View className="flex-row items-center gap-1 ps-[13px]">
-          <AppText numberOfLines={1} className="shrink text-2xs text-foreground-muted">
-            {action}
-          </AppText>
-          <SymbolView name="chevron.right" size={9} tintColorClassName="accent-icon-muted" />
-        </View>
-      </Pressable>
-    );
-  }
-
   return (
-    <View
-      className={cn(
-        "rounded-[16px] bg-card px-3.5 py-2.5",
-        props.compactMargin ? "mt-3" : "mx-4 mt-2.5",
-      )}
-    >
+    <View className="mt-3 rounded-[22px] bg-card px-4 py-3">
       <View className="flex-row flex-wrap items-center gap-2.5">
         <Pressable
           accessibilityRole="button"
