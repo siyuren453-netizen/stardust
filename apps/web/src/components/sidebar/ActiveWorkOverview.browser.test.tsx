@@ -152,11 +152,12 @@ describe("active work navigation", () => {
     const summary = screen.container.querySelector<HTMLButtonElement>(
       "[data-active-work-summary]",
     )!;
-    expect(summary.getAttribute("aria-expanded")).toBe("false");
-    await summary.click();
+
     expect(summary.getAttribute("aria-expanded")).toBe("true");
     await expect.element(screen.getByRole("button", { name: /Review 0/ })).toBeVisible();
     await summary.click();
     expect(summary.getAttribute("aria-expanded")).toBe("false");
+    await summary.click();
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
   });
 });

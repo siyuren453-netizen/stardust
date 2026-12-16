@@ -261,6 +261,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
   --radius-group: 22px;
+  --shadow-running: 0 0 6px rgb(255 182 41 / 40%);
   --shadow-composer: 0 4px 16px rgb(0 0 0 / 6%);
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI",

@@ -101,7 +101,7 @@ describe("sidebar brand", () => {
 
 describe("shell navigation", () => {
   it.for([906, 1440])(
-    "shows all 8 primary destinations and bottom utilities on desktop rail at %i px",
+    "shows four labeled destinations and additional tools in More at %i px",
     async (width) => {
       await page.viewport(width, 812);
       using _locale = testUiLocale("zh-CN");
@@ -112,31 +112,14 @@ describe("shell navigation", () => {
         { router: "/overview" },
       );
       const navItems = Array.from(screen.container.querySelectorAll("nav a, nav button"));
-      expect(navItems.map((item) => item.textContent)).toEqual([
-        "对话",
-        "总览",
-        "看板",
-        "助手",
-        "互传",
-        "定时",
-        "性能",
-        "用量",
-      ]);
-      expect(
-        navItems
-          .find((item) => item.getAttribute("data-activity-rail-item") === "overview")
-          ?.getAttribute("aria-current"),
-      ).toBe("page");
-      expect(
-        navItems
-          .find((item) => item.getAttribute("data-activity-rail-item") === "board")
-          ?.getAttribute("aria-current"),
-      ).toBeNull();
-      expect(navItems.every((item) => item.getBoundingClientRect().height === 34)).toBe(true);
-      expect(
-        screen.container.querySelector('[data-activity-rail-item="quick-prompts"]'),
-      ).not.toBeNull();
-      expect(screen.container.querySelector('[data-activity-rail-item="settings"]')).not.toBeNull();
+      expect(navItems.map((item) => item.textContent)).toEqual(["会话", "助手", "额度", "我的"]);
+      expect(navItems.every((item) => item.getBoundingClientRect().height >= 44)).toBe(true);
+      await screen.getByRole("button", { name: "更多" }).click();
+      for (const path of ["overview", "board", "transfer", "schedule", "metrics"]) {
+        const link = document.querySelector('[data-activity-rail-item="' + path + '"]');
+        expect(link?.getAttribute("href")).toBe("/" + path);
+        expect(link?.getAttribute("aria-current")).toBe(path === "overview" ? "page" : null);
+      }
     },
   );
 
@@ -149,7 +132,8 @@ describe("shell navigation", () => {
       </SidebarProvider>,
       { router: "/schedule" },
     );
-    const scheduleLink = screen.container.querySelector('[data-activity-rail-item="schedule"]');
+    await screen.getByRole("button", { name: "更多" }).click();
+    const scheduleLink = document.querySelector('[data-activity-rail-item="schedule"]');
     expect(scheduleLink?.getAttribute("aria-current")).toBe("page");
   });
 });

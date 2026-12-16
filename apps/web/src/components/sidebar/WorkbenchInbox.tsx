@@ -1,3 +1,4 @@
+import { activeWorkStatus } from "../../sidebarActiveWork";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { uiText, displayThreadTitle } from "../../i18n";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
@@ -76,12 +77,14 @@ export function WorkbenchInbox({
   projects,
   activeKey,
   navigate,
+  showRecent,
   collapsibleActiveWork = false,
 }: {
   threads: readonly SidebarThreadSummary[];
   projects: readonly SidebarProjectSnapshot[];
   activeKey: string | null;
   navigate: (ref: ScopedThreadRef) => void;
+  showRecent?: boolean;
   collapsibleActiveWork?: boolean;
 }) {
   const boardTasks = useTaskBoard((s) => (s.error ? null : s.data));
@@ -193,6 +196,19 @@ export function WorkbenchInbox({
       ),
   );
   const attentionKeys = new Set(attention.map(inboxThreadKey));
+  const recentRows = showRecent
+    ? threads
+        .filter(
+          (thread) =>
+            !thread.archivedAt &&
+            !thread.deletedAt &&
+            thread.lineage.relationshipToParent !== "subagent" &&
+            !attentionKeys.has(inboxThreadKey(thread)) &&
+            !activeWorkStatus(thread),
+        )
+        .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, 6)
+    : [];
   const today = new Date(now).toDateString();
   const doneToday = threads
     .filter(
@@ -522,14 +538,6 @@ export function WorkbenchInbox({
   const displayedRows = withExitingRows(rows, exiting);
   return (
     <>
-      <ActiveWorkOverview
-        threads={threads}
-        projects={projects}
-        activeKey={activeKey}
-        navigate={navigate}
-        incomplete={incomplete}
-        collapsible={collapsibleActiveWork}
-      />
       <SidebarMenu>
         {/* Nothing counted and nothing listed: the row folds out of the way. */}
         {attentionSection.mounted ? (
@@ -539,7 +547,7 @@ export function WorkbenchInbox({
                 className="group/inbox-cap flex items-center gap-1.5 px-2 pt-2 pb-1 text-2xs tracking-wider text-sidebar-muted-foreground"
                 data-sidebar-cap=""
               >
-                <span>{uiText("Needs my attention")}</span>
+                <span>{uiText("Needs your attention")}</span>
                 {nextShortcut && attention.length > 0 ? (
                   <span className="min-w-0 truncate tracking-normal opacity-0 transition-opacity group-hover/inbox-cap:opacity-100 motion-reduce:transition-none">
                     {uiText("Next item {shortcut}", { shortcut: nextShortcut })}
@@ -679,6 +687,38 @@ export function WorkbenchInbox({
             </div>
           </SidebarMenuItem>
         ) : null}
+      </SidebarMenu>
+      <ActiveWorkOverview
+        threads={threads.filter((thread) => !attentionKeys.has(inboxThreadKey(thread)))}
+        projects={projects}
+        activeKey={activeKey}
+        navigate={navigate}
+        incomplete={incomplete}
+        collapsible={collapsibleActiveWork}
+      />
+
+      {showRecent && recentRows.length > 0 ? (
+        <section className="mt-2">
+          <h3 data-sidebar-cap="" className="px-2 py-1">
+            {uiText("Recent")}
+          </h3>
+          {recentRows.map((thread) => {
+            const key = inboxThreadKey(thread);
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-current={key === activeKey ? "page" : undefined}
+                className="flex min-h-11 w-full items-center rounded-xl px-2 text-left text-sm hover:bg-sidebar-row-hover aria-[current=page]:bg-sidebar-row-selected aria-[current=page]:font-semibold"
+                onClick={() => navigate(scopeThreadRef(thread.environmentId, thread.id))}
+              >
+                <span className="truncate">{displayThreadTitle(thread.title)}</span>
+              </button>
+            );
+          })}
+        </section>
+      ) : null}
+      <SidebarMenu>
         {doneSection.mounted ? (
           <SidebarMenuItem data-inbox-done-today="" {...disclosureProps(doneSection)}>
             <div>

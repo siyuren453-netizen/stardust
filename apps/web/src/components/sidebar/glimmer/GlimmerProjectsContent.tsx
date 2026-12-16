@@ -16,14 +16,11 @@ import type {
 } from "@t3tools/contracts/settings";
 import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
 import {
   ArchiveIcon,
   ChevronsDownUpIcon,
   FolderPlusIcon,
   ListFilterIcon,
-  PlusIcon,
-  SearchIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import React, { memo } from "react";
@@ -52,7 +49,6 @@ import type { SidebarThreadSummary } from "../../../types";
 import { useUiStateStore } from "../../../uiStateStore";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../../ui/alert";
 import { Button } from "../../ui/button";
-import { CommandDialogTrigger } from "../../ui/command";
 import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import { SidebarContent, SidebarGroup, SidebarMenu } from "../../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
@@ -70,7 +66,6 @@ import { ProjectSortMenu } from "./GlimmerProjectSortMenu";
 import { projectExpansionPreferenceKeys } from "./sidebarHelpers";
 
 export interface SidebarProjectsContentProps {
-  threadCount: number;
   workbenchInbox: React.ReactNode;
   attachInteraction: ReturnType<typeof useStableCategoryOrder>["attachInteraction"];
   openArchivedHistory: () => void;
@@ -129,7 +124,6 @@ export const SidebarProjectsContent = memo(function SidebarProjectsContent(
   props: SidebarProjectsContentProps,
 ) {
   const uiText = useUiText();
-  const gt = useGT();
   const workspaceSpaces = useWorkspaceSpaces();
   const chatSpaceActive = isChatSpaceActive(workspaceSpaces);
   const {
@@ -250,67 +244,7 @@ export const SidebarProjectsContent = memo(function SidebarProjectsContent(
     <SidebarContent
       ref={attachInteraction}
       fixedHeader={
-        // Lifted above the stage backdrop, whose fade bleeds below the
-        // header and would otherwise paint across the search row's outline.
         <SidebarGroup className="z-[1]">
-          <div className="shell-list-heading">
-            <span>{uiText("Threads")}</span>
-            <span className="shell-folder-count">{props.threadCount}</span>
-            <SharedTooltipTrigger
-              side="bottom"
-              label={
-                activeOnlyFilter
-                  ? uiText("Showing active or pending threads only")
-                  : uiText("Show only active or pending threads")
-              }
-              render={
-                <Button
-                  size="icon-sm"
-                  variant={activeOnlyFilter ? "secondary" : "ghost-muted"}
-                  aria-pressed={activeOnlyFilter}
-                  aria-label={
-                    activeOnlyFilter
-                      ? uiText("Showing active or pending threads only")
-                      : uiText("Show only active or pending threads")
-                  }
-                  data-testid="sidebar-active-filter-toggle"
-                  onClick={() => setActiveOnlyFilter(!activeOnlyFilter)}
-                />
-              }
-            >
-              <ListFilterIcon />
-            </SharedTooltipTrigger>
-            <CommandDialogTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost-muted"
-                  aria-label={uiText("Search projects, threads…")}
-                  data-testid="command-palette-trigger"
-                />
-              }
-            >
-              <SearchIcon />
-            </CommandDialogTrigger>
-            <SharedTooltipTrigger
-              label={
-                newThreadShortcutLabel
-                  ? gt("New thread ({shortcut})", { shortcut: newThreadShortcutLabel })
-                  : uiText("New thread")
-              }
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  data-slot="sidebar-new-thread-pill"
-                  aria-label={uiText("New thread")}
-                  onClick={() => openCommandPalette({ open: "new-thread-in" })}
-                />
-              }
-            >
-              <PlusIcon />
-            </SharedTooltipTrigger>
-          </div>
           <WorkspaceSpaceSegmentedBar />
           <SidebarPersonalDeck />
         </SidebarGroup>
@@ -329,6 +263,7 @@ export const SidebarProjectsContent = memo(function SidebarProjectsContent(
           header keeps only search, so a long inbox never squeezes the list. */}
           <SidebarGroup>
             {workbenchInbox}
+
             {categorySuggestions}
           </SidebarGroup>
           {showArm64IntelBuildWarning && arm64IntelBuildWarningDescription ? (
@@ -356,9 +291,6 @@ export const SidebarProjectsContent = memo(function SidebarProjectsContent(
           ) : null}
           <LocalSecondaryStatus />
           <SidebarGroup>
-            <SidebarBotsSection environmentId={primaryEnvironmentId} />
-          </SidebarGroup>
-          <SidebarGroup>
             <div className="group/cap mb-1 flex items-center justify-between pl-1.5 pr-1">
               <span
                 className="text-2xs font-medium tracking-wider text-sidebar-muted-foreground"
@@ -370,7 +302,32 @@ export const SidebarProjectsContent = memo(function SidebarProjectsContent(
                     ? uiText("Projects")
                     : uiText("Models / projects")}
               </span>
-              <div className="flex items-center gap-0.5">
+              <div className="flex flex-wrap items-center justify-end gap-0.5">
+                {" "}
+                <SharedTooltipTrigger
+                  side="bottom"
+                  label={
+                    activeOnlyFilter
+                      ? uiText("Showing active or pending threads only")
+                      : uiText("Show only active or pending threads")
+                  }
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant={activeOnlyFilter ? "secondary" : "ghost-muted"}
+                      aria-pressed={activeOnlyFilter}
+                      aria-label={
+                        activeOnlyFilter
+                          ? uiText("Showing active or pending threads only")
+                          : uiText("Show only active or pending threads")
+                      }
+                      data-testid="sidebar-active-filter-toggle"
+                      onClick={() => setActiveOnlyFilter(!activeOnlyFilter)}
+                    />
+                  }
+                >
+                  <ListFilterIcon />
+                </SharedTooltipTrigger>
                 {sortedProjects.length > 0 ? (
                   <Tooltip>
                     <TooltipTrigger
@@ -629,6 +586,9 @@ export const SidebarProjectsContent = memo(function SidebarProjectsContent(
               </div>
             )}
           </SidebarGroup>
+          <SidebarGroup>
+            <SidebarBotsSection environmentId={primaryEnvironmentId} />
+          </SidebarGroup>{" "}
         </>
       )}
     </SidebarContent>

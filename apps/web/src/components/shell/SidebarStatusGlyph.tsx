@@ -1,5 +1,5 @@
 import { cn } from "~/lib/utils";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+import { AudioLinesIcon } from "lucide-react";
 
 export type SidebarGlyphStatus = "running" | "waiting" | "error" | "unread" | "done";
 
@@ -13,24 +13,13 @@ export function SidebarStatusGlyph({
 }) {
   if (status === "running") {
     return (
-      <svg
-        ref={observeVisibleAnimation}
-        aria-hidden="true"
-        viewBox="0 0 12 12"
-        fill="none"
-        strokeWidth={1.75}
-        className={cn("size-2.5 shrink-0 motion-safe:visible-animate-spin", className)}
-      >
-        <circle cx="6" cy="6" r="4.3" className="stroke-(--glimmer-ok,var(--success))/28" />
-        <circle
-          cx="6"
-          cy="6"
-          r="4.3"
-          pathLength={100}
-          transform="rotate(-90 6 6)"
-          className="stroke-(--glimmer-ok,var(--success)) [stroke-dasharray:44_100] [stroke-linecap:round]"
-        />
-      </svg>
+      <AudioLinesIcon
+        aria-hidden
+        className={cn(
+          "size-5 shrink-0 rounded-full border border-primary bg-accent p-0.5 text-accent-foreground shadow-running",
+          className,
+        )}
+      />
     );
   }
   if (status === "waiting") {

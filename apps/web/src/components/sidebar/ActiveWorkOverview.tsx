@@ -12,7 +12,7 @@ import { activeWorkStatus, collectActiveWork, activeWorkPreview } from "../../si
 import { subtaskThreadKey } from "../../sidebarSubtasks";
 import { sidebarProviderLabel } from "../../sidebarProviderGrouping";
 import { sidebarRelativeTime } from "../../sidebarInboxPresentation";
-import { useNowSecond } from "../../hooks/useNowSecond";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../ui/popover";
@@ -29,18 +29,10 @@ const ATTENTION_PILL_CLASS =
 
 const ROUNDED_NUM_CLASS = "glimmer-num tabular-nums";
 
-function formatElapsedClock(elapsedMs: number): string {
-  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
-}
-
-// Self-ticking span so only the timer text updates each second without animating or repainting rows.
 function RunningElapsedClock({ startedMs }: { readonly startedMs: number }) {
-  const nowMs = useNowSecond();
+  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
+  const minutes = Math.floor((nowMs - startedMs) / 60000);
+  const text = useUiText();
   return (
     <span
       className={cn(
@@ -48,7 +40,11 @@ function RunningElapsedClock({ startedMs }: { readonly startedMs: number }) {
         "text-xs leading-4.5 font-medium text-(--glimmer-lamp-text)",
       )}
     >
-      {formatElapsedClock(nowMs - startedMs)}
+      {minutes < 1
+        ? text("Just started")
+        : minutes < 60
+          ? text("{minutes}m", { minutes })
+          : text("{hours}h {minutes}m", { hours: Math.floor(minutes / 60), minutes: minutes % 60 })}
     </span>
   );
 }
@@ -96,7 +92,7 @@ export function ActiveWorkOverview({
   const text = useUiText();
   const groups = collectActiveWork(threads);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [sectionExpanded, setSectionExpanded] = useState(false);
+  const [sectionExpanded, setSectionExpanded] = useState(true);
   const [open, setOpen] = useState(false);
   const projectByThread = activeWorkProjectNames(projects);
   const childCount = groups.reduce((count, group) => count + group.children.length, 0);
@@ -141,10 +137,10 @@ export function ActiveWorkOverview({
     const detailParts = attention
       ? [model, status ? inboxLabel(status) : null, projectName, provider]
       : [model, fallback ?? status, projectName, provider];
-    const detail = detailParts.filter(Boolean).join(" · ");
+    const detail = detailParts.filter(Boolean).join(", ");
     const tooltip = [model, provider, projectName, status ? inboxLabel(status) : status]
       .filter(Boolean)
-      .join(" · ");
+      .join(" ｜ ");
     return (
       <span className="group/inbox-row relative flex min-w-0 flex-1" data-row-actions-host="">
         <Tooltip>
@@ -155,7 +151,7 @@ export function ActiveWorkOverview({
                 onClick={() => go(thread)}
                 aria-current={activeKey === key ? "page" : undefined}
                 data-active-work-row={attention ? "needs-you" : "running"}
-                className="min-h-11.5 min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--shell-selected-row)"
+                className="min-h-11 min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--shell-selected-row)"
               >
                 <span
                   // The title keeps its width; its tail fades under the hover actions.
@@ -165,7 +161,7 @@ export function ActiveWorkOverview({
                   <span
                     aria-hidden="true"
                     data-sidebar-status-slot
-                    className="grid w-3.5 shrink-0 place-items-center"
+                    className="grid w-5 shrink-0 place-items-center"
                   >
                     <span data-active-work-dot className="inline-flex items-center justify-center">
                       <SidebarStatusGlyph status={attention ? "waiting" : "running"} />
@@ -185,10 +181,7 @@ export function ActiveWorkOverview({
                     )}
                   </span>
                 </span>
-                <span
-                  data-sidebar-status-line
-                  className="mt-0.5 block truncate ps-5.25 text-xs leading-4 text-sidebar-muted-foreground"
-                >
+                <span data-sidebar-status-line className="sr-only text-sidebar-muted-foreground">
                   {detail}
                 </span>
               </button>
@@ -327,17 +320,8 @@ export function ActiveWorkOverview({
           onClick={() => setSectionExpanded((value) => !value)}
           className="flex h-6 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-xs leading-4 font-medium text-sidebar-muted-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <span aria-hidden="true" className="grid w-3.5 shrink-0 place-items-center">
-            {hasAttention ? (
-              <SidebarStatusGlyph status="waiting" />
-            ) : groups.length > 0 ? (
-              <SidebarStatusGlyph status="running" />
-            ) : (
-              <span className="size-1.5 shrink-0 rounded-full bg-sidebar-muted-foreground/45" />
-            )}
-          </span>
           <span className="truncate font-medium text-sidebar-muted-foreground">
-            {text("Running")}
+            {text("In progress")}
           </span>
           {childCount > 0 ? (
             <span className="truncate text-xs text-sidebar-muted-foreground/80">
@@ -384,7 +368,7 @@ export function ActiveWorkOverview({
         className="flex h-6 items-center gap-1.5 px-2 text-xs leading-4 font-medium text-sidebar-muted-foreground"
         data-sidebar-cap=""
       >
-        <span>{text("Running")}</span>
+        <span>{text("In progress")}</span>
         {groups.length === 0 ? (
           <span className="font-normal">
             <span aria-hidden>· </span>
