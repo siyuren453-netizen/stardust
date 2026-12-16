@@ -14,6 +14,7 @@ const SETTINGS_SEARCH_TERMS = {
     "clerk",
     msg("connect", { $context: "settings search keyword" }),
   ],
+  aiGuard: ["守卫", "guard"],
   SettingsUsage: [
     msg("Limits", { $context: "usage view tab, subscription limits" }),
     msg("Cost", { $context: "usage view tab" }),
@@ -256,7 +257,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg("open source licenses", { $context: "settings search keyword" }),
   ],
 } satisfies Partial<
-  Record<SettingsPageTarget | "account" | "FileTransfer" | "SystemMetrics", readonly string[]>
+  Record<
+    SettingsPageTarget | "aiGuard" | "account" | "FileTransfer" | "SystemMetrics",
+    readonly string[]
+  >
 >;
 const termsById: ReadonlyMap<string, readonly string[]> = new Map(
   Object.entries(SETTINGS_SEARCH_TERMS),
@@ -269,6 +273,7 @@ export interface SettingsSearchRow {
 
 export interface SettingsSearchSection<Row extends SettingsSearchRow> {
   readonly title?: string;
+  readonly showQuotaSummary?: boolean;
   readonly rows: readonly Row[];
 }
 
@@ -301,6 +306,8 @@ export function filterSettingsSections<
     : null;
   return sections.flatMap((section) => {
     const kept = matched ? section.rows.filter((row) => matched.has(row)) : section.rows;
-    return kept.length ? [{ ...section, rows: kept }] : [];
+    return kept.length || (!normalizedQuery && section.showQuotaSummary)
+      ? [{ ...section, rows: kept }]
+      : [];
   });
 }

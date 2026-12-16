@@ -11,7 +11,6 @@ import {
 import {
   NAVIGATION_TAB_ICONS,
   WORKSPACE_TAB_LABELS,
-  usePrimaryWorkspaceTabs,
   useEnabledNavigationTabs,
 } from "../layout/workspace/navigation-tabs";
 import { currentWorkspaceSelections } from "../layout/workspace/workspace-selection-store";
@@ -55,7 +54,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
-import { buildSettingsListSections } from "./SettingsRouteScreen.logic";
+import { buildSettingsListSections, type SettingsSectionData } from "./SettingsRouteScreen.logic";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useLocale, useMessages } from "gt-react-native";
@@ -135,10 +134,7 @@ export function SettingsListScreen(props: {
 
 type SettingsListRow = ComponentProps<typeof SettingsRow> & { readonly id: string };
 
-interface SettingsListSection {
-  readonly title?: string;
-  readonly rows: readonly SettingsListRow[];
-}
+type SettingsListSection = SettingsSectionData<SettingsListRow>;
 
 /* oxlint-disable t3code/no-untranslated-copy -- Fable 5.2 Teal Glimmer Chinese connection status label */
 function formatRainyOnlineStatus(
@@ -260,7 +256,8 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   const workspace = useWorkspaceTabs();
   const query = workspace?.state.tabs.settings.query ?? "";
   const trimmedQuery = query.trim();
-  const overflowRows = useOverflowRows();
+  const enabled = useEnabledNavigationTabs();
+  const overflowRows = useOverflowRows(enabled);
   const shortcuts = [
     useEnvironmentsRow(),
     usePhoneLocalControlRow(),
@@ -270,7 +267,7 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   const navigation = useNavigation();
   const { themeAppearance } = useAppearancePreferences();
   const screenActive = useTabScreenActive();
-  const primaryTabs = usePrimaryWorkspaceTabs();
+  const primaryTabs = enabled.slice(0, PRIMARY_TAB_COUNT);
   const selectTab = useSelectWorkspaceTab();
   const usageInBar = primaryTabs.includes("usage");
   const openUsage = () =>
@@ -282,6 +279,15 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
       primaryTabs,
       connections: [
         ...shortcuts,
+        {
+          id: "aiGuard",
+          icon: NAVIGATION_TAB_ICONS.aiGuard,
+          label: gt("AI Guard"),
+          onPress: () =>
+            enabled.includes("aiGuard")
+              ? selectTab("aiGuard")
+              : pushSettings(navigation, "SettingsGuard"),
+        },
         {
           id: "SettingsUsage",
           icon: NAVIGATION_TAB_ICONS.usage,
@@ -321,8 +327,12 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
     m,
   );
   const renderSection = (section: SettingsListSection) => (
-    <SettingsSection key={section.rows[0]?.id} title={section.title} showDividers>
-      {!trimmedQuery && section.rows.some((row) => row.id === "aiGuard") ? (
+    <SettingsSection
+      key={section.showQuotaSummary ? "quota-summary" : section.rows[0]?.id}
+      title={section.title}
+      showDividers
+    >
+      {section.showQuotaSummary ? (
         <HomeGlimmerQuotaSummary
           accounts
           visible={screenActive}
@@ -479,9 +489,8 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
   ];
 }
 
-function useOverflowRows(): SettingsListRow[] {
+function useOverflowRows(enabled: ReturnType<typeof useEnabledNavigationTabs>): SettingsListRow[] {
   const m = useMessages();
-  const enabled = useEnabledNavigationTabs();
   const tabs = enabled
     .slice(PRIMARY_TAB_COUNT)
     .filter(

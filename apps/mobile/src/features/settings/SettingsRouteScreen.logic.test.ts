@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { filterSettingsSections } from "./settings-search";
 import { buildSettingsListSections } from "./SettingsRouteScreen.logic";
 
 const TITLES = {
@@ -57,6 +58,43 @@ describe("buildSettingsListSections", () => {
         .filter((section) => section.title !== TITLES.tools)
         .flatMap((section) => section.rows.map((row) => row.id)),
     ).not.toContain("SystemMetrics");
+  });
+
+  it("keeps quota visible without a cloud account and finds pinned guard and quota", () => {
+    const guard =
+      "Core entries must not move into More or Me. Optional entries must follow their switches.";
+    const list = (query: string) =>
+      filterSettingsSections(
+        buildSettingsListSections({
+          query,
+          primaryTabs: ["threads", "assistants", "usage", "aiGuard"],
+          connections: [
+            { id: "aiGuard", label: "AI Guard" },
+            { id: "SettingsUsage", label: "Quota" },
+            { id: "FileTransfer", label: "File Transfer" },
+          ],
+          overflowRows: [],
+          indexSections: [],
+          titles: TITLES,
+        }),
+        query,
+      );
+    expect(list(""), guard).toEqual([
+      { title: TITLES.tools, rows: [{ id: "FileTransfer", label: "File Transfer" }] },
+      { title: TITLES.accounts, showQuotaSummary: true, rows: [] },
+    ]);
+    for (const [query, id] of [
+      ["守卫", "aiGuard"],
+      ["guard", "aiGuard"],
+      ["额度", "SettingsUsage"],
+      ["互传", "FileTransfer"],
+    ] as const) {
+      expect(
+        list(query).flatMap((section) => section.rows.map((row) => row.id)),
+        guard,
+      ).toEqual([id]);
+      expect(list(query).some((section) => section.showQuotaSummary)).toBe(false);
+    }
   });
 
   it("keeps tools in their group and makes pinned quota searchable", () => {

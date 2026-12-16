@@ -5,6 +5,7 @@ import type { NavigationTab } from "../layout/workspace/navigation-tab-order";
 
 export interface SettingsSectionData<TRow extends { readonly id: string }> {
   readonly title?: string;
+  readonly showQuotaSummary?: boolean;
   readonly rows: readonly TRow[];
 }
 
@@ -24,6 +25,8 @@ export function buildSettingsListSections<TRow extends { readonly id: string }>(
     ].map((row) => [row.id, row]),
   );
   if (!input.query.trim() && input.primaryTabs.includes("usage")) rows.delete("SettingsUsage");
+  const showQuotaSummary = !input.query.trim() && rows.has("aiGuard");
+  if (!input.query.trim() && input.primaryTabs.includes("aiGuard")) rows.delete("aiGuard");
   const take = (...ids: string[]) =>
     ids.flatMap((id) => {
       const row = rows.get(id);
@@ -43,10 +46,10 @@ export function buildSettingsListSections<TRow extends { readonly id: string }>(
   return [
     { title: input.titles.computers, rows: computers },
     { title: input.titles.tools, rows: tools },
-    { title: input.titles.accounts, rows: accounts },
+    { title: input.titles.accounts, rows: accounts, showQuotaSummary },
     { title: input.titles.settings, rows: settings },
     { title: input.titles.about, rows: about },
-  ].filter((section) => section.rows.length);
+  ].filter((section) => section.showQuotaSummary || section.rows.length);
 }
 
 export function resolveAgentAwarenessPlatformPresentation(
