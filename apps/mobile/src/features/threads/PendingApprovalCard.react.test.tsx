@@ -147,7 +147,7 @@ describe("PendingApprovalCard", () => {
       expect(container.querySelector('[data-testid="nested-scroll"]')).toBeNull();
       const decline = declines.querySelector("button")!;
       expect(decline.style.minHeight).toBe("44px");
-      expect(decline.querySelector("span")?.style.color).toBe("rgb(194, 39, 39)");
+      expect(decline.querySelector("span")?.style.color).toBe("rgb(215, 0, 21)");
       act(() => decline.click());
       expect(onRespond).toHaveBeenCalledWith(RuntimeRequestId.make("req-1"), "decline");
     } finally {

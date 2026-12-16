@@ -377,7 +377,7 @@ const DONE_STATUS_LABEL: StatusLabel = {
   iconTintClassName: "accent-adaptive-emerald-700-300",
 };
 
-// DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
+// Proportional figures make a ticking timer reflow the row every second.
 const TABULAR_DURATION_STYLE = {
   fontFamily: Platform.OS === "ios" ? "System" : "sans-serif",
   fontWeight: "700",

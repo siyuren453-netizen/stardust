@@ -75,21 +75,21 @@ describe("mobile themes", () => {
       }
     },
   );
-  it("applies Glimmer v3 tokens to the default rainy-window theme in light and dark", () => {
+  it("applies the native palette to the default rainy-window theme in light and dark", () => {
     for (const platform of ["ios", "android"] as const) {
       const light = getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, "light", platform);
-      expect(light["--color-screen"]).toBe("#f4f6f9");
-      expect(light["--color-drawer"]).toBe("#f7f8fa");
+      expect(light["--color-screen"]).toBe("#f2f2f7");
+      expect(light["--color-drawer"]).toBe("#f2f2f7");
       expect(light["--color-card"]).toBe("#ffffff");
-      expect(light["--color-primary"]).toBe("#0071e3");
-      expect(light["--color-switch-active-track"]).toBe("#0071e3");
+      expect(light["--color-primary"]).toBe("#ffb629");
+      expect(light["--color-switch-active-track"]).toBe("#ffb629");
 
       const dark = getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, "dark", platform);
-      expect(dark["--color-screen"]).toBe("#0f131a");
-      expect(dark["--color-drawer"]).toBe("#141a24");
-      expect(dark["--color-card"]).toBe("#171d27");
-      expect(dark["--color-primary"]).toBe("#0a6fd6");
-      expect(dark["--color-switch-active-track"]).toBe("#0a6fd6");
+      expect(dark["--color-screen"]).toBe("#000000");
+      expect(dark["--color-drawer"]).toBe("#000000");
+      expect(dark["--color-card"]).toBe("#1c1c1e");
+      expect(dark["--color-primary"]).toBe("#ffb629");
+      expect(dark["--color-switch-active-track"]).toBe("#ffb629");
     }
   });
   it("declares every runtime theme variable in the static stylesheet", () => {

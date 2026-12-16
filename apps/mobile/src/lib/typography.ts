@@ -1,13 +1,13 @@
 export const MOBILE_TYPOGRAPHY = {
-  micro: { fontSize: 11, lineHeight: 14 },
+  micro: { fontSize: 11, lineHeight: 13 },
   caption: { fontSize: 12, lineHeight: 16 },
-  label: { fontSize: 13, lineHeight: 17 },
-  footnote: { fontSize: 14, lineHeight: 19 },
-  body: { fontSize: 16, lineHeight: 23 },
-  headline: { fontSize: 18, lineHeight: 23 },
-  title: { fontSize: 21, lineHeight: 28 },
-  largeTitle: { fontSize: 26, lineHeight: 32 },
-  display: { fontSize: 30, lineHeight: 36 },
+  label: { fontSize: 13, lineHeight: 18 },
+  footnote: { fontSize: 15, lineHeight: 20 },
+  body: { fontSize: 17, lineHeight: 24 },
+  headline: { fontSize: 20, lineHeight: 25 },
+  title: { fontSize: 22, lineHeight: 28 },
+  largeTitle: { fontSize: 28, lineHeight: 34 },
+  display: { fontSize: 34, lineHeight: 41 },
 } as const;
 
 export const MOBILE_CODE_SURFACE = {
