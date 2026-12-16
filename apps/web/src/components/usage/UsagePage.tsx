@@ -240,6 +240,10 @@ function UsageLimitsSection({
 }
 
 export function UsagePage() {
+  const gt = useGT();
+  const metricOptions = METRIC_OPTIONS.map((option) =>
+    option.value === "limits" ? { ...option, label: gt("Quota") } : option,
+  );
   const apple = useAppleMaterialTheme();
   const uiText = useUiText();
   const { formatDateTimeShort, formatDayShort } = useUsageDateFormat();
@@ -500,7 +504,7 @@ export function UsagePage() {
             if (isUsageMetric(value)) selectMetric(value);
           }}
         >
-          {METRIC_OPTIONS.map((option) => (
+          {metricOptions.map((option) => (
             <Toggle
               key={option.value}
               value={option.value}
@@ -578,11 +582,11 @@ export function UsagePage() {
             className="w-auto min-w-0"
           >
             <SelectValue>
-              {METRIC_OPTIONS.find((option) => option.value === metric)?.label}
+              {metricOptions.find((option) => option.value === metric)?.label}
             </SelectValue>
           </SelectTrigger>
           <SelectPopup data-usage-portal align="end" alignItemWithTrigger={false}>
-            {METRIC_OPTIONS.map((option) => (
+            {metricOptions.map((option) => (
               <SelectItem
                 key={option.value}
                 value={option.value}
@@ -640,7 +644,7 @@ export function UsagePage() {
             className="usage-breadcrumb min-w-0"
           >
             <li aria-current="page" className="shrink-0 font-medium">
-              <h1>{uiText("Usage")}</h1>
+              <h1>{gt("Quota")}</h1>
             </li>
           </WorkspaceBreadcrumb>
           {isRefreshing || (!showingLimits && (showingKept || (shown !== null && isPartial))) ? (

@@ -67,6 +67,14 @@ function codexProvider(overrides: Partial<ServerProvider> = {}): ServerProvider 
 }
 
 describe("quotaPanelPresentation", () => {
+  it("keeps notes and masks email addresses outside account details", () => {
+    const account = { email: "dianu12345@gmail.com", fallbackKey: "k" };
+    expect(formatQuotaAccountIdentity(account)).toMatchObject({
+      name: "dianu•••@gmail.com",
+      fullName: account.email,
+    });
+    expect(formatQuotaAccountIdentity({ ...account, displayName: "Work" }).name).toBe("Work");
+  });
   it("shortens Codex account names cleanly and distinguishes same-name plans", () => {
     expect(
       formatQuotaAccountIdentity({

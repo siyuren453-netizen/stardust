@@ -328,7 +328,6 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.shell-host-cpu,
 .shell-quota,
 .shell-quota-service,
 .shell-quota-window {
@@ -337,22 +336,12 @@ html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
   border-radius: 4px;
   gap: 5px;
 }
-.shell-host-cpu {
-  flex: none;
-  margin-left: auto;
-  height: 24px;
-  min-height: 24px;
-  padding: 0 6px;
-}
+
 .shell-status-bar > [data-sidebar-quota-summary] {
   flex: 1;
   container: shell-quotas / inline-size;
 }
-.shell-host-cpu [data-slot="sidebar-host-metrics"] {
-  max-width: 20vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+
 .shell-quota {
   height: 24px;
   min-height: 24px;
@@ -678,14 +667,8 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-stardust-body {
   }
 }
 @media (width < 1100px) {
-  .shell-host-cpu [data-slot="sidebar-host-metrics"] {
-    display: none;
-  }
 }
 @media (width < 680px) {
-  .shell-host-cpu > span:not([aria-hidden]) {
-    display: none;
-  }
 }
 @container shell-quotas (width < 940px) {
   .shell-quota {
@@ -850,4 +833,22 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-stardust-body {
   [data-chat-composer-footer]
   [data-chat-provider-model-picker="true"]:is(:hover, [data-popup-open]) {
   color: var(--glimmer-t1);
+}
+@container shell-quotas (width < 440px) {
+  .shell-quota-service[data-magpie] .shell-quota-service-name {
+    max-width: 4rem;
+  }
+  .shell-quota-service[data-magpie] .shell-quota-window > span {
+    display: none;
+  }
+}
+@container shell-quotas (width < 440px) {
+  .shell-quota-service[data-magpie] {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .shell-quota-service[data-magpie] .shell-quota-window {
+    min-width: 0;
+  }
 }

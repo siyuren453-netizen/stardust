@@ -1,6 +1,8 @@
 import "./usagePresentation.css";
 import { formatProviderPlanName, formatUsageErrorForClient } from "@t3tools/shared/usageFormatCopy";
-import { useMessages } from "gt-react";
+import { AccountCount, QuotaReading } from "./QuotaReadings";
+import { isGuardHost } from "../../custom/AiGuardPage";
+import { useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { buildHttpQuotaSourceCardModel } from "./httpQuotaSourceCardModel";
 import "./limitsV9.css";
@@ -134,6 +136,7 @@ import {
   filterRedundantLimitNotices,
   formatLimitNoticeProvider,
   formatQuotaAccountIdentity,
+  maskQuotaEmail,
   formatQuotaResetCountdown,
   partitionWindowRows,
   quotaRemainingTone,
@@ -142,32 +145,6 @@ import {
   type UnavailableReasonInfo,
 } from "./quotaPanelPresentation";
 
-function accountInitials(email: string): string {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase() || "?";
-}
-
-function accountHue(email: string): number {
-  let hash = 0;
-  for (let index = 0; index < email.length; index += 1) {
-    hash = (hash * 31 + email.charCodeAt(index)) | 0;
-  }
-  return Math.abs(hash) % 360;
-}
-function AccountChip({ email }: { readonly email: string }) {
-  const uiText = useUiText();
-  const hue = accountHue(email);
-  return (
-    <span
-      role="img"
-      aria-label={uiText("Account {0}", { "0": accountInitials(email) })}
-      className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-3xs leading-none font-semibold"
-      style={{ backgroundColor: `oklch(0.85 0.08 ${hue})`, color: `oklch(0.35 0.1 ${hue})` }}
-    >
-      {accountInitials(email)}
-    </span>
-  );
-}
 function AccountAvatar({
   account,
   className,
@@ -192,7 +169,7 @@ function AccountAvatar({
       />
     );
   }
-  return account.email ? <AccountChip email={account.email} /> : null;
+  return null;
 }
 function AccountName({
   account,
@@ -201,17 +178,16 @@ function AccountName({
   readonly account: LimitAccount;
   readonly className?: string;
 }) {
-  if (account.displayName) return <span className={className}>{account.displayName}</span>;
-  if (account.email) {
-    return (
-      <span className={cn("inline-flex min-w-0 items-center", className)}>
-        <AccountChip email={account.email} />
-      </span>
-    );
-  }
   return (
     <span className={className}>
-      {providerClients.get(account.driver)?.label ?? String(account.driver)}
+      {
+        formatQuotaAccountIdentity({
+          displayName: account.displayName,
+          email: account.email,
+          driverLabel: providerClients.get(account.driver)?.label,
+          fallbackKey: String(account.driver),
+        }).name
+      }
     </span>
   );
 }
@@ -1418,6 +1394,7 @@ function PoolSection({
 }) {
   const uiText = useUiText();
   const { t } = useQuotaPanelText();
+  const gt = useGT();
   const codexT = useCodexSwitchText();
   const apple = useAppleMaterialTheme();
   const [unavailableExpanded, setUnavailableExpanded] = useState(false);
@@ -1505,8 +1482,10 @@ function PoolSection({
           pool={pool}
           poolId={limitPoolId(pool)}
           now={now}
-          label={label}
-          fullLabel={fullLabel}
+          label={isCodexMultiAccount ? gt("Codex account pool") : maskQuotaEmail(label)}
+          totalAccounts={totalAccountCount}
+          availableAccounts={usableAccountCount}
+          fullLabel={maskQuotaEmail(fullLabel)}
           flashHighlighted={flashHighlighted}
           runsOutToday={health?.runsOutToday ?? false}
           gapMs={health?.gapMs ?? null}
@@ -1764,10 +1743,6 @@ function limitsHeadline(
 // Claude logins are separate subscriptions; averaging them hides which one is nearly spent.
 const SEPARATE_LIMIT_DRIVERS = [ProviderDriverKind.make("claudeAgent")];
 
-function qtSourceLabel(t: QuotaPanelTranslator): string {
-  return t("Quota");
-}
-
 function HttpQuotaSourceCard({
   source,
   now,
@@ -1782,13 +1757,16 @@ function HttpQuotaSourceCard({
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const [expanded, setExpanded] = useState(false);
   const quotaAccounts = source.quotaAccounts ?? [];
-  const { summary, creditWindows } = buildHttpQuotaSourceCardModel(
+  const gt = useGT();
+  const { pool, creditTotal, accountCount, pending, creditWindows } = buildHttpQuotaSourceCardModel(
     source,
     formattingLocale,
     messages,
   );
-  const multiAccount = quotaAccounts.length >= 2;
-  const showReadings = !creditWindows || expanded;
+  const displayName = pool
+    ? [...source.label.split(" · ").slice(0, -1), gt("Codex account pool")].join(" · ")
+    : maskQuotaEmail(source.label);
+  const numberFormat = new Intl.NumberFormat(formattingLocale);
 
   const summaryWindows = (() => {
     if (creditWindows) {
@@ -1846,138 +1824,88 @@ function HttpQuotaSourceCard({
   })();
 
   return (
-    <section
-      data-usage-card
-      className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-4 text-card-foreground"
-    >
-      {creditWindows ? (
-        <h2>
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((value) => !value)}
-            className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm text-start outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11"
-          >
-            <GlobeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-              <span className="text-sm font-semibold text-foreground">{source.label}</span>
-              <span className="text-xs text-muted-foreground tabular-nums">{summary}</span>
-            </span>
-            <ChevronRightIcon
-              className={cn("size-4 shrink-0 text-muted-foreground", expanded && "rotate-90")}
-              aria-hidden
-            />
-          </button>
-        </h2>
-      ) : (
-        <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground">
-          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-muted/70 text-muted-foreground">
-            <GlobeIcon className="size-3.5" aria-hidden />
-          </span>
-          <span className="min-w-0 truncate">{source.label}</span>
-          {summary ? (
-            <span className="shrink-0 text-2xs font-medium text-muted-foreground tabular-nums">
-              {summary}
-            </span>
-          ) : null}
-          <span className="ml-auto shrink-0 rounded-full bg-muted/65 px-2 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
-            {multiAccount
-              ? uiText("{count} accounts", { count: quotaAccounts.length })
-              : qtSourceLabel(t)}
-          </span>
-        </h2>
-      )}
-      {showReadings ? (
-        <time
-          dateTime={source.checkedAt}
-          className="-mt-1 text-2xs text-muted-foreground tabular-nums"
+    <section data-usage-card data-quota-provider="">
+      <h2>
+        <button
+          type="button"
+          data-quota-provider-heading=""
+          data-quota-accounts-toggle=""
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
         >
-          {uiText("Last checked")} · {formatDateTimeTimestamp(source.checkedAt, timestampFormat)}
-        </time>
+          {pool ? (
+            <OpenAI className="size-5 shrink-0" aria-hidden />
+          ) : (
+            <GlobeIcon className="size-5 shrink-0" aria-hidden />
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{displayName}</span>
+            {pool ? (
+              <AccountCount total={pool.total} available={pool.available} />
+            ) : accountCount != null ? (
+              <AccountCount total={accountCount} />
+            ) : null}
+          </span>
+          <ChevronRightIcon
+            className={cn("size-4 shrink-0 text-muted-foreground", expanded && "rotate-90")}
+            aria-hidden
+          />
+        </button>
+      </h2>
+      {creditTotal !== null ? (
+        <strong data-quota-credit-total="">
+          {gt("{remaining} credits left", { remaining: creditTotal })}
+        </strong>
       ) : null}
-
-      {showReadings && summaryWindows.length > 0 ? (
-        <div className="flex flex-col gap-2.5 rounded-lg bg-muted/30 p-3">
-          {summaryWindows.map((window, index) => {
-            const tone = quotaRemainingTone(window.remaining);
-            return (
-              <div
-                key={window.key}
-                className="flex flex-col gap-1.5 border-t border-border/45 pt-2.5 first-of-type:border-t-0 first-of-type:pt-0"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {window.label}
-                    </span>
-                    {window.resetsIn ? (
-                      <span className="shrink-0 text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
-                        {window.resetsIn}
-                      </span>
-                    ) : null}
-                  </div>
-                  <strong
-                    className={cn(
-                      "shrink-0 text-sm leading-none font-semibold tabular-nums",
-                      TONE_TEXT_CLASS[tone],
-                    )}
-                  >
-                    {window.balanceLabel ?? `${window.remaining}%`}
-                  </strong>
-                </div>
-                <div
-                  className="quota-window-track"
-                  role="progressbar"
-                  aria-label={t("{percent}% remaining", { percent: window.remaining })}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={window.remaining}
-                  aria-valuetext={window.balanceLabel}
-                >
-                  <span
-                    className={cn("quota-bar-fill", TONE_BAR_CLASS[tone])}
-                    style={
-                      {
-                        width: window.remaining > 0 ? `max(4px, ${window.remaining}%)` : "0%",
-                        "--quota-bar-delay": `${40 + Math.min(index, 7) * 45}ms`,
-                      } as CSSProperties
-                    }
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : showReadings && source.error ? (
-        <p className="text-xs text-muted-foreground">
+      <div data-usage-limit-windows>
+        {summaryWindows.map((window, index) => {
+          const credit = creditWindows?.[index]?.window;
+          const balance = credit?.balance;
+          return (
+            <QuotaReading
+              key={window.key}
+              label={
+                balance ? (credit.kind === "monthly" ? gt("Monthly") : gt("Extra")) : window.label
+              }
+              remaining={window.remaining}
+              balance={balance ? numberFormat.format(balance.remaining) : undefined}
+              reset={window.resetsIn}
+            />
+          );
+        })}
+      </div>
+      {pending > 0 ? (
+        <p className="text-xs text-warning-foreground">
+          {gt(
+            "{count, plural, one {# account awaiting update} other {# accounts awaiting update}}",
+            { count: pending },
+          )}
+        </p>
+      ) : null}
+      {source.error ? (
+        <p className="text-xs text-warning-foreground">
           {uiText("Quota read failed")} · {formatUsageErrorForClient(source.error, messages)}
         </p>
       ) : null}
-
-      {multiAccount ? (
-        <div className="flex flex-col gap-1.5">
-          <button
-            type="button"
-            data-quota-accounts-toggle=""
-            aria-expanded={expanded}
-            onClick={() => setExpanded((current) => !current)}
-            className="-ms-1.5 inline-flex min-h-7 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none transition-[background-color,color,transform] duration-150 ease-out hover:bg-accent/65 hover:text-foreground active:scale-[0.98] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-9 motion-reduce:transition-colors motion-reduce:active:scale-100"
-          >
-            <ChevronRightIcon
-              aria-hidden
-              className={cn(
-                "size-3.5 shrink-0 transition-transform duration-180 ease-out motion-reduce:transition-none",
-                expanded && "rotate-90",
-              )}
-            />
-            <span>
-              {expanded
-                ? t("Hide {count} accounts", { count: quotaAccounts.length })
-                : t("Show {count} accounts", { count: quotaAccounts.length })}
-            </span>
-          </button>
-          {expanded ? (
-            <div className="flex flex-col gap-1.5">
+      {expanded ? (
+        <div className="flex flex-col gap-2 border-t border-border pt-3">
+          <time dateTime={source.checkedAt} className="text-xs text-muted-foreground tabular-nums">
+            {uiText("Last checked")} · {formatDateTimeTimestamp(source.checkedAt, timestampFormat)}
+          </time>
+          {pool && isGuardHost() ? (
+            <Link to="/guard" className="text-sm text-info-foreground">
+              {t("View account quotas")}
+            </Link>
+          ) : null}
+          {creditWindows?.map((reading) => (
+            <div key={reading.key} className="flex justify-between gap-2 text-xs">
+              <span>{reading.label}</span>
+              <span>{reading.balanceLabel}</span>
+            </div>
+          ))}
+          {!pool && !creditWindows && (
+            <>
+              {" "}
               {quotaAccounts.map((account) => {
                 const minRemaining =
                   account.windows.length > 0
@@ -1987,7 +1915,7 @@ function HttpQuotaSourceCard({
                 return (
                   <div
                     key={account.id}
-                    className="flex flex-col gap-1.5 rounded-lg border border-border/50 bg-muted/20 px-2.5 py-2"
+                    className="flex flex-col gap-1.5 border-b border-border py-2 last:border-0"
                   >
                     <div className="flex items-center gap-1.5">
                       <span
@@ -2038,8 +1966,8 @@ function HttpQuotaSourceCard({
                   </div>
                 );
               })}
-            </div>
-          ) : null}
+            </>
+          )}
         </div>
       ) : null}
     </section>
@@ -2229,7 +2157,7 @@ export function UsageLimitsPooled({
   const headline = limitsHeadline(pools, titles, now);
   const healthSummary = summarizeHealth(health);
   const sentence = healthSentence(uiText, healthSummary);
-  const showHealthHero = sentence.alert !== null || sentence.rest !== null;
+
   const focusPool = (poolId: string) => {
     setHighlighted(poolId);
     setFlashPoolId(poolId);
@@ -2268,97 +2196,61 @@ export function UsageLimitsPooled({
     const trayOpen = Boolean(activeResetPool && activeResetAccount);
     return (
       <div data-usage-limit-page data-lv9-root="">
-        <div data-lv9="risk-hero">
-          {savedOrder !== null ? (
-            <button
-              type="button"
-              data-lv9="chip-btn restore-order"
-              data-usage-restore-order
-              onClick={() => reorderCards(null)}
-            >
-              <RotateCcwIcon aria-hidden="true" />
-              {uiText("Restore auto order")}
-            </button>
-          ) : null}
-          <div>
-            <div data-lv9="risk-eyebrow">
-              {showHealthHero
-                ? uiText(
-                    pools.length === 1
-                      ? "Quota health · {count} subscription"
-                      : "Quota health · {count} subscriptions",
-                    { count: pools.length },
-                  )
-                : pools.length > 0
-                  ? copy(
-                      pools.length === 1
-                        ? "{count} subscription · Quota from official sources"
-                        : "{count} subscriptions · Quota from official sources",
-                      { count: pools.length },
-                    )
-                  : copy("Quota from official sources")}
-            </div>
-            <div data-lv9="risk-headline">
-              {showHealthHero ? (
-                <span data-usage-health-headline>
-                  {sentence.alert ? <em>{sentence.alert}</em> : null}
-                  {sentence.alert && sentence.rest ? uiText("; ") : null}
-                  {sentence.alert ? (
-                    sentence.rest
-                  ) : sentence.rest ? (
-                    <em data-lv9="ok">{sentence.rest}</em>
-                  ) : null}
-                </span>
-              ) : staleAccount ? (
-                quotaReadingLabel(staleAccount.limits)
-              ) : headline ? (
-                <>
-                  {headline.lead}
-                  {headline.figure ? <em>{headline.figure}</em> : null}
-                </>
-              ) : pools.length === 0 && quotaSources.length > 0 ? (
-                copy("Quota from official sources")
-              ) : pools.length === 0 ? (
-                uiText("Quota is not available yet")
-              ) : (
-                uiText("Weekly quota and reset times")
-              )}
-            </div>
-            {pools.length > 0 ? (
-              <div data-lv9="risk-chips" role="group" aria-label={uiText("Account status")}>
-                {health.map((entry) => {
-                  // V13: the chip shares its card's verdict; only warn/bad are tinted.
-                  const chipTone =
-                    entry.tone === "bad" ? "bad" : entry.tone === "warn" ? "warn" : null;
-                  const parts: string[] = [];
-                  if (entry.gapMs !== null) parts.push(gapText(qt, entry.gapMs));
-                  if ((entry.credits ?? 0) > 0) {
-                    parts.push(
-                      uiText(entry.credits === 1 ? "{count} card" : "{count} cards", {
-                        count: entry.credits,
-                      }),
-                    );
-                  }
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      data-lv9={chipTone ? `risk-chip ${chipTone}` : "risk-chip"}
-                      data-jump-card={entry.id}
-                      data-state={entry.state}
-                      data-active={highlighted === entry.id || undefined}
-                      onClick={() => focusPool(entry.id)}
-                    >
-                      {entry.label}
-                      {entry.lowest !== null ? ` ${Math.round(entry.lowest)}%` : ""}
-                      {parts.length ? ` · ${parts.join(" · ")}` : ""}
-                    </button>
-                  );
-                })}
-              </div>
+        {pools.length > 0 || savedOrder !== null ? (
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            {savedOrder !== null ? (
+              <button
+                type="button"
+                data-lv9="chip-btn restore-order"
+                data-usage-restore-order
+                onClick={() => reorderCards(null)}
+              >
+                <RotateCcwIcon aria-hidden="true" />
+                {uiText("Restore auto order")}
+              </button>
             ) : null}
+            <div>
+              {sentence.alert ? (
+                <p data-usage-health-headline className="text-xs text-warning-foreground">
+                  {sentence.alert}
+                </p>
+              ) : null}
+              {pools.length > 0 ? (
+                <div data-lv9="risk-chips" role="group" aria-label={uiText("Account status")}>
+                  {health.map((entry) => {
+                    // V13: the chip shares its card's verdict; only warn/bad are tinted.
+                    const chipTone =
+                      entry.tone === "bad" ? "bad" : entry.tone === "warn" ? "warn" : null;
+                    const parts: string[] = [];
+                    if (entry.gapMs !== null) parts.push(gapText(qt, entry.gapMs));
+                    if ((entry.credits ?? 0) > 0) {
+                      parts.push(
+                        uiText(entry.credits === 1 ? "{count} card" : "{count} cards", {
+                          count: entry.credits,
+                        }),
+                      );
+                    }
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        data-lv9={chipTone ? `risk-chip ${chipTone}` : "risk-chip"}
+                        data-jump-card={entry.id}
+                        data-state={entry.state}
+                        data-active={highlighted === entry.id || undefined}
+                        onClick={() => focusPool(entry.id)}
+                      >
+                        {entry.label}
+                        {entry.lowest !== null ? ` ${Math.round(entry.lowest)}%` : ""}
+                        {parts.length ? ` · ${parts.join(" · ")}` : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
           </div>
-        </div>
+        ) : null}
 
         {pools.length === 0 && externalLinks.length === 0 && quotaSources.length === 0 ? (
           <div
@@ -2372,11 +2264,7 @@ export function UsageLimitsPooled({
           </div>
         ) : null}
 
-        <div
-          data-usage-limit-grid
-          data-lv9="limit-4grid"
-          data-highlighted={highlighted ?? undefined}
-        >
+        <div data-usage-limit-grid data-quota-group="" data-highlighted={highlighted ?? undefined}>
           <SegmentPopoverContext value={segmentPopover}>
             <DndContext
               sensors={cardSensors}
@@ -2425,14 +2313,6 @@ export function UsageLimitsPooled({
               </SortableContext>
             </DndContext>
           </SegmentPopoverContext>
-          {pools.length > 0 ? (
-            <UsageLimitsCompass
-              pools={pools}
-              health={health}
-              presentations={presentations}
-              onFocusPool={focusPool}
-            />
-          ) : null}
           <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
             {({ payload }) =>
               payload ? (
@@ -2447,6 +2327,15 @@ export function UsageLimitsPooled({
             }
           </Popover>
           <HttpQuotaSourceCards sources={quotaSources} now={now} />
+          {pools.length > 0 ? (
+            <UsageLimitsCompass
+              pools={pools}
+              health={health}
+              presentations={presentations}
+              onFocusPool={focusPool}
+            />
+          ) : null}
+
           {externalLinks.map((link) => (
             <section
               key={link.url}
@@ -2460,7 +2349,7 @@ export function UsageLimitsPooled({
                 <div className="min-w-0 space-y-1">
                   <h2 className="text-sm font-medium">{link.label}</h2>
                   <p className="text-xs break-words text-muted-foreground">
-                    {link.accounts.join(", ")}
+                    {link.accounts.map(maskQuotaEmail).join(", ")}
                   </p>
                   {link.url !== CHATGPT_USAGE_URL && link.message ? (
                     <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>
@@ -2566,39 +2455,26 @@ export function UsageLimitsPooled({
     <div data-usage-limit-page className="space-y-3">
       <div className="usage-limits-heading flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="usage-limits-eyebrow text-xs text-muted-foreground">
-            <span>
-              {pools.length > 0
-                ? copy(
-                    pools.length === 1
-                      ? "{count} subscription · Quota from official sources"
-                      : "{count} subscriptions · Quota from official sources",
-                    { count: pools.length },
-                  )
-                : copy("Quota from official sources")}
-              {staleAccount
-                ? ` · ${quotaReadingLabel(staleAccount.limits)}`
-                : headline
-                  ? ` · ${headline.detail}`
-                  : ""}
-            </span>
-          </div>
-          <h2 className="usage-limits-conclusion">
-            {staleAccount ? (
-              quotaReadingLabel(staleAccount.limits)
-            ) : headline ? (
-              <>
-                {headline.lead}
-                {headline.figure ? <em>{headline.figure}</em> : null}
-              </>
-            ) : pools.some((p) => pooledQuotaForecastState(t3LimitWindows(p), now) === "early") ? (
-              uiText("Some quota may run out before it resets")
-            ) : pools.length === 0 ? (
-              uiText("Quota is not available yet")
-            ) : (
-              uiText("Weekly quota and reset times")
-            )}
-          </h2>
+          {pools.length > 0 ? (
+            <h2 className="usage-limits-conclusion">
+              {staleAccount ? (
+                quotaReadingLabel(staleAccount.limits)
+              ) : headline ? (
+                <>
+                  {headline.lead}
+                  {headline.figure ? <em>{headline.figure}</em> : null}
+                </>
+              ) : pools.some(
+                  (p) => pooledQuotaForecastState(t3LimitWindows(p), now) === "early",
+                ) ? (
+                uiText("Some quota may run out before it resets")
+              ) : pools.length === 0 ? (
+                uiText("Quota is not available yet")
+              ) : (
+                uiText("Weekly quota and reset times")
+              )}
+            </h2>
+          ) : null}
         </div>
         {refreshControl}
       </div>
@@ -2664,7 +2540,7 @@ export function UsageLimitsPooled({
               <div className="min-w-0 space-y-1">
                 <h2 className="text-sm font-medium">{link.label}</h2>
                 <p className="text-xs break-words text-muted-foreground">
-                  {link.accounts.join(", ")}
+                  {link.accounts.map(maskQuotaEmail).join(", ")}
                 </p>
                 {link.url !== CHATGPT_USAGE_URL && link.message ? (
                   <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>

@@ -68,12 +68,17 @@ it("shows WorkBuddy credits alongside the existing Magpie Codex summary", () => 
   const [codex, workBuddy] = collectHttpQuotaSources(presentations);
   expect(codex?.label).toBe("Magpie 智能");
   expect(buildHttpQuotaSourceCardModel(codex!)).toEqual({
-    summary: "11/14 个账号有额度",
+    pool: { total: 14, available: 11 },
+    pending: 0,
+    creditTotal: null,
+    accountCount: 1,
     creditWindows: null,
   });
   expect(workBuddy?.label).toBe("WorkBuddy");
   expect(buildHttpQuotaSourceCardModel(workBuddy!, "en-US")).toMatchObject({
-    summary: "2 accounts · 6,953 credits left · 1 awaiting update",
+    accountCount: 2,
+    pending: 1,
+    creditTotal: "6,953",
     creditWindows: [
       {
         label: "Monthly credits",

@@ -3387,6 +3387,7 @@
   "890c34762a621a66": "Öppna överordnad tråd: {title}",
   "7514746d2bd43a1c": "Trådtitel",
   "ab42a6d2ab6073d9": "Trådåtgärder för {title}",
+  "f8d6e9a1a2870a5c": "Filutforskare",
   "703b05c595a6ff1e": "Waiting for your approval",
   "5d535e73a72f02ae": "Waiting for your answer",
   "1c983a010570cdbb": [
@@ -5564,7 +5565,6 @@
   "bb60a3700a8053c6": "Fler träffar finns. Förfina sökningen.",
   "ffe1f2305d0a274d": "Läser in filer…",
   "723d88a5fa7e2fdd": "Inga matchande filer.",
-  "f8d6e9a1a2870a5c": "Filutforskare",
   "109edd252917113b": "Ändra storlek på filutforskaren",
   "37cbd2ecc659a007": "Fil",
   "b5188f172f59ca79": "Den här anslutningen kan inte läsa värdens filer.",
@@ -12222,6 +12222,8 @@
       "v": "v"
     }
   ],
+  "fc4cfca8849f4a80": "{count, plural, one {# konto} other {# konton}}",
+  "41e5ecfaf14d3e7a": "{count, plural, one {# konto, {available} tillgängliga} other {# konton, {available} tillgängliga}}",
   "8a3c9854d8c970eb": "Subscription quota",
   "b4e596eac0ddaa79": "Just updated",
   "d1e7b9f985e00d30": "Updated {minutes}m ago",
@@ -12235,6 +12237,10 @@
   "a01c358de99da345": "Återställs {resetsAt} · {resetsIn}",
   "93b30237a69f3fc4": "Återställs {resetsAt}",
   "59e6cdf357f52c19": "Linjen visar var jämn förbrukning skulle ligga.",
+  "fff6791bd631b32b": "Kontopool för Codex",
+  "c7d1e9c9bd97d52d": "Per månad",
+  "817eea6c5d57d3ab": "Extra",
+  "e23952012eda3873": "{count, plural, one {# konto väntar på uppdatering} other {# konton väntar på uppdatering}}",
   "61571f4542da9903": "{count, plural, one {{formatted} session} other {{formatted} sessioner}}",
   "3abf045a6c75e67f": "Visa kortet ovanför ↑",
   "1c9d860be42b1c02": "Utdata",

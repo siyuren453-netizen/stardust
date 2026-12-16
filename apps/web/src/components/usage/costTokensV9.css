@@ -247,7 +247,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   position: relative;
   min-height: 24px;
   padding: 5px 9px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--fg-2);
   border-radius: 8px;
@@ -270,7 +270,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   height: 28px;
   padding: 0 10px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 550;
   background: var(--fill);
   color: var(--fg);
@@ -316,7 +316,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 
 [data-ctv9-root] [data-ctv9="card-sub"] {
   font-weight: 400;
-  font-size: 11.8px;
+  font-size: 12px;
   color: var(--fg-2);
 }
 
@@ -331,7 +331,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   height: 21px;
   padding: 0 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -408,7 +408,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="hero-big-num"] {
-  font-size: 46px;
+  font-size: 26px;
   font-weight: 760;
   letter-spacing: -0.04em;
   line-height: 1.04;
@@ -440,7 +440,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   border-radius: 12px;
   background: var(--surface-2);
   border: 0.5px solid var(--hair);
-  font-size: 11.8px;
+  font-size: 12px;
   color: var(--fg-2);
 }
 
@@ -491,7 +491,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fg-2);
   margin-top: 8px;
 }
@@ -594,7 +594,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   }
 
   [data-ctv9-root] [data-ctv9="hero-big-num"] {
-    font-size: 34px;
+    font-size: 26px;
   }
 
   [data-ctv9-root] [data-ctv9="hero-chart-svg"] {
@@ -697,7 +697,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="prov-meta"] {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-2);
   margin-top: 1px;
 }
@@ -732,12 +732,12 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="prov-right-sub"] {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-2);
 }
 
 [data-ctv9-root] [data-ctv9="prov-io-label"] {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--fg-3);
   margin-bottom: 3px;
   white-space: nowrap;
@@ -803,7 +803,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="tok-split-share"] {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-2);
   min-width: 36px;
   text-align: right;
@@ -818,7 +818,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fg-2);
 }
 
@@ -861,7 +861,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="beui-insight-toggle"] {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--fg-2);
 }
@@ -915,7 +915,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="tok-formula"] {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fg-2);
   line-height: 1.5;
 }
@@ -935,13 +935,13 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="hm-axis-lbl"] {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--fg-3);
   text-align: center;
 }
 
 [data-ctv9-root] [data-ctv9="hm-lbl"] {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--fg-3);
   text-align: right;
   padding-right: 4px;
@@ -1014,7 +1014,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-2);
   margin-top: 12px;
   padding-top: 10px;
@@ -1025,7 +1025,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-2);
   padding: 3px 8px;
   border-radius: 8px;
@@ -1048,7 +1048,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 
 [data-ctv9-root] [data-ctv9="rank-table"] th {
   text-align: left;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--fg-3);
   padding: 7px 6px;
@@ -1117,7 +1117,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   margin-top: 8px;
   padding: 6px 8px;
   border-radius: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fg-2);
   text-align: center;
   transition:

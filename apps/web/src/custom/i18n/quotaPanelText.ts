@@ -6,6 +6,7 @@ import { isChineseLocale } from "~/i18n/customLocale";
 const QUOTA_PANEL_ZH_CN = {
   // Topbar & headers
   Quota: "额度",
+  "Codex account pool": "Codex 账号池",
   "Quota advice": "额度建议",
   "Average remaining quota": "平均剩余额度",
   "Account quotas": "账号额度",

@@ -3387,6 +3387,7 @@
   "890c34762a621a66": "Abrir a thread principal: {title}",
   "7514746d2bd43a1c": "Título da thread",
   "ab42a6d2ab6073d9": "Ações da thread {title}",
+  "f8d6e9a1a2870a5c": "Explorador de arquivos",
   "703b05c595a6ff1e": "Waiting for your approval",
   "5d535e73a72f02ae": "Waiting for your answer",
   "1c983a010570cdbb": [
@@ -5563,7 +5564,6 @@
   "bb60a3700a8053c6": "Há mais resultados. Refine sua pesquisa.",
   "ffe1f2305d0a274d": "Carregando arquivos…",
   "723d88a5fa7e2fdd": "Nenhum arquivo correspondente.",
-  "f8d6e9a1a2870a5c": "Explorador de arquivos",
   "109edd252917113b": "Redimensionar o explorador de arquivos",
   "37cbd2ecc659a007": "Arquivo",
   "b5188f172f59ca79": "Esta conexão não pode ler arquivos do host.",
@@ -12214,6 +12214,8 @@
       "v": "v"
     }
   ],
+  "fc4cfca8849f4a80": "{count, plural, one {# conta} other {# contas}}",
+  "41e5ecfaf14d3e7a": "{count, plural, one {# conta, {available} disponíveis} other {# contas, {available} disponíveis}}",
   "8a3c9854d8c970eb": "Subscription quota",
   "b4e596eac0ddaa79": "Just updated",
   "d1e7b9f985e00d30": "Updated {minutes}m ago",
@@ -12227,6 +12229,10 @@
   "a01c358de99da345": "Redefine {resetsAt} · {resetsIn}",
   "93b30237a69f3fc4": "Redefine {resetsAt}",
   "59e6cdf357f52c19": "A linha mostra onde estaria um consumo uniforme.",
+  "fff6791bd631b32b": "Grupo de contas do Codex",
+  "c7d1e9c9bd97d52d": "Mensal",
+  "817eea6c5d57d3ab": "Extra",
+  "e23952012eda3873": "{count, plural, one {# conta aguardando atualização} other {# contas aguardando atualização}}",
   "61571f4542da9903": "{count, plural, one {{formatted} sessão} other {{formatted} sessões}}",
   "3abf045a6c75e67f": "Mostrar cartão acima ↑",
   "1c9d860be42b1c02": "Saída",

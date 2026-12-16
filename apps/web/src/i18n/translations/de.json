@@ -3388,6 +3388,7 @@
   "890c34762a621a66": "Übergeordneten Thread öffnen: {title}",
   "7514746d2bd43a1c": "Thread-Titel",
   "ab42a6d2ab6073d9": "Thread-Aktionen für {title}",
+  "f8d6e9a1a2870a5c": "Datei-Explorer",
   "703b05c595a6ff1e": "Waiting for your approval",
   "5d535e73a72f02ae": "Waiting for your answer",
   "1c983a010570cdbb": [
@@ -5564,7 +5565,6 @@
   "bb60a3700a8053c6": "Weitere Treffer verfügbar. Verfeinere deine Suche.",
   "ffe1f2305d0a274d": "Dateien werden geladen…",
   "723d88a5fa7e2fdd": "Keine passenden Dateien.",
-  "f8d6e9a1a2870a5c": "Datei-Explorer",
   "109edd252917113b": "Größe des Datei-Explorers ändern",
   "37cbd2ecc659a007": "Datei",
   "b5188f172f59ca79": "Diese Verbindung kann keine Host-Dateien lesen.",
@@ -12215,6 +12215,8 @@
       "v": "v"
     }
   ],
+  "fc4cfca8849f4a80": "{count, plural, one {# Konto} other {# Konten}}",
+  "41e5ecfaf14d3e7a": "{count, plural, one {# Konto, {available} verfügbar} other {# Konten, {available} verfügbar}}",
   "8a3c9854d8c970eb": "Subscription quota",
   "b4e596eac0ddaa79": "Just updated",
   "d1e7b9f985e00d30": "Updated {minutes}m ago",
@@ -12228,6 +12230,10 @@
   "a01c358de99da345": "Zurückgesetzt {resetsAt} · {resetsIn}",
   "93b30237a69f3fc4": "Zurückgesetzt {resetsAt}",
   "59e6cdf357f52c19": "Die Linie zeigt, wo gleichmäßiger Verbrauch läge.",
+  "fff6791bd631b32b": "Codex-Kontopool",
+  "c7d1e9c9bd97d52d": "Monatlich",
+  "817eea6c5d57d3ab": "Zusätzlich",
+  "e23952012eda3873": "{count, plural, one {# Konto wartet auf Aktualisierung} other {# Konten warten auf Aktualisierung}}",
   "61571f4542da9903": "{count, plural, one {{formatted} Sitzung} other {{formatted} Sitzungen}}",
   "3abf045a6c75e67f": "Karte oben anzeigen ↑",
   "1c9d860be42b1c02": "Ausgabe",

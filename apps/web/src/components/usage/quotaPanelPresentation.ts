@@ -80,6 +80,14 @@ export interface QuotaAccountIdentity {
 }
 
 /** Shortens display names inside the quota panel only; stored settings stay untouched. */
+export function maskQuotaEmail(value: string): string {
+  return value.replace(
+    /([^\s@,<>]+)@([^\s@,<>]+)/gu,
+    (_, local: string, domain: string) =>
+      `${local.slice(0, Math.min(5, Math.max(1, local.length - 2)))}•••@${domain}`,
+  );
+}
+
 export function formatQuotaAccountIdentity(input: {
   readonly displayName?: string | null | undefined;
   readonly email?: string | null | undefined;
@@ -88,9 +96,9 @@ export function formatQuotaAccountIdentity(input: {
   readonly fallbackKey: string;
 }): QuotaAccountIdentity {
   const rawDisplay = input.displayName?.trim() || "";
-  const rawEmailPrefix = input.email?.trim().split("@")[0] || "";
+  const email = input.email?.trim();
   const fullName = rawDisplay || input.email?.trim() || input.driverLabel || input.fallbackKey;
-  let name = rawDisplay || rawEmailPrefix || input.driverLabel || input.fallbackKey;
+  let name = rawDisplay || email || input.driverLabel || input.fallbackKey;
 
   const prefixCandidates = ["Codex", "ChatGPT"];
   if (input.driverLabel && !prefixCandidates.includes(input.driverLabel)) {
@@ -115,7 +123,7 @@ export function formatQuotaAccountIdentity(input: {
   if (withoutSpeed) name = withoutSpeed;
 
   const plan = planFromName ?? normalizePlanToken(input.plan ?? undefined);
-  return { name, plan, fullName };
+  return { name: maskQuotaEmail(name), plan, fullName };
 }
 
 export function quotaWindowDisplayTitle(

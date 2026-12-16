@@ -23,7 +23,7 @@ export const METRIC_OPTIONS = [
   {
     value: "limits",
     get label() {
-      return uiText("Limits");
+      return quotaPanelText("Quota");
     },
     command: "usage.limits",
   },

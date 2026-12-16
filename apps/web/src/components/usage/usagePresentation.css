@@ -2118,10 +2118,10 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   .usage-ribbon .usage-kpi-value strong {
     font-size: 27px;
   }
-  .usage-breadcrumb {
-    padding: 3px;
-    border-radius: 9px;
-    background: color-mix(in srgb, var(--muted) 50%, transparent);
+  .usage-breadcrumb h1 {
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.25;
   }
   .usage-refresh-button[data-icon-only] {
     width: 30px;
@@ -4019,5 +4019,30 @@ button.usage-card-pool-item:hover {
 @keyframes usage-dot-pop {
   from {
     transform: scale(0);
+  }
+}
+
+html:root[data-theme-id="stardust"] [data-usage-page] {
+  background: var(--glimmer-bg);
+  font-variant-numeric: tabular-nums;
+  [data-slot="workspace-page-container"] {
+    padding: 24px;
+    max-width: 1120px;
+  }
+  [data-usage-card]:not(.usage-limit-ring-card, [data-quota-provider]) {
+    background: var(--card);
+    border-radius: var(--radius-group);
+    border: 0;
+    box-shadow: none;
+    padding: 16px;
+  }
+  .usage-section-title {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  @media (max-width: 640px) {
+    [data-slot="workspace-page-container"] {
+      padding: 12px;
+    }
   }
 }

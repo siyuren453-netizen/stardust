@@ -394,10 +394,10 @@ describe("shared desktop shell", () => {
     await act(async () => {
       await router.navigate({ to: "/usage" as never });
     });
-    await expect.element(page.getByRole("heading", { name: "Usage" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Quota" })).toBeVisible();
     await expect.element(page.getByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
     const usagePage = wrapper.querySelector<HTMLElement>("[data-usage-page]")!;
-    expect(usagePage.textContent).toContain("Limits");
+    expect(usagePage.textContent).toContain("Quota");
     await expect.element(page.getByRole("button", { name: "Refresh limits" })).toBeVisible();
     await userEvent.keyboard("t");
     await expect.element(page.getByRole("button", { name: "Refresh usage" })).toBeVisible();

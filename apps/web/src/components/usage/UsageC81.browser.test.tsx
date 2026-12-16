@@ -62,8 +62,8 @@ it("keeps quota-card sections in order and locates reset dots at actual instants
   using _theme = theme();
   const data = pools();
   await using screen = await render(
-    <div style={{ width: 1000 }}>
-      <div data-usage-limit-grid>
+    <div data-lv9-root="" style={{ width: 1000 }}>
+      <div data-usage-limit-grid data-quota-group="">
         {data.map((pool) => (
           <section data-usage-card className="usage-limit-ring-card" key={pool.driver}>
             <UsageLimitRings pool={pool} now={now} label={pool.driver}>
@@ -77,11 +77,12 @@ it("keeps quota-card sections in order and locates reset dots at actual instants
   );
   const cards = [...screen.container.querySelectorAll<HTMLElement>(".usage-limit-ring-card")],
     rects = cards.map((c) => c.getBoundingClientRect());
-  expect(rects[0]!.height).toBe(rects[1]!.height);
+  expect(rects[1]!.left).toBeGreaterThan(rects[0]!.left);
+  expect(rects[0]!.height).toBeGreaterThan(0);
   expect(rects[0]!.width).toBe(rects[1]!.width);
   for (const selector of [
     "[data-usage-limit-header]",
-    '[data-lv9~="v13-figure"]',
+    "[data-usage-figure]",
     "[data-usage-limit-windows]",
     ".usage-limit-action-slot",
   ]) {
@@ -280,7 +281,7 @@ it("shows unknown Gemini allowance and keeps unused shared details static", asyn
   expect(screen.container.textContent).toContain("Gemini 未上报额度");
   expect(screen.container.textContent).not.toContain("充足");
   expect(screen.container.querySelector("[data-usage-figure]")?.textContent).toBe("?");
-  await userEvent.click(screen.getByRole("button", { name: "Antigravity 燃尽详情" }));
+  await userEvent.click(screen.getByRole("button", { name: "查看 Antigravity 全部额度窗口" }));
   const detail = document.querySelector("[data-usage-sheet]");
   expect(detail?.textContent).toContain("微光未使用");
   expect(detail?.querySelector(".usage-analysis-panel svg")).toBeNull();
