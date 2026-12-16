@@ -30,6 +30,8 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "../safeMode.ts";
+import { startAfterCrashes } from "../safeMode.testkit.ts";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -530,6 +532,23 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect("pauses transcript scans in safe mode and resumes without rebuilding the service", () =>
+    Effect.gen(function* () {
+      const { home, settings, transcript } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 23)));
+      yield* Effect.gen(function* () {
+        const mode = yield* startAfterCrashes();
+        const usage = yield* UsageService.make.pipe(Effect.provideService(SafeMode.SafeMode, mode));
+        const error = yield* usage.readSummary(WINDOW).pipe(Effect.flip);
+        assert.equal(error.reason, "scanFailed");
+        assert.include(error.detail, "safe mode");
+        yield* mode.exit;
+        assert.equal(totalOutputTokens(yield* usage.readSummary(WINDOW)), 23);
+        yield* usage.awaitPersisted;
+      }).pipe(Effect.provide(layerService({ prefix: "safe-mode", home, settings })));
+    }),
+  );
+
   it.effect("totals usage per T3 project from provider thread bindings", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

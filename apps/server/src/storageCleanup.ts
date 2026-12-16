@@ -31,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "./safeMode.ts";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -336,6 +337,7 @@ export class StorageCleanup extends Context.Service<
 >()("t3/storageCleanup") {}
 
 const make = Effect.gen(function* () {
+  const safeMode = yield* SafeMode.SafeMode;
   const maintenance = yield* Semaphore.make(1);
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* Settings.ServerSettingsService;
@@ -2133,6 +2135,18 @@ const make = Effect.gen(function* () {
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
     trigger: StorageCleanupReport["trigger"],
   ) {
+    if (yield* safeMode.active) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      return {
+        trigger,
+        startedAt: now,
+        finishedAt: now,
+        entries: [],
+        counts: { removed: 0, kept: 0, failed: 0 },
+        bytesFreed: 0,
+        omittedCount: 0,
+      } satisfies StorageCleanupReport;
+    }
     const deletionsAtStart = deletions;
     const now = yield* Clock.currentTimeMillis;
     const serverSettings = yield* settingsService.getSettings;
@@ -2355,7 +2369,8 @@ const make = Effect.gen(function* () {
     const events = engine.streamDomainEvents;
     let lastSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     yield* forkParked(
-      requestSweep.pipe(
+      safeMode.awaitExit.pipe(
+        Effect.andThen(requestSweep),
         Effect.andThen(worker.drain),
         Effect.repeat(Schedule.spaced("1 hour")),
         Effect.asVoid,

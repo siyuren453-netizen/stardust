@@ -24,6 +24,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "../safeMode.ts";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -241,6 +242,7 @@ export class UsageService extends Context.Service<
 >()("t3/usage/UsageService") {}
 
 const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePricing: boolean) {
+  const safeMode = yield* SafeMode.SafeMode;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
@@ -1446,6 +1448,12 @@ const makeUsageService = Effect.fn("UsageService.make")(function* (allowRemotePr
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
     requested: UsageSummaryInput,
   ) {
+    if (yield* safeMode.active) {
+      return yield* new UsageReadError({
+        reason: "scanFailed",
+        detail: "Usage history is paused in safe mode.",
+      });
+    }
     const { modelFilter: requestedFilter, ...unfiltered } = requested;
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };

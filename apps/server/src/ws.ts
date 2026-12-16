@@ -25,6 +25,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "./safeMode.ts";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -96,6 +97,7 @@ import {
   type RelayClientInstallProgressEvent,
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
+  type ServerSafeMode,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
   serverProviderDeltas,
@@ -354,7 +356,12 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
 
 export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
-  liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
+  liveUpdates: Stream.Stream<
+    | ServerConfigStreamEvent
+    | { readonly type: "safeModeExited"; readonly safeMode: ServerSafeMode },
+    E,
+    R
+  >,
   launcher: EditorDiscovery,
   remoteOpenTargets: RemoteOpenTargets.RemoteOpenTargets["Service"],
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
@@ -398,6 +405,10 @@ export const withLateConfigDiscovery = <E, R>(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
+          case "safeModeExited": {
+            const next = { ...current, safeMode: event.safeMode };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
           case "editorsResolved": {
             const {
               availableEditors: _editors,
@@ -1498,6 +1509,7 @@ export const layerWsRpc = (
       const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
       const npmRelease = yield* NpmRelease.NpmRelease;
       const config = yield* ServerConfig.ServerConfig;
+      const safeMode = yield* SafeMode.SafeMode;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const storagePlatform = yield* HostProcess.Platform;
@@ -1841,6 +1853,7 @@ export const layerWsRpc = (
         return {
           environment,
           auth,
+          safeMode: yield* safeMode.status,
           cwd: config.cwd,
           hostname: yield* HostProcess.Hostname,
           keybindingsConfigPath: config.keybindingsConfigPath,
@@ -2386,6 +2399,7 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
           ),
+        [WS_METHODS.serverExitSafeMode]: () => safeMode.exit,
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>
@@ -3645,7 +3659,20 @@ export const layerWsRpc = (
                   : config;
               const updates = withLateConfigDiscovery(
                 initialConfig,
-                liveUpdates,
+                initialConfig.safeMode.active
+                  ? Stream.merge(
+                      liveUpdates,
+                      Stream.fromEffect(
+                        safeMode.awaitExit.pipe(
+                          Effect.andThen(safeMode.status),
+                          Effect.map((status) => ({
+                            type: "safeModeExited" as const,
+                            safeMode: status,
+                          })),
+                        ),
+                      ),
+                    )
+                  : liveUpdates,
                 externalLauncher,
                 {
                   resolveTargets: () => Fiber.join(remoteTargets),

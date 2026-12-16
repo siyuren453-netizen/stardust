@@ -3,6 +3,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "../safeMode.ts";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -45,6 +46,7 @@ const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const safeMode = yield* SafeMode.SafeMode;
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -179,6 +181,7 @@ const make = Effect.gen(function* () {
 
   yield* forkParked(
     Effect.sleep(firstCompactionDelay).pipe(
+      Effect.andThen(safeMode.awaitExit),
       Effect.andThen(
         compact.pipe(
           Effect.andThen(publishStatus),
@@ -190,6 +193,7 @@ const make = Effect.gen(function* () {
   yield* forkParked(
     publishStatus.pipe(
       Effect.andThen(Effect.sleep("1 minute")),
+      Effect.andThen(safeMode.awaitExit),
       Effect.andThen(
         reclaim.pipe(Effect.andThen(publishStatus), Effect.repeat(Schedule.spaced("1 minute"))),
       ),

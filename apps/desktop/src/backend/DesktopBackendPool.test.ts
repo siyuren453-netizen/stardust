@@ -279,6 +279,10 @@ const makeUpdateMarkerFixture = () =>
           (path === runtimePath ? Deferred.succeed(runtimeChecked, undefined) : Effect.void).pipe(
             Effect.andThen(Effect.sync(() => files.get(path) ?? "")),
           ),
+        writeFileString: (path, contents) =>
+          Effect.sync(() => {
+            files.set(path, contents);
+          }),
         remove: (path) =>
           Effect.sync(() => {
             removed.push(path);
@@ -392,6 +396,27 @@ describe("DesktopBackendPool", () => {
         yield* TestClock.adjust(Duration.millis(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS));
         assert.equal(fixture.files.get(markerPath), replacement);
         assert.deepEqual(fixture.removed, []);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect.each([123, 999])("marks only the requested backend stop for recorded pid %s", (pid) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeUpdateMarkerFixture();
+      yield* Effect.gen(function* () {
+        const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+        yield* primary.start;
+        yield* Deferred.succeed(fixture.allowReady, undefined);
+        yield* Queue.take(fixture.readyRuns);
+        fixture.files.set(
+          "/test-home/userdata/safe-mode.json",
+          JSON.stringify({ running: { pid, ownerId: "current" } }),
+        );
+        yield* primary.stop();
+        assert.equal(
+          fixture.files.get("/test-home/userdata/desktop-backend-stop"),
+          pid === 123 ? "current" : undefined,
+        );
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

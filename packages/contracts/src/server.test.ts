@@ -7,6 +7,7 @@ import {
   OtlpEndpointCheckInput,
   resolveEnvironmentMachineKind,
   ServerConfigProviderStatusDeltasPayload,
+  ServerConfig,
   ServerObservability,
   ServerProvider,
   serverProviderDeltas,
@@ -41,6 +42,13 @@ describe("ServerProvider", () => {
       );
       expect(decodeServerProvider(wire)).toEqual(decoded);
     }
+  });
+});
+
+describe("ServerConfig", () => {
+  it("defaults safe mode for older servers", () => {
+    const decode = Schema.decodeUnknownSync(ServerConfig.fields.safeMode);
+    expect(decode(undefined)).toEqual({ active: false, disabledFeatures: [] });
   });
 });
 

@@ -26,6 +26,7 @@ import { ClientActivityReportInput } from "../background.ts";
 import { KeybindingsConfigError } from "../keybindings.ts";
 import { ProviderInstanceMutation } from "../providerInstance.ts";
 import {
+  ServerSafeMode,
   ServerConfigStreamEvent,
   DesktopUpdateCommitInput,
   OtlpEndpointCheckInput,
@@ -87,6 +88,12 @@ export const WsServerRemoveKeybindingRpc = Rpc.make(WS_METHODS.serverRemoveKeybi
   payload: ServerRemoveKeybindingInput,
   success: ServerRemoveKeybindingResult,
   error: Schema.Union([KeybindingsConfigError, EnvironmentAuthorizationError]),
+});
+
+export const WsServerExitSafeModeRpc = Rpc.make(WS_METHODS.serverExitSafeMode, {
+  payload: Schema.Struct({}),
+  success: ServerSafeMode,
+  error: EnvironmentAuthorizationError,
 });
 
 export const WsServerProbeRpc = Rpc.make(WS_METHODS.serverProbe, {

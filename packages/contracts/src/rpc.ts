@@ -39,6 +39,7 @@ export const WsRpcGroup = RpcGroup.make(
   issues.WsIssueTrackersConnectRpc,
   issues.WsIssueTrackersBindProjectRpc,
   access.WsGuestShareCreateRpc,
+  server.WsServerExitSafeModeRpc,
   server.WsServerProbeRpc,
   server.WsServerGetConfigRpc,
   providers.WsServerRefreshProvidersRpc,

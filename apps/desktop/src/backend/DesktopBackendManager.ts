@@ -275,6 +275,7 @@ export interface BackendInstanceSpec {
   readonly trackProcess?: TrackBackendProcess;
   /** Receives the ready run's URL and pid; reading current config could race a subsequent restart. */
   readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
+  readonly onStopRequested?: (pid: number) => Effect.Effect<void>;
   readonly onShutdown?: () => Effect.Effect<void>;
   readonly onPreflightFailed?: (failure: PreflightFailure) => Effect.Effect<boolean>;
   readonly onRestartExhausted?: () => Effect.Effect<void>;
@@ -1276,6 +1277,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
       onNone: () => Effect.void,
       // The enclosing operation owns the span for this inline handler.
       onSome: Effect.fnUntraced(function* (run) {
+        if (!run.exitObserved && Option.isSome(run.pid)) {
+          yield* spec.onStopRequested?.(run.pid.value) ?? Effect.void;
+        }
         yield* closeRun(run, parentScope, options);
         const cleanup = yield* mutex.withPermits(1)(
           SubscriptionRef.modify(

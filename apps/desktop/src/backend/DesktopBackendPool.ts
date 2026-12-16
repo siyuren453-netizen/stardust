@@ -1,4 +1,5 @@
 import {
+  DESKTOP_BACKEND_STOP_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
 } from "@t3tools/contracts";
@@ -63,6 +64,14 @@ const makeRecovery = Effect.gen(function* () {
 export const recoverLocalBackend = makeRecovery.pipe(
   Effect.flatMap((recovery) =>
     recovery === undefined ? Effect.void : Effect.promise((signal) => recovery.recover(signal)),
+  ),
+);
+
+const decodeCrashRecord = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      running: Schema.Struct({ pid: Schema.Int, ownerId: Schema.String }),
+    }),
   ),
 );
 
@@ -268,6 +277,22 @@ export const layer = Layer.effect(
       // Resolve lazily: startup loads persisted settings after pool initialization.
       label: configuration.resolvePrimaryLabel,
       configResolve: configuration.resolvePrimary,
+      // Windows force-terminates the process tree. A slow POSIX shutdown can also exceed the grace period.
+      onStopRequested: (pid) =>
+        fileSystem
+          .readFileString(environment.path.join(environment.stateDir, "safe-mode.json"))
+          .pipe(
+            Effect.flatMap(decodeCrashRecord),
+            Effect.flatMap(({ running }) =>
+              running.pid === pid
+                ? fileSystem.writeFileString(
+                    environment.path.join(environment.stateDir, DESKTOP_BACKEND_STOP_MARKER_FILE),
+                    running.ownerId,
+                  )
+                : Effect.void,
+            ),
+            Effect.ignore,
+          ),
       ...(recovery === undefined
         ? {}
         : {

@@ -2,6 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as SafeMode from "./safeMode.ts";
+import { startAfterCrashes } from "./safeMode.testkit.ts";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -695,6 +697,26 @@ const runCleanupTest = <A, E>(
     | Scope.Scope
   >,
 ) => effect.pipe(Effect.provide(cleanupTestLayer));
+
+it.effect("safe mode skips cleanup work and releases the pending startup sweep on exit", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const mode = yield* startAfterCrashes();
+      const fixture = yield* cleanupFixture().pipe(Effect.provideService(SafeMode.SafeMode, mode));
+      yield* fixture.activate(Stream.empty);
+      const report = yield* fixture.service.runNow;
+      expect(report.entries).toEqual([]);
+      expect(fixture.snapshotReads()).toBe(0);
+      expect(yield* fixture.service.latestReport).toBeNull();
+      yield* mode.exit;
+      yield* fixture.service.reports.pipe(
+        Stream.filter((value) => value !== null),
+        Stream.runHead,
+      );
+      expect(fixture.snapshotReads()).toBeGreaterThan(0);
+    }),
+  ),
+);
 
 const legacyCheckpointRef = (threadId: string, turn: number) =>
   `refs/t3/checkpoints/${Base64Url.encode(threadId)}/turn/${turn}`;
