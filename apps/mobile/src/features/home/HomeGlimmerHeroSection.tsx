@@ -9,6 +9,7 @@ import { useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
+import { formatHomeProjectMachineLabel } from "./glimmerHomeHero";
 import { HomeAttentionCard } from "./HomeAttentionCard";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
@@ -112,7 +113,7 @@ function ActivityRow(props: {
           </AppText>
           <View className="flex-row items-center gap-2">
             <AppText numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-secondary">
-              {props.machineLabel ? `${props.project} · ${props.machineLabel}` : props.project}
+              {formatHomeProjectMachineLabel(props.project, props.machineLabel)}
             </AppText>
             {props.model ? (
               <>

@@ -152,8 +152,12 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
         }
       : action;
   })();
+  const isPullRequestAction =
+    quickAction.kind === "open_pr" ||
+    (quickAction.kind === "run_action" &&
+      (quickAction.action === "create_pr" || quickAction.action === "commit_push_pr"));
   const gatedQuickAction =
-    quickAction.kind === "open_pr" && !pullRequestsEnabled
+    isPullRequestAction && !pullRequestsEnabled
       ? { ...quickAction, disabled: true, hint: gt("Pull requests are disabled on this computer.") }
       : quickAction;
 

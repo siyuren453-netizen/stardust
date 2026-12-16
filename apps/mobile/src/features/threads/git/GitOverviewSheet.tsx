@@ -180,7 +180,10 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const menuItems = isRepo ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote, m) : [];
 
   const sheetMenuItems = menuItems
-    .filter((item) => pullRequestsEnabled || item.kind !== "open_pr")
+    .filter(
+      (item) =>
+        pullRequestsEnabled || (item.kind !== "open_pr" && item.dialogAction !== "create_pr"),
+    )
     .map((item) => ({
       item: {
         ...item,

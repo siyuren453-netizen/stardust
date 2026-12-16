@@ -15,6 +15,7 @@ import { Pressable, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import { relativeTime } from "../../lib/time";
+import { formatHomeProjectMachineLabel } from "./glimmerHomeHero";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { useEnvironmentScope } from "../../state/session";
 import {
@@ -149,7 +150,7 @@ function RequestCard(
       </View>
       {props.project ? (
         <AppText className="text-sm text-foreground-secondary" numberOfLines={1}>
-          {props.machineLabel ? `${props.project} · ${props.machineLabel}` : props.project}
+          {formatHomeProjectMachineLabel(props.project, props.machineLabel)}
         </AppText>
       ) : null}
       <View className="flex-row flex-wrap items-center gap-1">

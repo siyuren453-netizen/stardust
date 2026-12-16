@@ -12,8 +12,19 @@ export function useThreadOptionalFeature(
     environmentId == null
       ? undefined
       : environments.find((item) => item.environmentId === String(environmentId));
-  return (
-    environment?.connection.phase === "connected" &&
-    environment.serverConfig?.settings[feature] === true
+  return isThreadOptionalFeatureEnabled(
+    environment?.connection.phase === "connected",
+    environment?.serverConfig?.settings,
+    feature,
   );
+}
+
+export function isThreadOptionalFeatureEnabled(
+  connected: boolean,
+  settings:
+    | { readonly pullRequestsEnabled?: boolean; readonly issuesEnabled?: boolean }
+    | undefined,
+  feature: ThreadOptionalFeature,
+): boolean {
+  return connected && settings?.[feature] === true;
 }
