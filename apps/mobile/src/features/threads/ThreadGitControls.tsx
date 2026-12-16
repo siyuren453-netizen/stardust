@@ -32,6 +32,7 @@ import {
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { compactMenuBranchLabel } from "./ThreadGitControls.logic";
 import { useThreadOptionalFeature } from "./thread-optional-features";
+import { isPullRequestActionAllowed } from "./thread-optional-feature-gate";
 
 function compactMenuStatus(gitStatus: VcsStatusResult | null, resolve: MessageResolver): string {
   if (!gitStatus) {
@@ -153,11 +154,16 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       : action;
   })();
   const isPullRequestAction =
-    quickAction.kind === "open_pr" ||
-    (quickAction.kind === "run_action" &&
-      (quickAction.action === "create_pr" || quickAction.action === "commit_push_pr"));
+    quickAction.kind === "open_pr"
+      ? "open_pr"
+      : quickAction.kind === "run_action" && quickAction.action === "create_pr"
+        ? "create_pr"
+        : quickAction.kind === "run_action" && quickAction.action === "commit_push_pr"
+          ? "commit_push_pr"
+          : null;
   const gatedQuickAction =
-    isPullRequestAction && !pullRequestsEnabled
+    isPullRequestAction !== null &&
+    !isPullRequestActionAllowed(pullRequestsEnabled, isPullRequestAction)
       ? { ...quickAction, disabled: true, hint: gt("Pull requests are disabled on this computer.") }
       : quickAction;
 

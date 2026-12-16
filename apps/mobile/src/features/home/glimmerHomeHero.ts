@@ -55,7 +55,7 @@ export function formatHomeProjectMachineLabel(
   machine: string | null | undefined,
 ): string {
   const label = machine?.trim();
-  return label ? `${project} · ${label}` : project;
+  return label && !project.includes("·") ? `${project} · ${label}` : project;
 }
 
 function readEnvironmentLabel(

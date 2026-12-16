@@ -1,7 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useEnvironments } from "../../state/environments";
+import {
+  isThreadOptionalFeatureEnabled,
+  type ThreadOptionalFeature,
+} from "./thread-optional-feature-gate";
 
-export type ThreadOptionalFeature = "pullRequestsEnabled" | "issuesEnabled";
+export type { ThreadOptionalFeature } from "./thread-optional-feature-gate";
+export { isThreadOptionalFeatureEnabled } from "./thread-optional-feature-gate";
 
 export function useThreadOptionalFeature(
   environmentId: EnvironmentId | string | null | undefined,
@@ -17,14 +22,4 @@ export function useThreadOptionalFeature(
     environment?.serverConfig?.settings,
     feature,
   );
-}
-
-export function isThreadOptionalFeatureEnabled(
-  connected: boolean,
-  settings:
-    | { readonly pullRequestsEnabled?: boolean; readonly issuesEnabled?: boolean }
-    | undefined,
-  feature: ThreadOptionalFeature,
-): boolean {
-  return connected && settings?.[feature] === true;
 }

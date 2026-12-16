@@ -43,6 +43,7 @@ import {
 } from "../../../state/thread-repository-pins";
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useThreadOptionalFeature } from "../thread-optional-features";
+import { isPullRequestActionAllowed } from "../thread-optional-feature-gate";
 import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../../state/use-selected-thread-git-state";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
@@ -180,9 +181,12 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const menuItems = isRepo ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote, m) : [];
 
   const sheetMenuItems = menuItems
-    .filter(
-      (item) =>
-        pullRequestsEnabled || (item.kind !== "open_pr" && item.dialogAction !== "create_pr"),
+    .filter((item) =>
+      item.kind === "open_pr"
+        ? isPullRequestActionAllowed(pullRequestsEnabled, "open_pr")
+        : item.dialogAction === "create_pr"
+          ? isPullRequestActionAllowed(pullRequestsEnabled, "create_pr")
+          : true,
     )
     .map((item) => ({
       item: {
