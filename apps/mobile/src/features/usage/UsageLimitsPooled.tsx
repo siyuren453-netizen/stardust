@@ -8,6 +8,7 @@ import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import {
   collectHttpQuotaSources,
   magpieQuotaSummary,
+  workBuddyQuotaAccount,
   collectLimitAccounts,
   collectLimitPools,
   paceRemainingPercent,
@@ -305,7 +306,9 @@ export function UsageLimitsSection({
       .map((source) =>
         buildHttpQuotaSourceUnifiedCard({
           key: source.key,
-          label: magpieQuotaSummary(source)?.name ?? sourceName(source.label),
+          label:
+            magpieQuotaSummary(source)?.name ??
+            (workBuddyQuotaAccount(source) ? "WorkBuddy" : sourceName(source.label)),
           quotaAccounts: source.quotaAccounts ?? [],
           now,
           t,

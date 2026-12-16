@@ -7,6 +7,7 @@ import Svg, { Path } from "react-native-svg";
 
 import { ProviderIcon, resolveAgentProductName } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import {
   type UnifiedQuotaAccountItem,
   type UnifiedQuotaCardModel,
@@ -379,7 +380,7 @@ export function UsageV3LimitsCard(props: {
           className="min-h-11 flex-row items-center gap-2 active:opacity-65"
           onPress={() => setExpanded((value) => !value)}
         >
-          <ProviderIcon provider={null} size={18} />
+          <SymbolView name="bolt.circle" size={18} tintColor={tokens.t2} />
           <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2">
             <Text className="shrink text-base font-t3-semibold text-foreground">{card.title}</Text>
             <Text className="shrink text-xs tabular-nums text-foreground-muted">
