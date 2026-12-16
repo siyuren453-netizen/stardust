@@ -1207,7 +1207,7 @@ export function NewTaskDraftScreen(props: {
               draftKey={flow.draftKey}
               value={flow.prompt}
               onChangeText={flow.setPrompt}
-              placeholder={gt("Continue with the next task…")}
+              placeholder={gt("What would you like Glimmer to do?")}
               multiline
               {...fallbackEditor.editorProps}
               textStyle={fallbackTextStyle}
@@ -1243,6 +1243,16 @@ export function NewTaskDraftScreen(props: {
           content: heroViewport,
           controls: draftControls,
           editorRef: promptInputRef,
+          focusKey:
+            isFocused &&
+            flowKey !== undefined &&
+            flow.draftKey !== null &&
+            !props.draftId &&
+            !props.incomingShareId &&
+            !isComposerInteractionLocked &&
+            !isProjectPickerReturnActive
+              ? flowKey
+              : null,
           setSelectedModelKey: flow.setSelectedModelKey,
           setSelectedModelOptions: flow.setSelectedModelOptions,
           sendBlockedReason: setupBlockReason,

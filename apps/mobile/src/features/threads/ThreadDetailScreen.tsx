@@ -312,6 +312,8 @@ export interface ThreadDetailScreenProps {
       quickPromptsAction?: { readonly onPress: () => void },
     ) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
+    /** Changes when a fresh draft should take the keyboard; null leaves focus alone. */
+    readonly focusKey: string | null;
     readonly sendBlockedReason: string | null;
     readonly setSelectedModelKey: NonNullable<ThreadComposerProps["onSelectDraftModel"]>;
     readonly setSelectedModelOptions: NonNullable<ThreadComposerProps["onUpdateDraftModelOptions"]>;
@@ -617,12 +619,13 @@ function ThreadDetailBody(
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
   const editingRunId = props.queuedRunEdit?.runId ?? null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
+  const composerFocusKey = editingRunId ?? props.draftMode?.focusKey ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts or a fresh draft opens
   useEffect(() => {
-    if (editingRunId === null) return;
+    if (composerFocusKey === null) return;
     const frame = requestAnimationFrame(() => composerEditorRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [editingRunId, composerEditorRef]);
+  }, [composerFocusKey, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
   const suppressedFeedTouchAtRef = useRef(0);
@@ -2709,7 +2712,9 @@ function ThreadDetailBody(
                           ? gt("Add a note, or send a message directly…")
                           : props.activeThreadBusy
                             ? gt("Add more, or interrupt the current step…")
-                            : gt("Continue with the next task…")
+                            : props.draftMode
+                              ? gt("What would you like Glimmer to do?")
+                              : gt("Continue with the next task…")
                       }
                       contentMaxWidth={contentMaxWidth}
                       draftControls={props.draftMode?.controls(draftViewportHeight, {
