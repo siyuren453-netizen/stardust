@@ -42,6 +42,7 @@ import {
   useThreadRepositoryPins,
 } from "../../../state/thread-repository-pins";
 import { useThreadSelection } from "../../../state/use-thread-selection";
+import { useThreadOptionalFeature } from "../thread-optional-features";
 import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../../state/use-selected-thread-git-state";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
@@ -90,6 +91,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const threadId = ThreadId.make(props.route.params.threadId);
   const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
     useThreadSelection();
+  const pullRequestsEnabled = useThreadOptionalFeature(environmentId, "pullRequestsEnabled");
   const openPullRequest = useOpenPullRequest({
     replace: presentation === "sheet",
     context: selectedThread ?? undefined,
@@ -105,9 +107,12 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const isPinnedRepository =
     repository !== undefined &&
     pinnedRepositories.some((pin) => pin.repositoryPath === repository.key);
-  const linkedPrLines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
+  const linkedPrLines = useLinkedPullRequestLines(
+    pullRequestsEnabled ? selectedThread : null,
+    pullRequestsEnabled ? selectedEnvironmentRuntime : null,
+  );
   const linkedPrActions = useLinkedPullRequestActions({
-    thread: selectedThread,
+    thread: pullRequestsEnabled ? selectedThread : null,
     project: selectedThreadProject,
     runtime: selectedEnvironmentRuntime,
   });
@@ -174,24 +179,26 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
 
   const menuItems = isRepo ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote, m) : [];
 
-  const sheetMenuItems = menuItems.map((item) => ({
-    item: {
-      ...item,
-      disabled: item.disabled || (!canWriteSourceControl && item.kind !== "open_pr"),
-    },
-    disabledReason:
-      !canWriteSourceControl && item.kind !== "open_pr"
-        ? gt("This connection cannot change source control.")
-        : getGitActionDisabledReason(
-            {
-              item,
-              gitStatus: gitStatus.data,
-              isBusy: busy,
-              hasOriginRemote: hasPrimaryRemote,
-            },
-            m,
-          ),
-  }));
+  const sheetMenuItems = menuItems
+    .filter((item) => pullRequestsEnabled || item.kind !== "open_pr")
+    .map((item) => ({
+      item: {
+        ...item,
+        disabled: item.disabled || (!canWriteSourceControl && item.kind !== "open_pr"),
+      },
+      disabledReason:
+        !canWriteSourceControl && item.kind !== "open_pr"
+          ? gt("This connection cannot change source control.")
+          : getGitActionDisabledReason(
+              {
+                item,
+                gitStatus: gitStatus.data,
+                isBusy: busy,
+                hasOriginRemote: hasPrimaryRemote,
+              },
+              m,
+            ),
+    }));
 
   const term = changeRequestTermKind(
     sourceControlClients.get(gitStatus.data?.sourceControlProvider?.kind).changeRequest,
@@ -441,7 +448,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
                   )
                 }
               />
-              {linkedPrActions.canLink ? (
+              {pullRequestsEnabled && linkedPrActions.canLink ? (
                 <ListRow
                   icon="link"
                   label={gt(

@@ -11,6 +11,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useThreadSelection } from "../../state/use-thread-selection";
+import { useThreadOptionalFeature } from "./thread-optional-features";
 import {
   LinkedPullRequestRow,
   linkedPullRequestKey,
@@ -26,7 +27,14 @@ export function ThreadPullRequestsSheet(
   const insets = useSafeAreaInsets();
   const { selectedThread, selectedThreadProject, selectedEnvironmentRuntime } =
     useThreadSelection();
-  const lines = useLinkedPullRequestLines(selectedThread, selectedEnvironmentRuntime);
+  const pullRequestsEnabled = useThreadOptionalFeature(
+    selectedThread?.environmentId,
+    "pullRequestsEnabled",
+  );
+  const lines = useLinkedPullRequestLines(
+    pullRequestsEnabled ? selectedThread : null,
+    pullRequestsEnabled ? selectedEnvironmentRuntime : null,
+  );
   const openCount = useMemo(
     () =>
       lines.filter((line) => line.link.snapshot === null || line.link.snapshot.state === "open")
@@ -48,6 +56,7 @@ export function ThreadPullRequestsSheet(
     "{term, select, mr {Linked merge requests} cr {Linked change requests} other {Linked pull requests}}",
     { term },
   );
+  if (!pullRequestsEnabled) return null;
 
   const content = (
     <View className="flex-1 bg-screen">

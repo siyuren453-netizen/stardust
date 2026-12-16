@@ -70,6 +70,7 @@ import type { ModelOption } from "../../lib/modelOptions";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
+import { useThreadOptionalFeature } from "./thread-optional-features";
 
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
@@ -467,18 +468,19 @@ export function useComposerCommandMenu({
     trigger?.kind === "path" ? trigger.query : "",
     { titlesOnly: true },
   );
+  const pullRequestsEnabled = useThreadOptionalFeature(environmentId, "pullRequestsEnabled");
   const pullRequestSearch = useComposerPullRequestSearch({
-    environmentId,
+    environmentId: pullRequestsEnabled ? environmentId : null,
     projectId: pullRequestProjectId,
     repository: pullRequestRepository,
     threadPullRequests,
-    query: trigger?.kind === "pull-request" ? trigger.query : null,
+    query: pullRequestsEnabled && trigger?.kind === "pull-request" ? trigger.query : null,
   });
 
   const items = ((): ComposerCommandItem[] => {
     if (!trigger) return [];
 
-    if (trigger.kind === "pull-request") {
+    if (trigger.kind === "pull-request" && pullRequestsEnabled) {
       return pullRequestSearch.entries.map((entry) => ({
         id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
         type: "pull-request",
@@ -805,9 +807,11 @@ export function useComposerCommandMenu({
     items,
     skills,
     isLoading:
-      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
+      trigger?.kind === "pull-request" && pullRequestsEnabled
+        ? pullRequestSearch.isPending
+        : pathSearch.isPending,
     error:
-      trigger?.kind === "pull-request"
+      trigger?.kind === "pull-request" && pullRequestsEnabled
         ? pullRequestProjectId === null || pullRequestRepository === null
           ? gt("Pull requests are unavailable for this project.")
           : pullRequestSearch.error

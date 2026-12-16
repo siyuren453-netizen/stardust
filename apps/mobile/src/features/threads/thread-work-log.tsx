@@ -75,6 +75,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { T3Wordmark } from "../../components/T3Wordmark";
 import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
+import { useThreadOptionalFeature } from "./thread-optional-features";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
@@ -1523,12 +1524,14 @@ export function ThreadWorkGroupToggle(props: {
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
+  const pullRequestsEnabled = useThreadOptionalFeature(props.environmentId, "pullRequestsEnabled");
   const statusLabel = props.hasFailure
     ? gt("{preview}, tool call failed", { preview: props.summary })
     : props.summary;
   const accessibilityLabel = props.thought ? `${props.thought} ${statusLabel}` : statusLabel;
   const icon =
-    props.summaryToolIcon ??
+    (pullRequestsEnabled ? props.summaryToolIcon : undefined) ??
+    (pullRequestsEnabled ? null : props.summaryKind === "pull-request" ? "t3-code" : undefined) ??
     (props.toolSurface
       ? workRowSymbolName(props.toolSurface)
       : toolGroupSummarySymbolName(props.summaryKind));
