@@ -99,7 +99,7 @@ describe("navigation tab order", () => {
     ]);
     expect(selectedNavigationTab(undefined, "threads", true)).toBe("settings");
     expect(selectedNavigationTab(undefined, "assistants", false, defaultHidden)).toBe("assistants");
-    expect(selectedNavigationTab(undefined, "aiGuard", false, defaultHidden)).toBe("settings");
+    expect(selectedNavigationTab(undefined, "aiGuard", false, defaultHidden)).toBe("aiGuard");
     expect(selectedNavigationTab(undefined, "usage", false, defaultHidden)).toBe("usage");
     expect(selectedNavigationTab(undefined, "pullRequests", false, defaultHidden)).toBe("settings");
     expect(selectedNavigationTab(undefined, "usage", false, defaultHidden, 2)).toBe("settings");
