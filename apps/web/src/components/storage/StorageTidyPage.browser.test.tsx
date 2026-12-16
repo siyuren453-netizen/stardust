@@ -9,7 +9,6 @@ import { expect, it, vi } from "vite-plus/test";
 import { testUiLocale } from "../../../test/uiLocale";
 import { render } from "../../../test/render";
 import "~/index.css";
-import { UsageDiskChip } from "../usage/UsageDiskChip";
 import { fixtureResultState, fixtureState } from "./storageTidy.fixture";
 
 const ENVIRONMENT = EnvironmentId.make("workstation");
@@ -183,54 +182,35 @@ it("scan → results → clean sends only ids the user chose, never reminders", 
   expect(screen.container.querySelector('[data-mode="executing"]')).not.toBeNull();
 });
 
-it("macOS shows the storage panel, session data manager card, and usage disk chip", async () => {
+it("macOS shows the storage panel and session data manager card", async () => {
   using _locale = testUiLocale("zh-CN");
   hoisted.serverOs = "darwin";
   const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   try {
-    await using screen = await render(
-      <>
-        <StorageTidySettingsPanel />
-        <UsageDiskChip environmentId={ENVIRONMENT} />
-      </>,
-      { router: "/settings/storage" },
-    );
+    await using _screen = await render(<StorageTidySettingsPanel />, {
+      router: "/settings/storage",
+    });
     await expect.element(page.getByRole("heading", { name: "存储与清理", level: 1 })).toBeVisible();
     await expect.element(page.getByRole("heading", { name: "会话数据管理" })).toBeVisible();
     await expect.element(page.getByText("Archived task")).toBeVisible();
-    const chip = screen.container.querySelector<HTMLAnchorElement>(
-      '[data-testid="usage-disk-chip"]',
-    )!;
-    expect(chip.textContent).toContain("磁盘剩余 40.0 GB");
-    expect(chip.getAttribute("href")).toBe("/settings/storage");
     expect(fixtureState.volumes[0]?.internal).toBe(true);
   } finally {
     platform.mockRestore();
   }
 });
 
-it("Windows shows storage cleanup, session data manager card, and the usage disk chip", async () => {
+it("Windows shows storage cleanup and the session data manager card", async () => {
   using _locale = testUiLocale("zh-CN");
   hoisted.serverOs = "windows";
   const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
   try {
-    await using screen = await render(
-      <>
-        <StorageTidySettingsPanel />
-        <UsageDiskChip environmentId={ENVIRONMENT} />
-      </>,
-      { router: "/settings/storage" },
-    );
+    await using _screen = await render(<StorageTidySettingsPanel />, {
+      router: "/settings/storage",
+    });
     await expect.element(page.getByRole("heading", { name: "存储与清理", level: 1 })).toBeVisible();
     await expect.element(page.getByRole("heading", { name: "会话数据管理" })).toBeVisible();
     await expect.element(page.getByText("数据总占用")).toBeVisible();
     await expect.element(page.getByText("Archived task")).toBeVisible();
-    const chip = screen.container.querySelector<HTMLAnchorElement>(
-      '[data-testid="usage-disk-chip"]',
-    )!;
-    expect(chip).not.toBeNull();
-    expect(chip.textContent).toContain("磁盘剩余 40.0 GB");
-    expect(chip.getAttribute("href")).toBe("/settings/storage");
   } finally {
     platform.mockRestore();
   }

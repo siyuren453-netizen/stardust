@@ -17,7 +17,7 @@ import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
 import { toastManager } from "../components/ui/toast";
 import { cn } from "../lib/utils";
-import { BotMascotPicker, validBotAvatarFile } from "./BotMascotPicker";
+import { BotAvatarPicker, validBotAvatarFile } from "./BotAvatarPicker";
 import { botHomeClient, useBotAvatarUrl } from "./botHomeClient";
 import { useAssistantText } from "./i18n/assistantText";
 
@@ -340,7 +340,7 @@ export function BotSkillsAndSettings({ bot, active, canOperate, mutate }: PanelP
         save={(name, content) => mutate(() => api.skill(bot.id, name, content))}
       />
       <div className="rounded-xl border border-border/60 bg-background/55 p-3">
-        <BotMascotPicker
+        <BotAvatarPicker
           value={bot.avatar}
           customUrl={avatarUrl}
           disabled={!canOperate}

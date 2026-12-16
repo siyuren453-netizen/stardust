@@ -62,7 +62,6 @@ export const zhCN: Record<string, string> = {
   "Memory {percent}%": "内存 {percent}%",
   "GPU {temperature}°C": "显卡 {temperature}°C",
   "GPU {percent}%": "显卡 {percent}%",
-  "Disk usage": "磁盘占用",
   "Quota read failed": "读取失败",
   "ChatGPT Business Subscription": "ChatGPT 商业版订阅",
   "Claude Pro Subscription": "Claude 专业版订阅",
@@ -6649,8 +6648,6 @@ export const zhCN: Record<string, string> = {
   "Failed a safety check, so it was kept": "未通过安全检查，已保留",
   "Put back": "已放回",
   "It could not be removed": "未能删除",
-  "Disk free {size}. Open Storage and cleanup": "磁盘剩余 {size}。打开「存储与清理」",
-  "Disk free {size}": "磁盘剩余 {size}",
   "rescue first build folder keep newest rollback copies bak orig":
     "先抢救 构建目录 保留 回滚备份 bak orig",
   "Used {percent}%": "已用 {percent}%",

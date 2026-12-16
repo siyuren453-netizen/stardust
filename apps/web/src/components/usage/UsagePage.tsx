@@ -99,7 +99,6 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { useCloseUsage } from "../sidebar/mainAppLocation";
 import { isElectron } from "~/env";
-import { UsageDiskChip } from "./UsageDiskChip";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
@@ -471,7 +470,6 @@ export function UsagePage() {
           showingLimits ? "@lg/usage-header:flex" : "@4xl/usage-header:flex",
         )}
       >
-        {canReadDiagnostics ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
         {/* Limits are always current, so they have no period. The period sits before the metric
             tabs so dropping it never moves them. */}
         {showingLimits || apple ? null : (
@@ -543,7 +541,6 @@ export function UsagePage() {
           showingLimits ? "@lg/usage-header:hidden" : "@4xl/usage-header:hidden",
         )}
       >
-        {canReadDiagnostics ? <UsageDiskChip environmentId={diskEnvironmentId} /> : null}
         {showingLimits || apple ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
             <SelectTrigger

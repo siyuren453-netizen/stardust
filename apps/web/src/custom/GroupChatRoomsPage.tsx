@@ -1,6 +1,7 @@
 import { preferredMac } from "@t3tools/contracts";
 import { GroupRoomRuntimePanel } from "./GroupRoomRuntimePanel";
 import { BotGroupApprovalDock } from "./BotGroupApprovalDock";
+import { assistantAvatarPreset } from "./AssistantAvatar";
 import { BotGroupMemberAvatar } from "./BotGroupFaceCluster";
 import { BotGroupItemsPanel } from "./BotGroupItemsPanel";
 import { useGroupBotCatalog } from "./botGroupClient";
@@ -404,10 +405,8 @@ function GroupChatRoomsContent() {
     const ref = member?.assistantRef;
     return ref ? threadShellByKey.get(`${ref.environmentId}:${ref.threadId}`) : undefined;
   };
-  const roomMemberAvatar = (member: GroupRoomParticipant | undefined) => {
-    const profile = assistantForMember(member)?.assistantProfile;
-    return profile?.avatarPreset ?? profile?.preset;
-  };
+  const roomMemberAvatar = (member: GroupRoomParticipant | undefined) =>
+    assistantAvatarPreset(assistantForMember(member)?.assistantProfile);
   const roomHost = activeRoom?.participants.find(
     (member) => assistantForMember(member)?.assistantProfile?.kind === "butler",
   );
@@ -710,7 +709,6 @@ function GroupChatRoomsContent() {
                           member={member}
                           environmentId={activeEnvironmentId ?? undefined}
                           preset={roomMemberAvatar(member)}
-                          seed={member.id}
                           size="sm"
                           statusRing={speaking ? "running" : "idle"}
                           className="size-5"

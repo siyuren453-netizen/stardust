@@ -4,7 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import type { BotHomeSnapshot } from "@t3tools/shared/custom/orca-bot-types";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
-import { AssistantAvatar } from "./AssistantAvatar";
+import { AssistantAvatar, assistantAvatarPreset } from "./AssistantAvatar";
 import { useBotAvatarUrl, useBotHomes } from "./botHomeClient";
 import { BotAutomations } from "./BotAutomations";
 import { BotItems } from "./BotItems";
@@ -43,8 +43,7 @@ export function BotHomePanel({
         <div className="flex min-w-0 items-center gap-2.5">
           <AssistantAvatar
             size="md"
-            seed={assistant.id}
-            preset={assistant.assistantProfile?.avatarPreset ?? assistant.assistantProfile?.preset}
+            preset={assistantAvatarPreset(assistant.assistantProfile)}
             botAvatar={data?.avatar}
             avatarUrl={avatarUrl}
           />

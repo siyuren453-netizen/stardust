@@ -50,7 +50,6 @@ export function BotSetupForm({
           model: defaultModel.selection,
           ...(avatar === undefined ? {} : { avatar }),
         }}
-        pickMascot
         canSave
         onClose={onClose}
         onSave={async (draft) => {

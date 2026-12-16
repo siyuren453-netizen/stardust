@@ -47,7 +47,11 @@ import { useProjects } from "../state/entities";
 import { threadFamilies } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
-import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
+import {
+  AssistantAvatar,
+  assistantAvatarPreset,
+  type AssistantAvatarMood,
+} from "./AssistantAvatar";
 import { AssistantMaterialsDialog } from "./AssistantSettingsDialog";
 import { AssistantWorkspaceContext } from "./assistantWorkspaceContext";
 import { ThreadSwarmBoardDrawer } from "./ThreadSwarmBoardDrawer";
@@ -122,10 +126,7 @@ function ButlerTaskList({ tasks }: { tasks: readonly ActiveButlerTask[] }) {
             className="grid grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 border-border/60 px-3 py-2 not-last:border-b @min-[28rem]/tasks:grid-cols-[22px_auto_minmax(0,1fr)_auto]"
           >
             <AssistantAvatar
-              preset={
-                assistant.assistantProfile?.avatarPreset ?? assistant.assistantProfile?.preset
-              }
-              seed={assistant.id}
+              preset={assistantAvatarPreset(assistant.assistantProfile)}
               size="sm"
               statusRing={ring}
               className="size-5.5"
@@ -395,7 +396,7 @@ export function AssistantConversation({
   const { deletingId: deletingConversationId, deleteConversation } = useDeleteBotConversation();
   const { deletingId: deletingBotId, deleteBot } = useDeleteBot();
   const profile = assistant.assistantProfile;
-  const preset = profile?.avatarPreset ?? (profile?.kind === "butler" ? "butler" : profile?.preset);
+  const preset = assistantAvatarPreset(profile);
   const showMenu = menuOpen && !keepAliveHidden;
   const loadFamily = showMenu || selectedId !== undefined;
   useOpenThreadFamily(
@@ -439,7 +440,6 @@ export function AssistantConversation({
           ) : null}
           <AssistantAvatar
             preset={preset}
-            seed={assistant.id}
             botAvatar={bot?.avatar}
             avatarUrl={avatarUrl}
             size="sm"
@@ -468,13 +468,7 @@ export function AssistantConversation({
             <PopoverPopup align="center" side="bottom" width="sm" padding="compact" sideOffset={8}>
               <div className="space-y-2">
                 <div className="flex items-center gap-2.5 px-2 pt-0.5 pb-1">
-                  <AssistantAvatar
-                    preset={preset}
-                    seed={assistant.id}
-                    size="sm"
-                    mood={activeMood}
-                    hideStatusDot
-                  />
+                  <AssistantAvatar preset={preset} size="sm" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-xs font-semibold text-(--glimmer-t1)">
@@ -805,16 +799,7 @@ export function AssistantConversation({
 
   const greeting = (
     <div className="mx-auto my-auto flex w-full max-w-md flex-col items-center gap-2 px-6 py-8 text-center">
-      <AssistantAvatar
-        preset={preset}
-        seed={assistant.id}
-        botAvatar={bot?.avatar}
-        avatarUrl={avatarUrl}
-        size="lg"
-        mood={activeMood}
-        pokeable
-        hideStatusDot
-      />
+      <AssistantAvatar preset={preset} botAvatar={bot?.avatar} avatarUrl={avatarUrl} size="lg" />
       <SharedTooltipTrigger
         label={profile.role}
         render={
@@ -852,7 +837,6 @@ export function AssistantConversation({
             responseAvatar: (
               <AssistantAvatar
                 preset={preset}
-                seed={assistant.id}
                 botAvatar={bot?.avatar}
                 avatarUrl={avatarUrl}
                 size="sm"

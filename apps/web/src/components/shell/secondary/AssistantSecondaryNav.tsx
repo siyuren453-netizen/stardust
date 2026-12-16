@@ -1,7 +1,7 @@
 import { resolveEnvironmentMachineName } from "@t3tools/client-runtime/connection";
 import { AuthOrchestrationReadScope, EnvironmentId } from "@t3tools/contracts";
 import { Link, useLocation } from "@tanstack/react-router";
-import { AssistantAvatar } from "../../../custom/AssistantAvatar";
+import { AssistantAvatar, assistantAvatarPreset } from "../../../custom/AssistantAvatar";
 import { AssistantHubRouteContent } from "../../../custom/AssistantHubPage";
 import { GroupRoomsSidebarList } from "../../../custom/GroupRoomsSidebarList";
 import { buildAssistantGroups } from "../../../custom/assistantHub.logic";
@@ -59,15 +59,9 @@ function BotSettingsNavigation({ assistantId }: { assistantId: string }) {
           )}
         >
           <AssistantAvatar
-            preset={
-              assistant.assistantProfile?.avatarPreset ??
-              (assistant.assistantProfile?.kind === "butler"
-                ? "butler"
-                : assistant.assistantProfile?.preset)
-            }
+            preset={assistantAvatarPreset(assistant.assistantProfile)}
             size="sm"
             className="size-5.5"
-            seed={assistant.id}
           />
           <span className="min-w-0">
             <span className="block truncate text-stardust-body font-medium">{assistant.title}</span>

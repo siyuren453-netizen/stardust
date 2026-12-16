@@ -25,7 +25,7 @@ import { useVisibleThreadShells } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { useEnvironment, useEnvironments } from "../state/environments";
 import { displayThreadTitle } from "../i18n";
-import { AssistantAvatar } from "./AssistantAvatar";
+import { AssistantAvatar, assistantAvatarPreset } from "./AssistantAvatar";
 import {
   assistantThreadKey,
   summarizeAssistantHubStatus,
@@ -147,8 +147,7 @@ function SidebarBot({
         >
           <AssistantAvatar
             size="sm"
-            seed={assistant.id}
-            preset={assistant.assistantProfile?.avatarPreset ?? assistant.assistantProfile?.preset}
+            preset={assistantAvatarPreset(assistant.assistantProfile)}
             botAvatar={bot?.avatar}
             avatarUrl={avatarUrl}
             mood={mood}

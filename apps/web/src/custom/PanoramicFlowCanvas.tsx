@@ -9,11 +9,10 @@ import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon";
 import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
-import { AssistantAvatar } from "./AssistantAvatar";
+import { AssistantAvatar, assistantAvatarPreset } from "./AssistantAvatar";
 import { useOverviewText } from "./i18n/overviewText";
 import {
   cardSurfaceClassName,
-  deriveAssistantCardMood,
   InitiatorCard,
   PanoramicStatusMark,
   SessionFlowCard,
@@ -710,7 +709,6 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
 
   const renderAssistantHeaderButton = (row: AssistantsPanoramicResult["assistants"][number]) => {
     const providerDisplay = props.resolveProviderDisplay(row.assistant);
-    const isButler = row.assistant.assistantProfile?.kind === "butler";
     const modelText =
       providerDisplay.modelDisplayName ??
       shortModelName(row.assistant.modelSelection?.model) ??
@@ -722,7 +720,6 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
             status: t(row.status.labelKey),
             count: row.sessions.length,
           });
-    const mood = deriveAssistantCardMood(row.status, row.sessions.length > 0);
     const highlighted = isHighlighted(row.nodeId);
     const dimmed = isDimmed(row.nodeId);
     const isRunning = row.status.column === "running" && row.sessions.length > 0;
@@ -745,11 +742,8 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
       >
         <span className="relative shrink-0">
           <AssistantAvatar
-            preset={isButler ? "butler" : row.assistant.assistantProfile?.preset}
-            seed={row.assistant.id}
+            preset={assistantAvatarPreset(row.assistant.assistantProfile)}
             size="sm"
-            mood={mood}
-            hideStatusDot
             className="size-7"
           />
           <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full border border-(--glimmer-line-strong) bg-(--glimmer-desk) shadow-xs">

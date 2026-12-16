@@ -25,7 +25,7 @@ import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { cn } from "../lib/utils";
 import { useUiText } from "~/i18n/useUiText";
-import { AssistantAvatar, type AssistantAvatarMood } from "./AssistantAvatar";
+import { AssistantAvatar, assistantAvatarPreset } from "./AssistantAvatar";
 import { useOverviewText } from "./i18n/overviewText";
 import type { PanoramicProviderDisplay } from "./PanoramicFlowCanvas";
 import {
@@ -138,17 +138,6 @@ export function PanoramicStatusMark({
       <CheckIcon className="size-3.5 stroke-2 text-muted-foreground/75" />
     </span>
   );
-}
-
-export function deriveAssistantCardMood(
-  status: PanoramicThreadStatus,
-  hasActiveSessions: boolean,
-): AssistantAvatarMood {
-  if (!hasActiveSessions) return "idle";
-  if (status.column === "running") return "working";
-  if (status.column === "needs_you") return "waiting";
-  if (status.column === "error") return "error";
-  return "idle";
 }
 
 export function cardSurfaceClassName(
@@ -624,14 +613,8 @@ export function SessionGroupCard({
           <ProjectFavicon project={project} className="size-4" />
         ) : group.kind === "assistant" && group.assistantThread ? (
           <AssistantAvatar
-            preset={
-              group.assistantThread.assistantProfile?.kind === "butler"
-                ? "butler"
-                : group.assistantThread.assistantProfile?.preset
-            }
-            seed={group.assistantThread.id}
+            preset={assistantAvatarPreset(group.assistantThread.assistantProfile)}
             size="sm"
-            hideStatusDot
             className="size-5"
           />
         ) : group.kind === "room" ? (

@@ -71,11 +71,7 @@ export function BotTemplatesDialog({
           <DialogPanel>
             <div className="grid gap-4 text-sm">
               <div className="flex items-start gap-3.5 rounded-xl bg-muted/45 p-3.5">
-                <AssistantAvatar
-                  botAvatar={mascotAvatar(selected.mascot)}
-                  size="lg"
-                  hideStatusDot
-                />
+                <AssistantAvatar size="md" />
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="text-base font-semibold text-foreground">
                     {zh ? selected.nameZh : selected.name}
