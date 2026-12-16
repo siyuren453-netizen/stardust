@@ -755,6 +755,13 @@ export const zhCN: Record<string, string> = {
   "just now": "刚刚",
   "Updated {time}": "更新于 {time}",
   "Read {minutes} minutes ago": "{minutes} 分钟前读取",
+  "Switch the sidebar between status and project views.": "在状态视图和项目视图之间切换",
+  "Sidebar view: by project": "侧栏视图：按项目",
+  "Choose the order of projects in the sidebar.": "选择侧栏中的项目排序方式",
+  "Choose the order of conversations inside projects.": "选择项目内会话的排序方式",
+  "Conversation order": "会话排序",
+  "Choose how many threads each project shows before expanding the list.":
+    "选择每个项目展开列表前显示的会话数量",
   "Loading live processes...": "正在加载实时进程...",
   "No live descendant processes found.": "未找到实时子进程。",
   "Collecting process resource samples...": "正在收集进程资源样本...",
