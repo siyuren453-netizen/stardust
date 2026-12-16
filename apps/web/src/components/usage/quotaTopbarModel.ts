@@ -18,6 +18,7 @@ import {
 import {
   collectLimitAccounts,
   magpieQuotaSummary,
+  workBuddyQuotaAccount,
   collectLimitPools,
   quotaAccounts,
   remainingPercent,
@@ -1134,6 +1135,7 @@ export function buildSidebarHttpQuotaCards(
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.kind !== "http" && (!source.error || source.accounts.length > 0)) continue;
+      if (workBuddyQuotaAccount(source)) continue;
       cards.push(
         summarizeHttpQuotaSource(
           source,

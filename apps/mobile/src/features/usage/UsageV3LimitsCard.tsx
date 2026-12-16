@@ -59,9 +59,12 @@ export function computeUsageWindowMetrics(window: UnifiedQuotaWindowItem): {
 } {
   const remainingPercent =
     window.percent !== null && Number.isFinite(window.percent)
-      ? Math.max(0, Math.min(100, Math.round(window.percent)))
+      ? Math.max(
+          0,
+          Math.min(100, window.balanceLabel ? window.percent : Math.round(window.percent)),
+        )
       : null;
-  const durationMs = inferWindowDurationMs(window);
+  const durationMs = window.balanceLabel ? null : inferWindowDurationMs(window);
   let expectedRemainingPercent: number | null = null;
   if (
     durationMs !== null &&
@@ -223,7 +226,10 @@ function QuotaWindowBar(props: {
             { fontSize: 14, fontWeight: "600", color: usageToneColor(tone, tokens, tokens.t1) },
           ]}
         >
-          {remainingPercent === null ? "–" : gt("{percent}% left", { percent: remainingPercent })}
+          {window.balanceLabel ??
+            (remainingPercent === null
+              ? "–"
+              : gt("{percent}% left", { percent: remainingPercent }))}
         </Text>
       </View>
       {remainingPercent !== null ? (
@@ -361,6 +367,43 @@ export function UsageV3LimitsCard(props: {
   const [expanded, setExpanded] = useState(false);
   const openDetail = useOpenUsageAccount(props.environmentIds, props.onOpenDetail);
   const { card } = props;
+  if (card.workBuddySummary) {
+    return (
+      <View
+        testID={`usage-v3-card-${card.id}`}
+        style={[styles.card, { backgroundColor: tokens.surfaceCard }]}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          className="min-h-11 flex-row items-center gap-2 active:opacity-65"
+          onPress={() => setExpanded((value) => !value)}
+        >
+          <ProviderIcon provider={null} size={18} />
+          <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2">
+            <Text className="shrink text-base font-t3-semibold text-foreground">{card.title}</Text>
+            <Text className="shrink text-xs tabular-nums text-foreground-muted">
+              {card.workBuddySummary}
+            </Text>
+          </View>
+          <View style={{ transform: [{ rotate: expanded ? "90deg" : "0deg" }] }}>
+            <QuotaChevron color={tokens.t3} />
+          </View>
+        </Pressable>
+        {expanded
+          ? card.windows.map((window) => (
+              <QuotaWindowBar
+                key={window.key}
+                title={window.label}
+                window={window}
+                metrics={computeUsageWindowMetrics(window)}
+                tokens={tokens}
+              />
+            ))
+          : null}
+      </View>
+    );
+  }
   const count = card.accounts.length;
   const singleAccount = count === 1 ? card.accounts[0] : undefined;
   const singleTarget = card.singleAccountDetailTarget ?? singleAccount?.detailTarget;

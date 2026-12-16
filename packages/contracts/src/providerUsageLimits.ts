@@ -100,6 +100,13 @@ export const UsageLimitSourceAccount = Schema.Struct({
 });
 export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;
 
+export const HttpQuotaAmount = Schema.Struct({
+  used: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  limit: Schema.Finite.check(Schema.isGreaterThan(0)),
+  unit: Schema.Literal("credits"),
+});
+export type HttpQuotaAmount = typeof HttpQuotaAmount.Type;
+
 export const HttpQuotaAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
@@ -111,9 +118,12 @@ export const HttpQuotaAccount = Schema.Struct({
       label: ServerProviderUsageWindow.fields.label,
       usedPercent: ServerProviderUsageWindow.fields.usedPercent,
       resetsAt: ServerProviderUsageWindow.fields.resetsAt,
+      amount: Schema.optional(HttpQuotaAmount),
     }),
   ),
 });
+
+export type HttpQuotaAccount = typeof HttpQuotaAccount.Type;
 
 export const HttpQuotaResponse = Schema.Struct({
   version: Schema.Literal(1),

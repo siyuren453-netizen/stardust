@@ -44,7 +44,7 @@ import {
 } from "./orchestrationV2.ts";
 import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
-import { ServerProviderUsageWindow } from "./providerUsageLimits.ts";
+import { HttpQuotaAmount, ServerProviderUsageWindow } from "./providerUsageLimits.ts";
 
 export const OrchestratorMcpUsageLimitsInput = Schema.Struct({
   refresh: Schema.optional(Schema.Boolean),
@@ -70,6 +70,9 @@ export const OrchestratorMcpUsageLimitsResult = Schema.Struct({
           windowDurationMins: Schema.optional(NonNegativeInt),
           remainingPercent: Schema.Number,
           resetsAt: Schema.NullOr(IsoDateTime),
+          amount: Schema.optional(
+            HttpQuotaAmount.mapFields((fields) => ({ ...fields, remaining: Schema.Finite })),
+          ),
         }),
       ),
       unavailable: Schema.optional(Schema.Struct({ reason: TrimmedNonEmptyString })),

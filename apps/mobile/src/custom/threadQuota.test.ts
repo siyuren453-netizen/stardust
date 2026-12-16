@@ -470,8 +470,30 @@ describe("threadQuota", () => {
       name: "Magpie 智能",
       summary: "8/12 个账号有额度",
     });
+    const workBuddy = {
+      ...summary,
+      id: UsageLimitSourceId.make("workbuddy"),
+      quotaAccounts: [
+        {
+          id: "magpie-workbuddy",
+          label: "WorkBuddy · 2 个账号",
+          windows: [
+            {
+              id: "credits",
+              kind: "monthly",
+              label: "Monthly credits",
+              usedPercent: 0,
+              amount: { used: 0, limit: 1000, unit: "credits" },
+            },
+          ],
+        },
+      ],
+    } as const;
     for (const source of [summary, { ...summary, error: "timeout" }]) {
-      const overview = buildThreadQuotaOverview({ ...input, usageLimitSources: [source] });
+      const overview = buildThreadQuotaOverview({
+        ...input,
+        usageLimitSources: [source, workBuddy],
+      });
       expect(overview.cards).toHaveLength(1);
       expect(overview.activeCard).toMatchObject({
         shortLabel: "Magpie 智能",

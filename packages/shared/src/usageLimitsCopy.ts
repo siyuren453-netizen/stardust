@@ -16,8 +16,52 @@ import {
   type ResetCreditChoice,
   resetCountdown,
   unshownFailedHubAccounts,
+  type workBuddyQuotaSummary,
 } from "./usageLimits.ts";
 import { formatUsageErrorForClient } from "./usageFormatCopy.ts";
+
+export function formatWorkBuddyQuotaSummary(
+  summary: NonNullable<ReturnType<typeof workBuddyQuotaSummary>>,
+  format: Intl.NumberFormat,
+  resolve: MFunctionType = mFallback,
+) {
+  const { accountCount, pendingCount, remaining } = summary;
+  const balance = resolve(msg("{remaining} credits left", { remaining: format.format(remaining) }));
+  const count =
+    accountCount === null
+      ? null
+      : resolve(
+          msg("{count, plural, one {{count} account} other {{count} accounts}}", {
+            count: accountCount,
+            $context: "WorkBuddy quota",
+          }),
+        );
+  const pending =
+    pendingCount > 0 ? resolve(msg("{count} awaiting update", { count: pendingCount })) : null;
+  return [count, balance, pending].filter(Boolean).join(" · ");
+}
+
+export function workBuddyCreditWindowLabel(
+  window: Pick<ServerProviderUsageWindow, "id" | "label">,
+  resolve: MFunctionType = mFallback,
+) {
+  if (window.id === "credits") return resolve(msg("Monthly credits"));
+  if (window.id === "extra-credits") return resolve(msg("Extra credits"));
+  return window.label;
+}
+
+export function formatQuotaCreditBalance(
+  balance: { readonly remaining: number; readonly limit: number },
+  format: Intl.NumberFormat,
+  resolve: MFunctionType = mFallback,
+) {
+  return resolve(
+    msg("{remaining} / {limit} left", {
+      remaining: format.format(balance.remaining),
+      limit: format.format(balance.limit),
+    }),
+  );
+}
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

@@ -1,11 +1,19 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { HttpQuotaAmount, ServerProviderUsageWindow } from "@t3tools/contracts";
 import {
   displayLimitWindows,
   magpieQuotaSummary,
+  workBuddyQuotaAccount,
+  workBuddyQuotaSummary,
   type LimitAccount,
   type LimitPool,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
+import {
+  formatQuotaCreditBalance,
+  formatWorkBuddyQuotaSummary,
+  workBuddyCreditWindowLabel,
+} from "@t3tools/shared/usageLimitsCopy";
+import type { MessageResolver } from "../i18n/messages";
 import {
   type CodexQuotaPoolTranslator,
   codexQuotaPoolText,
@@ -164,6 +172,7 @@ export interface UnifiedQuotaWindowItem {
   readonly percent: number | null;
   readonly resetsInMs: number | null;
   readonly description?: string | undefined;
+  readonly balanceLabel?: string | undefined;
 }
 
 export type UnifiedQuotaDetailTarget =
@@ -205,6 +214,7 @@ export interface UnifiedQuotaCardModel {
   readonly environmentLabel?: string | null | undefined;
   readonly badges: ReadonlyArray<UnifiedQuotaBadge>;
   readonly authIssue?: string | undefined;
+  readonly workBuddySummary?: string | undefined;
   readonly windows: ReadonlyArray<UnifiedQuotaWindowItem>;
   readonly accounts: ReadonlyArray<UnifiedQuotaAccountItem>;
   readonly singleAccountDetailTarget?: UnifiedQuotaDetailTarget | undefined;
@@ -543,14 +553,41 @@ export function buildHttpQuotaSourceUnifiedCard(input: {
     readonly id: string;
     readonly label: string;
     readonly providerInstanceId?: string | null | undefined;
-    readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
+    readonly windows: ReadonlyArray<
+      ServerProviderUsageWindow & { readonly amount?: HttpQuotaAmount | undefined }
+    >;
   }>;
   readonly now: number;
   readonly t?: CodexQuotaPoolTranslator;
+  readonly locale?: string | undefined;
+  readonly messages?: MessageResolver;
 }): UnifiedQuotaCardModel {
   const t = input.t ?? codexQuotaPoolText;
   const { quotaAccounts, now } = input;
-  const magpie = magpieQuotaSummary({ kind: "http", quotaAccounts });
+  const source = { kind: "http", quotaAccounts } as const;
+  const workBuddy = workBuddyQuotaAccount(source);
+  const credits = workBuddy && workBuddyQuotaSummary(workBuddy);
+  if (credits) {
+    const format = new Intl.NumberFormat(input.locale);
+    return {
+      id: `http-source:${input.key}`,
+      driver: null,
+      title: input.label,
+      workBuddySummary: formatWorkBuddyQuotaSummary(credits, format, input.messages),
+      badges: [],
+      windows: credits.windows.map((window) => ({
+        key: `${window.kind}:${window.id}`,
+        label: workBuddyCreditWindowLabel(window, input.messages),
+        percent: window.remainingPercent,
+        resetsInMs: readCodexQuotaWindow(window, now).resetsInMs,
+        balanceLabel: window.balance
+          ? formatQuotaCreditBalance(window.balance, format, input.messages)
+          : undefined,
+      })),
+      accounts: [],
+    };
+  }
+  const magpie = magpieQuotaSummary(source);
   const inferredDriver =
     quotaAccounts
       .map((account) => account.providerInstanceId?.trim() ?? null)

@@ -65,6 +65,7 @@ export function UsageDualRingSummaryCard(props: {
   const openDetail = useOpenUsageAccount(props.environmentIds, props.onOpenDetail);
   const entries = props.cards
     .flatMap((card) => {
+      if (card.workBuddySummary) return [];
       const primary = primaryUsageWindow(card.windows);
       if (!primary) return [];
       const weekly = card.windows.find(

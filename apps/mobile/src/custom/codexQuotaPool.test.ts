@@ -975,9 +975,9 @@ describe("cross-account Codex reasoning effort memory", () => {
 });
 
 describe("unified quota card builders for mobile providers", () => {
-  it("opens Magpie's account list even when Codex reports no native subscription limits", () => {
+  it("shows WorkBuddy credits without changing the Magpie Codex card", () => {
     const key = "env-1:magpie";
-    const card = buildHttpQuotaSourceUnifiedCard({
+    const codex = {
       key,
       label: "Magpie 智能",
       quotaAccounts: [
@@ -992,9 +992,62 @@ describe("unified quota card builders for mobile providers", () => {
         },
       ],
       now: NOW,
+    };
+    const sources = [
+      codex,
+      {
+        key: "env-1:workbuddy",
+        label: "WorkBuddy",
+        locale: "en-US",
+        now: NOW,
+        quotaAccounts: [
+          {
+            id: "magpie-workbuddy",
+            label: "WorkBuddy · 2 个账号",
+            windows: [
+              {
+                id: "credits",
+                kind: "monthly",
+                label: "Monthly credits",
+                usedPercent: 0,
+                resetsAt: new Date(NOW + 86_400_000).toISOString(),
+                amount: { used: 0, limit: 1000, unit: "credits" },
+              },
+              {
+                id: "extra-credits",
+                kind: "other",
+                label: "Extra credits",
+                usedPercent: 0,
+                amount: { used: 0, limit: 6053, unit: "credits" },
+              },
+            ],
+          },
+        ],
+      },
+    ] satisfies Parameters<typeof buildHttpQuotaSourceUnifiedCard>[0][];
+    const [card, workBuddy] = sources.map(buildHttpQuotaSourceUnifiedCard);
+    expect(card?.driver).toBe("codex");
+    expect(card?.accounts[0]?.detailTarget).toEqual({ quotaSourceKey: key });
+    expect(card?.windows.map((window) => window.percent)).toEqual([69, 79]);
+    expect(workBuddy).toMatchObject({
+      title: "WorkBuddy",
+      driver: null,
+      workBuddySummary: "2 accounts · 7,053 credits left",
+      windows: [
+        {
+          label: "Monthly credits",
+          balanceLabel: "1,000 / 1,000 left",
+          percent: 100,
+          resetsInMs: 86_400_000,
+        },
+        {
+          label: "Extra credits",
+          balanceLabel: "6,053 / 6,053 left",
+          percent: 100,
+          resetsInMs: null,
+        },
+      ],
     });
-    expect(card.driver).toBe("codex");
-    expect(card.accounts[0]?.detailTarget).toEqual({ quotaSourceKey: key });
   });
 
   it("labels a lone Codex that is not installed unavailable, not out of quota", () => {

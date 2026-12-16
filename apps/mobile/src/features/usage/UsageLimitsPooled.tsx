@@ -224,6 +224,7 @@ export function UsageLimitsSection({
   const m = useMessages();
   const t = useCodexQuotaPoolText();
   const gt = useGT();
+  const locale = useFormattingLocale();
   const showEnvironmentNames =
     [...presentations.values()].filter(
       (presentation) => presentation.connection.phase === "connected",
@@ -308,6 +309,8 @@ export function UsageLimitsSection({
           quotaAccounts: source.quotaAccounts ?? [],
           now,
           t,
+          locale,
+          messages: m,
         }),
       ),
   ];

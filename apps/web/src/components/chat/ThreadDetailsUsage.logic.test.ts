@@ -161,7 +161,11 @@ describe("resolveThreadHttpQuotas", () => {
       accounts: [],
       quotaAccounts: [
         { id: "bound", label: "Work plan", providerInstanceId: instanceId, windows: [window] },
-        { id: "unbound", label: "Unbound", windows: [window] },
+        {
+          id: "magpie-workbuddy",
+          label: "WorkBuddy · 2 个账号",
+          windows: [{ ...window, amount: { used: 350, limit: 1000, unit: "credits" } }],
+        },
         {
           id: "other",
           label: "Other plan",

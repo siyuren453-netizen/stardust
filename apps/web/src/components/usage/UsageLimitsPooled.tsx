@@ -1,6 +1,8 @@
 import "./usagePresentation.css";
 import { formatProviderPlanName, formatUsageErrorForClient } from "@t3tools/shared/usageFormatCopy";
 import { useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { buildHttpQuotaSourceCardModel } from "./httpQuotaSourceCardModel";
 import "./limitsV9.css";
 import {
   DndContext,
@@ -70,7 +72,6 @@ import { readUiLocale } from "~/i18n";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
-  magpieQuotaSummary,
   collectLimitAccounts,
   collectExternalUsageLinks,
   collectLimitPools,
@@ -1777,13 +1778,25 @@ function HttpQuotaSourceCard({
   const uiText = useUiText();
   const messages = useMessages();
   const { locale, t } = useQuotaPanelText();
+  const formattingLocale = useFormattingLocale();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const [expanded, setExpanded] = useState(false);
   const quotaAccounts = source.quotaAccounts ?? [];
-  const magpie = magpieQuotaSummary(source);
+  const { summary, creditWindows } = buildHttpQuotaSourceCardModel(
+    source,
+    formattingLocale,
+    messages,
+  );
   const multiAccount = quotaAccounts.length >= 2;
+  const showReadings = !creditWindows || expanded;
 
   const summaryWindows = (() => {
+    if (creditWindows) {
+      return creditWindows.map(({ window, ...reading }) => ({
+        ...reading,
+        resetsIn: formatQuotaResetCountdown(window, now, t, "header"),
+      }));
+    }
     const groups = new Map<
       string,
       {
@@ -1828,6 +1841,7 @@ function HttpQuotaSourceCard({
         group.percents.reduce((sum, value) => sum + value, 0) / group.percents.length,
       ),
       resetsIn: formatQuotaResetCountdown(group.soonestWindow, now, t, "header"),
+      balanceLabel: undefined,
     }));
   })();
 
@@ -1836,30 +1850,53 @@ function HttpQuotaSourceCard({
       data-usage-card
       className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-4 text-card-foreground"
     >
-      <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground">
-        <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-muted/70 text-muted-foreground">
-          <GlobeIcon className="size-3.5" aria-hidden />
-        </span>
-        <span className="min-w-0 truncate">{source.label}</span>
-        {magpie?.summary ? (
-          <span className="shrink-0 text-2xs font-medium text-muted-foreground tabular-nums">
-            {magpie.summary}
+      {creditWindows ? (
+        <h2>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}
+            className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm text-start outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11"
+          >
+            <GlobeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+              <span className="text-sm font-semibold text-foreground">{source.label}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{summary}</span>
+            </span>
+            <ChevronRightIcon
+              className={cn("size-4 shrink-0 text-muted-foreground", expanded && "rotate-90")}
+              aria-hidden
+            />
+          </button>
+        </h2>
+      ) : (
+        <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground">
+          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-muted/70 text-muted-foreground">
+            <GlobeIcon className="size-3.5" aria-hidden />
           </span>
-        ) : null}
-        <span className="ml-auto shrink-0 rounded-full bg-muted/65 px-2 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
-          {multiAccount
-            ? uiText("{count} accounts", { count: quotaAccounts.length })
-            : qtSourceLabel(t)}
-        </span>
-      </h2>
-      <time
-        dateTime={source.checkedAt}
-        className="-mt-1 text-2xs text-muted-foreground tabular-nums"
-      >
-        {uiText("Last checked")} · {formatDateTimeTimestamp(source.checkedAt, timestampFormat)}
-      </time>
+          <span className="min-w-0 truncate">{source.label}</span>
+          {summary ? (
+            <span className="shrink-0 text-2xs font-medium text-muted-foreground tabular-nums">
+              {summary}
+            </span>
+          ) : null}
+          <span className="ml-auto shrink-0 rounded-full bg-muted/65 px-2 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
+            {multiAccount
+              ? uiText("{count} accounts", { count: quotaAccounts.length })
+              : qtSourceLabel(t)}
+          </span>
+        </h2>
+      )}
+      {showReadings ? (
+        <time
+          dateTime={source.checkedAt}
+          className="-mt-1 text-2xs text-muted-foreground tabular-nums"
+        >
+          {uiText("Last checked")} · {formatDateTimeTimestamp(source.checkedAt, timestampFormat)}
+        </time>
+      ) : null}
 
-      {summaryWindows.length > 0 ? (
+      {showReadings && summaryWindows.length > 0 ? (
         <div className="flex flex-col gap-2.5 rounded-lg bg-muted/30 p-3">
           {summaryWindows.map((window, index) => {
             const tone = quotaRemainingTone(window.remaining);
@@ -1885,7 +1922,7 @@ function HttpQuotaSourceCard({
                       TONE_TEXT_CLASS[tone],
                     )}
                   >
-                    {window.remaining}%
+                    {window.balanceLabel ?? `${window.remaining}%`}
                   </strong>
                 </div>
                 <div
@@ -1895,6 +1932,7 @@ function HttpQuotaSourceCard({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={window.remaining}
+                  aria-valuetext={window.balanceLabel}
                 >
                   <span
                     className={cn("quota-bar-fill", TONE_BAR_CLASS[tone])}
@@ -1910,7 +1948,7 @@ function HttpQuotaSourceCard({
             );
           })}
         </div>
-      ) : source.error ? (
+      ) : showReadings && source.error ? (
         <p className="text-xs text-muted-foreground">
           {uiText("Quota read failed")} · {formatUsageErrorForClient(source.error, messages)}
         </p>

@@ -300,6 +300,10 @@ it.effect("reports healthy Gemini quota and external HTTP pools through the MCP 
       connected: true,
       stale: false,
     });
+    expect(result.accounts.find(({ label }) => label === "WorkBuddy")).toMatchObject({
+      provider: "customApi",
+      windows: [{ amount: { unit: "credits", used: 100, limit: 1000, remaining: 900 } }],
+    });
   }).pipe(
     Effect.provide(
       layerTest(
@@ -327,6 +331,28 @@ it.effect("reports healthy Gemini quota and external HTTP pools through the MCP 
                 id: "account",
                 label: "Shared",
                 windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 20 }],
+              },
+            ],
+          },
+          {
+            id: UsageLimitSourceId.make("workbuddy"),
+            kind: "http",
+            label: "WorkBuddy pool",
+            checkedAt,
+            accounts: [],
+            quotaAccounts: [
+              {
+                id: "magpie-workbuddy",
+                label: "WorkBuddy · 2 个账号",
+                windows: [
+                  {
+                    id: "credits",
+                    kind: "monthly",
+                    label: "Monthly credits",
+                    usedPercent: 10,
+                    amount: { used: 100, limit: 1000, unit: "credits" },
+                  },
+                ],
               },
             ],
           },

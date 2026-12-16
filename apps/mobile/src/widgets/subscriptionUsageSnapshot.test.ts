@@ -271,6 +271,28 @@ describe("subscription widget snapshots", () => {
                   },
                 ],
               },
+              {
+                id: UsageLimitSourceId.make("workbuddy"),
+                kind: "http" as const,
+                label: "WorkBuddy",
+                checkedAt,
+                accounts: [],
+                quotaAccounts: [
+                  {
+                    id: "magpie-workbuddy",
+                    label: "WorkBuddy · 2 个账号",
+                    windows: [
+                      {
+                        id: "credits",
+                        kind: "monthly" as const,
+                        label: "Monthly credits",
+                        usedPercent: 0,
+                        amount: { used: 0, limit: 1000, unit: "credits" as const },
+                      },
+                    ],
+                  },
+                ],
+              },
             ],
           },
         },

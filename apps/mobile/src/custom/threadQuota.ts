@@ -1,6 +1,7 @@
 import {
   collectLimitPools,
   magpieQuotaSummary,
+  workBuddyQuotaAccount,
   quotaReadingStale,
   remainingPercent,
   type LimitAccount,
@@ -517,6 +518,7 @@ export function buildThreadQuotaOverview(input: {
   }
 
   for (const source of input.usageLimitSources ?? []) {
+    if (workBuddyQuotaAccount(source)) continue;
     const accounts = source.quotaAccounts ?? [];
     if (accounts.length === 0) continue;
     const coveredInstanceIds = [

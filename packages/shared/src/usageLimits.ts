@@ -14,6 +14,8 @@ import {
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
+  type HttpQuotaAccount,
+  type HttpQuotaAmount,
   type UsageLimitSourceAccount,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
@@ -373,6 +375,44 @@ export function magpieQuotaSummary(source: {
   return magpie ? { name: magpie[1]!, summary: magpie[2]! } : null;
 }
 
+export function workBuddyQuotaAccount<
+  Account extends Omit<HttpQuotaAccount, "providerInstanceId"> & {
+    readonly providerInstanceId?: string | null | undefined;
+  },
+>(source: {
+  readonly kind: UsageLimitSourceSnapshot["kind"];
+  readonly quotaAccounts?: readonly Account[] | undefined;
+}) {
+  if (source.kind !== "http" || source.quotaAccounts?.length !== 1) return null;
+  const account = source.quotaAccounts[0];
+  return account?.id === "magpie-workbuddy" && !account.providerInstanceId ? account : null;
+}
+
+export function httpQuotaBalance(amount: HttpQuotaAmount) {
+  return { ...amount, remaining: amount.limit - amount.used };
+}
+
+export function workBuddyQuotaSummary(account: Pick<HttpQuotaAccount, "label" | "windows">) {
+  if (!account.windows.some((window) => window.amount)) return null;
+  const windows = account.windows.map((window) => {
+    const balance = window.amount ? httpQuotaBalance(window.amount) : null;
+    return {
+      ...window,
+      balance,
+      remainingPercent: balance
+        ? Math.max(0, (balance.remaining / balance.limit) * 100)
+        : remainingPercent(window),
+    };
+  });
+  const counts = /^WorkBuddy · (\d+) 个账号(?: · (\d+) 个未更新)?$/u.exec(account.label);
+  return {
+    remaining: windows.reduce((total, window) => total + (window.balance?.remaining ?? 0), 0),
+    accountCount: counts ? Number(counts[1]) : null,
+    pendingCount: Number(counts?.[2] ?? 0),
+    windows,
+  };
+}
+
 export function collectHttpQuotaSources(
   presentations: LimitPresentations,
   showEnvironmentNames = presentations.size > 1,
@@ -387,7 +427,8 @@ export function collectHttpQuotaSources(
               key: `${environmentId}:${source.id}`,
               label: (() => {
                 const magpie = magpieQuotaSummary(source);
-                const label = magpie?.name ?? source.label;
+                const label =
+                  magpie?.name ?? (workBuddyQuotaAccount(source) ? "WorkBuddy" : source.label);
                 return showEnvironmentNames
                   ? `${presentation.entry.target.label} · ${label}`
                   : label;

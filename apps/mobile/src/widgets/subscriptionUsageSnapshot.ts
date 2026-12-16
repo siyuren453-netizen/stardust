@@ -2,6 +2,7 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import type { ServerProviderUsageWindow, UsageProviderKind } from "@t3tools/contracts";
 import {
   collectHttpQuotaSources,
+  workBuddyQuotaAccount,
   collectLimitAccounts,
   collectLimitPools,
   remainingPercent,
@@ -298,7 +299,9 @@ function buildHttpQuotaWidgetProviders(input: {
   readonly checkedTimes: readonly number[];
   readonly providers: SubscriptionUsageSnapshot["providers"];
 } {
-  const sources = collectHttpQuotaSources(input.presentations);
+  const sources = collectHttpQuotaSources(input.presentations).filter(
+    (source) => !workBuddyQuotaAccount(source),
+  );
   const driverByInstanceId = new Map<string, string>();
   for (const presentation of input.presentations.values()) {
     for (const provider of presentation.serverConfig?.providers ?? []) {

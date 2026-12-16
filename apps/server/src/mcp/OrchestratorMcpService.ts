@@ -139,6 +139,7 @@ import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import {
   accountRemainingPercent,
   collectHttpQuotaSources,
+  httpQuotaBalance,
   quotaAccounts,
   quotaReadingStale,
   remainingPercent,
@@ -2978,6 +2979,7 @@ const make = Effect.gen(function* () {
               kind: window.kind,
               remainingPercent: remainingPercent(window),
               resetsAt: window.resetsAt ?? null,
+              ...(window.amount ? { amount: httpQuotaBalance(window.amount) } : {}),
             })),
           });
         }
