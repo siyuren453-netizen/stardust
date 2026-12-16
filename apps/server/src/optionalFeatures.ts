@@ -3,11 +3,13 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ServerSettings from "./serverSettings.ts";
+import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts";
 
 type Feature = "pullRequestsEnabled" | "issuesEnabled" | "scheduledTasksEnabled";
-type Settings = ServerSettings.ServerSettingsService["Service"];
+type SettingsService = ServerSettings.ServerSettingsService["Service"];
+type Settings = ServerSettingsValue;
 
-export const enabled = (settings: Settings, key: Feature) =>
+export const enabled = (settings: SettingsService, key: Feature) =>
   settings.getSettings.pipe(
     Effect.map((current) => current[key]),
     Effect.orElseSucceed(() => false),
@@ -15,7 +17,7 @@ export const enabled = (settings: Settings, key: Feature) =>
 
 // The operation has already committed. A settings write failure must not invite a second create.
 export const enable = Effect.fn("OptionalFeatures.enable")(
-  function* (settings: Settings, key: Feature) {
+  function* (settings: SettingsService, key: Feature) {
     if (!(yield* settings.getSettings)[key]) yield* settings.updateSettings({ [key]: true });
   },
   (effect, _settings, key) =>
@@ -27,7 +29,7 @@ export const enable = Effect.fn("OptionalFeatures.enable")(
 );
 
 export const startWhileEnabled = Effect.fn("OptionalFeatures.startWhileEnabled")(function* (
-  settings: Settings,
+  settings: SettingsService,
   key: Feature,
   start: Effect.Effect<void, never, Scope.Scope>,
 ) {
@@ -35,7 +37,7 @@ export const startWhileEnabled = Effect.fn("OptionalFeatures.startWhileEnabled")
 });
 
 export const startWhile = Effect.fn("OptionalFeatures.startWhile")(function* (
-  settings: Settings,
+  settings: SettingsService,
   isEnabled: (settings: Settings) => boolean,
   start: Effect.Effect<void, never, Scope.Scope>,
 ) {
@@ -52,7 +54,12 @@ export const startWhile = Effect.fn("OptionalFeatures.startWhile")(function* (
       yield* start.pipe(Scope.provide(running));
     }
   });
-  yield* turn(isEnabled(yield* settings.getSettings));
+  yield* turn(
+    yield* settings.getSettings.pipe(
+      Effect.map(isEnabled),
+      Effect.orElseSucceed(() => false),
+    ),
+  );
   yield* changes.pipe(
     Stream.runForEach((next) => turn(isEnabled(next))),
     Effect.forkScoped,

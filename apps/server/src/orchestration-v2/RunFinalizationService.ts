@@ -157,10 +157,12 @@ export const layerObserver = Layer.effect(
         ),
     );
     return {
-      refreshAfterTurn: (projectId: ProjectId) =>
-        Effect.flatMap(OptionalFeatures.enabled(settings, "pullRequestsEnabled"), (on) =>
-          on ? pullRequests.refreshAfterTurn(projectId) : Effect.void,
-        ),
+      refreshAfterTurn: Effect.fn("RunFinalizationObserver.refreshAfterTurn")(
+        (projectId: ProjectId) =>
+          Effect.flatMap(OptionalFeatures.enabled(settings, "pullRequestsEnabled"), (on) =>
+            on ? pullRequests.refreshAfterTurn(projectId) : Effect.void,
+          ),
+      ),
       // A project can track dozens of repositories, so the next turn must not wait for them all.
       // A newer turn's refresh replaces a running one.
       refreshRepositories: Effect.fn("RunFinalizationService.refreshRepositories")(function* ({
