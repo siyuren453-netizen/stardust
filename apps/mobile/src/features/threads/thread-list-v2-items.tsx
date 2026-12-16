@@ -1466,7 +1466,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ) : null}
       <View className="mt-1 flex-row flex-wrap items-center gap-2">
         <Text className={cn("min-w-0 flex-1 text-sm", muted)} numberOfLines={1}>
-          {projectLabel}
+          {props.environmentLabel ? `${projectLabel} · ${props.environmentLabel}` : projectLabel}
         </Text>
         {statusLabel?.label && !snoozedRow ? (
           <View className="max-w-[45%] flex-row items-center gap-1">

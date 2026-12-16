@@ -5688,6 +5688,7 @@
   "935063ec633eff46": "Git indisponível",
   "28d3112da0785293": "Este workspace não é um repositório git.",
   "79394c44f351f604": "Esta conexão não pode alterar o controle de versão.",
+  "757721432c3abe05": "Pull requests are disabled on this computer.",
   "bedb49730cda1f7e": "Esta ação não está disponível.",
   "97bd320d33b46652": "{term, select, mr {Nenhum MR aberto} cr {Nenhuma solicitação de alteração aberta} other {Nenhum PR aberto}}",
   "80c33764f2eb8799": "{term, select, mr {Este branch não tem um merge request aberto.} cr {Este branch não tem uma solicitação de alteração aberta.} other {Este branch não tem um pull request aberto.}}",

@@ -5694,6 +5694,7 @@
   "935063ec633eff46": "Git nicht verfügbar",
   "28d3112da0785293": "Dieser Arbeitsbereich ist kein Git-Repository.",
   "79394c44f351f604": "Diese Verbindung kann die Versionskontrolle nicht ändern.",
+  "757721432c3abe05": "Pull requests are disabled on this computer.",
   "bedb49730cda1f7e": "Diese Aktion ist nicht verfügbar.",
   "97bd320d33b46652": "{term, select, mr {Kein offener MR} cr {Keine offene Änderungsanfrage} other {Kein offener PR}}",
   "80c33764f2eb8799": "{term, select, mr {Dieser Branch hat keinen offenen Merge Request.} cr {Dieser Branch hat keine offene Änderungsanfrage.} other {Dieser Branch hat keinen offenen Pull Request.}}",

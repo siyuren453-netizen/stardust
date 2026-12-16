@@ -27,6 +27,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 interface AttentionProps {
   readonly thread: EnvironmentThreadShell;
   readonly model: string;
+  readonly project?: string;
   readonly nowMs: number;
   readonly onOpen: () => void;
 }
@@ -145,6 +146,11 @@ function RequestCard(
           )}
         </AppText>
       </View>
+      {props.project ? (
+        <AppText className="text-sm text-foreground-secondary" numberOfLines={1}>
+          {props.project}
+        </AppText>
+      ) : null}
       <View className="flex-row flex-wrap items-center gap-1">
         <AppText className="max-w-full text-base">{summary}</AppText>
         {detail ? (

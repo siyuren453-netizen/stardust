@@ -5676,6 +5676,7 @@
   "935063ec633eff46": "Git 不可用",
   "28d3112da0785293": "此工作区不是 Git 仓库。",
   "79394c44f351f604": "此连接无法更改版本控制。",
+  "757721432c3abe05": "Pull requests are disabled on this computer.",
   "bedb49730cda1f7e": "此操作不可用。",
   "97bd320d33b46652": "{term, select, mr {没有开放的 MR} cr {没有开放的 change request} other {没有开放的 PR}}",
   "80c33764f2eb8799": "{term, select, mr {此分支没有开放的 merge request。} cr {此分支没有开放的 change request。} other {此分支没有开放的 pull request。}}",
