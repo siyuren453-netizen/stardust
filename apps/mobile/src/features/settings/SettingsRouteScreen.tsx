@@ -407,6 +407,17 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
   ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
   const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
     page(target, icon, label, { disabled: noServerTargets });
+  const optional = {
+    pullRequestsEnabled: selectedTargets.some(
+      (target) => target.serverConfig.settings.pullRequestsEnabled === true,
+    ),
+    issuesEnabled: selectedTargets.some(
+      (target) => target.serverConfig.settings.issuesEnabled === true,
+    ),
+    scheduledTasksEnabled: selectedTargets.some(
+      (target) => target.serverConfig.settings.scheduledTasksEnabled === true,
+    ),
+  };
   return [
     {
       rows: [
@@ -441,7 +452,9 @@ function useSettingsIndexSections(searching: boolean): SettingsListSection[] {
           label: gt("Group chat"),
           onPress: () => navigation.navigate("DiscussionRoom", {}),
         },
-        page("SettingsScheduledTasks", "clock", gt("Scheduled tasks")),
+        ...(optional.scheduledTasksEnabled
+          ? [page("SettingsScheduledTasks", "clock", gt("Scheduled tasks"))]
+          : []),
         page(
           "SettingsProjectOverview",
           "folder",

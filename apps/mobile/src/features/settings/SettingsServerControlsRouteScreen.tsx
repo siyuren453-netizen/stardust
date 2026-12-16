@@ -214,6 +214,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
+  const pullRequestsEnabled = displayTargets.some(
+    (target) => target.settings.pullRequestsEnabled === true,
+  );
+  const issuesEnabled = displayTargets.some((target) => target.settings.issuesEnabled === true);
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
   // `uniform` folds a real null into "mixed"; nullable keys need the distinction.
@@ -420,22 +424,26 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     canWrite={(environmentId) => writableEnvironments.has(environmentId)}
                   />
                 )}
-                {projectSelected ? null : <IssueTrackerSection environments={selectedTargets} />}
-                <SettingsSection title={gt("Pull requests")}>
-                  <SettingsSwitchRow
-                    icon={PullRequestGlyph.merged}
-                    label={gt("Remove agent credits when merging")}
-                    subtitle={managedSubtitle(
-                      "removeAgentCreditsOnMerge",
-                      gt(
-                        "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
-                      ),
-                    )}
-                    value={uniform("removeAgentCreditsOnMerge")}
-                    disabled={disabledFor("removeAgentCreditsOnMerge")}
-                    onValueChange={(value) => write({ removeAgentCreditsOnMerge: value })}
-                  />
-                </SettingsSection>
+                {projectSelected || !issuesEnabled ? null : (
+                  <IssueTrackerSection environments={selectedTargets} />
+                )}
+                {pullRequestsEnabled ? (
+                  <SettingsSection title={gt("Pull requests")}>
+                    <SettingsSwitchRow
+                      icon={PullRequestGlyph.merged}
+                      label={gt("Remove agent credits when merging")}
+                      subtitle={managedSubtitle(
+                        "removeAgentCreditsOnMerge",
+                        gt(
+                          "Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
+                        ),
+                      )}
+                      value={uniform("removeAgentCreditsOnMerge")}
+                      disabled={disabledFor("removeAgentCreditsOnMerge")}
+                      onValueChange={(value) => write({ removeAgentCreditsOnMerge: value })}
+                    />
+                  </SettingsSection>
+                ) : null}
                 <SettingsSection title={gt("Default branch")}>
                   <SettingsSwitchRow
                     icon="arrow.down.circle"

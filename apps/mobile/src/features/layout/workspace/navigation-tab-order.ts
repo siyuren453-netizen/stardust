@@ -114,9 +114,18 @@ export function toggleNavigationTabVisibility(
   return hidden.includes(tab) ? hidden.filter((candidate) => candidate !== tab) : [...hidden, tab];
 }
 
-export function enabledNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
+export function enabledNavigationTabs(
+  saved?: readonly unknown[],
+  hidden?: readonly unknown[],
+  optional?: { readonly pullRequestsEnabled?: boolean; readonly issuesEnabled?: boolean },
+) {
   const excluded = resolveHiddenNavigationTabs(hidden);
-  return resolveNavigationTabOrder(saved).filter((tab) => !excluded.includes(tab));
+  return resolveNavigationTabOrder(saved).filter((tab) => {
+    if (excluded.includes(tab)) return false;
+    if (optional && tab === "pullRequests" && optional.pullRequestsEnabled !== true) return false;
+    if (optional && tab === "issues" && optional.issuesEnabled !== true) return false;
+    return true;
+  });
 }
 
 export function visibleNavigationTabs(

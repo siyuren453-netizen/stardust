@@ -289,6 +289,20 @@ export function WorkspaceSidebarContent(props: {
   const threads = useThreadShells();
   const projects = useProjects();
   const { environments } = useEnvironments();
+  const optionalConnectedEnvironments = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const optionalEnabled = {
+    pullRequests: optionalConnectedEnvironments.some(
+      (environment) => environment.serverConfig?.settings.pullRequestsEnabled === true,
+    ),
+    issues: optionalConnectedEnvironments.some(
+      (environment) => environment.serverConfig?.settings.issuesEnabled === true,
+    ),
+    scheduledTasks: optionalConnectedEnvironments.some(
+      (environment) => environment.serverConfig?.settings.scheduledTasksEnabled === true,
+    ),
+  };
   const hasUnreadTransfer = useUnreadFileTransferCount(true);
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
@@ -936,7 +950,15 @@ export function WorkspaceSidebarContent(props: {
                 paddingBottom: 2,
               }}
             >
-              {DRAWER_MORE_ENTRIES.map((entry) => (
+              {DRAWER_MORE_ENTRIES.filter((entry) =>
+                entry.id === "pullRequests"
+                  ? optionalEnabled.pullRequests
+                  : entry.id === "issues"
+                    ? optionalEnabled.issues
+                    : entry.id === "scheduledTasks"
+                      ? optionalEnabled.scheduledTasks
+                      : true,
+              ).map((entry) => (
                 <Pressable
                   key={entry.id}
                   testID={`drawer-more-${entry.id}`}

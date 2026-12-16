@@ -1,5 +1,6 @@
 import { useGT } from "gt-react-native";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
+import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { AndroidWorkspaceNavigation } from "./AndroidWorkspaceNavigation.android";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
 import type { ReactNode } from "react";
@@ -38,6 +39,7 @@ function WorkspaceRoot() {
     bottomClearance: layout.usesSplitView ? workspace.bottomClearance : Math.max(insets.bottom, 16),
   };
   const tab = workspace.state.selectedTab;
+  const enabledTabs = useEnabledNavigationTabs();
   const selectTab = useSelectWorkspaceTab();
   // Tabs are panes of Home, not routes, so Back has nothing to pop and would leave the app.
   // An open search keeps Back for itself.
@@ -53,7 +55,7 @@ function WorkspaceRoot() {
         <SafeAreaInsetsContext value={insets}>
           <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
             <WorkspaceTabPanes
-              tabs={TABS}
+              tabs={TABS.filter((candidate) => enabledTabs.includes(candidate))}
               selected={tab}
               renderTab={(activeTab) =>
                 activeTab === "threads" ? (

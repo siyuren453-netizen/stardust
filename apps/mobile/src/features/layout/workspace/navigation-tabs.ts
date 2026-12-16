@@ -17,6 +17,7 @@ import { mobilePreferencesAtom } from "../../../state/preferences";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
+import { useEnvironments } from "../../../state/environments";
 import { resolveWorkspaceTabOrder } from "./workspace-tabs-state";
 
 export const WORKSPACE_TAB_LABELS = {
@@ -64,7 +65,19 @@ export function useHiddenNavigationTabs() {
 export function useEnabledNavigationTabs() {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
-  return enabledNavigationTabs(order, hidden);
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const optional = {
+    pullRequestsEnabled: connected.some(
+      (environment) => environment.serverConfig?.settings.pullRequestsEnabled === true,
+    ),
+    issuesEnabled: connected.some(
+      (environment) => environment.serverConfig?.settings.issuesEnabled === true,
+    ),
+  };
+  return enabledNavigationTabs(order, hidden, optional);
 }
 
 export function usePrimaryWorkspaceTabs() {

@@ -33,10 +33,11 @@ export function SettingsNavigationRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
-  const order = useNavigationTabOrder();
+  const savedOrder = useNavigationTabOrder();
   const { layout } = useAdaptiveWorkspaceLayout();
   const capacity = Platform.OS === "android" && layout.usesSplitView ? 5 : PRIMARY_TAB_COUNT;
   const enabled = useEnabledNavigationTabs();
+  const order = savedOrder.filter((tab) => enabled.includes(tab));
   const preferences = useAtomValue(mobilePreferencesAtom);
   // A shared tab can be temporarily out of the bar while still enabled by the user.
   const hidden = resolveStoredHiddenNavigationTabs(

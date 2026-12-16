@@ -21,6 +21,23 @@ import {
 } from "./navigation-tab-order";
 
 describe("navigation tab order", () => {
+  it("hides optional pull request and issue tabs until a connected machine enables them", () => {
+    expect(enabledNavigationTabs(undefined, DEFAULT_HIDDEN_NAVIGATION_TABS, {})).toEqual([
+      "threads",
+      "assistants",
+      "usage",
+      "aiGuard",
+      "fileTransfer",
+    ]);
+    expect(
+      enabledNavigationTabs(undefined, DEFAULT_HIDDEN_NAVIGATION_TABS, {
+        pullRequestsEnabled: true,
+      }),
+    ).toContain("pullRequests");
+    expect(
+      enabledNavigationTabs(undefined, DEFAULT_HIDDEN_NAVIGATION_TABS, { issuesEnabled: true }),
+    ).toContain("issues");
+  });
   it("enables customization above three registered sections, excluding Settings", () => {
     expect(navigationCustomizationAvailable()).toBe(true);
     expect(navigationCustomizationAvailable(3)).toBe(false);
