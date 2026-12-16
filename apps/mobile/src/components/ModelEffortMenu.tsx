@@ -49,9 +49,9 @@ function RefreshChoices(props: RefreshTarget) {
       accessibilityState={{ busy }}
       disabled={busy}
       onPress={() => void reload()}
-      className="min-h-[44px] items-center justify-center rounded-xl bg-subtle active:opacity-60"
+      className="min-h-[44px] items-center justify-center rounded-full bg-subtle active:opacity-60"
     >
-      <AppText className="font-t3-medium text-primary">
+      <AppText className="font-t3-medium text-primary-text">
         {busy ? gt("Refreshing…") : gt("Refresh")}
       </AppText>
     </Pressable>
@@ -82,41 +82,33 @@ export function ModelEffortMenu(props: {
   const adjustable = menu.choices.length > 0 && !menu.locked;
   const close = () => setOpen(false);
   return (
-    <View ref={anchor} collapsable={false} className="min-w-[44px] max-w-[44%] shrink-0">
+    <View
+      ref={anchor}
+      collapsable={false}
+      className="min-w-[44px] max-w-[44%] shrink-0 android:min-w-[48px]"
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
         accessibilityState={{ disabled: Boolean(props.disabled), expanded: open }}
         disabled={props.disabled}
-        className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-60"
+        className="min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1 px-1 active:opacity-60 android:min-h-[48px] android:min-w-[48px]"
         onPress={() => setOpen(true)}
       >
-        <View
-          className="min-h-[28px] min-w-[44px] self-stretch flex-row items-center justify-center gap-1 rounded-full py-1"
-          style={{
-            backgroundColor: props.disabled ? tokens.surfaceSubtle : tokens.accentSoft,
-            paddingHorizontal: props.compact ? 8 : 10,
-            maxWidth: props.compact ? 96 : 112,
-          }}
+        <AppText
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.86}
+          className={
+            props.compact ? "shrink font-t3-medium text-sm" : "shrink font-t3-medium text-base"
+          }
+          style={{ color: props.disabled ? tokens.t3 : tokens.t1 }}
         >
-          <AppText
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.8}
-            className="shrink font-t3-semibold text-xs"
-            style={{ color: props.disabled ? tokens.t3 : tokens.accentText }}
-          >
-            {label}
-          </AppText>
-          {!props.disabled ? (
-            <SymbolView
-              name={adjustable ? "chevron.down" : "info.circle"}
-              size={adjustable ? 10 : 12}
-              tintColor={tokens.accentText}
-              type="monochrome"
-            />
-          ) : null}
-        </View>
+          {label}
+        </AppText>
+        {!props.disabled ? (
+          <SymbolView name="chevron.down" size={13} tintColor={tokens.t2} type="monochrome" />
+        ) : null}
       </Pressable>
       {open && !props.disabled ? (
         <ComposerChoicePanel anchor={anchor} title={title} onClose={close}>
@@ -131,7 +123,7 @@ export function ModelEffortMenu(props: {
                     accessibilityRole="radio"
                     accessibilityLabel={name}
                     accessibilityState={{ selected, checked: selected }}
-                    className="min-h-[46px] flex-row items-center gap-3 rounded-xl px-3 py-2 active:bg-subtle"
+                    className="min-h-[48px] flex-row items-center gap-3 rounded-xl px-3 py-2 active:bg-subtle"
                     onPress={() => {
                       const change = menu.change(choice.id);
                       if (!change) return;

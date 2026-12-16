@@ -21,7 +21,6 @@ import { modelEffortMenu, resolveProviderOptionDescriptors } from "../lib/provid
 
 import { ComposerInlineControl } from "./ComposerToolbar";
 import { ModelEffortMenu } from "./ModelEffortMenu";
-import { ProviderIcon } from "./ProviderIcon";
 
 export interface ComposerCodexQuotaPoolInfo {
   readonly accountCount: number;
@@ -72,10 +71,13 @@ export function ComposerModelControl(props: {
   const badge = isPooledCodex ? undefined : props.modelOption?.providerBadge;
   const fullLabel =
     formatMobileModelDisplayName(props.selection?.model, props.modelOption) ?? gt("Choose model");
-  const modelLabel = compactModelLabel(
+  const shortName = compactModelLabel(
     fullLabel,
     props.provider ?? props.modelOption?.providerDriver,
   );
+  const modelLabel = effort
+    ? shortName.replace(/\s+(?:low|medium|high|xhigh|extra high|max|ultra)$/iu, "")
+    : shortName;
   const model = (
     <ComposerInlineControl
       accessibilityLabel={[
@@ -94,22 +96,14 @@ export function ComposerModelControl(props: {
       disabled={props.disabled}
       expanded={open}
       emphasized
-      renderIcon={(size) => (
-        <ProviderIcon
-          provider={props.modelOption?.providerDriver ?? props.provider}
-          iconUrl={props.modelOption?.providerIconUrl}
-          size={size}
-        />
-      )}
       label={modelLabel}
-      showChevron={!props.compact || !effort}
       maxWidth="100%"
       onPress={() => setOpen(true)}
     />
   );
   return (
     <View className="min-w-0 flex-1 flex-row items-center gap-1" style={{ maxWidth: "100%" }}>
-      <View ref={anchor} collapsable={false} className="min-w-[44px] shrink">
+      <View ref={anchor} collapsable={false} className="min-w-[44px] shrink android:min-w-[48px]">
         {model}
       </View>
       {open && !props.disabled ? (

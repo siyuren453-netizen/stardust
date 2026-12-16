@@ -205,7 +205,7 @@ export function AssistantConversationComposer({
           ...props.inputStyle,
           paddingVertical,
           borderRadius,
-          borderCurve: "circular",
+          borderCurve: "continuous",
           overflow: "hidden",
         }}
       >
@@ -234,7 +234,7 @@ export function AssistantConversationComposer({
             placeholder={
               runtimeActive
                 ? gt("Steer {name}", { name: props.chat.name })
-                : gt("Tell {name} what to do next…", { name: props.chat.name })
+                : gt("Continue with the next task…")
             }
             {...autoGrowEditor.editorProps}
             textStyle={{
@@ -244,7 +244,7 @@ export function AssistantConversationComposer({
             style={{ height: autoGrowEditor.height }}
           />
         </View>
-        <View className="h-[44px] flex-row items-center px-1">
+        <View className="min-h-[44px] flex-row items-center px-1">
           <ComposerAttachmentButton
             size={controlSize}
             disabled={sending || operateDenied}
