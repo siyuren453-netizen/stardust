@@ -1009,7 +1009,7 @@ html:root [data-context-handoff][data-v9-ctx-tone="bad"]:hover {
 [data-v10-home-chips] {
   display: flex;
   justify-content: center;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 [data-v10-home-chips] [data-draft-workspace-notice] {
   gap: 6px;
@@ -1017,9 +1017,9 @@ html:root [data-context-handoff][data-v9-ctx-tone="bad"]:hover {
   justify-content: center;
 }
 [data-v10-home-chips] [data-draft-workspace-notice] button {
-  height: 26px;
-  padding: 0 10px;
-  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  gap: 4px;
   border-radius: 999px;
   font-size: 12px;
   color: var(--v9-fg-2);

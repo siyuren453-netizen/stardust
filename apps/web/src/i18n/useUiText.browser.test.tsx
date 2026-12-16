@@ -105,7 +105,7 @@ it("renders Chinese conversation, task, sidebar, composer and plugin system copy
     await expect.element(screen.getByText(label, { exact: true })).toBeVisible();
   await expect
     .element(screen.getByRole("textbox", { name: "输入" }))
-    .toHaveAttribute("placeholder", "告诉微光你的想法… @ 文件 · $ 技能 · / 命令");
+    .toHaveAttribute("placeholder", "想让微光做什么？");
   const visible = screen.container.innerText;
   expect(visible).not.toMatch(
     /Ran \d|Tasks \d|Waiting|Ask anything|\d+m \d+s|requires OAuth|Cancelled because/,

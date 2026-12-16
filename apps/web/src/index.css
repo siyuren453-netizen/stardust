@@ -3301,34 +3301,9 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-2xs {
   outline: none;
 }
 
-.stardust-project-name {
-  color: var(--foreground);
-}
-.stardust-project-name [data-draft-project-trigger] {
-  color: inherit;
-  border: 0;
-}
 [data-stardust-newchat] [data-testid="composer-editor"] {
   min-height: 64px;
 }
-[data-stardust-heading] svg {
-  stroke-width: 1.6;
-}
-.stardust-resume-tile {
-  transition: transform 0.2s cubic-bezier(0.3, 0.7, 0.2, 1);
-}
-.stardust-resume-tile:hover {
-  transform: translateY(-2px);
-}
-[data-theme-id="apple"] .stardust-resume-tile {
-  box-shadow: var(--apple-card-shadow);
-}
-@media (prefers-reduced-motion: reduce) {
-  .stardust-resume-tile {
-    transition: none;
-  }
-}
-
 @utility usage-grow {
   transform-origin: left;
 }

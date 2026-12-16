@@ -1,5 +1,6 @@
 import type { EnvironmentId, RunId, ServerProvider, ThreadId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { DEFAULT_COMPOSER_PLACEHOLDER, FOLLOW_UP_PLACEHOLDER } from "../../../composerPlaceholder";
+import { useGT, useMessages } from "gt-react";
 import { PlayIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import type { ComposerImageAttachment } from "../../../composerDraftStore";
@@ -42,6 +43,7 @@ export interface ComposerCollapsedMobileRowProps {
 
 export function ComposerCollapsedMobileRow(props: ComposerCollapsedMobileRowProps) {
   const gt = useGT();
+  const messages = useMessages();
   const collapsedComposerImagePreviews =
     props.standaloneComposerImages.length > 0 ? (
       <ComposerRestingImagePreviews
@@ -77,7 +79,7 @@ export function ComposerCollapsedMobileRow(props: ComposerCollapsedMobileRowProp
         ) : props.showProviderUnavailable ? (
           gt("Enable a provider in Settings")
         ) : (
-          gt("Tell Stardust your idea...")
+          messages(props.activeThreadId ? FOLLOW_UP_PLACEHOLDER : DEFAULT_COMPOSER_PLACEHOLDER)
         )}
       </button>
       {collapsedComposerImagePreviews}

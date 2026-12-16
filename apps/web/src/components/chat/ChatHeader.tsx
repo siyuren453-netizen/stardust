@@ -547,8 +547,8 @@ export const ChatHeader = memo(function ChatHeader({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={text("Files")}
-                    title={text("Files")}
+                    aria-label={gt("File explorer")}
+                    title={gt("File explorer")}
                     onClick={onOpenFiles}
                   >
                     <FolderIcon />

@@ -2,7 +2,7 @@ import { composerRunsDraftLocally } from "@t3tools/client-runtime/state/composer
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import type { ModelSelection } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { memo, use, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 import { useUiText } from "~/i18n/useUiText";
@@ -98,6 +98,7 @@ export type { ChatComposerHandle, ChatComposerProps };
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
+  const messages = useMessages();
   const uiText = useUiText();
   const {
     composerDraftTarget,
@@ -1617,7 +1618,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 showProviderUnavailable: modelPolicy.showProviderUnavailable,
                 assistantPlaceholder: assistantWorkspace?.composerPlaceholder,
                 offeredPromptSuggestion: suggestionsAndKeys.offeredPromptSuggestion,
-                isMobileViewport,
+                newThread: Boolean(draftId),
+                messages,
                 gt,
                 uiText,
               })}

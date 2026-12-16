@@ -7,7 +7,10 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
-import { BotIcon } from "lucide-react";
+import { Button } from "../ui/button";
+import { Popover, PopoverTrigger, PopoverPopup } from "../ui/popover";
+import { useGT } from "gt-react";
+import { BotIcon, EllipsisIcon } from "lucide-react";
 import { useVisibleThreadShells, useQuietThreadProjection } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { environmentThreadDetails } from "~/state/threads";
@@ -87,7 +90,7 @@ function ResumeTile({
     <button
       type="button"
       onClick={onOpen}
-      className="stardust-resume-tile min-w-0 cursor-pointer rounded-xl bg-muted/45 px-3 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="min-w-0 cursor-pointer rounded-xl bg-muted/45 px-3 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <strong className="block truncate text-stardust-body font-medium">
         {stardustDisplayText(board?.title ?? thread.title)}
@@ -142,6 +145,8 @@ export function StardustStart({
   readonly target: ComposerThreadTarget;
 }) {
   const uiText = useUiText();
+  const gt = useGT();
+  const [shown, setShown] = useState(false);
   const threads = useVisibleThreadShells();
   const boardData = useTaskBoard((s) => (s.error ? undefined : s.data?.tasks));
   const hidden = useResumeCardStore((s) => s.hidden);
@@ -219,82 +224,83 @@ export function StardustStart({
   }, []);
   if (!project || (!candidates.length && !frequent.length)) return null;
   return (
-    <div className="mt-5 flex flex-col gap-4" data-stardust-start>
-      {candidates.length ? (
-        <section>
-          <h2 className="mb-2 text-xs font-medium text-muted-foreground">
-            {uiText("Continue working")}
-          </h2>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
-            {candidates.map(({ thread, status, board }, index) => (
-              <ResumeTile
-                key={thread.id}
-                thread={thread}
-                status={status}
-                board={board}
-                index={index}
-                now={now}
-                onOpen={() => open(thread)}
-              />
-            ))}
-          </div>
-        </section>
-      ) : null}
-      {frequent.length ? (
-        <section>
-          <h2
-            className="mb-2 text-xs font-medium text-muted-foreground"
-            aria-description={uiText(
-              "Counted from user messages in the 12 most recent project conversations",
-            )}
-          >
-            {uiText("Frequent starters")}
-          </h2>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
-            {frequent.map(([name, count]) => {
-              const skill = skills.find((s) => s.name === name);
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  aria-description={uiText("Used {count} times", { count })}
-                  className="stardust-resume-tile flex min-w-0 cursor-pointer items-center gap-2 rounded-xl p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  onClick={() => {
-                    const store = useComposerDraftStore.getState();
-                    const existing = store.getComposerDraft(target)?.prompt ?? "";
-                    store.setPrompt(target, existing ? `${existing} $${name} ` : `$${name} `);
-                    document.querySelector<HTMLElement>('[data-testid="composer-editor"]')?.focus();
-                  }}
-                >
-                  <span
-                    aria-hidden
-                    className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
-                  >
-                    <BotIcon className="size-4" strokeWidth={1.7} />
-                  </span>
-                  <span className="min-w-0">
-                    <strong className="block truncate text-stardust-body font-medium">
-                      {skill?.displayName ?? uiText("Use skill")}
-                    </strong>
-                    <small className="block truncate font-mono text-2xs text-muted-foreground">
-                      ${name}
-                    </small>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
-    </div>
-  );
-}
-export function StardustSky() {
-  return (
-    <div
-      data-stardust-sky
-      aria-hidden
-      className="pointer-events-none absolute inset-0 overflow-hidden"
-    ></div>
+    <Popover open={shown} onOpenChange={setShown}>
+      <PopoverTrigger render={<Button variant="ghost" size="icon-sm" aria-label={gt("More")} />}>
+        <EllipsisIcon />
+      </PopoverTrigger>
+      <PopoverPopup width="md" align="end" finalFocus={false}>
+        <div className="flex flex-col gap-4" data-stardust-start>
+          {candidates.length ? (
+            <section>
+              <h2 className="mb-2 text-xs font-medium text-muted-foreground">
+                {uiText("Continue working")}
+              </h2>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
+                {candidates.map(({ thread, status, board }, index) => (
+                  <ResumeTile
+                    key={thread.id}
+                    thread={thread}
+                    status={status}
+                    board={board}
+                    index={index}
+                    now={now}
+                    onOpen={() => open(thread)}
+                  />
+                ))}
+              </div>
+            </section>
+          ) : null}
+          {frequent.length ? (
+            <section>
+              <h2
+                className="mb-2 text-xs font-medium text-muted-foreground"
+                aria-description={uiText(
+                  "Counted from user messages in the 12 most recent project conversations",
+                )}
+              >
+                {uiText("Frequent starters")}
+              </h2>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
+                {frequent.map(([name, count]) => {
+                  const skill = skills.find((s) => s.name === name);
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      aria-description={uiText("Used {count} times", { count })}
+                      className="flex min-w-0 cursor-pointer items-center gap-2 rounded-xl p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      onClick={() => {
+                        setShown(false);
+                        const store = useComposerDraftStore.getState();
+                        const existing = store.getComposerDraft(target)?.prompt ?? "";
+                        store.setPrompt(target, existing ? `${existing} $${name} ` : `$${name} `);
+                        document
+                          .querySelector<HTMLElement>('[data-testid="composer-editor"]')
+                          ?.focus();
+                      }}
+                    >
+                      <span
+                        aria-hidden
+                        className="flex shrink-0 items-center justify-center text-muted-foreground"
+                      >
+                        <BotIcon className="size-4" strokeWidth={1.7} />
+                      </span>
+                      <span className="min-w-0">
+                        <strong className="block truncate text-stardust-body font-medium">
+                          {skill?.displayName ?? uiText("Use skill")}
+                        </strong>
+                        <small className="block truncate font-mono text-2xs text-muted-foreground">
+                          ${name}
+                        </small>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+        </div>
+      </PopoverPopup>
+    </Popover>
   );
 }
