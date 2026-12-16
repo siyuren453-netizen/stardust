@@ -18,6 +18,7 @@ import {
   accountSummary,
   compareAccounts,
   describeAccount,
+  majorityPlan,
   type Account,
   type WindowReading,
 } from "./guardAccountStatus";
@@ -70,11 +71,11 @@ function countdown(ms: number, text: Copy) {
   return text("Resets in {duration}", { duration });
 }
 type Copy = ReturnType<typeof guardText>;
-type MeterValue = { left: number | string; reset?: string };
+type MeterValue = { left: number | string; reset?: string; exhaustedInTitle?: boolean };
 type Translate = ReturnType<typeof useGT>;
 
-function quotaPending(reading: WindowReading, gt: Translate) {
-  return reading.reset ? gt("Reset, awaiting update") : gt("Quota update pending");
+function quotaPending(reset: boolean, gt: Translate) {
+  return reset ? gt("Reset, no data") : gt("Awaiting data");
 }
 
 function resetAt(at: number, now: number, first: boolean, text: Copy) {
@@ -105,7 +106,7 @@ function summarize(
     const reading = account[key];
     if (!reading) continue;
     if (reading.left == null) {
-      if (!reading.reset) return { left: gt("Quota update pending") };
+      if (!reading.reset) return { left: quotaPending(false, gt) };
       pendingReset = true;
       continue;
     }
@@ -115,14 +116,16 @@ function summarize(
     remaining += reading.left * weight;
     if (reading.at < reset) reset = reading.at;
   }
-  if (pendingReset) return { left: gt("Reset, awaiting update") };
+  if (pendingReset) return { left: quotaPending(true, gt) };
   if (!reported) return undefined;
   if (reported !== accounts.length) return { left: text("Incomplete data"), reset: "" };
   return { left: remaining / total, reset: resetAt(reset, now, reported > 1, text) };
 }
 
-function balance(reading: WindowReading | undefined, gt: Translate) {
-  return reading ? { left: reading.left ?? quotaPending(reading, gt) } : undefined;
+function balance(reading: WindowReading | undefined, gt: Translate, exhaustedInTitle: boolean) {
+  return reading
+    ? { left: reading.left ?? quotaPending(reading.reset, gt), exhaustedInTitle }
+    : undefined;
 }
 
 function Reset({
@@ -156,33 +159,48 @@ function Meter({ title, value, compact }: { title: string; value: MeterValue; co
       : amount === 0
         ? gt("Used up")
         : gt("{percent}% left", { percent: amount < 1 ? "<1" : Math.round(amount) });
-  const height = compact ? 4 : 5;
+  const height = compact ? 3 : 5;
+  const lineHeight = compact ? 17 : 21;
   return (
-    <View style={{ flexGrow: 1, flexBasis: 115, gap: 4 }}>
+    <View style={compact ? { ...row, flex: 1 } : { flex: 1, gap: 4 }}>
       <View
         style={{
           ...row,
-          alignItems: "baseline",
-          flexWrap: "wrap",
-          rowGap: 0,
+          gap: 4,
           justifyContent: "space-between",
+          ...(compact && { flexShrink: 1, minWidth: 92 }),
         }}
       >
-        <Text style={{ color: t.t2, fontSize: 13 }}>{title}</Text>
-        <Text
-          className="tabular-nums"
-          style={{
-            flexShrink: 1,
-            fontSize: amount === null ? 13 : compact ? 14 : 16,
-            fontWeight: amount === null ? "500" : "700",
-            color,
-          }}
-        >
-          {label}
+        <Text numberOfLines={1} style={{ color: t.t2, fontSize: compact ? 12 : 13, lineHeight }}>
+          {title}
         </Text>
+        {value.exhaustedInTitle ? null : (
+          <Text
+            className="tabular-nums"
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
+            style={{
+              flexShrink: 1,
+              lineHeight,
+              fontSize: compact ? 12 : amount === null ? 13 : 16,
+              fontWeight: amount === null ? "500" : "600",
+              color,
+            }}
+          >
+            {label}
+          </Text>
+        )}
       </View>
-      {amount !== null ? (
-        <View style={{ height, borderRadius: 3, backgroundColor: t.trackBg }}>
+      <View
+        style={{
+          height,
+          borderRadius: 3,
+          backgroundColor: t.trackBg,
+          ...(compact && { flex: 1, minWidth: 20 }),
+        }}
+      >
+        {amount !== null && amount > 0 ? (
           <View
             style={{
               height,
@@ -191,8 +209,8 @@ function Meter({ title, value, compact }: { title: string; value: MeterValue; co
               backgroundColor: amount <= 10 ? t.warn : t.ok,
             }}
           />
-        </View>
-      ) : null}
+        ) : null}
+      </View>
       {reset ? <Text style={{ fontSize: 12, color: t.t2 }}>{reset}</Text> : null}
     </View>
   );
@@ -209,15 +227,25 @@ function Windows({
   week: MeterValue | undefined;
   empty?: string | undefined;
 }) {
-  const text = guardText(useLocale());
+  const gt = useGT();
   const t = useGlimmerDepthTokens();
   if (!five && !week) {
-    return empty ? <Text style={{ fontSize: 13, color: t.t2 }}>{empty}</Text> : null;
+    return empty ? (
+      <Text numberOfLines={1} style={{ fontSize: 13, color: t.t2 }}>
+        {empty}
+      </Text>
+    ) : null;
   }
   return (
-    <View style={{ ...row, flexWrap: "wrap", columnGap: 14, alignItems: "flex-start" }}>
-      {five ? <Meter compact={compact} title={text("5 hours")} value={five} /> : null}
-      {week ? <Meter compact={compact} title={text("7 days")} value={week} /> : null}
+    <View style={{ ...row, columnGap: 14, alignItems: "flex-start" }}>
+      {five ? <Meter compact={compact} title={gt("5h")} value={five} /> : null}
+      {week ? (
+        <Meter
+          compact={compact}
+          title={gt("7d", { $context: "seven-day quota window" })}
+          value={week}
+        />
+      ) : null}
     </View>
   );
 }
@@ -258,6 +286,7 @@ function ProviderCard({
   const gt = useGT();
   const [showAccounts, setShowAccounts] = useState(true);
   const single = accounts.length === 1 ? accounts[0] : undefined;
+  const commonPlan = majorityPlan(accounts);
   const current = accounts.filter((a) => !a.expired);
   const plans = [...new Set(current.map((a) => a.plan))];
   // A mix of unweighted tiers has no known capacity ratio. Label the mean explicitly.
@@ -298,7 +327,12 @@ function ProviderCard({
           />
         </View>
         <View style={{ paddingBottom: 12, gap: 9 }}>
-          <Text style={{ color: t.t1, fontSize: 14, fontWeight: "600" }}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            style={{ color: t.t1, fontSize: 13, fontWeight: "500" }}
+          >
             {accountSummary(accounts, gt)}
           </Text>
           <Windows
@@ -311,6 +345,8 @@ function ProviderCard({
       {showAccounts
         ? matches.map(({ a, five, week, group, label, expired, plan }) => {
             const open = expandedAccount === a.id;
+            const showPlan = !!plan && plan.toLowerCase() !== commonPlan;
+            const showStatus = !!label && (open || group !== "available");
             const title = data.notes[a.id]?.trim() || accountTitle(a);
             const dot = group === "available" ? t.ok : group === "pending" ? t.warn : t.bad;
             const color =
@@ -326,53 +362,73 @@ function ProviderCard({
                   accessibilityState={{ expanded: open }}
                   onPress={() => onToggleAccount(a.id)}
                   style={({ pressed }) => ({
-                    paddingVertical: 10,
-                    minHeight: 52,
+                    paddingVertical: 7,
+                    minHeight: 54,
+                    gap: 4,
                     justifyContent: "center",
                     opacity: pressed ? 0.65 : 1,
                   })}
                 >
-                  <View style={{ gap: 7 }}>
-                    <View style={{ ...row, gap: 8 }}>
-                      <View
-                        style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }}
-                      />
+                  <View style={row}>
+                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot }} />
+                    <Text
+                      numberOfLines={open ? undefined : 1}
+                      ellipsizeMode="middle"
+                      style={{
+                        flex: 1,
+                        color: t.t1,
+                        fontSize: 14,
+                        lineHeight: 19,
+                        fontWeight: "500",
+                      }}
+                    >
+                      {title}
+                    </Text>
+                    {showPlan ? (
                       <Text
                         numberOfLines={open ? undefined : 1}
-                        ellipsizeMode="middle"
-                        style={{ flex: 1, color: t.t1, fontSize: 14, fontWeight: "500" }}
+                        style={{ color: t.t2, fontSize: 12, maxWidth: "24%" }}
                       >
-                        {title}
+                        {plan}
                       </Text>
-                      {!single && plan && (open || plans.length > 1) ? (
-                        <Text
-                          numberOfLines={1}
-                          style={{ color: t.t2, fontSize: 13, maxWidth: "40%" }}
-                        >
-                          {plan}
-                        </Text>
-                      ) : null}
-                    </View>
-                    {label ? (
-                      <Text style={{ color, fontSize: 14, fontWeight: "600" }}>{label}</Text>
                     ) : null}
-                    {!single && !expired ? (
-                      <Windows
-                        compact
-                        five={balance(five, gt)}
-                        week={balance(week, gt)}
-                        empty={text("No quota information")}
-                      />
+                    {showStatus ? (
+                      <Text
+                        numberOfLines={open ? undefined : 1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.85}
+                        style={{ color, fontSize: 12, fontWeight: "600", maxWidth: "42%" }}
+                      >
+                        {label}
+                      </Text>
                     ) : null}
                   </View>
+                  {!single && !expired ? (
+                    <Windows
+                      compact
+                      five={balance(five, gt, group === "five")}
+                      week={balance(week, gt, group === "week")}
+                      empty={text("No quota information")}
+                    />
+                  ) : null}
                   {open && !expired ? (
-                    <View style={{ ...row, flexWrap: "wrap", marginTop: 6, columnGap: 14 }}>
-                      <Reset label={text("5 hours")} reading={five} now={now} />
-                      <Reset label={text("7 days")} reading={week} now={now} />
+                    <View style={{ ...row, flexWrap: "wrap", columnGap: 14 }}>
+                      <Reset label={gt("5h")} reading={five} now={now} />
+                      <Reset
+                        label={gt("7d", { $context: "seven-day quota window" })}
+                        reading={week}
+                        now={now}
+                      />
                     </View>
                   ) : null}
                 </Pressable>
-                {open ? renderDetails(a, { title, plan: true, status: a.state }) : null}
+                {open
+                  ? renderDetails(a, {
+                      title,
+                      plan: showPlan || plan === planLabel,
+                      status: a.state,
+                    })
+                  : null}
               </View>
             );
           })

@@ -31,7 +31,7 @@ import { RefreshControl } from "../components/ui/RefreshControl";
 import { GuardSheet } from "./GuardSheet";
 import { GuardAccountIcon } from "./GuardAccountIcon";
 import { guardStateLabel } from "./guardAccountStatus";
-import { useBarOverlap, useContentBottomInset } from "../components/ui/useBarInset";
+import { useContentBottomInset, useContentTopInset } from "../components/ui/useBarInset";
 import { GuardQuotaOverview } from "./GuardQuotaOverview";
 import { useTabScreenActive } from "../lib/useTabScreenActive";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
@@ -618,7 +618,7 @@ function GuardClient({
   const [refreshing, setRefreshing] = useState(false);
   const { data } = state;
   const feedback = !state.form && (state.error || state.message);
-  const top = useBarOverlap();
+  const top = useContentTopInset();
   const clearance = Math.max(bottom, insets.bottom, useContentBottomInset());
   const props = data ? { c, data, state } : null;
   return (

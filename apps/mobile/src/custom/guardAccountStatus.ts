@@ -49,9 +49,9 @@ export function guardStateLabel(state: string, gt: Translate) {
     case "登录已失效":
       return gt("Sign in again");
     case "5h 限流":
-      return gt("5-hour quota used up");
+      return gt("5h limit reached");
     case "周额度用完":
-      return gt("Weekly quota used up");
+      return gt("Weekly limit reached");
     case "已到期":
       return gt("Subscription expired");
     default:
@@ -67,14 +67,12 @@ function accountStatus(
   gt: Translate,
 ): { group: Group; label: string } {
   if (expired) return { group: "issue", label: gt("Subscription expired") };
-  const issue = guardIssue(a, (percent) =>
-    gt("{percent}% of requests failed due to service overload in the last 24 hours", { percent }),
-  );
+  const issue = guardIssue(a, () => gt("Service busy"));
   if (issue && !["冷号", "待刷新", "额度未知", "周额度用完", "5h 限流"].includes(a.state)) {
     return { group: "issue", label: guardStateLabel(issue, gt) };
   }
-  if (week?.left === 0) return { group: "week", label: "" };
-  if (five?.left === 0) return { group: "five", label: "" };
+  if (week?.left === 0) return { group: "week", label: guardStateLabel("周额度用完", gt) };
+  if (five?.left === 0) return { group: "five", label: guardStateLabel("5h 限流", gt) };
   if (week?.left === null || five?.left === null || (!five && !week)) {
     return { group: "pending", label: "" };
   }
@@ -101,6 +99,17 @@ export function describeAccount(a: GuardAccount, now: number, gt: Translate) {
 
 export type Account = ReturnType<typeof describeAccount>;
 
+export function majorityPlan(accounts: Account[]) {
+  const counts = new Map<string, number>();
+  for (const { plan } of accounts) {
+    const key = plan.toLowerCase();
+    const count = (counts.get(key) ?? 0) + 1;
+    if (count > accounts.length / 2) return key;
+    counts.set(key, count);
+  }
+  return undefined;
+}
+
 export function compareAccounts(a: Account, b: Account) {
   return (
     priority[a.group] - priority[b.group] ||
@@ -115,14 +124,12 @@ export function accountSummary(accounts: Account[], gt: Translate) {
   const counts = { issue: 0, week: 0, five: 0, pending: 0, available: 0 };
   for (const account of accounts) counts[account.group]++;
   return [
-    gt("{count, plural, one {{count} account} other {{count} accounts}}", {
-      count: accounts.length,
-    }),
+    gt("{count} total", { count: accounts.length }),
     gt("{count} available", { count: counts.available }),
-    counts.week && gt("{count} out of weekly quota", { count: counts.week }),
-    counts.five && gt("{count} out of 5-hour quota", { count: counts.five }),
-    counts.issue && gt("{count} with issues", { count: counts.issue }),
-    counts.pending && gt("{count} awaiting updates", { count: counts.pending }),
+    counts.week && gt("Weekly limit: {count}", { count: counts.week }),
+    counts.five && gt("5h limit: {count}", { count: counts.five }),
+    counts.issue && gt("Issues: {count}", { count: counts.issue }),
+    counts.pending && gt("Pending: {count}", { count: counts.pending }),
   ]
     .filter(Boolean)
     .join(" · ");

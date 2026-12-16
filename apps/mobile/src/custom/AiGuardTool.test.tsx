@@ -34,7 +34,8 @@ vi.mock("gt-react-native", async (importOriginal) => {
   };
 });
 vi.mock("../components/ui/useBarInset", () => ({
-  useBarOverlap: () => 106,
+  useBarOverlap: () => 145,
+  useContentTopInset: () => 101,
   useContentBottomInset: () => 90,
 }));
 vi.mock("../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
@@ -106,7 +107,7 @@ vi.mock("react-native", () => ({
   StyleSheet: { hairlineWidth: 1 },
 }));
 vi.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 62, bottom: 34 }),
+  useSafeAreaInsets: () => ({ top: 101, bottom: 34 }),
 }));
 vi.mock("../components/ProviderIcon", () => ({
   ProviderIcon: ({ provider }: { provider: string }) => <i data-brand={provider} />,
@@ -447,7 +448,7 @@ it("lists every account, searches across providers and keeps only the selected d
     ref: String(i),
     name: `fixture-${i}@example.org`,
     provider: "codex",
-    plan: "Plus",
+    plan: i === 4 ? "Pro" : i === 3 ? "plus" : "Plus",
     tickets: i + 11,
     ready: true,
     state: i === 2 ? "5h 限流" : i === 5 ? "守卫未就绪" : "运行中",
@@ -485,7 +486,7 @@ it("lists every account, searches across providers and keeps only the selected d
     expect(el.textContent).not.toContain("/ 100%");
     expect(button("Codex")?.getAttribute("aria-expanded")).toBe("true");
     expect(button("Codex")?.textContent).toMatch(
-      /6 个账号 · 4 个可用 · 1 个 5 小时额度用完 · 1 个异常.*5 小时剩 68%.*最早.*重置.*7 天剩 64%/,
+      /6 个 · 可用 4 · 5 小时用完 1 · 异常 1.*5 小时剩 68%.*最早.*重置.*7 天剩 64%/,
     );
     expect(button("Claude")?.textContent).toContain("额度待更新");
     expect(button("Devin")?.textContent).toContain("7 天剩 64%");
@@ -503,7 +504,12 @@ it("lists every account, searches across providers and keeps only the selected d
     expect(el.textContent).not.toContain("fixture-1@example.org");
     expect(button("fixture-0@")?.textContent).toMatch(/5 小时剩 82%.*7 天剩 64%/);
     expect(el.textContent).not.toContain("运行中");
-    expect(button("fixture-2@")?.textContent).toContain("5 小时已用完");
+    expect(button("fixture-2@")?.textContent).toContain("5 小时用完");
+    expect(button("fixture-2@")?.textContent).not.toContain("已用完");
+    expect(button("fixture-0@")?.textContent).not.toContain("Plus");
+    expect(button("fixture-3@")?.textContent).not.toContain("plus");
+    expect(button("fixture-4@")?.textContent).toContain("Pro");
+    expect(button("fixture-5@")?.textContent).toContain("守卫未就绪");
     expect(button("fixture-2@")?.textContent).not.toContain("0%");
     expect(el.querySelector("aside")).toBeNull();
     const search = el.querySelector("input")!;
@@ -512,6 +518,8 @@ it("lists every account, searches across providers and keeps only the selected d
         search.value = query;
         search.dispatchEvent(new Event("input", { bubbles: true }));
       });
+    await filter("fixture-4@");
+    expect(button("fixture-4@")?.textContent).toContain("Pro");
     await filter("fixture-1@");
     expect(button("我的备注")).toBeDefined();
     expect(button("fixture-0@")).toBeUndefined();
@@ -522,6 +530,7 @@ it("lists every account, searches across providers and keeps only the selected d
     expect(button("我的备注")).toBeDefined();
     await filter("");
     await tap("fixture-5@");
+    expect(el.textContent).toContain("套餐Plus");
     expect(el.textContent).toContain("重置券16");
     await tap("我的备注");
     expect(el.textContent).not.toContain("重置券16");
@@ -582,9 +591,7 @@ it("groups problems before available accounts and orders each group by its tight
   try {
     await act(async () => root.render(<AiGuardTool />));
     const buttons = Array.from(el.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"));
-    expect(buttons[0]?.textContent).toContain(
-      "6 个账号 · 2 个可用 · 1 个周额度用完 · 2 个异常 · 1 个待更新",
-    );
+    expect(buttons[0]?.textContent).toContain("6 个 · 可用 2 · 本周用完 1 · 异常 2 · 待更新 1");
     expect(buttons.slice(1).map((b) => b.textContent?.match(/^[a-z]+/)?.[0])).toEqual([
       "login",
       "busy",
@@ -593,9 +600,15 @@ it("groups problems before available accounts and orders each group by its tight
       "low",
       "unused",
     ]);
-    expect(el.textContent).toContain("本轮未使用");
-    expect(el.textContent).toContain("近 24 小时有 42% 的请求因服务繁忙失败");
+    expect(buttons[1]?.textContent).toContain("请重新登录");
+    expect(buttons[3]?.textContent).toContain("本周用完");
+    expect(buttons[3]?.textContent).not.toContain("已用完");
+    expect(buttons[6]?.textContent).not.toContain("本轮未使用");
+    await act(async () => buttons[6]?.click());
+    expect(buttons[6]?.textContent).toContain("本轮未使用");
+    expect(buttons[2]?.textContent).toContain("服务繁忙");
     await act(async () => buttons[2]?.click());
+    expect(el.textContent).toMatch(/近 24 小时.*因服务繁忙失败42\.0%/);
     expect(el.textContent).not.toMatch(/冷号|529|待刷新|429 限流/);
   } finally {
     await act(async () => root.unmount());
@@ -633,14 +646,14 @@ it("invalidates a provider total as soon as any account window resets without a 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
-    expect(provider()?.textContent).toContain("3 个可用 · 1 个待更新");
+    expect(provider()?.textContent).toContain("可用 3 · 待更新 1");
     expect(provider()?.textContent).toContain("已重置，待更新");
     expect(el.textContent?.match(/67%/g)).toHaveLength(3);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     expect(el.textContent).not.toContain("67%");
-    expect(provider()?.textContent).toContain("0 个可用 · 4 个待更新");
+    expect(provider()?.textContent).toContain("可用 0 · 待更新 4");
     expect(provider()?.textContent).toContain("已重置，待更新");
     expect(probe.call).toHaveBeenCalledTimes(1);
   } finally {
@@ -717,7 +730,7 @@ it("uses the overview scroll insets once and renders native account groups witho
       }),
     );
     const viewport = el.querySelector("main")?.parentElement;
-    expect(viewport?.style.paddingTop).toBe("106px");
+    expect(viewport?.style.paddingTop).toBe("101px");
     expect(viewport?.style.paddingBottom).toBe("98px");
     expect(el.querySelector("main")?.firstElementChild?.tagName).toBe("NAV");
     expect(Array.from(el.querySelectorAll("i"), (e) => e.getAttribute("data-brand"))).toEqual([
@@ -968,7 +981,7 @@ it("weights Codex plans without omitting exhausted accounts, and never presents 
     expect(find("Codex")?.textContent).toMatch(/5 小时剩 17%.*7 天数据不全/);
     expect(find("Claude")?.textContent).toContain("7 天已用完");
     expect(find("Claude")?.textContent).not.toContain("5 小时");
-    expect(find("Claude")?.textContent).toContain("0 个可用 · 1 个周额度用完");
+    expect(find("Claude")?.textContent).toContain("可用 0 · 本周用完 1");
     expect(probe.call).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
