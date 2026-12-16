@@ -1,393 +1,329 @@
-import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
-import { InboxQuickActions } from "./InboxQuickActions";
-import { inboxLabel } from "~/i18n/inboxLabel";
-import { uiText, displayThreadTitle } from "../../i18n";
-import { useUiText } from "~/i18n/useUiText";
-import { useState } from "react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import type { SidebarThreadSummary } from "../../types";
-import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { activeWorkStatus, collectActiveWork, activeWorkPreview } from "../../sidebarActiveWork";
-import { subtaskThreadKey } from "../../sidebarSubtasks";
-import { sidebarProviderLabel } from "../../sidebarProviderGrouping";
-import { sidebarRelativeTime } from "../../sidebarInboxPresentation";
+import { useGT, useMessages } from "gt-react";
+import { PinIcon, SquarePenIcon } from "lucide-react";
+import { useContext, useRef, useState } from "react";
+import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { Button } from "../ui/button";
-import { Popover, PopoverTrigger, PopoverPopup, PopoverTitle } from "../ui/popover";
+import { displayThreadTitle } from "../../i18n";
+import { useUiText } from "../../i18n/useUiText";
+import { cn } from "../../lib/utils";
+import { isCompositionKey } from "../../lib/keyboardComposition";
+import { activeWorkStatus } from "../../sidebarActiveWork";
+import { subtaskThreadKey } from "../../sidebarSubtasks";
+import { THREAD_PLACEMENT_DRAG_TYPE } from "../../sidebarThreadPlacement";
+import { useThreadSelectionStore } from "../../threadSelectionStore";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
+import type { SidebarThreadSummary } from "../../types";
+import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
+import { InboxQuickActions, InboxStatusDot, type InboxStatus } from "./InboxQuickActions";
+import { DisclosureChevron } from "./WorkbenchDisclosure";
+import { RevealActiveRowContext, StatusActionsContext } from "./glimmer/sidebarContexts";
+import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
-import { cn } from "~/lib/utils";
-import { observeSidebarList } from "~/lib/sidebarListMotion";
-import { MOTION, useInboxExitRows, withExitingRows } from "~/lib/workbenchMotion";
-import { DisclosureChevron, WorkbenchDisclosure } from "./WorkbenchDisclosure";
-import { SidebarStatusGlyph } from "../shell/AgentStatusMark";
-import { threadModelName } from "~/lib/humanizeModelSlug";
-
-const ATTENTION_PILL_CLASS =
-  "inline-flex h-5 shrink-0 items-center rounded-md bg-warning/15 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-warning-foreground";
-
-const ROUNDED_NUM_CLASS = "glimmer-num tabular-nums";
-
-function RunningElapsedClock({ startedMs }: { readonly startedMs: number }) {
-  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
-  const minutes = Math.floor((nowMs - startedMs) / 60000);
+function StatusTime({
+  running,
+  timestamp,
+  runningThread,
+}: {
+  running: boolean;
+  timestamp: string;
+  runningThread?: SidebarThreadSummary | undefined;
+}) {
+  const now = Date.parse(`${useNowMinute()}:00Z`);
   const text = useUiText();
+  const resolve = useMessages();
+  if (!running) return formatRelativeTimeLabel(timestamp, now, resolve);
+  const start =
+    runningThread?.runtime?.activityStartedAt ??
+    runningThread?.latestRun?.startedAt ??
+    runningThread?.latestRun?.requestedAt ??
+    runningThread?.runtime?.updatedAt ??
+    timestamp;
+  const minutes = Math.floor((now - Date.parse(start)) / 60000);
+  return !Number.isFinite(minutes) || minutes < 1
+    ? text("Just started")
+    : minutes < 60
+      ? text("{minutes}m", { minutes })
+      : text("{hours}h {minutes}m", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+}
+
+export function StatusThreadRow({
+  thread,
+  active,
+  project,
+  machine,
+  status,
+  request,
+  boardFolder,
+  timestamp,
+  runningThread,
+  childCount,
+  expanded,
+  toggle,
+  open,
+  complete,
+  restore,
+  orderedKeys,
+  jumpLabel,
+  leaving = false,
+  depth = 0,
+}: {
+  thread: SidebarThreadSummary;
+  active: boolean;
+  project: string;
+  machine: string | null;
+  status: InboxStatus | "recent" | "snoozed";
+  request: string | null;
+  boardFolder: string | undefined;
+  timestamp: string;
+  runningThread?: SidebarThreadSummary | undefined;
+  childCount: number;
+  expanded: boolean;
+  toggle: () => void;
+  open: () => void;
+  complete: () => void;
+  restore: () => void;
+  orderedKeys: readonly string[];
+  jumpLabel?: string | null | undefined;
+  leaving?: boolean;
+  depth?: number;
+}) {
+  const gt = useGT();
+  const text = useUiText();
+  const key = subtaskThreadKey(thread);
+  const ref = scopeThreadRef(thread.environmentId, thread.id);
+  const title = displayThreadTitle(thread.title);
+  const actions = useContext(StatusActionsContext);
+  const reveal = useContext(RevealActiveRowContext);
+  const selected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(key));
+  const prefetch = useThreadIntentPrefetch(ref);
+  const draft = useThreadHasUnsentDraft(ref);
+  const [dragging, setDragging] = useState(false);
+  const renamingInputRef = useRef<HTMLInputElement | null>(null);
+  const renamingCommittedRef = useRef(false);
+  const fileDrop = makeWorkspaceFileDropHandlers({
+    setDragActive: setDragging,
+    addFiles: (files) => actions?.handleThreadFileDrop(ref, files),
+    addFolders: () => {},
+  });
+  const running = status === "running";
+  const done = status === "done";
+  const snoozed = status === "snoozed";
+  const attention = status === "needs-you" || status === "failed" || status === "result";
+  const mode = running
+    ? "running"
+    : status === "needs-you"
+      ? "needs-you"
+      : done || snoozed
+        ? "done"
+        : "finished";
+  const renaming = actions?.renamingThreadKey === key;
+  const contextMenu = (event: React.MouseEvent) => {
+    if (!actions) return;
+    event.preventDefault();
+    const position = { x: event.clientX, y: event.clientY };
+    if (selected) void actions.handleMultiSelectContextMenu(position);
+    else {
+      actions.clearSelection();
+      void actions.handleThreadContextMenu(ref, position);
+    }
+  };
+  const label = machine ? `${project} · ${machine}` : project;
+  const provider = thread.runtime?.providerName ?? thread.modelSelection.instanceId;
   return (
-    <span
+    <li
+      data-thread-item=""
+      inert={leaving}
+      aria-hidden={leaving || undefined}
+      data-flip-exiting={leaving ? "" : undefined}
+      data-row-actions-host=""
       className={cn(
-        ROUNDED_NUM_CLASS,
-        "text-xs leading-4.5 font-medium text-(--glimmer-lamp-text)",
+        "group/inbox-row relative min-w-0",
+        leaving && "workbench-inbox-exit",
+        dragging && "ring-1 ring-inset ring-primary",
       )}
-    >
-      {minutes < 1
-        ? text("Just started")
-        : minutes < 60
-          ? text("{minutes}m", { minutes })
-          : text("{hours}h {minutes}m", { hours: Math.floor(minutes / 60), minutes: minutes % 60 })}
-    </span>
-  );
-}
-
-function ActiveWorkTimer({
-  startedAt,
-  fallbackTimestamp,
-}: {
-  readonly startedAt: string | null;
-  readonly fallbackTimestamp: string;
-}) {
-  const startedMs = startedAt !== null ? Date.parse(startedAt) : Number.NaN;
-  if (Number.isFinite(startedMs)) {
-    return <RunningElapsedClock startedMs={startedMs} />;
-  }
-  return (
-    <span className={cn(ROUNDED_NUM_CLASS, "text-xs leading-4.5 text-sidebar-muted-foreground")}>
-      {sidebarRelativeTime(fallbackTimestamp)}
-    </span>
-  );
-}
-
-function activeWorkProjectNames(projects: readonly SidebarProjectSnapshot[]) {
-  const result = new Map<string, string>();
-  for (const project of projects)
-    for (const key of project.providerThreadKeys ?? []) result.set(key, project.displayName);
-  return result;
-}
-
-export function ActiveWorkOverview({
-  threads,
-  projects,
-  activeKey,
-  navigate,
-  incomplete = false,
-  collapsible = false,
-}: {
-  threads: readonly SidebarThreadSummary[];
-  projects: readonly SidebarProjectSnapshot[];
-  activeKey: string | null;
-  navigate: (ref: ScopedThreadRef) => void;
-  incomplete?: boolean;
-  collapsible?: boolean;
-}) {
-  const text = useUiText();
-  const groups = collectActiveWork(threads);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [sectionExpanded, setSectionExpanded] = useState(true);
-  const [open, setOpen] = useState(false);
-  const projectByThread = activeWorkProjectNames(projects);
-  const childCount = groups.reduce((count, group) => count + group.children.length, 0);
-  const preview = activeWorkPreview(groups);
-  // A task that stops running leaves the sidebar list visibly instead of vanishing.
-  const previewRows = preview.map((group, index) => ({
-    key: subtaskThreadKey(group.root),
-    group,
-    index,
-  }));
-  const leavingGroups = useInboxExitRows(
-    previewRows,
-    new Set(groups.map((group) => subtaskThreadKey(group.root))),
-    (row) =>
-      [
-        row.index,
-        row.group.root.title,
-        activeWorkStatus(row.group.root) ?? "",
-        row.group.children.map((child) => `${subtaskThreadKey(child)}:${child.title}`).join(","),
-      ].join("|"),
-    MOTION.exit,
-  );
-  const sidebarRows = withExitingRows(previewRows, leavingGroups);
-  const leavingKeys = new Set(leavingGroups.map((row) => row.key));
-  const truncated =
-    preview.length < groups.length ||
-    preview.some((group, index) => group.children.length < groups[index]!.children.length);
-  const go = (thread: SidebarThreadSummary) => {
-    navigate(scopeThreadRef(thread.environmentId, thread.id));
-    setOpen(false);
-  };
-  const row = (thread: SidebarThreadSummary, fallback?: string, leaving = false) => {
-    const key = subtaskThreadKey(thread);
-    const status = activeWorkStatus(thread) ?? fallback;
-    const attention = status === "待授权" || status === "待回答";
-    const startedAt = thread.runtime?.activityStartedAt ?? null;
-    const projectName = projectByThread.get(key) ?? null;
-    const provider = sidebarProviderLabel(
-      thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
-    );
-    const model = threadModelName(thread.modelSelection.model);
-    const detailParts = attention
-      ? [model, status ? inboxLabel(status) : null, projectName, provider]
-      : [model, fallback ?? status, projectName, provider];
-    const detail = detailParts.filter(Boolean).join(", ");
-    const tooltip = [model, provider, projectName, status ? inboxLabel(status) : status]
-      .filter(Boolean)
-      .join(" ｜ ");
-    return (
-      <span className="group/inbox-row relative flex min-w-0 flex-1" data-row-actions-host="">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={() => go(thread)}
-                aria-current={activeKey === key ? "page" : undefined}
-                data-active-work-row={attention ? "needs-you" : "running"}
-                className="min-h-11 min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-(--shell-selected-row)"
-              >
-                <span
-                  // The title keeps its width; its tail fades under the hover actions.
-                  className="workbench-row-fade flex min-w-0 items-center gap-2"
-                  data-actions={attention ? "needs-you" : "running"}
-                >
-                  <span
-                    aria-hidden="true"
-                    data-sidebar-status-slot
-                    className="grid w-5 shrink-0 place-items-center"
-                  >
-                    <span data-active-work-dot className="inline-flex items-center justify-center">
-                      <SidebarStatusGlyph status={attention ? "waiting" : "running"} />
-                    </span>
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-stardust-body leading-4.5 font-medium text-sidebar-foreground">
-                    {thread.title || uiText("Untitled thread")}
-                  </span>
-                  <span className="workbench-row-time ms-1.5 shrink-0 text-sidebar-muted-foreground">
-                    {attention ? (
-                      <span className={ATTENTION_PILL_CLASS}>{text("Handle")}</span>
-                    ) : (
-                      <ActiveWorkTimer
-                        startedAt={startedAt}
-                        fallbackTimestamp={thread.runtime?.activityStartedAt ?? thread.updatedAt}
-                      />
-                    )}
-                  </span>
-                </span>
-                <span data-sidebar-status-line className="sr-only text-sidebar-muted-foreground">
-                  {detail}
-                </span>
-              </button>
-            }
-          />
-          <TooltipPopup side="right">
-            {stardustDisplayText(thread.title) || uiText("Untitled thread")}
-            <br />
-            {tooltip}
-          </TooltipPopup>
-        </Tooltip>
-        {/* A leaving snapshot drops its menus: a portalled menu would outlive the inert row. */}
-        {leaving ? null : (
-          <InboxQuickActions
-            mode={attention ? "needs-you" : "running"}
-            threadRef={scopeThreadRef(thread.environmentId, thread.id)}
-            title={displayThreadTitle(thread.title)}
-            onOpen={() => go(thread)}
-          />
-        )}
-      </span>
-    );
-  };
-  const renderGroups = (all: boolean) => (
-    <ul
-      // The sidebar copy glides as tasks start and finish; the "view all" popover stays still.
-      ref={all ? undefined : observeSidebarList}
-      aria-label={all ? uiText("All active tasks") : uiText("Active tasks")}
-      className="relative space-y-0.5"
-    >
-      {(all ? groups.map((group) => ({ group })) : sidebarRows).map(({ group }) => {
-        const { root, children } = group;
-        const key = subtaskThreadKey(root);
-        const expanded = all || !collapsed.has(key);
-        const leaving = !all && leavingKeys.has(key);
-        return (
-          <li
-            key={key}
-            inert={leaving}
-            aria-hidden={leaving || undefined}
-            data-flip-exiting={leaving ? "" : undefined}
-            className={leaving ? "workbench-inbox-exit" : undefined}
-          >
-            <div className="flex min-w-0 items-center">
-              {children.length && !all ? (
-                <button
-                  type="button"
-                  aria-label={uiText("{action} subtasks for {title}", {
-                    action: expanded ? uiText("Collapse") : uiText("Expand"),
-                    title: root.title,
-                  })}
-                  aria-expanded={expanded}
-                  onClick={() =>
-                    setCollapsed((previous) => {
-                      const next = new Set(previous);
-                      if (next.has(key)) next.delete(key);
-                      else next.add(key);
-                      return next;
-                    })
-                  }
-                  className="shrink-0 rounded-md p-0.5 text-sidebar-muted-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                >
-                  <DisclosureChevron open={expanded} />
-                </button>
-              ) : null}
-              {row(
-                root,
-                children.length
-                  ? children.length === 1
-                    ? uiText("Waiting for {count} subtask", { count: children.length })
-                    : uiText("Waiting for {count} subtasks", { count: children.length })
-                  : undefined,
-                leaving,
-              )}
-            </div>
-            <WorkbenchDisclosure open={expanded && children.length > 0}>
-              <ul
-                className="ml-3 border-l border-(--glimmer-line) pl-1.5"
-                aria-label={uiText("{title}’s active subtasks", { title: root.title })}
-              >
-                {children.map((child) => (
-                  <li key={subtaskThreadKey(child)} className="flex min-w-0">
-                    {row(child, undefined, leaving)}
-                  </li>
-                ))}
-              </ul>
-            </WorkbenchDisclosure>
-          </li>
-        );
-      })}
-    </ul>
-  );
-  const needsAttention = (thread: SidebarThreadSummary) =>
-    !thread.deletedAt &&
-    (thread.hasPendingApprovals ||
-      thread.hasPendingUserInput ||
-      thread.pendingSubagentRequest === "approval" ||
-      thread.pendingSubagentRequest === "user_input");
-  const hasAttention = groups.some(
-    (group) => needsAttention(group.root) || group.children.some(needsAttention),
-  );
-
-  if (collapsible && groups.length === 0 && leavingGroups.length === 0 && !incomplete) {
-    return null;
-  }
-
-  const overflowPopover = truncated ? (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="ghost" size="xs" />}>
-        {uiText("View all {count} items", { count: groups.length + childCount })}
-      </PopoverTrigger>
-      <PopoverPopup side="right" align="start" width="lg" padding="compact">
-        <PopoverTitle>
-          {uiText("In progress · {main} main tasks, {subtasks} subtasks", {
-            main: groups.length,
-            subtasks: childCount,
-          })}
-        </PopoverTitle>
-        <div className="mt-2 max-h-[min(65vh,640px)] overflow-y-auto">{renderGroups(true)}</div>
-      </PopoverPopup>
-    </Popover>
-  ) : null;
-
-  if (collapsible) {
-    const hasRows = groups.length > 0 || leavingGroups.length > 0;
-    return (
-      <section
-        aria-label={text("Running tasks overview")}
-        className="pt-1 pb-0.5"
-        data-sidebar-cap-section=""
-      >
-        <button
-          type="button"
-          aria-expanded={sectionExpanded}
-          data-active-work-summary=""
-          onClick={() => setSectionExpanded((value) => !value)}
-          className="flex h-6 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-xs leading-4 font-medium text-sidebar-muted-foreground outline-none transition-colors duration-(--motion-hover) hover:bg-(--glimmer-hover) hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <span className="truncate font-medium text-sidebar-muted-foreground">
-            {text("In progress")}
-          </span>
-          {childCount > 0 ? (
-            <span className="truncate text-xs text-sidebar-muted-foreground/80">
-              {uiText("· Includes {count} subtasks", { count: childCount })}
-            </span>
-          ) : null}
-          <span
-            className={cn(
-              ROUNDED_NUM_CLASS,
-              "ml-auto shrink-0 text-xs leading-4 font-medium",
-              hasAttention
-                ? "inline-flex h-4 min-w-4 items-center justify-center rounded-md bg-warning/15 px-1.5 text-warning-foreground"
-                : "text-sidebar-muted-foreground",
-            )}
-          >
-            {groups.length}
-          </span>
-          <span className="inline-flex shrink-0 items-center text-sidebar-muted-foreground/80">
-            <DisclosureChevron open={sectionExpanded} />
-          </span>
-        </button>
-        {incomplete ? (
-          <p role="status" className="px-2 pt-0.5 text-xs leading-4 text-sidebar-muted-foreground">
-            {uiText("Connection pending. Some statuses may be out of date.")}
-          </p>
-        ) : null}
-        <WorkbenchDisclosure open={sectionExpanded && hasRows}>
-          <div className="pt-1">
-            {hasRows ? renderGroups(false) : null}
-            {overflowPopover}
-          </div>
-        </WorkbenchDisclosure>
-      </section>
-    );
-  }
-
-  return (
-    <section
-      aria-label={text("Running tasks overview")}
-      className="pt-1 pb-1"
-      data-sidebar-cap-section=""
+      style={depth ? { marginInlineStart: Math.min(depth, 3) * 12 } : undefined}
+      {...fileDrop}
     >
       <div
-        className="flex h-6 items-center gap-1.5 px-2 text-xs leading-4 font-medium text-sidebar-muted-foreground"
-        data-sidebar-cap=""
+        className={cn(
+          "flex min-h-[3.75rem] min-w-0 flex-col justify-center rounded-lg py-2 pe-2 ps-8 hover:bg-sidebar-row-hover focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring",
+          (active || selected) && "bg-(--shell-selected-row) hover:bg-(--shell-selected-row)",
+        )}
+        onContextMenu={contextMenu}
+        draggable={!renaming}
+        onDragStart={(event) => {
+          event.dataTransfer.setData(THREAD_PLACEMENT_DRAG_TYPE, key);
+          event.dataTransfer.setData("text/plain", thread.title);
+          event.dataTransfer.effectAllowed = "move";
+        }}
       >
-        <span>{text("In progress")}</span>
-        {groups.length === 0 ? (
-          <span className="font-normal">
-            <span aria-hidden>· </span>
-            <span>{text("No active tasks")}</span>
+        {renaming ? (
+          <input
+            ref={(node) => {
+              if (node && node !== renamingInputRef.current) {
+                renamingInputRef.current = node;
+                node.focus();
+                node.select();
+              }
+            }}
+            aria-label={text("Rename thread")}
+            className="min-w-0 rounded border border-ring bg-transparent text-sm"
+            value={actions.renamingTitle}
+            onChange={(event) => actions.setRenamingTitle(event.target.value)}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (isCompositionKey(event)) return;
+              if (event.key === "Enter" || event.key === "Escape") {
+                event.preventDefault();
+                renamingCommittedRef.current = true;
+                if (event.key === "Escape") actions.cancelRename();
+                else void actions.commitRename(ref, actions.renamingTitle, thread.title);
+              }
+            }}
+            onBlur={() => {
+              if (!renamingCommittedRef.current)
+                void actions.commitRename(ref, actions.renamingTitle, thread.title);
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            ref={active ? (node) => reveal(node, key) : undefined}
+            data-active={active}
+            data-thread-key={leaving ? undefined : key}
+            data-testid={`thread-row-${thread.id}`}
+            data-inbox-thread={attention ? thread.id : undefined}
+            data-inbox-task={boardFolder}
+            data-inbox-done-thread={done ? thread.id : undefined}
+            data-active-work-row={running ? "running" : undefined}
+            aria-current={active ? "page" : undefined}
+            aria-label={[title, label, request].filter(Boolean).join(", ")}
+            aria-description={[provider, thread.modelSelection.model].join(", ")}
+            className="cursor-pointer text-left outline-none after:absolute after:inset-0 after:rounded-lg"
+            onPointerDown={prefetch.onPointerDown}
+            onPointerEnter={prefetch.onPointerEnter}
+            onPointerLeave={prefetch.onPointerLeave}
+            onClick={(event) => {
+              if (actions && (event.metaKey || event.ctrlKey || event.shiftKey))
+                actions.handleThreadClick(event, ref, orderedKeys);
+              else if (event.detail < 2) open();
+            }}
+            onDoubleClick={(event) => {
+              if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+                actions?.startThreadRename(key, thread.title);
+            }}
+          >
+            {running ? (
+              <span
+                data-active-work-dot=""
+                aria-hidden
+                className="absolute start-3 top-3 size-3 rounded-full border-2 border-primary ring-4 ring-(--shell-selected-row)"
+              />
+            ) : null}
+            <span
+              className="workbench-row-fade flex min-w-0 items-center gap-2"
+              data-actions={mode}
+            >
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate glimmer-status-title text-sidebar-foreground",
+                  (active || status === "result") && "font-semibold",
+                )}
+              >
+                {title}
+              </span>
+              {thread.pinnedAt ? (
+                <PinIcon aria-label={text("Pinned")} className="size-3 shrink-0" />
+              ) : null}
+              {jumpLabel ? (
+                <span
+                  data-jump-hint=""
+                  aria-label={jumpLabel}
+                  className="inline-flex h-5 shrink-0 items-center rounded-full border border-border/80 bg-background/90 px-1.5 font-mono text-3xs font-medium tracking-tight text-foreground shadow-sm"
+                >
+                  {jumpLabel}
+                </span>
+              ) : null}
+              {draft && !active ? (
+                <SquarePenIcon aria-label={gt("Unsent draft")} className="size-3 shrink-0" />
+              ) : null}
+              <span className="workbench-row-time max-w-[45%] truncate glimmer-status-time tabular-nums text-sidebar-muted-foreground">
+                <StatusTime running={running} runningThread={runningThread} timestamp={timestamp} />
+              </span>
+            </span>
+            {running ? (
+              <span className="sr-only">{activeWorkStatus(thread) ?? text("In progress")}</span>
+            ) : null}
+          </button>
+        )}
+        <div
+          data-sidebar-status-line=""
+          className="flex min-w-0 items-center gap-1 glimmer-status-detail text-sidebar-muted-foreground"
+        >
+          <span
+            data-sidebar-project-name=""
+            data-inbox-done-project={done ? "" : undefined}
+            className="min-w-0 flex-1 truncate"
+            aria-hidden
+          >
+            {label}
           </span>
-        ) : childCount ? (
-          <span className="font-normal">
-            {uiText("· Includes {count} subtasks", { count: childCount })}
-          </span>
-        ) : null}
-        <span className={cn(ROUNDED_NUM_CLASS, "ml-auto font-medium")}>{groups.length}</span>
+          {request ? (
+            <span
+              aria-hidden
+              className={cn(
+                "min-w-0 max-w-[55%] truncate text-(--glimmer-warn,var(--warning))",
+                status === "failed" && "text-destructive",
+              )}
+            >
+              {request}
+            </span>
+          ) : null}
+          {childCount > 0 ? (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={text("{action} subtasks for {title}", {
+                action: expanded ? text("Collapse") : text("Expand"),
+                title,
+              })}
+              onClick={toggle}
+              className="relative inline-flex min-w-0 max-w-[55%] cursor-pointer items-center rounded hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <span className="truncate">
+                {gt("{count, plural, one {{count} subtask} other {{count} subtasks}}", {
+                  count: childCount,
+                })}
+              </span>
+              <DisclosureChevron open={expanded} className="shrink-0" />
+            </button>
+          ) : null}
+        </div>
       </div>
-      {incomplete ? (
-        <p role="status" className="px-2 text-xs leading-4 text-sidebar-muted-foreground">
-          {uiText("Connection pending. Some statuses may be out of date.")}
-        </p>
+      {!leaving && !renaming ? (
+        <>
+          {attention || done ? (
+            <InboxStatusDot
+              status={status}
+              threadRef={ref}
+              onMarkDone={status === "failed" || status === "result" ? complete : undefined}
+              onMarkTodo={done ? restore : undefined}
+            />
+          ) : null}
+          <InboxQuickActions
+            mode={mode}
+            threadRef={ref}
+            title={title}
+            pinned={Boolean(thread.pinnedAt)}
+            snoozed={snoozed}
+            doneLabel={status === "failed" ? text("Acknowledged") : text("Mark done")}
+            onDone={mode === "finished" ? complete : undefined}
+            onRestore={mode === "done" ? restore : undefined}
+            onOpen={open}
+          />
+        </>
       ) : null}
-      {groups.length === 0 && leavingGroups.length === 0 ? null : renderGroups(false)}
-      {overflowPopover}
-    </section>
+    </li>
   );
 }

@@ -4,13 +4,6 @@ import {
   type ResolvedKeybindingsConfig,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import {
-  MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
-  MIN_SIDEBAR_THREAD_PREVIEW_COUNT,
-  type SidebarProjectSortOrder,
-  type SidebarThreadPreviewCount,
-  type SidebarThreadSortOrder,
-} from "@t3tools/contracts/settings";
 import { stardustDisplayText } from "@t3tools/shared/stardustDisplayText";
 import { uiText } from "~/i18n";
 import { shortcutLabelForCommand, threadJumpCommandForIndex } from "../../../keybindings";
@@ -29,27 +22,6 @@ import {
 import type { SidebarGlyphStatus } from "../../shell/AgentStatusMark";
 import { stackedThreadToast, toastManager } from "../../ui/toast";
 
-export const SIDEBAR_SORT_LABELS: Record<SidebarProjectSortOrder, string> = {
-  get updated_at() {
-    return uiText("Last user message");
-  },
-  get created_at() {
-    return uiText("Created at");
-  },
-  get manual() {
-    return uiText("Manual");
-  },
-};
-
-export const SIDEBAR_THREAD_SORT_LABELS: Record<SidebarThreadSortOrder, string> = {
-  get updated_at() {
-    return uiText("Last user message");
-  },
-  get created_at() {
-    return uiText("Created at");
-  },
-};
-
 export const EMPTY_THREAD_JUMP_LABELS: ReadonlyMap<string, string> = new Map<string, string>();
 
 export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, string> = {
@@ -67,7 +39,15 @@ export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, st
 export const SIDEBAR_ICON_ACTION_BUTTON_CLASS =
   "inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-icon-muted transition-colors hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
 
-export const MORE_PROJECTS_EXPANSION_KEY = "project-first:more";
+export function groupByMachine<T extends { environmentId: EnvironmentId }>(projects: readonly T[]) {
+  const groups = new Map<EnvironmentId, T[]>();
+  for (const project of projects) {
+    const group = groups.get(project.environmentId);
+    if (group) group.push(project);
+    else groups.set(project.environmentId, [project]);
+  }
+  return groups;
+}
 
 export function resolveLegacyProjectGlyphStatus(kind: ThreadStatusPillKind): SidebarGlyphStatus {
   if (kind === "failed") return "error";
@@ -93,13 +73,6 @@ export function isAssistantHubOnlyThread(thread: {
     (thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined) &&
     thread.delegatedFrom == null
   );
-}
-
-export function clampSidebarThreadPreviewCount(value: number): SidebarThreadPreviewCount {
-  return Math.min(
-    MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
-    Math.max(MIN_SIDEBAR_THREAD_PREVIEW_COUNT, value),
-  ) as SidebarThreadPreviewCount;
 }
 
 export function formatProjectMemberActionLabel(

@@ -55,11 +55,20 @@ export function InboxQuickActions(props: {
   onDone?: (() => void) | undefined;
   onRestore?: (() => void) | undefined;
   onOpen: () => void;
+  pinned: boolean;
+  snoozed: boolean;
 }) {
   const text = useUiText();
   const { mode, threadRef } = props;
-  const { archiveThread, confirmAndDeleteThread, markThreadUnread, snoozeThread } =
-    useThreadActions();
+  const {
+    archiveThread,
+    confirmAndDeleteThread,
+    markThreadUnread,
+    snoozeThread,
+    pinThread,
+    confirmAndUnpinThread,
+    unsnoozeThread,
+  } = useThreadActions();
   const confirmArchive = useClientSettings((settings) => settings.confirmThreadArchive);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
@@ -230,6 +239,16 @@ export function InboxQuickActions(props: {
           <TooltipPopup side="top">{text("More")}</TooltipPopup>
         </Tooltip>
         <MenuPopup side="bottom" align="end">
+          <MenuItem
+            onClick={() =>
+              void (props.pinned ? confirmAndUnpinThread(threadRef) : pinThread(threadRef))
+            }
+          >
+            {props.pinned ? text("Unpin thread") : text("Pin thread")}
+          </MenuItem>
+          {props.snoozed ? (
+            <MenuItem onClick={() => void unsnoozeThread(threadRef)}>{text("Restore")}</MenuItem>
+          ) : null}
           {presets.map((preset) => (
             <MenuItem key={preset.id} onClick={() => snooze(preset.id)}>
               <AlarmClockIcon />
@@ -334,13 +353,17 @@ export function InboxStatusDot(props: {
             aria-label={text("Change task status")}
             data-inbox-status={current}
             onClick={(event) => event.stopPropagation()}
-            className="group/status-dot absolute start-0.5 top-1 z-10 grid size-6 cursor-pointer place-items-center rounded-full outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="group/status-dot absolute start-1.5 top-1.5 z-10 grid size-6 cursor-pointer place-items-center rounded-full outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
       >
         <span aria-hidden data-sidebar-status-slot className="grid w-3.5 place-items-center">
           <span className="inline-flex items-center justify-center transition-transform duration-(--motion-hover) ease-standard motion-reduce:transition-none group-hover/status-dot:scale-110 group-data-popup-open/status-dot:scale-110">
-            <SidebarStatusGlyph status={INBOX_GLYPH_STATUS[current]} />
+            {current === "needs-you" ? (
+              <span className="size-2 rounded-full bg-(--glimmer-warn,var(--warning))" />
+            ) : (
+              <SidebarStatusGlyph status={INBOX_GLYPH_STATUS[current]} />
+            )}
           </span>
         </span>
       </MenuTrigger>

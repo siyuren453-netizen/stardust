@@ -157,25 +157,3 @@ export function useInboxExitRows<T extends { key: string }>(
   }, []);
   return reduced ? [] : exiting.filter((row) => !allKeys.has(row.key));
 }
-
-/**
- * Keeps a disclosure's content mounted while it closes, so a collapse can play before the
- * content leaves the DOM. Reopening mid-close simply reverses; reduced motion unmounts at once.
- */
-export function usePresence(open: boolean, exitMs: number = MOTION.exit) {
-  const reduced = useMediaQuery(REDUCED_MOTION);
-  const [mounted, setMounted] = useState(open);
-  // Content open on first render is already there: it must not unfold when the app loads.
-  const [initial, setInitial] = useState(open);
-  if (!open && initial) setInitial(false);
-  if (open && !mounted) setMounted(true);
-  if (!open && mounted && reduced) setMounted(false);
-  const closing = mounted && !open;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- One finite unmount deadline after the collapse plays.
-  useLayoutEffect(() => {
-    if (!closing) return;
-    const timer = setTimeout(() => setMounted(false), exitMs);
-    return () => clearTimeout(timer);
-  }, [closing, exitMs]);
-  return { mounted, closing, initial };
-}

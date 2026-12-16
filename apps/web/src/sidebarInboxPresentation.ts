@@ -17,7 +17,9 @@ export function attentionReason(
     : reason;
 }
 export function attentionTimestamp(thread: PresentationThread) {
-  return thread.hasPendingApprovals || thread.hasPendingUserInput
+  return thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest != null
     ? (thread.pendingRequestCreatedAt ??
         thread.latestRun?.requestedAt ??
         thread.latestRun?.startedAt ??

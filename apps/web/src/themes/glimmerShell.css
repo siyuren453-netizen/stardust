@@ -1,5 +1,5 @@
 :root {
-  --shell-selected-row: color-mix(in oklab, var(--glimmer-accent) 9%, var(--sidebar-row-selected));
+  --shell-selected-row: rgba(255, 182, 41, 0.2);
   --glimmer-mark-top: color-mix(in oklab, var(--primary) 76%, white);
   --glimmer-mark-mid: var(--primary);
   --glimmer-mark-bottom: color-mix(in oklab, var(--primary) 78%, black);
@@ -14,11 +14,15 @@
   --glimmer-mark-shade: color-mix(in oklab, var(--primary-foreground) 48%, var(--primary));
 }
 
+html:root.dark {
+  --shell-selected-row: rgba(255, 191, 70, 0.17);
+}
 html:root[data-theme-id="stardust"]:not(.dark) {
   --glimmer-ok: #248a3d;
 }
 html:root[data-theme-id="stardust"].dark {
   --glimmer-ok: #30d158;
+  --shell-selected-row: rgba(255, 191, 70, 0.17);
 }
 html:root[data-theme-id="glimmer-paper"]:not(.dark) {
   --glimmer-ok: #2e6a3c;
@@ -263,19 +267,19 @@ html:root:is(
   letter-spacing: -0.01em;
 }
 html:root [data-glimmer-shell] [data-app-sidebar] [data-sidebar-cap] {
-  font-size: 0.8125rem;
+  font-size: calc(var(--font-size-sidebar, 1rem) * 0.9375);
   line-height: 1.4;
   font-weight: 600;
   letter-spacing: normal;
   color: var(--glimmer-t2);
 }
 [data-app-sidebar] [data-project-item] [data-sidebar="menu-button"] {
-  min-height: 30px;
-  padding-inline: 8px 6px;
-  gap: 6px;
+  min-height: 44px;
+  padding-inline: 8px;
+  gap: 8px;
 }
 [data-app-sidebar] [data-project-name] {
-  font-size: calc(var(--font-size-sidebar, 1rem) * 0.8125);
+  font-size: calc(var(--font-size-sidebar, 1rem) * 0.875);
   line-height: 1.4;
   font-weight: 600;
   color: var(--glimmer-t1);
@@ -467,7 +471,7 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-stardust-body {
   line-height: 1.4;
 }
 [data-app-sidebar] [data-shell-thread][data-compact-row] {
-  min-height: 34px;
+  min-height: 44px;
   padding-block: 4px;
   align-items: center;
   row-gap: 0;
@@ -851,4 +855,28 @@ html[data-sidebar-font-size] [data-app-sidebar] .text-stardust-body {
   .shell-quota-service[data-magpie] .shell-quota-window {
     min-width: 0;
   }
+}
+
+/* Status rows use the sidebar scale while retaining the two-line hierarchy. */
+[data-app-sidebar] .glimmer-status-title {
+  min-width: 0;
+  flex: 1 1 0%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: calc(var(--font-size-sidebar, 1rem) * 0.875);
+  line-height: 1.4;
+  color: var(--sidebar-foreground);
+}
+[data-app-sidebar] .glimmer-status-time {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: calc(var(--font-size-sidebar, 1rem) * 0.75);
+  line-height: 1.4;
+  color: var(--sidebar-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+[data-app-sidebar] .glimmer-status-detail {
+  font-size: calc(var(--font-size-sidebar, 1rem) * 0.8125);
+  line-height: 1.4;
 }

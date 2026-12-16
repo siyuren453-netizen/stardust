@@ -108,7 +108,7 @@ import {
   type SidebarEnvironmentDisplay,
 } from "./sidebar/glimmer/sidebarContexts";
 import {
-  MORE_PROJECTS_EXPANSION_KEY,
+  groupByMachine,
   isAssistantHubOnlyThread,
   projectExpansionPreferenceKeys,
 } from "./sidebar/glimmer/sidebarHelpers";
@@ -131,6 +131,11 @@ import { ThreadCategoryPickerDialog } from "./sidebar/ThreadCategoryPicker";
 import { ThreadCategorySuggestions } from "./sidebar/ThreadCategorySuggestions";
 import { ThreadMoveProvider } from "./sidebar/ThreadMoveProvider";
 import { WorkbenchInbox } from "./sidebar/WorkbenchInbox";
+import { SidebarDraftBlock, useSidebarDrafts } from "./sidebar/SidebarDraftBlock";
+import { useTerminalLabelsByThreadKey } from "../state/terminalSessions";
+import { readLocalApi } from "../localApi";
+import { discardComposerDraft } from "../lib/discardComposerDraft";
+import { useGT } from "gt-react";
 import { useSidebar } from "./ui/sidebar";
 
 export { ProjectSortMenu };
@@ -188,9 +193,9 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
   const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const sidebarThreadPreviewCount = useClientSettings((s) => s.sidebarThreadPreviewCount);
-  const boringSidebarEnabled = useClientSettings((s) => s.boringSidebarEnabled);
+  const byProject = useClientSettings((s) => s.boringSidebarEnabled);
   const boringSidebarMultilineRows = useClientSettings((s) => s.boringSidebarMultilineRows);
-  const compactRowMode = boringSidebarEnabled && !boringSidebarMultilineRows;
+  const compactRowMode = !boringSidebarMultilineRows;
   const updateSettings = updateClientSettings;
   const handleNewThread = useNewThreadHandler();
   const { archiveThread, deleteThread, markThreadUnread } = useThreadActions();
@@ -245,24 +250,44 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     ],
   });
   const storedGrouping = useSidebarGrouping();
-  const sidebarGrouping = boringSidebarEnabled
+  const sidebarGrouping = !byProject
     ? "project"
     : categorySettings.preset === "project" && storedGrouping === "category"
       ? "project"
       : storedGrouping;
   const useWorkspaceCollections = sidebarGrouping !== "project";
-  const sidebarProjects = buildSidebarProjectSnapshots(
-    {
-      projects: orderedProjects,
-      workspaceCollections: useWorkspaceCollections,
-      legacyCategoryRules: categorySettings.legacyRules,
-      settings: projectGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
-      isDesktopLocalEnvironment: (environmentId) => desktopLocalEnvironmentIds.has(environmentId),
-      isWslEnvironment: (environmentId) => wslEnvironmentIds.has(environmentId),
-    },
-    uiText("No project"),
+  const machineProjects = useWorkspaceCollections
+    ? [orderedProjects]
+    : [...groupByMachine(orderedProjects).values()];
+  const machineSnapshots = machineProjects.flatMap((machine) =>
+    buildSidebarProjectSnapshots(
+      {
+        projects: machine,
+        workspaceCollections: useWorkspaceCollections,
+        legacyCategoryRules: categorySettings.legacyRules,
+        settings: projectGroupingSettings,
+        primaryEnvironmentId,
+        resolveEnvironmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
+        isDesktopLocalEnvironment: (environmentId) => desktopLocalEnvironmentIds.has(environmentId),
+        isWslEnvironment: (environmentId) => wslEnvironmentIds.has(environmentId),
+      },
+      uiText("No project"),
+    ),
+  );
+  // A repository can have an identical logical key on several machines.
+  const sharedKeys = new Set<string>();
+  const seenKeys = new Set<string>();
+  for (const project of machineSnapshots) {
+    if (seenKeys.has(project.projectKey)) sharedKeys.add(project.projectKey);
+    seenKeys.add(project.projectKey);
+  }
+  const sidebarProjects = machineSnapshots.map((project) =>
+    sharedKeys.has(project.projectKey)
+      ? {
+          ...project,
+          projectKey: JSON.stringify(["machine", project.environmentId, project.projectKey]),
+        }
+      : project,
   );
   const enabledEnvironmentCount = environments.filter(
     (environment) => environment.entry.enabled,
@@ -498,11 +523,22 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
         modelSelection={categorySettings.suggestionModel}
       />
     ) : null;
-  const sortedProjects = categorySections
+  const orderedGroups = categorySections
     ? categorySections.flatMap((section) => section.projects)
     : projectSections
       ? [...projectSections.pinned, ...projectSections.recent, ...projectSections.more]
       : providerSortedProjects;
+  const sortedProjects =
+    sidebarGrouping === "project"
+      ? orderedGroups.toSorted(
+          (left, right) =>
+            Number(right.environmentId === primaryEnvironmentId) -
+              Number(left.environmentId === primaryEnvironmentId) ||
+            (environmentLabelById.get(left.environmentId) ?? left.environmentId).localeCompare(
+              environmentLabelById.get(right.environmentId) ?? right.environmentId,
+            ),
+        )
+      : orderedGroups;
   const projectDisplayNameByScopedId = (() => {
     const map = new Map<string, string>();
     for (const project of projects) {
@@ -527,6 +563,35 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     }
     return map;
   })();
+  const gt = useGT();
+  const routeDraftId = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
+  const terminalLabels = useTerminalLabelsByThreadKey(environments.map((env) => env.environmentId));
+  const drafts = useSidebarDrafts(null, routeDraftId, terminalLabels);
+  const draftRows =
+    drafts.draftIds.length > 0 && !activeOnlyFilter ? (
+      <ul>
+        <SidebarDraftBlock
+          {...drafts}
+          routeDraftId={routeDraftId}
+          terminalLabels={terminalLabels}
+          jumpLabelByDraftId={null}
+          projectByKey={new Map(projects.map((p) => [`${p.environmentId}:${p.id}`, p]))}
+          projectDisplayNameByKey={projectDisplayNameByScopedId}
+          onNavigateToDraft={(draftId) => {
+            if (isMobile) setOpenMobile(false);
+            void navigate({ to: "/draft/$draftId", params: { draftId } });
+          }}
+          onDraftContextMenu={async (draftId, position, source) => {
+            const choice = await readLocalApi()?.contextMenu.show(
+              [{ id: "discard", label: gt("Discard draft"), destructive: true }],
+              position,
+              source,
+            );
+            if (choice === "discard") discardComposerDraft(draftId);
+          }}
+        />
+      </ul>
+    ) : null;
   const threadProviderLabels = new Map(
     sidebarThreads.map((thread) => {
       const instanceId = thread.modelSelection.instanceId;
@@ -576,67 +641,73 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     return map;
   })();
   const acknowledgedErrors = useWorkbenchInboxStore((state) => state.acknowledgedErrors);
-  const visibleSidebarThreadKeys = sortedProjects.flatMap((project) => {
-    if (
-      project.providerLabel &&
-      !isProjectFirst(project) &&
-      !(
-        projectExpandedById[providerExpansionKey(project.providerLabel)] ??
-        ["Codex", "Claude"].includes(project.providerLabel)
-      )
-    )
-      return [];
-    const projectThreads = prioritizeUserThreads(
-      sortThreads(
-        (project.providerThreadKeys
-          ? activeFilteredThreads
-          : (threadsByProjectKey.get(project.sourceProjectKey ?? project.projectKey) ?? [])
-        ).filter(
-          (thread) =>
-            (activeThreadKeys === null || activeThreadKeys.has(subtaskThreadKey(thread))) &&
-            (project.providerThreadKeys?.has(
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-            ) ??
-              thread.archivedAt === null),
-        ),
-        sidebarThreadSortOrder,
-      ).filter((thread) => !subtaskTree.parentByKey.has(subtaskThreadKey(thread))),
-    );
-    const projectExpanded = project.providerLabel
-      ? (projectExpandedById[project.projectKey] ?? false)
-      : resolveProjectExpanded(projectExpandedById, projectExpansionPreferenceKeys(project));
-    const activeThreadKey = routeThreadKey ?? undefined;
-    const pinnedCollapsedThread =
-      !projectExpanded && activeThreadKey
-        ? (projectThreads.find(
-            (thread) =>
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === activeThreadKey,
-          ) ?? null)
-        : null;
-    const shouldShowThreadPanel = projectExpanded || pinnedCollapsedThread !== null;
-    if (!shouldShowThreadPanel) {
-      return [];
-    }
-    const isThreadListExpanded = expandedThreadListsByProject.has(project.projectKey);
-    const hasOverflowingThreads = projectThreads.some(
-      (thread, index) =>
-        index >= sidebarThreadPreviewCount &&
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) !== activeThreadKey,
-    );
-    const previewThreads =
-      isThreadListExpanded || !hasOverflowingThreads
-        ? projectThreads
-        : sidebarPreviewThreads(
-            projectThreads,
-            sidebarThreadPreviewCount,
-            acknowledgedErrors,
-            routeThreadKey,
-          );
-    const renderedThreads = pinnedCollapsedThread ? [pinnedCollapsedThread] : previewThreads;
-    return renderedThreads.map((thread) =>
-      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-    );
-  });
+  const visibleSidebarThreadKeys = !byProject
+    ? subtaskTree.roots.map((thread) => subtaskThreadKey(thread))
+    : sortedProjects.flatMap((project) => {
+        if (
+          project.providerLabel &&
+          !isProjectFirst(project) &&
+          !(
+            projectExpandedById[providerExpansionKey(project.providerLabel)] ??
+            ["Codex", "Claude"].includes(project.providerLabel)
+          )
+        )
+          return [];
+        const projectThreads = prioritizeUserThreads(
+          sortThreads(
+            (project.providerThreadKeys
+              ? activeFilteredThreads
+              : (threadsByProjectKey.get(project.sourceProjectKey ?? project.projectKey) ?? [])
+            ).filter(
+              (thread) =>
+                (activeThreadKeys === null || activeThreadKeys.has(subtaskThreadKey(thread))) &&
+                (project.providerThreadKeys?.has(
+                  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+                ) ??
+                  thread.archivedAt === null),
+            ),
+            sidebarThreadSortOrder,
+          ).filter((thread) => !subtaskTree.parentByKey.has(subtaskThreadKey(thread))),
+        );
+        const projectExpanded = project.providerLabel
+          ? (projectExpandedById[project.projectKey] ?? false)
+          : resolveProjectExpanded(projectExpandedById, projectExpansionPreferenceKeys(project));
+        const routeThread = routeThreadKey ? subtaskTree.byKey.get(routeThreadKey) : undefined;
+        const activeThreadKey = routeThread
+          ? subtaskThreadKey(subtaskTree.rootFor(routeThread))
+          : undefined;
+        const pinnedCollapsedThread =
+          !projectExpanded && activeThreadKey
+            ? (projectThreads.find(
+                (thread) =>
+                  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
+                  activeThreadKey,
+              ) ?? null)
+            : null;
+        const shouldShowThreadPanel = projectExpanded || pinnedCollapsedThread !== null;
+        if (!shouldShowThreadPanel) {
+          return [];
+        }
+        const isThreadListExpanded = expandedThreadListsByProject.has(project.projectKey);
+        const hasOverflowingThreads = projectThreads.some(
+          (thread, index) =>
+            index >= sidebarThreadPreviewCount &&
+            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) !== activeThreadKey,
+        );
+        const previewThreads =
+          isThreadListExpanded || !hasOverflowingThreads
+            ? projectThreads
+            : sidebarPreviewThreads(
+                projectThreads,
+                sidebarThreadPreviewCount,
+                acknowledgedErrors,
+                activeThreadKey ?? null,
+              );
+        const renderedThreads = pinnedCollapsedThread ? [pinnedCollapsedThread] : previewThreads;
+        return renderedThreads.map((thread) =>
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        );
+      });
 
   const { newThreadShortcutLabel, visibleThreadJumpLabelByKey } = useGlimmerSidebarShortcuts({
     keybindings,
@@ -687,13 +758,17 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     );
     return project?.projectKey ?? null;
   })();
-  // Jumping to a project from search (or elsewhere) asks the sidebar to show it: open its row, and
-  // the "more projects" section when it sits there. The request is consumed so a repeat works too.
+  // A project selected from search may need to switch views before its folder can be revealed.
   const requestedScopeKeys = useUiStateStore((state) => state.sidebarProjectScopeKeys);
   const setSidebarProjectScopeKey = useUiStateStore((state) => state.setSidebarProjectScopeKeys);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reveal requests from search synchronize the sidebar with an external navigation store.
   useEffect(() => {
     if (requestedScopeKeys.length === 0) return;
+    if (!byProject || sidebarGrouping !== "project") {
+      setSidebarGrouping("project");
+      void updateClientSettings({ boringSidebarEnabled: true });
+      return;
+    }
     const resolvedKeys = new Set(
       resolveSidebarProjectScopeKeys({
         groups: sidebarProjects,
@@ -706,17 +781,12 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     );
     if (targets.length > 0) {
       setProjectExpanded(
-        [
-          ...(projectSections?.more.some((project) => targets.includes(project))
-            ? [MORE_PROJECTS_EXPANSION_KEY]
+        targets.flatMap((project) => [
+          project.projectKey,
+          ...(project.providerLabel && !isProjectFirst(project)
+            ? [providerExpansionKey(project.providerLabel)]
             : []),
-          ...targets.flatMap((project) => [
-            project.projectKey,
-            ...(project.providerLabel && !isProjectFirst(project)
-              ? [providerExpansionKey(project.providerLabel)]
-              : []),
-          ]),
-        ],
+        ]),
         true,
       );
       setTimeout(() => {
@@ -730,10 +800,11 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
     setSidebarProjectScopeKey([]);
   }, [
     requestedScopeKeys,
+    byProject,
+    sidebarGrouping,
     sidebarProjects,
     projectGroupingSettings,
     sortedProjects,
-    projectSections,
     setProjectExpanded,
     setSidebarProjectScopeKey,
   ]);
@@ -774,7 +845,14 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll the route row only after its DOM has mounted.
   useEffect(revealRouteRow, [revealRouteRow, routeThreadKey, routeRowRendered]);
   const handleLocateProject = (projectKey: string, expandAllThreads = false) => {
-    const targetProject = sidebarProjects.find((p) => p.projectKey === projectKey);
+    if (!byProject || sidebarGrouping !== "project") {
+      setSidebarProjectScopeKey([projectKey]);
+      return;
+    }
+    const targetProject = sortedProjects.find(
+      (p) => (p.sourceProjectKey ?? p.projectKey) === projectKey,
+    );
+    if (targetProject) projectKey = targetProject.projectKey;
     if (targetProject) {
       setProjectExpanded(
         [
@@ -818,6 +896,8 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
                     <ThreadProviderEntriesContext.Provider value={providerEntriesByEnv}>
                       <ThreadSubagentSummaryContext.Provider value={subagentSummaryByKey}>
                         <SidebarProjectsContent
+                          byProject={byProject}
+                          drafts={draftRows}
                           attachInteraction={categoryOrder.attachInteraction}
                           workbenchInbox={
                             <WorkbenchInbox
@@ -826,7 +906,9 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
                               activeKey={routeThreadKey}
                               navigate={navigateFromOverview}
                               showRecent={!activeOnlyFilter}
-                              collapsibleActiveWork
+                              byProject={byProject}
+                              activeThreadKeys={activeThreadKeys}
+                              threadJumpLabelByKey={visibleThreadJumpLabelByKey}
                             />
                           }
                           openArchivedHistory={openArchivedHistory}
@@ -848,7 +930,6 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
                           }
                           projectSortOrder={sidebarProjectSortOrder}
                           threadSortOrder={sidebarThreadSortOrder}
-                          threadPreviewCount={sidebarThreadPreviewCount}
                           updateSettings={updateSettings}
                           openAddProject={openAddProjectCommandPalette}
                           isManualProjectSorting={isManualProjectSorting}

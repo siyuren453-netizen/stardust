@@ -100,7 +100,6 @@ export function useGlimmerSidebarShortcuts(input: {
     }
     return mapping;
   })();
-  const threadJumpThreadKeys = [...threadJumpCommandByKey.keys()];
   const sidebarShortcutContext = {
     terminalFocus: terminalFocused,
     terminalOpen: routeTerminalOpen,
@@ -140,9 +139,16 @@ export function useGlimmerSidebarShortcuts(input: {
         context: shortcutContext,
       });
       const traversalDirection = threadTraversalDirectionFromCommand(command);
+      const jumpIndex = threadJumpIndexFromCommand(command ?? "");
+      if (traversalDirection === null && jumpIndex === null) return;
+      const renderedKeys = [
+        ...document.querySelectorAll<HTMLElement>(
+          "[data-app-sidebar] [data-thread-key]:not([inert] *)",
+        ),
+      ].flatMap((node) => (node.dataset.threadKey ? [node.dataset.threadKey] : []));
       if (traversalDirection !== null) {
         const targetThreadKey = resolveAdjacentThreadId({
-          threadIds: visibleSidebarThreadKeys,
+          threadIds: renderedKeys,
           currentThreadId: routeThreadKey,
           direction: traversalDirection,
         });
@@ -158,11 +164,10 @@ export function useGlimmerSidebarShortcuts(input: {
         navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id));
         return;
       }
-      const jumpIndex = threadJumpIndexFromCommand(command ?? "");
       if (jumpIndex === null) {
         return;
       }
-      const targetThreadKey = threadJumpThreadKeys[jumpIndex];
+      const targetThreadKey = renderedKeys[jumpIndex];
       if (!targetThreadKey) {
         return;
       }
@@ -182,11 +187,9 @@ export function useGlimmerSidebarShortcuts(input: {
     getCurrentSidebarShortcutContext,
     keybindings,
     navigateToThread,
-    visibleSidebarThreadKeys,
     platform,
     routeThreadKey,
     sidebarThreadByKey,
-    threadJumpThreadKeys,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clear sidebar selection when a browser mouse event occurs outside it.

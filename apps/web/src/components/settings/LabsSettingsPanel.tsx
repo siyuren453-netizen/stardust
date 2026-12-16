@@ -4,6 +4,10 @@ import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
+  MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
+  MIN_SIDEBAR_THREAD_PREVIEW_COUNT,
+  SidebarProjectSortOrder,
+  SidebarThreadSortOrder,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts";
@@ -39,6 +43,10 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt("Beta")}>
         <BoringSidebarRow />
+        <BoringSidebarMultilineRow />
+        <SidebarProjectSortRow />
+        <SidebarThreadSortRow />
+        <SidebarVisibleThreadsRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
@@ -62,23 +70,119 @@ function BoringSidebarRow() {
     <SettingsRow
       {...searchableSetting("boring-sidebar")}
       devicePreference
-      description={gt(
-        "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-      )}
+      description={gt("Switch the sidebar between status and project views.")}
       control={
         <Switch
           checked={settings.boringSidebarEnabled}
           onCheckedChange={(checked) => updateSettings({ boringSidebarEnabled: Boolean(checked) })}
-          aria-label={gt("Boring sidebar (group by project)")}
+          aria-label={gt("Sidebar view: by project")}
         />
       }
-    >
-      {settings.boringSidebarEnabled ? (
-        <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
-          <BoringSidebarMultilineRow />
-        </div>
-      ) : null}
-    </SettingsRow>
+    />
+  );
+}
+
+function SidebarProjectSortRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("sidebar-project-sort")}
+      devicePreference
+      description={gt("Choose the order of projects in the sidebar.")}
+      control={
+        <Select
+          value={settings.sidebarProjectSortOrder}
+          onValueChange={(value) => {
+            if (SidebarProjectSortOrder.literals.includes(value as never))
+              updateSettings({ sidebarProjectSortOrder: value as never });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt("Project order")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup align="end">
+            {SidebarProjectSortOrder.literals.map((value) => (
+              <SelectItem key={value} value={value}>
+                {value === "updated_at"
+                  ? gt("Last user message")
+                  : value === "created_at"
+                    ? gt("Created at")
+                    : gt("Manual")}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+function SidebarThreadSortRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("sidebar-thread-sort")}
+      devicePreference
+      description={gt("Choose the order of conversations inside projects.")}
+      control={
+        <Select
+          value={settings.sidebarThreadSortOrder}
+          onValueChange={(value) => {
+            if (SidebarThreadSortOrder.literals.includes(value as never))
+              updateSettings({ sidebarThreadSortOrder: value as never });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt("Conversation order")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup align="end">
+            {SidebarThreadSortOrder.literals.map((value) => (
+              <SelectItem key={value} value={value}>
+                {value === "updated_at" ? gt("Last user message") : gt("Created at")}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+function SidebarVisibleThreadsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("sidebar-visible-threads")}
+      devicePreference
+      description={gt("Choose how many threads each project shows before expanding the list.")}
+      control={
+        <NumberField
+          aria-label={gt("Visible thread count")}
+          className="w-28"
+          max={MAX_SIDEBAR_THREAD_PREVIEW_COUNT}
+          min={MIN_SIDEBAR_THREAD_PREVIEW_COUNT}
+          onValueChange={(value) => {
+            if (value !== null) updateSettings({ sidebarThreadPreviewCount: value });
+          }}
+          size="sm"
+          step={1}
+          value={settings.sidebarThreadPreviewCount}
+        >
+          <NumberFieldGroup>
+            <NumberFieldInput aria-label={gt("Visible thread count")} inputMode="numeric" />
+          </NumberFieldGroup>
+        </NumberField>
+      }
+    />
   );
 }
 
@@ -91,7 +195,6 @@ function BoringSidebarMultilineRow() {
     <SettingsRow
       {...searchableSetting("boring-sidebar-multiline")}
       devicePreference
-      className="px-0 py-2 sm:px-0"
       description={gt(
         "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
       )}

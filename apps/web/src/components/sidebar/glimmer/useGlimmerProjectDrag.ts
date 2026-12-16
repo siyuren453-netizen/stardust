@@ -64,7 +64,11 @@ export function useGlimmerProjectDrag(input: {
     const sourceKey = (id: string | number) => {
       try {
         const decoded = JSON.parse(String(id));
-        return decoded[0] === "provider-project" ? decoded[2] : id;
+        return decoded[0] === "provider-project"
+          ? decoded[2]
+          : decoded[0] === "project-first"
+            ? decoded[1]
+            : id;
       } catch {
         return id;
       }
@@ -75,7 +79,8 @@ export function useGlimmerProjectDrag(input: {
     const overProject = sidebarProjects.find(
       (project) => project.projectKey === sourceKey(over.id),
     );
-    if (!activeProject || !overProject) return;
+    if (!activeProject || !overProject || activeProject.environmentId !== overProject.environmentId)
+      return;
     const activeMemberKeys = activeProject.memberProjects.map(
       (member) => member.physicalProjectKey,
     );

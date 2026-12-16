@@ -4502,9 +4502,6 @@ export const zhCN: Record<string, string> = {
   Browsing: "浏览",
   Recordings: "录制",
   Beta: "测试功能",
-  "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.":
-    "按项目文件夹整理侧栏会话。置顶会话仍在顶部，稍后处理和已结束会话位于文件夹下方。",
-  "Boring sidebar (group by project)": "简洁侧栏（按项目分组）",
   "Two-line folder rows": "文件夹内会话显示两行",
   "Sharing & access": "共享与访问",
   "Guest links": "访客链接",
@@ -4731,7 +4728,7 @@ export const zhCN: Record<string, string> = {
   "Bug fixes": "修复问题",
   "By category": "按分类",
   "By model": "按模型",
-  "By project": "只按项目",
+  "By project": "按项目",
   Categories: "分类",
   "Categories grow with you": "分类会自己长出来",
   "Category for this task": "新任务放到哪个分类",
@@ -6123,10 +6120,6 @@ export const zhCN: Record<string, string> = {
   " items": " 项",
   "In progress · ": "正在进行 · ",
   "Next item {shortcut}": "下一条 {shortcut}",
-  "· Includes {count} subtasks": "· 含 {count} 个子任务",
-  "View all {count} items": "查看全部 {count} 项",
-  "In progress · {main} main tasks, {subtasks} subtasks":
-    "正在进行 · {main} 个主任务，{subtasks} 个子任务",
   "Free: ": "可用 ",
   "Reserve ": "安全线 ",
   " samples": " 次实测",
@@ -7029,10 +7022,6 @@ export const zhCN: Record<string, string> = {
   "Active tasks or builds are still running. Wait for them to finish or force restart to install the update.":
     "当前仍有任务或编译正在运行。请等待完成后重试，或强制重启以安装更新。",
   "Local · {machine}": "本机 · {machine}",
-  "Local + {machine}": "本机 + {machine}",
-  "Local +{count}": "本机 +{count}",
-  "{first} + {second}": "{first} + {second}",
-  "{first} +{count}": "{first} +{count}",
   "Unknown error removing project.": "移除项目时发生未知错误。",
   "Archive {count, plural, one {{count} thread} other {{count} threads}}?":
     "{count, plural, one {归档 {count} 个会话？} other {归档 {count} 个会话？}}",

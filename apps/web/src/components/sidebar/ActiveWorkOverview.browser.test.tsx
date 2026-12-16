@@ -6,7 +6,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { subtaskThreadKey } from "../../sidebarSubtasks";
-import { ActiveWorkOverview } from "./ActiveWorkOverview";
+import { WorkbenchInbox } from "./WorkbenchInbox";
 
 const parent = makeThreadFixture({ id: ThreadId.make("parent"), title: "Parent video" });
 const children = Array.from({ length: 7 }, (_, index) =>
@@ -39,18 +39,20 @@ describe("active work navigation", () => {
     using _locale = testUiLocale("zh-CN");
     const navigate = vi.fn();
     await using screen = await render(
-      <ActiveWorkOverview
+      <WorkbenchInbox
         threads={[parent, ...children]}
         projects={[]}
         activeKey={null}
         navigate={navigate}
       />,
     );
+    await expect.element(screen.getByText("Review 0")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: /展开Parent video/ }).click();
     await screen.getByRole("button", { name: /Review 0/ }).click();
     expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ threadId: children[0]!.id }));
     await screen.getByRole("button", { name: "收起Parent video的子任务" }).click();
     await expect.element(screen.getByRole("button", { name: /Review 0/ })).not.toBeInTheDocument();
-    await screen.getByRole("button", { name: /查看全部/ }).click();
+    await screen.getByRole("button", { name: /展开Parent video/ }).click();
     await page.getByRole("button", { name: /Review 6/ }).click();
     expect(navigate).toHaveBeenLastCalledWith(
       expect.objectContaining({ threadId: children[6]!.id }),
@@ -69,23 +71,24 @@ describe("active work navigation", () => {
       },
     };
     await using screen = await render(
-      <ActiveWorkOverview
+      <WorkbenchInbox
         threads={[parent, thread]}
         projects={[]}
         activeKey={null}
         navigate={vi.fn()}
       />,
     );
-    const label = [...screen.container.querySelectorAll("button")].find((button) =>
-      button.textContent?.includes("Review 0"),
-    )?.textContent;
+    await screen.getByRole("button", { name: /Expand subtasks/ }).click();
+    const label = [...screen.container.querySelectorAll("button")]
+      .find((button) => button.textContent?.includes("Review 0"))
+      ?.getAttribute("aria-description");
     expect(label).toContain("Codex");
     expect(label).not.toContain("Claude");
   });
   it("survives fresh summary objects and repeated navigation, then removes completed children", async () => {
     const navigate = vi.fn();
     await using screen = await render(
-      <ActiveWorkOverview
+      <WorkbenchInbox
         threads={[parent, ...children]}
         projects={[]}
         activeKey={null}
@@ -94,7 +97,7 @@ describe("active work navigation", () => {
     );
     for (let i = 0; i < 12; i++) {
       await screen.rerender(
-        <ActiveWorkOverview
+        <WorkbenchInbox
           threads={[{ ...parent }, ...children.map((t) => ({ ...t }))]}
           projects={[]}
           activeKey={subtaskThreadKey(children[i % 2]!)}
@@ -105,14 +108,15 @@ describe("active work navigation", () => {
     }
     expect(navigate).toHaveBeenCalledTimes(12);
     await screen.rerender(
-      <ActiveWorkOverview
+      <WorkbenchInbox
         threads={[parent, ...children.map((t) => ({ ...t, runtime: null }))]}
         projects={[]}
         activeKey={null}
         navigate={navigate}
       />,
     );
-    await expect.element(screen.getByText("No active tasks")).toBeVisible();
+    expect(screen.container.querySelector("[data-active-work-row]")).toBeNull();
+    await expect.element(screen.getByText("Parent video")).toBeVisible();
   });
   it.each([390, 1440])(
     "fits a 280px sidebar at viewport %i and exposes disconnected state",
@@ -122,42 +126,35 @@ describe("active work navigation", () => {
       const container = document.createElement("div");
       container.style.width = "280px";
       await using screen = await render(
-        <ActiveWorkOverview
+        <WorkbenchInbox
           threads={[parent, ...children]}
           projects={[]}
           activeKey={null}
           navigate={vi.fn()}
-          incomplete
         />,
         { container },
       );
       await expect.element(screen.getByText("连接未就绪，状态可能尚未更新。")).toBeVisible();
       expect(container.scrollWidth).toBeLessThanOrEqual(container.clientWidth);
       expect(container.getBoundingClientRect().height).toBeLessThan(320);
-      await screen.getByRole("button", { name: /查看全部/ }).click();
+      await screen.getByRole("button", { name: /展开Parent video/ }).click();
       await expect.element(page.getByRole("button", { name: /Review 6/ })).toBeVisible();
     },
   );
-  it("toggles the collapsible running summary bar cleanly", async () => {
-    using _locale = testUiLocale("zh-CN");
-    await using screen = await render(
-      <ActiveWorkOverview
-        threads={[parent, children[0]!]}
+  it("shows only the root until a selected child is revealed", async () => {
+    const view = (activeKey: string | null) => (
+      <WorkbenchInbox
+        threads={[parent, ...children]}
         projects={[]}
-        activeKey={null}
+        activeKey={activeKey}
         navigate={vi.fn()}
-        collapsible
-      />,
+      />
     );
-    const summary = screen.container.querySelector<HTMLButtonElement>(
-      "[data-active-work-summary]",
-    )!;
-
-    expect(summary.getAttribute("aria-expanded")).toBe("true");
-    await expect.element(screen.getByRole("button", { name: /Review 0/ })).toBeVisible();
-    await summary.click();
-    expect(summary.getAttribute("aria-expanded")).toBe("false");
-    await summary.click();
-    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    await using screen = await render(view(null));
+    expect(screen.container.querySelectorAll("[data-thread-key]")).toHaveLength(1);
+    await screen.rerender(view(subtaskThreadKey(children[6]!)));
+    expect(screen.container.querySelectorAll("[data-thread-key]")).toHaveLength(8);
+    expect(screen.container.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    await expect.element(screen.getByText("Review 6")).toBeVisible();
   });
 });
