@@ -21,7 +21,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { ArchiveIcon, ChevronRightIcon, Globe2Icon, SquarePenIcon } from "lucide-react";
 import React, { memo, useContext, useEffect, useState } from "react";
 import { useIsMobile } from "~/hooks/useMediaQuery";
-import { useEnvironmentSettings } from "~/hooks/useSettings";
+import { useServerConfigs } from "../../../state/entities";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { displayThreadTitle, uiText } from "~/i18n";
 import { m } from "~/i18n/messages";
@@ -146,10 +146,8 @@ export interface SidebarThreadRowProps {
 }
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
-  const issuesEnabled = useEnvironmentSettings(
-    props.thread.environmentId,
-    (settings) => settings.issuesEnabled,
-  );
+  const configs = useServerConfigs();
+  const issuesEnabled = configs.get(props.thread.environmentId)?.settings.issuesEnabled === true;
   const uiText = useUiText();
   const gt = useGT();
   const resolveMessage = useMessages();
