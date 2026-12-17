@@ -316,8 +316,7 @@ it("opening Settings without a page event closes the composer model picker and p
   await expect.element(permissions).not.toBeInTheDocument();
 });
 
-it("keeps linked Linear issues hidden when the optional feature is disabled", async () => {
-  window.localStorage.removeItem("chat_thread_sidebar_open");
+it("opens a linked Linear issue from an inactive thread's sidebar badge", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
@@ -347,26 +346,29 @@ it("keeps linked Linear issues hidden when the optional feature is disabled", as
     title: "Keep tabs visible",
   };
   const grouped = threadWithHistory("issue-grouped", 1);
-  using _environment = installFakeEnvironment([
-    first,
-    {
-      ...linked,
-      issues: [issue],
-      pullRequests: [
-        {
-          host: "github.com",
-          repository: "pingdotgg/t3code",
-          number: 124,
-          url: "https://github.com/pingdotgg/t3code/pull/124",
-          source: "manual",
-          linkedAt: "2026-01-01T00:00:00.000Z",
-          snapshot: null,
-          stack: null,
-        },
-      ],
-    },
-    { ...grouped, issues: [completed, issue] },
-  ]);
+  using _environment = installFakeEnvironment(
+    [
+      first,
+      {
+        ...linked,
+        issues: [issue],
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 124,
+            url: "https://github.com/pingdotgg/t3code/pull/124",
+            source: "manual",
+            linkedAt: "2026-01-01T00:00:00.000Z",
+            snapshot: null,
+            stack: null,
+          },
+        ],
+      },
+      { ...grouped, issues: [completed, issue] },
+    ],
+    { settings: { issuesEnabled: true } },
+  );
   const liveTitle = "Add keyboard shortcuts to the sidebar";
   using _detail = answerRpc(WS_METHODS.issuesDetail, (input: IssueRef) => {
     const isCompleted = input.key === completed.key;
@@ -416,7 +418,7 @@ it("keeps linked Linear issues hidden when the optional feature is disabled", as
   });
   await using _settings = await installChatSettings({
     legacySidebarEnabled: false,
-    issuesEnabled: true,
+    sidebarThreadPreviewCount: 10,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1400, 900);
@@ -432,9 +434,62 @@ it("keeps linked Linear issues hidden when the optional feature is disabled", as
   const project = page.getByRole("button", { name: "render 3", exact: true });
   await expect.element(project).toBeVisible();
   if (project.element().getAttribute("aria-expanded") !== "true") await project.click();
-  expect(
-    page.getByRole("button", { name: `Issue ${issue.displayKey}: ${issue.title}, Open` }).query(),
-  ).toBeNull();
+  const showMore = page.getByRole("button", { name: /Show more/ });
+  if (showMore.query()) await showMore.click();
+  const badge = page.getByRole("button", {
+    name: `Issue ${issue.displayKey}: ${issue.title}, Open`,
+  });
+  await expect.element(badge).toBeVisible();
+  expect(badge.element().querySelector("span")).toHaveClass(/text-emerald-600/);
+  expect(badge.element()).toHaveTextContent("123");
+  expect(badge.element()).not.toHaveTextContent("#");
+  const prBadge = page.getByRole("link", { name: "PR #124, status pending" });
+  await expect.element(prBadge).toHaveTextContent("124");
+  for (const control of [badge, prBadge]) {
+    expect(control.element().querySelector("span")).toHaveClass(
+      "contents",
+      "text-xs",
+      "tabular-nums",
+    );
+  }
+  const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
+  await vi.waitFor(() =>
+    expect(groupedBadge.element().querySelector("span")).toHaveClass(/text-emerald-600/),
+  );
+  await userEvent.hover(badge);
+  const issueName = `Issue ${issue.displayKey}: ${liveTitle}`;
+  const previewLink = page.getByRole("link", { name: issueName });
+  await userEvent.hover(previewLink.getByText("sam", { exact: true }));
+  await expect.element(previewLink).toBeVisible();
+  const contextMenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  await act(() => previewLink.element().dispatchEvent(contextMenu));
+  expect(contextMenu.defaultPrevented).toBe(false);
+  await userEvent.click(badge);
+  const issueRow = page
+    .getByRole("region", { name: "Linked issues" })
+    .getByRole("link", { name: issueName });
+  await expect.element(issueRow.getByRole("img", { name: "Open" })).toBeVisible();
+  await expect.element(issueRow.getByRole("img", { name: "3 comments" })).toBeVisible();
+  await expect.element(issueRow.getByRole("img", { name: "Linear" })).toBeVisible();
+  await expect.element(issueRow.getByText(issue.scope, { exact: true })).toBeVisible();
+  await userEvent.click(issueRow);
+  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
+  await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
+  await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
+  if (!page.getByRole("region", { name: "Thread details" }).query()) {
+    await userEvent.click(page.getByRole("button", { name: "Toggle thread details panel" }));
+  }
+  await userEvent.click(
+    page.getByRole("region", { name: "Thread details" }).getByText("Project", { exact: true }),
+  );
+  await expect
+    .element(
+      page.getByRole("region", { name: "Thread details" }).getByRole("link", {
+        name: issueName,
+        exact: true,
+      }),
+    )
+    .toBeVisible();
 });
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
