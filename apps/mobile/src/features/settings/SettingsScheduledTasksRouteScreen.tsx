@@ -551,7 +551,7 @@ export function SettingsScheduledTasksRouteScreen() {
               padding: 16,
             }}
           >
-            <Text style={{ fontSize: 14, color: tokens.t2 }}>
+            <Text style={{ fontSize: 13, color: tokens.t2 }}>
               {availableTargets.length === 0
                 ? gt("Connect an environment to view and create scheduled tasks.")
                 : gt("No environments match these filters. Change the filter above.")}

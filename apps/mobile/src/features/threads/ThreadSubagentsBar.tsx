@@ -91,7 +91,7 @@ function CompactSubagentTimer(props: {
   return (
     <AppText
       textRole="micro"
-      style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 11.5, color: props.color }]}
+      style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 11, color: props.color }]}
     >
       {formatCompactMmSs(elapsedMs)}
     </AppText>
@@ -583,7 +583,7 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
         <AppText style={{ fontSize: 13, fontWeight: "600", color: tokens.t1 }}>
           {current.title}
         </AppText>
-        <AppText style={{ fontSize: 11.5, color: tokens.t2 }}>
+        <AppText style={{ fontSize: 11, color: tokens.t2 }}>
           {summary}
           {running.length === 0 ? ` · ${current.statusLabel}` : ""}
         </AppText>

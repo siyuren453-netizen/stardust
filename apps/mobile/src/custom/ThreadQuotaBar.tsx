@@ -107,7 +107,7 @@ export function SubscriptionQuotaTrackList(props: {
           <View key={item.key} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
             <View style={{ width: 82, flexDirection: "row", alignItems: "center", gap: 7 }}>
               <ProviderIcon provider={item.driver} size={14} />
-              <Text style={{ fontSize: 13.5, fontWeight: "500", color: tokens.t1 }}>
+              <Text style={{ fontSize: 13, fontWeight: "500", color: tokens.t1 }}>
                 {item.productName}
               </Text>
             </View>
@@ -125,7 +125,7 @@ export function SubscriptionQuotaTrackList(props: {
                 style={[
                   GLIMMER_TABULAR_NUM_STYLE,
                   {
-                    fontSize: 12.5,
+                    fontSize: 13,
                     fontWeight: item.overPace ? "600" : "500",
                     color: item.overPace ? tokens.paceOverText : tokens.t2,
                   },
@@ -136,7 +136,7 @@ export function SubscriptionQuotaTrackList(props: {
               {item.overPace ? (
                 <Text
                   style={{
-                    fontSize: 11.5,
+                    fontSize: 11,
                     fontWeight: "600",
                     color: tokens.paceOverText,
                   }}
@@ -165,7 +165,7 @@ export function SubscriptionQuotaTrackList(props: {
           >
             <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
               <ProviderIcon provider={item.driver} size={14} />
-              <Text style={{ fontSize: 13.5, fontWeight: "500", color: tokens.t1 }}>
+              <Text style={{ fontSize: 13, fontWeight: "500", color: tokens.t1 }}>
                 {item.productName}
               </Text>
             </View>
@@ -185,7 +185,7 @@ export function SubscriptionQuotaTrackList(props: {
               {item.overPace ? (
                 <Text
                   style={{
-                    fontSize: 11.5,
+                    fontSize: 11,
                     fontWeight: "600",
                     color: tokens.paceOverText,
                   }}
@@ -265,7 +265,7 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
           >
             <Text
               maxFontSizeMultiplier={1.25}
-              style={{ fontSize: 12.5, fontWeight: "500", color: tokens.t3 }}
+              style={{ fontSize: 13, fontWeight: "500", color: tokens.t3 }}
             >
               {gt("Quota")}
             </Text>
@@ -283,7 +283,7 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
                     style={[
                       GLIMMER_TABULAR_NUM_STYLE,
                       {
-                        fontSize: 12.5,
+                        fontSize: 13,
                         fontWeight: item.overPace ? "600" : "500",
                         color: item.overPace ? tokens.paceOverText : tokens.t2,
                       },
@@ -381,7 +381,7 @@ export function ThreadQuotaSheet(props: ThreadQuotaBarProps & { readonly onClose
             gap: 8,
           }}
         >
-          <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t3 }]}>
+          <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t3 }]}>
             {summary.referencePacePercent !== null
               ? gt("Time elapsed {percent}%", { percent: summary.referencePacePercent })
               : sharedRefreshing
@@ -389,7 +389,7 @@ export function ThreadQuotaSheet(props: ThreadQuotaBarProps & { readonly onClose
                 : gt("Live from host")}
           </Text>
           {resetPhrase ? (
-            <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12.5, color: tokens.t2 }]}>
+            <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t2 }]}>
               {resetPhrase}
             </Text>
           ) : null}

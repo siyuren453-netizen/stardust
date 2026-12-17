@@ -479,8 +479,8 @@ export function getGlimmerHeroTimerStyle(
   const base: TextStyle =
     size === "large"
       ? {
-          fontSize: 60,
-          lineHeight: 62,
+          fontSize: 34,
+          lineHeight: 40,
           fontWeight: "600",
           letterSpacing: -1.2,
           color: t.numColor,
@@ -488,7 +488,7 @@ export function getGlimmerHeroTimerStyle(
           includeFontPadding: false,
         }
       : {
-          fontSize: 24,
+          fontSize: 22,
           lineHeight: 28,
           fontWeight: "600",
           letterSpacing: -0.3,

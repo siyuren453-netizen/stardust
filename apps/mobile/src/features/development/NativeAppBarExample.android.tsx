@@ -6,7 +6,7 @@ import { NativeAppBar } from "../../components/ui/NativeAppBar.android";
 export function NativeAppBarExample() {
   return (
     <NativeAppBar
-      title={<Text style={{ fontSize: 21 }}>Native app bar</Text>}
+      title={<Text style={{ fontSize: 20 }}>Native app bar</Text>}
       navigationIcon={
         <IconButton icon="arrow.left" accessibilityLabel="Example back" onPress={() => {}} />
       }

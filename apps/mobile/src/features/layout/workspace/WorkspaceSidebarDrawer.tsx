@@ -530,11 +530,11 @@ export function WorkspaceSidebarContent(props: {
     filter === "archived" && archivedSnapshots.isLoading && summary.groups.length === 0 ? (
       <View style={{ paddingVertical: 24, alignItems: "center", gap: 8 }}>
         <AppActivityIndicator />
-        <Text style={{ fontSize: 13.5, color: tokens.t3 }}>{gt("Loading archived sessions…")}</Text>
+        <Text style={{ fontSize: 13, color: tokens.t3 }}>{gt("Loading archived sessions…")}</Text>
       </View>
     ) : (
       <View style={{ paddingVertical: 24, alignItems: "center" }}>
-        <Text style={{ fontSize: 13.5, color: tokens.t3 }}>
+        <Text style={{ fontSize: 13, color: tokens.t3 }}>
           {filter === "archived" ? gt("No archived sessions") : gt("No matching sessions")}
         </Text>
       </View>
@@ -566,7 +566,7 @@ export function WorkspaceSidebarContent(props: {
             <Text
               numberOfLines={1}
               style={{
-                fontSize: 12.5,
+                fontSize: 13,
                 fontWeight: "600",
                 color: tokens.t3,
                 flexShrink: 1,
@@ -598,7 +598,7 @@ export function WorkspaceSidebarContent(props: {
           <Text
             style={[
               GLIMMER_TABULAR_NUM_STYLE,
-              { fontSize: 12.5, fontWeight: "500", color: tokens.t3, flexShrink: 0 },
+              { fontSize: 13, fontWeight: "500", color: tokens.t3, flexShrink: 0 },
             ]}
           >
             {row.count}
@@ -648,7 +648,7 @@ export function WorkspaceSidebarContent(props: {
             <Text
               numberOfLines={1}
               style={{
-                fontSize: 14.5,
+                fontSize: 15,
                 fontWeight: selected ? "500" : "400",
                 color: tokens.t1,
               }}
@@ -659,7 +659,7 @@ export function WorkspaceSidebarContent(props: {
               <Text
                 testID={`drawer-thread-project-${item.key}`}
                 numberOfLines={1}
-                style={{ fontSize: 11.5, color: tokens.t3 }}
+                style={{ fontSize: 11, color: tokens.t3 }}
               >
                 {machineLabel
                   ? `${item.projectGroupTitle} · ${machineLabel}`
@@ -683,7 +683,7 @@ export function WorkspaceSidebarContent(props: {
               numberOfLines={1}
               maxFontSizeMultiplier={1.25}
               style={{
-                fontSize: 11.5,
+                fontSize: 11,
                 color: tokens.t3,
                 flexShrink: 1,
               }}
@@ -934,7 +934,7 @@ export function WorkspaceSidebarContent(props: {
                     />
                     <Text
                       numberOfLines={1}
-                      style={{ fontSize: 14, fontWeight: "500", color: tokens.t1, flexShrink: 1 }}
+                      style={{ fontSize: 15, fontWeight: "500", color: tokens.t1, flexShrink: 1 }}
                     >
                       {entryLabelOf(entry.id)}
                     </Text>
@@ -973,7 +973,7 @@ export function WorkspaceSidebarContent(props: {
           clearButtonMode="while-editing"
           style={{
             flex: 1,
-            fontSize: 16,
+            fontSize: 17,
             color: tokens.t1,
             paddingVertical: 0,
           }}
@@ -1031,7 +1031,7 @@ export function WorkspaceSidebarContent(props: {
                   numberOfLines={1}
                   maxFontSizeMultiplier={1.25}
                   style={{
-                    fontSize: 12.5,
+                    fontSize: 13,
                     fontWeight: "500",
                     color: active ? tokens.chipActiveFg : tokens.t2,
                   }}
@@ -1044,7 +1044,7 @@ export function WorkspaceSidebarContent(props: {
                     style={[
                       GLIMMER_TABULAR_NUM_STYLE,
                       {
-                        fontSize: 11.5,
+                        fontSize: 11,
                         fontWeight: "600",
                         color: active ? tokens.chipActiveFg : tokens.t1,
                       },
@@ -1108,7 +1108,7 @@ export function WorkspaceSidebarContent(props: {
                 <Text
                   maxFontSizeMultiplier={1.25}
                   style={{
-                    fontSize: 12.5,
+                    fontSize: 13,
                     fontWeight: selected ? "500" : "400",
                     color: selected ? tokens.t1 : tokens.t2,
                   }}
@@ -1188,7 +1188,7 @@ export function WorkspaceSidebarContent(props: {
               strokeLinejoin="round"
             />
           </Svg>
-          <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.t1 }}>
+          <Text style={{ fontSize: 15, fontWeight: "500", color: tokens.t1 }}>
             {gt("New chat", { $context: "compact drawer button matching 手机-05" })}
           </Text>
         </Pressable>

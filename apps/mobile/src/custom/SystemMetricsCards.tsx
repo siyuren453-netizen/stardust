@@ -114,7 +114,7 @@ export function ProcessItemRow({
             numberOfLines={1}
             style={{
               flexShrink: 1,
-              fontSize: 14,
+              fontSize: 13,
               lineHeight: 20,
               fontWeight: "500",
               color: tokens.t1,
@@ -147,7 +147,7 @@ export function ProcessItemRow({
           adjustsFontSizeToFit
           style={[
             GLIMMER_TABULAR_NUM_STYLE,
-            { fontSize: 14, lineHeight: 20, fontWeight: "600", color: tokens.t1 },
+            { fontSize: 15, lineHeight: 20, fontWeight: "600", color: tokens.t1 },
           ]}
         >
           {formatMetricBytes(proc.memoryBytes)}

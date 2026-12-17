@@ -114,7 +114,7 @@ export function DiscussionMemberStrip(props: {
           <Text
             numberOfLines={1}
             maxFontSizeMultiplier={1.25}
-            style={{ fontSize: 12.5, color: tokens.t1, fontWeight: "400", flexShrink: 1 }}
+            style={{ fontSize: 13, color: tokens.t1, fontWeight: "400", flexShrink: 1 }}
           >
             {member.productName}
           </Text>
@@ -177,7 +177,7 @@ export function DiscussionStarterTemplatesBody(props: {
         </View>
         <Text
           style={{
-            fontSize: 18,
+            fontSize: 20,
             fontWeight: "600",
             lineHeight: 24,
             letterSpacing: -0.27,
@@ -190,7 +190,7 @@ export function DiscussionStarterTemplatesBody(props: {
       </View>
 
       <View style={{ gap: 7 }}>
-        <Text style={{ paddingHorizontal: 4, fontSize: 12.5, color: tokens.t3 }}>
+        <Text style={{ paddingHorizontal: 4, fontSize: 13, color: tokens.t3 }}>
           {gt("Common discussion templates")}
         </Text>
         <View
