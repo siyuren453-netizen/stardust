@@ -12,6 +12,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyProviderOptionSelection,
+  modelEffortMenu,
   resolveProviderOptionDescriptors,
   withImplicitFastModeSelection,
 } from "../../lib/providerOptions";
@@ -109,9 +110,45 @@ describe("selectableChoices", () => {
 });
 
 describe("prompt-controlled reasoning", () => {
+  it("uses the target model's reasoning levels and keeps its explicit speed", () => {
+    const selection = {
+      instanceId: ProviderInstanceId.make("work"),
+      model: "target",
+      options: [{ id: "fastMode", value: true }],
+    };
+    const speed = { id: "fastMode", label: "Fast", type: "boolean", currentValue: true } as const;
+    const menu = modelEffortMenu({
+      selection,
+      descriptors: [speed, { ...effortDescriptor, role: "reasoning", id: "depth" }],
+      reportedSelection: { ...selection, model: "other", options: [{ id: "depth", value: "low" }] },
+      prompt: "My draft",
+    });
+    expect(menu?.currentValue).toBe("high");
+    expect(menu?.choices.map((choice) => choice.id)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "ultracode",
+    ]);
+    expect(menu?.change("low")).toEqual({
+      prompt: "My draft",
+      modelOptions: [...selection.options, { id: "depth", value: "low" }],
+    });
+    expect(menu?.change("removed")).toBeNull();
+    expect(menu?.change("ultrathink")).toBeNull();
+    expect(modelEffortMenu({ descriptors: [speed], selection, prompt: "" })).toBeNull();
+  });
+
   it("removes the prefix when choosing a regular effort and saves Ultracode as an option", () => {
     const descriptors = [effortDescriptor];
     const prompt = "Ultrathink:\nsolve it";
+    const menu = modelEffortMenu({
+      descriptors,
+      prompt,
+      selection: { instanceId: ProviderInstanceId.make("claude"), model: "test" },
+    });
+    expect(menu?.currentValue).toBe("ultrathink");
+    expect(menu?.change("high")?.prompt).toBe("solve it");
     expect(
       getTraitSelectChange(
         { ...getPromptControlledTraits(descriptors, prompt), descriptors },
@@ -125,6 +162,13 @@ describe("prompt-controlled reasoning", () => {
   it("keeps body-controlled Ultrathink locked", () => {
     const descriptors = [effortDescriptor];
     const prompt = "please ultrathink about this";
+    const menu = modelEffortMenu({
+      descriptors,
+      prompt,
+      selection: { instanceId: ProviderInstanceId.make("claude"), model: "test" },
+    });
+    expect(menu?.locked).toBe(true);
+    expect(menu?.change("low")).toBeNull();
     const selected = { ...getPromptControlledTraits(descriptors, prompt), descriptors };
     expect(selected.ultrathinkInBodyText).toBe(true);
     expect(getTraitSelectChange(selected, effortDescriptor, prompt, "low")).toBeNull();

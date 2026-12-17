@@ -26,7 +26,12 @@ vi.mock("./AndroidAnchoredMenu.android", () => ({
     readonly children?: ReactNode | ((open: () => void) => ReactNode);
   }) => (typeof props.children === "function" ? props.children(() => {}) : props.children),
 }));
-vi.mock("./ScreenHeaderButton.android", () => ({ ScreenHeaderButton: () => null }));
+vi.mock("./ScreenHeaderButton.android", () => ({
+  ScreenHeaderButton: (props: {
+    readonly accessibilityLabel: string;
+    readonly onPress: () => void;
+  }) => <button onClick={props.onPress}>{props.accessibilityLabel}</button>,
+}));
 vi.mock("./SearchField", () => ({ SearchField: () => null }));
 vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("../../features/layout/adaptive-workspace-context", () => ({
@@ -62,7 +67,8 @@ it("renders a sheet bar without search outside a navigation container", () => {
   expect(container.textContent).toBe("Arrange threads");
 });
 
-it("does not mount the hidden screen header while inline search is active", () => {
+it("keeps sheet actions usable without mounting a second header during inline search", () => {
+  const onPress = vi.fn();
   useIsFocusedMock.mockReturnValueOnce(true);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
@@ -73,7 +79,8 @@ it("does not mount the hidden screen header while inline search is active", () =
   act(() =>
     root.render(
       <AppBar
-        title="Archived threads"
+        title="Choose model"
+        actions={[{ icon: "slider.horizontal.3", accessibilityLabel: "Model settings", onPress }]}
         search={{
           mode: "inline",
           value: "",
@@ -85,4 +92,6 @@ it("does not mount the hidden screen header while inline search is active", () =
   );
 
   expect(container.querySelector("h1")).toBeNull();
+  act(() => container.querySelector("button")?.click());
+  expect(onPress).toHaveBeenCalledOnce();
 });

@@ -7,18 +7,6 @@ export function modelFavoriteKey(provider: ProviderInstanceId, model: string): s
   return `${provider}:${model}`;
 }
 
-export function favoritesFirst(
-  models: ReadonlyArray<ModelOption>,
-  favoriteKeys: ReadonlySet<string>,
-): ReadonlyArray<ModelOption> {
-  const favorites: ModelOption[] = [];
-  const others: ModelOption[] = [];
-  for (const model of models) {
-    (favoriteKeys.has(model.key) ? favorites : others).push(model);
-  }
-  return [...favorites, ...others];
-}
-
 export function modelMatchesCatalogQuery(input: {
   readonly model: ModelOption;
   readonly providerLabel: string;
@@ -46,25 +34,24 @@ export function visibleCatalogModels(input: {
   readonly showLegacy: boolean;
   readonly isDisplayed: (model: ModelOption) => boolean;
 }): ReadonlyArray<ModelOption> {
-  const catalogModels =
-    input.showLegacy || input.favoritesOnly || input.query.trim().length > 0
-      ? input.models
-      : input.models.filter(
-          (model) =>
-            !model.isLegacy || input.isDisplayed(model) || input.favoriteKeys.has(model.key),
-        );
-  return favoritesFirst(
-    catalogModels.filter(
-      (model) =>
-        (!input.favoritesOnly || input.favoriteKeys.has(model.key)) &&
-        modelMatchesCatalogQuery({
-          model,
-          providerLabel: input.providerLabel,
-          query: input.query,
-        }),
-    ),
-    input.favoriteKeys,
-  );
+  const displayed: ModelOption[] = [];
+  const favorites: ModelOption[] = [];
+  const others: ModelOption[] = [];
+  const showLegacy = input.showLegacy || input.query.trim().length > 0;
+  for (const model of input.models) {
+    const favorite = input.favoriteKeys.has(model.key);
+    if (input.favoritesOnly && !favorite) continue;
+    const selected = input.isDisplayed(model);
+    if (model.isLegacy && !showLegacy && !favorite && !selected) continue;
+    if (
+      !modelMatchesCatalogQuery({ model, providerLabel: input.providerLabel, query: input.query })
+    )
+      continue;
+    if (selected) displayed.push(model);
+    else if (favorite) favorites.push(model);
+    else others.push(model);
+  }
+  return [...displayed, ...favorites, ...others];
 }
 
 export function pendingModelAfterPress(input: {
@@ -143,7 +130,7 @@ export function threadModelAgents(
           label: pooled
             ? "Codex"
             : channel
-              ? `${group.providerLabel} ? ${channel}`
+              ? `${group.providerLabel} · ${channel}`
               : group.providerLabel,
           model: current ?? available.find((model) => model.isDefault) ?? available[0] ?? models[0],
           selected: current !== undefined,
@@ -170,4 +157,37 @@ export function threadModelAgents(
 export function singleAvailableThreadModelAgent(agents: ReadonlyArray<ThreadModelAgent>) {
   const available = agents.filter((agent) => !agent.disabled);
   return available.length === 1 ? available[0] : undefined;
+}
+
+const QUICK_MODEL_LIMIT = 6;
+
+export function quickModelOptions(
+  agents: ReadonlyArray<ThreadModelAgent>,
+  favoriteKeys: ReadonlySet<string>,
+): ReadonlyArray<ModelOption> {
+  const picks = new Map<string, ModelOption>();
+  const add = (model: ModelOption | undefined) => {
+    if (model && !model.isHidden && !model.isUnavailable && !picks.has(model.key)) {
+      picks.set(model.key, model);
+    }
+  };
+  const available = agents.filter((agent) => !agent.disabled);
+  const current = available.find((agent) => agent.selected);
+  add(current?.model);
+  for (const agent of available) {
+    for (const model of agent.group.models) {
+      if (favoriteKeys.has(model.key)) add(model);
+      if (picks.size === QUICK_MODEL_LIMIT) return [...picks.values()];
+    }
+  }
+  // Leave room for picks from other providers.
+  for (const model of current?.group.models ?? []) {
+    if (picks.size >= 4) break;
+    if (!model.isLegacy) add(model);
+  }
+  for (const agent of available) {
+    if (!agent.model?.isLegacy) add(agent.model);
+    if (picks.size === QUICK_MODEL_LIMIT) break;
+  }
+  return [...picks.values()];
 }

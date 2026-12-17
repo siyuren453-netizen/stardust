@@ -1,6 +1,8 @@
 import type { LegendListRef } from "@legendapp/list/react-native";
-import { useRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+
+import { createShortFeedHistoryLoader } from "../threads/thread-feed-scroll-position";
 
 export const ASSISTANT_CHAT_STICKY_BOTTOM_THRESHOLD_PX = 72;
 
@@ -32,7 +34,11 @@ export function resolveAssistantStickToBottom(input: {
   return input.currentStick;
 }
 
-export function useAssistantConversationScroll(enabled: boolean) {
+export function useAssistantConversationScroll(
+  enabled: boolean,
+  history: { readonly cursor: string | null; readonly load: () => void },
+) {
+  const [shortHistory] = useState(createShortFeedHistoryLoader);
   const scrollRef = useRef<LegendListRef>(null);
   const pendingScrollFrameRef = useRef<number | null>(null);
   const viewportHeight = useRef(0);
@@ -41,6 +47,29 @@ export function useAssistantConversationScroll(enabled: boolean) {
   const readingHistory = useRef(false);
   const isDragging = useRef(false);
   const lastOffsetY = useRef(0);
+
+  const cursor = enabled ? history.cursor : null;
+  const checkHistory = (height: number) => {
+    if (
+      cursor !== null &&
+      shortHistory.take(
+        cursor,
+        height,
+        viewportHeight.current,
+        stickToBottom.current && !readingHistory.current && !isDragging.current,
+      )
+    ) {
+      history.load();
+    }
+  };
+  const checkCurrentPage = useEffectEvent(() => {
+    const list = scrollRef.current;
+    if (list && contentHeight.current > 0) checkHistory(list.getState().contentLength);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A new history page can leave the native list height unchanged.
+  useEffect(() => {
+    if (cursor !== null) checkCurrentPage();
+  }, [cursor]);
 
   const scheduleScrollToBottom = (animated: boolean) => {
     if (!enabled || pendingScrollFrameRef.current !== null) return;
@@ -83,13 +112,16 @@ export function useAssistantConversationScroll(enabled: boolean) {
     pendingScrollFrameRef,
     handleLayout(event: LayoutChangeEvent) {
       viewportHeight.current = event.nativeEvent.layout.height;
+      checkHistory(contentHeight.current);
       scheduleScrollToBottom(false);
     },
     handleContentSizeChange(_width: number, height: number) {
       contentHeight.current = height;
+      checkHistory(height);
       scheduleScrollToBottom(false);
     },
     handleScrollBeginDrag() {
+      shortHistory.stop();
       readingHistory.current = false;
       isDragging.current = true;
     },
@@ -104,6 +136,7 @@ export function useAssistantConversationScroll(enabled: boolean) {
       scheduleScrollToBottom(true);
     },
     preserveReadingPosition() {
+      shortHistory.stop();
       readingHistory.current = true;
       stickToBottom.current = false;
     },

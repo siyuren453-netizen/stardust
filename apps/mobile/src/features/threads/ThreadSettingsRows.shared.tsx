@@ -39,7 +39,6 @@ type RowSelectionProps = {
 export function ModelRowContent(
   props: ModelRowProps &
     RowSelectionProps & {
-      readonly labelNumberOfLines: number;
       readonly selectedClassName?: string;
     },
 ) {
@@ -48,7 +47,7 @@ export function ModelRowContent(
     <View
       style={props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight }}
       className={cn(
-        "mx-4 min-h-[44px] flex-row items-center gap-2 bg-grouped-card px-4 android:min-h-[48px]",
+        "mx-4 min-h-[44px] flex-row items-center gap-1 bg-grouped-card pl-3 pr-1.5 android:min-h-[48px]",
         props.selectedClassName,
         props.isFirst && "rounded-t-2xl",
         props.isLast ? "rounded-b-2xl" : "border-b border-border-subtle",
@@ -67,10 +66,10 @@ export function ModelRowContent(
       >
         {props.leadingSelection}
         <View className="min-w-0 flex-1">
-          <View className="flex-row items-center gap-2">
+          <View className="flex-row flex-wrap items-center gap-x-2 gap-y-0.5">
             <Text
               className="min-w-0 shrink text-base font-t3-medium text-foreground"
-              numberOfLines={props.labelNumberOfLines}
+              numberOfLines={2}
             >
               {props.option.label}
             </Text>
@@ -100,10 +99,7 @@ export function ModelRowContent(
             ) : null}
           </View>
           {props.option.subtitle ? (
-            <Text
-              className="text-xs text-foreground-muted"
-              numberOfLines={props.labelNumberOfLines}
-            >
+            <Text className="text-xs text-foreground-muted" numberOfLines={2}>
               {props.option.subtitle}
             </Text>
           ) : null}

@@ -12,6 +12,8 @@ import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from 
 import type { SharedValue } from "react-native-reanimated";
 
 import type { ThreadFeedRow } from "../pending-thread-feed";
+import { createShortFeedHistoryLoader } from "../thread-feed-scroll-position";
+import type { ThreadFeedHistoryControls } from "./types";
 
 // A thread switch remounts the feed. Starting from the last split pane's size lays rows out once,
 // instead of at width 0 and again when the new feed's own layout reports the same width.
@@ -21,6 +23,7 @@ export function useThreadFeedViewportScroll(input: {
   readonly listRef: RefObject<LegendListRef | null>;
   readonly feedThreadKey: string;
   readonly feedLength: number;
+  readonly historyControls?: ThreadFeedHistoryControls;
   readonly splitLayout: boolean;
   readonly windowWidth: number;
   readonly settledPaneWidth: number | null;
@@ -44,6 +47,9 @@ export function useThreadFeedViewportScroll(input: {
     onHeaderMaterialVisibilityChange,
   } = input;
 
+  const [shortHistory] = useState(createShortFeedHistoryLoader);
+  // The split layout can seed the list with another pane's height before its first layout.
+  const measuredListHeight = useRef(0);
   const headerMaterialVisibleRef = useRef(false);
   const [initialSplitViewport] = useState(() =>
     splitLayout && lastSplitViewport?.windowWidth === windowWidth ? lastSplitViewport : null,
@@ -81,9 +87,27 @@ export function useThreadFeedViewportScroll(input: {
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    const followingEnd = state.isAtEnd || state.isFollowingEnd;
+    onIsAtEndChange?.(settling || followingEnd);
+    const history = input.historyControls;
+    if (
+      ready &&
+      history?.automaticCursor != null &&
+      shortHistory.take(
+        history.automaticCursor,
+        state.contentLength + (usesNativeAutomaticInsets ? anchorTopInset : 0),
+        measuredListHeight.current,
+        followingEnd,
+      )
+    ) {
+      history.onLoadEarlier();
+    }
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
+  const handleListLayout = (event: LayoutChangeEvent) => {
+    measuredListHeight.current = event.nativeEvent.layout.height;
+    handleMetricsChange();
+  };
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     reportHeaderMaterialVisibility(
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? anchorTopInset : 0) > 6,
@@ -141,8 +165,9 @@ export function useThreadFeedViewportScroll(input: {
     loadedListKey,
     settling,
     handleViewportLayout,
+    stopShortHistory: shortHistory.stop,
     handleScroll,
-    handleMetricsChange,
+    handleListLayout,
     attachList,
     handleReady,
   };

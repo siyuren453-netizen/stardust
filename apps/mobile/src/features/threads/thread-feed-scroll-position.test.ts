@@ -1,8 +1,45 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  automaticHistoryCursor,
+  createShortFeedHistoryLoader,
   resolveThreadFeedSubmissionAnchor,
   resolveThreadWorkGroupInitialScroll,
 } from "./thread-feed-scroll-position";
+
+describe("short feed history", () => {
+  it("only offers a page while the thread and its history are ready", () => {
+    const history = { hasMoreHistory: true, historyCursor: "page", error: null, loading: false };
+    expect(automaticHistoryCursor(history, true)).toBe("page");
+    expect(automaticHistoryCursor(history, false)).toBeNull();
+    expect(automaticHistoryCursor({ ...history, loading: true }, true)).toBeNull();
+    expect(automaticHistoryCursor({ ...history, hasMoreHistory: false }, true)).toBeNull();
+    expect(automaticHistoryCursor({ ...history, error: "failed" }, true)).toBeNull();
+  });
+
+  it("requires a measured short list following the end and stops after interaction", () => {
+    const loader = createShortFeedHistoryLoader();
+    expect(loader.take("a", 480, 0, true)).toBe(false);
+    expect(loader.take("a", 0, 600, true)).toBe(false);
+    expect(loader.take("a", 610, 600, true)).toBe(false);
+    expect(loader.take("a", 480, 600, false)).toBe(false);
+    expect(loader.take("a", 480, 600, true)).toBe(true);
+    loader.stop();
+    expect(loader.take("b", 480, 600, true)).toBe(false);
+  });
+
+  it("loads at most three different pages per conversation", () => {
+    const loader = createShortFeedHistoryLoader();
+    const request = (cursor: string) => loader.take(cursor, 400, 600, true);
+    expect(["a", "a", "b", "a", "c", "d"].map(request)).toEqual([
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+    ]);
+  });
+});
 
 describe("tool-group scroll restoration", () => {
   const position = {

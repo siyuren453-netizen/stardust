@@ -15,6 +15,7 @@ import {
 import {
   canCommitPendingModel,
   pendingModelAfterPress,
+  quickModelOptions,
   singleAvailableThreadModelAgent,
   threadModelAgents,
   visibleCatalogModels,
@@ -90,15 +91,69 @@ describe("thread settings sheet state", () => {
     ];
     const agents = threadModelAgents(groups, (option) => option === active);
     expect(agents.map(({ label, selected, disabled }) => [label, selected, disabled])).toEqual([
-      ["Other ? Second", true, false],
+      ["Other · Second", true, false],
       ["Codex", false, false],
-      ["Other ? First", false, true],
+      ["Other · First", false, true],
     ]);
     expect(agents[1]?.group.models).toEqual(poolModels);
     expect(singleAvailableThreadModelAgent(agents)).toBeUndefined();
     expect(
       singleAvailableThreadModelAgent(threadModelAgents(groups.slice(1), () => false))?.model,
     ).toBe(active);
+  });
+
+  it("keeps the displayed model ahead of favorites without truncating the favorites page", () => {
+    const models = Array.from({ length: 8 }, (_, i) => modelOption(String(i)));
+    const current = models[7]!;
+    const catalog = {
+      models,
+      providerLabel: "Codex",
+      isDisplayed: (model: ModelOption) => model === current,
+      favoriteKeys: new Set(models.slice(0, 7).map((model) => model.key)),
+      query: "",
+      showLegacy: false,
+    };
+    const agents = threadModelAgents(
+      [{ providerKey: "codex", providerLabel: "Codex", models }],
+      catalog.isDisplayed,
+    );
+    expect(visibleCatalogModels({ ...catalog, favoritesOnly: false })[0]).toBe(current);
+    expect(quickModelOptions(agents, catalog.favoriteKeys)).toEqual([
+      current,
+      ...models.slice(0, 5),
+    ]);
+    expect(visibleCatalogModels({ ...catalog, favoritesOnly: true })).toEqual(models.slice(0, 7));
+  });
+
+  it("fills quick picks from usable channels without repeating current or favorite models", () => {
+    const current = modelOption("current");
+    const alternative = modelOption("alternative");
+    const favorite = { ...modelOption("favorite"), isLegacy: true };
+    const blocked = { ...modelOption("blocked"), subtitle: "Offline" };
+    const hidden = { ...modelOption("hidden"), isHidden: true };
+    const unavailable = { ...modelOption("missing"), isUnavailable: true };
+    const other = modelOption("other");
+    const agents = threadModelAgents(
+      [
+        {
+          providerKey: "other",
+          providerLabel: "Other",
+          models: [other, blocked],
+          subProviders: [{ name: "Offline", unavailableReason: "Sign in" }],
+        },
+        {
+          providerKey: "codex",
+          providerLabel: "Codex",
+          models: [hidden, unavailable, alternative, favorite, current],
+        },
+      ],
+      (model) => model === current,
+    );
+    const favorites = new Set(
+      [current, favorite, hidden, unavailable, blocked, other].map((model) => model.key),
+    );
+    expect(quickModelOptions(agents, favorites)).toEqual([current, favorite, other, alternative]);
+    expect(quickModelOptions(agents, new Set())).toEqual([current, alternative, other]);
   });
 
   it("preserves in-progress edits when the staged model is pressed again", () => {
