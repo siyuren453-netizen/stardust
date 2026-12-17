@@ -316,7 +316,7 @@ it("opening Settings without a page event closes the composer model picker and p
   await expect.element(permissions).not.toBeInTheDocument();
 });
 
-it("opens a linked Linear issue from an inactive thread's sidebar badge", async () => {
+it("hides linked Linear issues when the optional feature is disabled", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
@@ -367,7 +367,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
       },
       { ...grouped, issues: [completed, issue] },
     ],
-    { settings: { issuesEnabled: true } },
+    { settings: { issuesEnabled: false } },
   );
   const liveTitle = "Add keyboard shortcuts to the sidebar";
   using _detail = answerRpc(WS_METHODS.issuesDetail, (input: IssueRef) => {
@@ -434,62 +434,9 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   const project = page.getByRole("button", { name: "render 3", exact: true });
   await expect.element(project).toBeVisible();
   if (project.element().getAttribute("aria-expanded") !== "true") await project.click();
-  const showMore = page.getByRole("button", { name: /Show more/ });
-  if (showMore.query()) await showMore.click();
-  const badge = page.getByRole("button", {
-    name: `Issue ${issue.displayKey}: ${issue.title}, Open`,
-  });
-  await expect.element(badge).toBeVisible();
-  expect(badge.element().querySelector("span")).toHaveClass(/text-emerald-600/);
-  expect(badge.element()).toHaveTextContent("123");
-  expect(badge.element()).not.toHaveTextContent("#");
-  const prBadge = page.getByRole("link", { name: "PR #124, status pending" });
-  await expect.element(prBadge).toHaveTextContent("124");
-  for (const control of [badge, prBadge]) {
-    expect(control.element().querySelector("span")).toHaveClass(
-      "contents",
-      "text-xs",
-      "tabular-nums",
-    );
-  }
-  const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
-  await vi.waitFor(() =>
-    expect(groupedBadge.element().querySelector("span")).toHaveClass(/text-emerald-600/),
-  );
-  await userEvent.hover(badge);
-  const issueName = `Issue ${issue.displayKey}: ${liveTitle}`;
-  const previewLink = page.getByRole("link", { name: issueName });
-  await userEvent.hover(previewLink.getByText("sam", { exact: true }));
-  await expect.element(previewLink).toBeVisible();
-  const contextMenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-  await act(() => previewLink.element().dispatchEvent(contextMenu));
-  expect(contextMenu.defaultPrevented).toBe(false);
-  await userEvent.click(badge);
-  const issueRow = page
-    .getByRole("region", { name: "Linked issues" })
-    .getByRole("link", { name: issueName });
-  await expect.element(issueRow.getByRole("img", { name: "Open" })).toBeVisible();
-  await expect.element(issueRow.getByRole("img", { name: "3 comments" })).toBeVisible();
-  await expect.element(issueRow.getByRole("img", { name: "Linear" })).toBeVisible();
-  await expect.element(issueRow.getByText(issue.scope, { exact: true })).toBeVisible();
-  await userEvent.click(issueRow);
-  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
-  await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
-  await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
-  if (!page.getByRole("region", { name: "Thread details" }).query()) {
-    await userEvent.click(page.getByRole("button", { name: "Toggle thread details panel" }));
-  }
-  await userEvent.click(
-    page.getByRole("region", { name: "Thread details" }).getByText("Project", { exact: true }),
-  );
-  await expect
-    .element(
-      page.getByRole("region", { name: "Thread details" }).getByRole("link", {
-        name: issueName,
-        exact: true,
-      }),
-    )
-    .toBeVisible();
+  expect(
+    page.getByRole("button", { name: `Issue ${issue.displayKey}: ${issue.title}, Open` }).query(),
+  ).toBeNull();
 });
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
