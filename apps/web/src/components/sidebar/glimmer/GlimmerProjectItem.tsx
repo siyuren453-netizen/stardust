@@ -108,10 +108,6 @@ export const SidebarProjectItem = memo(function SidebarProjectItem(props: Sideba
   const sidebarThreadPreviewCount = useClientSettings<SidebarThreadPreviewCount>(
     (settings) => settings.sidebarThreadPreviewCount,
   );
-  const issuesEnabled = useEnvironmentSettings(
-    project.memberProjectRefs[0]?.environmentId ?? null,
-    (settings) => settings.issuesEnabled,
-  );
   const setProjectExpanded = useUiStateStore((state) => state.setProjectExpanded);
   const subtaskTree = useContext(SidebarSubtasksContext);
   const sidebarThreads = [...subtaskTree.byKey.values()];
@@ -131,6 +127,10 @@ export const SidebarProjectItem = memo(function SidebarProjectItem(props: Sideba
           (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
         ),
       );
+  const issuesEnabled = useEnvironmentSettings(
+    projectThreads[0]?.environmentId ?? project.memberProjectRefs[0]?.environmentId ?? null,
+    (settings) => settings.issuesEnabled,
+  );
   const projectPreferenceKeys = projectExpansionPreferenceKeys(project);
   const projectExpanded = useUiStateStore((state) =>
     project.providerLabel
