@@ -204,6 +204,7 @@ const cli = Command.make("repack-ios-ipa", {
         ],
         { stream: true },
       );
+      yield* progress(100, "打包完成", output);
       yield* Console.log(`iOS 安装包已生成：${output}`);
     }).pipe(Effect.scoped),
   ),

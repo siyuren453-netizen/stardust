@@ -185,7 +185,11 @@ function CodexPoolPreviewAccountRow(props: {
           ? t("Exhausted")
           : account.usingCredits
             ? t("Using workspace credits")
-            : t("Ready");
+            : !account.inPool && !account.active
+              ? t("Outside pool")
+              : account.windows.length === 0
+                ? t("No quota data")
+                : t("Ready");
   const isError = Boolean(account.authIssue || account.blocked || account.exhausted);
 
   return (
@@ -581,9 +585,11 @@ function EnvironmentQuotaPoolContent(props: {
         trailing={
           codexPoolSummary ? (
             <Text className="px-2 text-xs tabular-nums text-foreground-muted">
-              {t("{usable}/{total} ready", {
-                usable: codexPoolSummary.usableCount,
-                total: codexPoolSummary.totalCount,
+              {t("Can continue {canTakeOver}/{total} · Available {usable}/{totalAccounts}", {
+                canTakeOver: codexPoolSummary.canTakeOverCount,
+                total: codexPoolSummary.takeOverCandidateCount,
+                usable: codexPoolSummary.totalUsableCount,
+                totalAccounts: codexPoolSummary.totalCount,
               })}
             </Text>
           ) : null
@@ -622,6 +628,11 @@ function EnvironmentQuotaPoolContent(props: {
                   />
                 ) : null}
               </View>
+            ) : null}
+            {codexPoolSummary.unknownCount > 0 ? (
+              <Text className="px-4 pb-2 text-xs text-foreground-muted">
+                {t("Quota unknown · {count}", { count: codexPoolSummary.unknownCount })}
+              </Text>
             ) : null}
             {codexPoolSummary.accounts.map((account, index) => (
               <CodexPoolPreviewAccountRow

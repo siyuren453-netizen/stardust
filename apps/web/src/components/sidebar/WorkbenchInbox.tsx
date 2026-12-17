@@ -13,6 +13,7 @@ import {
 } from "../../resumeCard";
 import { useResumeCardStore } from "../../resumeCardStore";
 import { useInboxRequestLabel } from "./InboxStatusDetail";
+import { isInboxReason } from "../../i18n/inboxLabel";
 import { useTaskBoard, type InboxThreadRequest } from "../../taskBoard";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -277,18 +278,16 @@ export function WorkbenchInbox({
       place:
         label.detail ??
         `${project?.displayName ?? uiText("Project")} · ${project?.providerLabel ?? sidebarProviderLabel(thread.modelSelection.instanceId)}`,
-      dismissLabel:
-        reason === "运行失败"
-          ? uiText("Acknowledged")
-          : reason === "有新结果"
-            ? uiText("Seen")
-            : null,
-      dismiss:
-        reason === "运行失败"
-          ? () => change("acknowledgedErrors", thread, thread.latestRun?.runId ?? null)
-          : reason === "有新结果"
-            ? () => void markSeen(thread)
-            : null,
+      dismissLabel: isInboxReason(reason, "Run failed")
+        ? uiText("Acknowledged")
+        : isInboxReason(reason, "New results")
+          ? uiText("Seen")
+          : null,
+      dismiss: isInboxReason(reason, "Run failed")
+        ? () => change("acknowledgedErrors", thread, thread.latestRun?.runId ?? null)
+        : isInboxReason(reason, "New results")
+          ? () => void markSeen(thread)
+          : null,
     };
   });
   const requestSignature = JSON.stringify(
@@ -610,10 +609,14 @@ export function WorkbenchInbox({
         : null;
     const descendant = requestByRoot.get(key);
     const delegated = descendant && descendant !== thread && !reason && !boardTask;
+    const descendantReason = delegated
+      ? (reasons.get(inboxThreadKey(descendant)) ?? inboxReason(descendant))
+      : null;
     const pending = reason ?? (boardTask ? boardResumeReason(boardTask) : null);
     const running = runningByRoot.get(key) ?? (activeWorkStatus(thread) ? thread : null);
     const status =
-      pending === "运行失败"
+      isInboxReason(pending, "Run failed") ||
+      (delegated && isInboxReason(descendantReason, "Run failed"))
         ? "failed"
         : pending === "有新结果"
           ? "result"
@@ -661,12 +664,14 @@ export function WorkbenchInbox({
         expanded={isExpanded(key)}
         toggle={() => toggle(key)}
         open={() => {
-          if (reason) openThread(thread);
+          if (reason || (delegated && isInboxReason(descendantReason, "Run failed")))
+            openThread(delegated ? descendant : thread);
           else if (boardTask) openBoardTask(boardTask);
           else navigate(scopeThreadRef(thread.environmentId, thread.id));
         }}
         complete={() => {
-          if (reason) completeThread(thread, status === "failed");
+          if (reason || (delegated && isInboxReason(descendantReason, "Run failed")))
+            completeThread(delegated ? descendant : thread, status === "failed");
           else void settleThread(scopeThreadRef(thread.environmentId, thread.id));
         }}
         restore={() => {

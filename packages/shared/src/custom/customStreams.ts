@@ -37,6 +37,7 @@ interface EtaSample {
 export interface BuildProgressItem {
   readonly job: BuildProgressJob;
   readonly eta: EtaSample | null;
+  readonly historical?: boolean;
 }
 
 export function shouldPollBuildProgress(input: {

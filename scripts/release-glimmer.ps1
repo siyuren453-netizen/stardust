@@ -147,47 +147,6 @@ function Move-OldArtifacts {
     }
 }
 
-function Invoke-TransferRequest {
-    param([string]$Method, [string]$Route, [string]$Path)
-    $Runtime = Get-GlimmerLocalRuntime
-    $Request = [Net.HttpWebRequest]::Create("http://127.0.0.1:$($Runtime.Port)/api/custom/file-transfer/$Route")
-    $Request.Proxy = $null
-    $Request.AllowAutoRedirect = $false
-    $Request.Method = $Method
-    $Request.Headers['Authorization'] = "Bearer $Token"
-    try {
-        if ($Path) {
-            $InputStream = [IO.File]::OpenRead($Path)
-            try {
-                $Request.ContentLength = $InputStream.Length
-                $Request.ContentType = 'application/octet-stream'
-                $Request.AllowWriteStreamBuffering = $false
-                $OutputStream = $Request.GetRequestStream()
-                try { $InputStream.CopyTo($OutputStream) } finally { $OutputStream.Dispose() }
-            } finally { $InputStream.Dispose() }
-        }
-        $Response = $Request.GetResponse()
-        try {
-            if ([int]$Response.StatusCode -notin @(200, 201)) { throw '中转站返回了意外状态。' }
-            $Reader = New-Object IO.StreamReader($Response.GetResponseStream())
-            try { $Result = $Reader.ReadToEnd() | ConvertFrom-Json }
-            catch { throw '中转站返回的内容无法读取。' }
-            finally { $Reader.Dispose() }
-            if (-not $Result.ok) { throw '中转站没有确认操作成功。' }
-            return $Result
-        } finally { $Response.Dispose() }
-    } catch [Net.WebException] {
-        if ($_.Exception.Response) {
-            $Status = [int]$_.Exception.Response.StatusCode
-            $_.Exception.Response.Dispose()
-            if ($Status -eq 401) { throw '中转站返回 401。请恢复公共本地会话令牌后原样重跑。' }
-            if ($Status -eq 404 -and $Method -eq 'DELETE') { return }
-            throw "中转站返回 HTTP $Status。"
-        }
-        throw '连接本机微光中转站失败，请确认微光正在运行。'
-    }
-}
-
 $Step = '检查发版参数和更新记录'
 $Lock = $null
 $OldPath = $env:PATH
@@ -304,7 +263,7 @@ try {
         $Step = '运行发版脚本测试'
         Write-Host "[微光] $Step"
         & (Join-Path $PSScriptRoot 'release-glimmer.test.ps1')
-        Invoke-ReleaseCommand vp @('test', 'run', 'scripts/build-desktop-artifact.test.ts',
+        Invoke-ReleaseCommand vp @('test', 'run', 'scripts/glimmer-transfer-upload.test.ts', 'scripts/build-desktop-artifact.test.ts',
             'scripts/update-release-package-versions.test.ts') | Write-Host
     }
 
@@ -530,30 +489,13 @@ try {
         $Step = '同步手机包到文件中转站'
         Write-Host "[微光] $Step"
         New-Item -ItemType Directory -Path $MobileDir -Force | Out-Null
-        try {
-            $Token = (Get-Content -LiteralPath (Join-Path (Join-Path (Get-GlimmerHome) "userdata") "secrets\agent-shared-session.json") -Raw -Encoding UTF8 | ConvertFrom-Json).token
-            if ($Token -cnotmatch '\A[A-Za-z0-9._~+/=-]+\z') { throw '令牌字段无效。' }
-        } catch { throw '无法读取公共本地会话令牌，请核对令牌文件。' }
-        $Items = (Invoke-TransferRequest GET 'items').items
+        $UploadFiles = @()
         foreach ($Platform in $MobilePlatforms) {
-            $Name = $Names[$Platform]
-            Copy-ReleaseArtifact $Assets[$Platform] (Join-Path $MobileDir $Name)
-            $Size = (Get-Item -LiteralPath $Assets[$Platform]).Length
-            if (-not ($Items | Where-Object { $_.kind -eq 'file' -and $_.name -ceq $Name -and $_.sizeBytes -eq $Size })) {
-                $Uploaded = (Invoke-TransferRequest POST ('upload?name=' + [uri]::EscapeDataString($Name)) $Assets[$Platform]).item
-                if ($Uploaded.name -cne $Name -or $Uploaded.sizeBytes -ne $Size) {
-                    throw "中转站没有确认完整保存 $Name。"
-                }
-            }
+            $Path = Join-Path $MobileDir $Names[$Platform]
+            Copy-ReleaseArtifact $Assets[$Platform] $Path
+            $UploadFiles += $Path
         }
-        foreach ($Item in $Items) {
-            if ($Item.kind -eq 'file' -and $Item.name -cmatch '^Glimmer-(?<platform>Android|iOS)-v(?<version>[0-9]+\.[0-9]+\.[0-9]+)\.(?<ext>apk|ipa)$' -and
-                $Matches.platform.ToLowerInvariant() -in $MobilePlatforms -and
-                $Matches.ext -ceq $(if ($Matches.platform -eq 'Android') { 'apk' } else { 'ipa' }) -and
-                [version]$Matches.version -lt [version]$Version) {
-                $null = Invoke-TransferRequest DELETE ('items/' + [uri]::EscapeDataString($Item.id))
-            }
-        }
+        $null = Invoke-ReleaseCommand node (@('scripts/glimmer-transfer-upload.ts') + $UploadFiles)
     }
 
     $Step = '归档本地旧版安装包'

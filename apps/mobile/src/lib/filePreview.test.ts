@@ -483,6 +483,7 @@ describe("ThreadInlineFilePreview playback", () => {
             environmentId,
             threadId,
             detailRef: null,
+            retrySources: new Map(),
             threadTitle: "preview",
             workspaceRoot: "/repo",
             feed,
@@ -1433,6 +1434,7 @@ describe("ThreadFeed previews", () => {
             environmentId: EnvironmentId.make("environment-1"),
             threadId,
             detailRef: null,
+            retrySources: new Map(),
             threadTitle: "preview",
             workspaceRoot: "/repo",
             feed: [
@@ -1539,6 +1541,7 @@ describe("ThreadFeed previews", () => {
           environmentId,
           threadId,
           detailRef: null,
+          retrySources: new Map(),
           threadTitle: "preview",
           workspaceRoot: "/repo",
           feed: feedFor(threadId),

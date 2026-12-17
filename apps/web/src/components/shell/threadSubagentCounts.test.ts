@@ -82,8 +82,8 @@ describe("summarizeThreadSubagents", () => {
       archivedChild,
     ]);
 
-    expect(summary.get(keyOf("parent"))).toEqual({ total: 4, running: 2 });
-    expect(summary.get(keyOf("child-done"))).toEqual({ total: 1, running: 1 });
+    expect(summary.get(keyOf("parent"))).toEqual({ total: 4, running: 2, failed: 0 });
+    expect(summary.get(keyOf("child-done"))).toEqual({ total: 1, running: 1, failed: 0 });
   });
 
   it("includes unmaterialized subagent background tasks without double counting materialized child threads", () => {
@@ -115,7 +115,7 @@ describe("summarizeThreadSubagents", () => {
     });
 
     const summary = summarizeThreadSubagents([parent, child]);
-    expect(summary.get(keyOf("parent-tasks"))).toEqual({ total: 2, running: 2 });
+    expect(summary.get(keyOf("parent-tasks"))).toEqual({ total: 2, running: 2, failed: 0 });
   });
 
   it("ignores forks and terminates safely on cyclic lineage", () => {
@@ -147,7 +147,34 @@ describe("summarizeThreadSubagents", () => {
     });
 
     const summary = summarizeThreadSubagents([forkChild, cycleA, cycleB]);
-    expect(summary.get(keyOf("cycle-a"))).toEqual({ total: 1, running: 0 });
-    expect(summary.get(keyOf("cycle-b"))).toEqual({ total: 1, running: 0 });
+    expect(summary.get(keyOf("cycle-a"))).toEqual({ total: 1, running: 0, failed: 0 });
+    expect(summary.get(keyOf("cycle-b"))).toEqual({ total: 1, running: 0, failed: 0 });
+  });
+
+  it("counts a read but unresolved child failure for its parent", () => {
+    const parent = makeThreadFixture({ id: ThreadId.make("failed-parent") });
+    const child = makeThreadFixture({
+      id: ThreadId.make("failed-child"),
+      lineage: {
+        rootThreadId: parent.id,
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent",
+      },
+      lastVisitedAt: "2026-01-01T00:02:00.000Z",
+      latestRun: {
+        runId: "failed-run" as never,
+        status: "failed",
+        requestedAt: "2026-01-01T00:01:00.000Z",
+        startedAt: "2026-01-01T00:01:01.000Z",
+        completedAt: "2026-01-01T00:01:02.000Z",
+        assistantMessageId: null,
+      },
+      runtime: null,
+    });
+    expect(summarizeThreadSubagents([parent, child]).get(keyOf("failed-parent"))).toEqual({
+      total: 1,
+      running: 0,
+      failed: 1,
+    });
   });
 });

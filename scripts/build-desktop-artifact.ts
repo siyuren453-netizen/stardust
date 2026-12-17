@@ -951,6 +951,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* Effect.log("[desktop-artifact] Done. Artifacts:").pipe(
     Effect.annotateLogs({ artifacts: copiedArtifacts }),
   );
+  return copiedArtifacts.find((file) => /\.exe$/iu.test(file));
 });
 
 const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
@@ -959,6 +960,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   const repoRoot = yield* RepoRoot;
   const version =
     options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
+  const sourceThreadId = (yield* HostProcess.Environment).T3CODE_THREAD_ID?.trim();
   const jobId = NodeCrypto.randomUUID();
   const startedAtMs = yield* Clock.currentTimeMillis;
   let percent = 0;
@@ -966,12 +968,15 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     nextPercent: number,
     stage: string,
     status: "running" | "succeeded" | "failed" = "running",
+    artifactPath?: string,
   ) => {
     if (options.platform !== "win") return Effect.void;
     return Effect.promise(() => {
       percent = nextPercent;
       return reportBuildProgress({
         jobId,
+        ...(sourceThreadId ? { sourceThreadId } : {}),
+        ...(artifactPath ? { artifactPath } : {}),
         project: "Glimmer",
         platform: "windows",
         version,
@@ -992,9 +997,10 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   ).pipe(
     Effect.onExit((exit) =>
       Exit.isSuccess(exit)
-        ? report(100, "打包完成", "succeeded")
+        ? report(100, "打包完成", "succeeded", exit.value)
         : report(percent, "打包失败", "failed"),
     ),
+    Effect.asVoid,
   );
 });
 

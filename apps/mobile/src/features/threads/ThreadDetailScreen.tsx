@@ -2271,6 +2271,7 @@ function ThreadDetailBody(
               variant="strip"
               stacked
               environmentId={props.environmentId}
+              threadId={props.selectedThread.id}
               appearance={themeAppearance}
             />
           ) : null}

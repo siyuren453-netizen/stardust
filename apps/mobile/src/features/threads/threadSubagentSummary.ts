@@ -19,11 +19,12 @@ import * as Option from "effect/Option";
 
 import { m } from "../../i18n/messages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import {
+  summarizeThreadSubagents,
+  type ThreadSubagentSummary,
+} from "@t3tools/client-runtime/state/thread-subagent-summary";
 
-export interface ThreadSubagentSummary {
-  readonly total: number;
-  readonly running: number;
-}
+export type { ThreadSubagentSummary } from "@t3tools/client-runtime/state/thread-subagent-summary";
 
 export interface MergedThreadSubagents {
   readonly subagents: ReadonlyArray<OrchestrationV2Subagent>;
@@ -70,40 +71,7 @@ export function isThreadSubagentActive(thread: EnvironmentThreadShell): boolean 
 export function buildThreadSubagentSummaryByParentKey(
   threads: readonly EnvironmentThreadShell[],
 ): ReadonlyMap<string, ThreadSubagentSummary> {
-  const counts = new Map<string, { total: number; running: number }>();
-  const parentByKey = new Map<string, string>();
-  const activeShells: EnvironmentThreadShell[] = [];
-
-  for (const thread of threads) {
-    if (thread.archivedAt !== null && thread.archivedAt !== undefined) continue;
-    const parentKey = resolveParentThreadKey(thread);
-    if (!parentKey) continue;
-    const key = scopedThreadKey(thread.environmentId, thread.id);
-    if (parentKey !== key) {
-      parentByKey.set(key, parentKey);
-    }
-    activeShells.push(thread);
-  }
-
-  for (const thread of activeShells) {
-    const startKey = scopedThreadKey(thread.environmentId, thread.id);
-    const active = isThreadSubagentActive(thread);
-    const visited = new Set<string>([startKey]);
-    let ancestorKey = parentByKey.get(startKey);
-    let hops = 0;
-    while (ancestorKey !== undefined && !visited.has(ancestorKey) && hops < 8) {
-      visited.add(ancestorKey);
-      hops += 1;
-      const current = counts.get(ancestorKey) ?? { total: 0, running: 0 };
-      current.total += 1;
-      if (active) {
-        current.running += 1;
-      }
-      counts.set(ancestorKey, current);
-      ancestorKey = parentByKey.get(ancestorKey);
-    }
-  }
-  return counts;
+  return summarizeThreadSubagents(threads);
 }
 
 function parseDateTimeOrNull(iso: string | null | undefined): DateTime.Utc | null {

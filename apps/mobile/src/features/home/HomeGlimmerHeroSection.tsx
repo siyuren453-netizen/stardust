@@ -14,7 +14,10 @@ import { HomeAttentionCard } from "./HomeAttentionCard";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { isGlimmerAttentionThread } from "./homeThreadList";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { HomeSubagentFailureCard } from "./HomeSubagentFailureCard";
+import type { ThreadSubagentSummary } from "../threads/threadSubagentSummary";
 
 function LiveActivityLabel(props: {
   readonly thread: EnvironmentThreadShell;
@@ -42,6 +45,7 @@ export interface HomeGlimmerHeroSectionProps {
   readonly nowMs: number;
   readonly getModel: (thread: EnvironmentThreadShell) => string;
   readonly attentionThreads: readonly EnvironmentThreadShell[];
+  readonly subagentSummaryByParentKey?: ReadonlyMap<string, ThreadSubagentSummary>;
   readonly runningThreads: readonly EnvironmentThreadShell[];
   readonly getProject: (thread: EnvironmentThreadShell) => string;
   readonly getMachineLabel: (thread: EnvironmentThreadShell) => string;
@@ -203,17 +207,30 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
           <AppText accessibilityRole="header" className="text-xl font-t3-bold">
             {gt("Needs attention", { $context: "conversations waiting for you" })}
           </AppText>
-          {props.attentionThreads.map((thread) => (
-            <HomeAttentionCard
-              key={scopedThreadKey(thread.environmentId, thread.id)}
-              thread={thread}
-              model={props.getModel(thread)}
-              project={props.getProject(thread)}
-              machineLabel={props.getMachineLabel(thread)}
-              nowMs={props.nowMs}
-              onOpen={() => props.onSelectThread(thread)}
-            />
-          ))}
+          {props.attentionThreads.map((thread) => {
+            const key = scopedThreadKey(thread.environmentId, thread.id);
+            const failed = props.subagentSummaryByParentKey?.get(key)?.failed ?? 0;
+            return failed > 0 && !isGlimmerAttentionThread(thread) ? (
+              <HomeSubagentFailureCard
+                key={key}
+                thread={thread}
+                failed={failed}
+                project={props.getProject(thread)}
+                machineLabel={props.getMachineLabel(thread)}
+                onOpen={() => props.onSelectThread(thread)}
+              />
+            ) : (
+              <HomeAttentionCard
+                key={key}
+                thread={thread}
+                model={props.getModel(thread)}
+                project={props.getProject(thread)}
+                machineLabel={props.getMachineLabel(thread)}
+                nowMs={props.nowMs}
+                onOpen={() => props.onSelectThread(thread)}
+              />
+            );
+          })}
         </View>
       ) : null}
       {props.runningThreads.length ? (

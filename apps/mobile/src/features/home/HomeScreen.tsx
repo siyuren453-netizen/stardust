@@ -617,6 +617,7 @@ export function HomeScreen(props: HomeScreenProps) {
             settlementEnvironmentIds,
             snoozeEnvironmentIds,
             queuedThreadKeys,
+            subagentSummaryByParentKey,
           })
         : { attentionThreads: [], runningThreads: [], heroThreadKeys: new Set<string>() },
     [
@@ -624,6 +625,7 @@ export function HomeScreen(props: HomeScreenProps) {
       props.selectedEnvironmentId,
       queuedThreadKeys,
       sessionThreads,
+      subagentSummaryByParentKey,
       settlementEnvironmentIds,
       showGlimmerHero,
       snoozeEnvironmentIds,
@@ -1042,6 +1044,7 @@ export function HomeScreen(props: HomeScreenProps) {
             )
           }
           attentionThreads={heroPartition.attentionThreads}
+          subagentSummaryByParentKey={subagentSummaryByParentKey}
           runningThreads={heroPartition.runningThreads}
           getProject={(thread) =>
             resolveHomeProjectLabel(

@@ -51,6 +51,10 @@ export interface ThreadQuotaProviderCard {
   readonly shortLabel: string;
   readonly accountCount: number;
   readonly usableCount: number;
+  readonly totalUsableCount: number;
+  readonly canTakeOverCount: number;
+  readonly takeOverCandidateCount: number;
+  readonly unknownCount: number;
   readonly isPooled: boolean;
   readonly isActive: boolean;
   readonly headlinePercent: number | null;
@@ -289,6 +293,10 @@ function buildSingleProviderCard(input: {
     shortLabel: product ?? shortProviderLabel(provider.driver, fallbackTitle),
     accountCount: 1,
     usableCount: available && !exhausted ? 1 : 0,
+    totalUsableCount: available && !exhausted ? 1 : 0,
+    canTakeOverCount: 0,
+    takeOverCandidateCount: 0,
+    unknownCount: available && !exhausted && effective.length === 0 ? 1 : 0,
     isPooled: false,
     isActive,
     headlinePercent,
@@ -398,6 +406,12 @@ function buildCliProxyQuotaCard(
     shortLabel: product ?? shortProviderLabel(driver, pooled.title),
     accountCount: pooled.accounts.length,
     usableCount,
+    totalUsableCount: usableCount,
+    canTakeOverCount: 0,
+    takeOverCandidateCount: 0,
+    unknownCount: pooled.accounts.filter(
+      (account) => account.usable && account.windows.length === 0,
+    ).length,
     isPooled,
     isActive: false,
     headlinePercent,
@@ -519,6 +533,10 @@ export function buildThreadQuotaOverview(input: {
       shortLabel: "Codex",
       accountCount: codexSummary.totalCount,
       usableCount: codexSummary.usableCount,
+      totalUsableCount: codexSummary.totalUsableCount,
+      canTakeOverCount: codexSummary.canTakeOverCount,
+      takeOverCandidateCount: codexSummary.takeOverCandidateCount,
+      unknownCount: codexSummary.unknownCount,
       isPooled: codexSummary.isPooled,
       isActive,
       headlinePercent,
@@ -683,6 +701,10 @@ export function buildThreadQuotaOverview(input: {
       staleCheckedAt: stale ? source.checkedAt : undefined,
       accountCount: accounts.length,
       usableCount: accounts.length,
+      totalUsableCount: accounts.length,
+      canTakeOverCount: 0,
+      takeOverCandidateCount: 0,
+      unknownCount: accounts.filter((account) => account.windows.length === 0).length,
       isPooled: accounts.length >= 2,
       isActive,
       headlinePercent,

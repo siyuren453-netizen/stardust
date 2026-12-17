@@ -136,10 +136,10 @@ describe("subtask inbox and archive lifecycle", () => {
     const answer = child("answer", { hasPendingUserInput: true });
     const all = [parent, complete, failed, permission, answer];
     expect(inboxReason(complete)).toBeNull();
-    expect(inboxReason(failed)).toBeNull();
+    expect(inboxReason(failed)).toBe("运行失败");
     const attention = sortedAttentionThreads(all, {});
-    expect(attention.map((t) => t.id).sort()).toEqual([answer.id, permission.id].sort());
-    expect(groupAttentionCounts(all, {})).toEqual({ requests: 2, errors: 0 });
+    expect(attention.map((t) => t.id).sort()).toEqual([answer.id, failed.id, permission.id].sort());
+    expect(groupAttentionCounts(all, {})).toEqual({ requests: 2, errors: 1 });
     expect(nextAttentionThread(attention, null)?.id).toBe(answer.id);
     expect(attentionThreadLabel(permission, all, "待授权")).toEqual({
       title: "父会话",

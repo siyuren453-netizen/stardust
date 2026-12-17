@@ -1046,7 +1046,9 @@ function ThreadSettingsCodexPoolAccountRow(props: {
           ? tPool("Exhausted")
           : account.usingCredits
             ? tPool("Using workspace credits")
-            : null;
+            : !account.inPool && !account.active
+              ? tPool("Outside pool")
+              : null;
   const quotaParts: string[] = [];
   if (account.sessionWindow) {
     quotaParts.push(tPool("5h {percent}%", { percent: account.sessionWindow.remainingPercent }));

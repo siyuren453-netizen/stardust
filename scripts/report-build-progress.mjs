@@ -123,10 +123,14 @@ async function runCli() {
       "started-at-ms": { type: "string" },
       "updated-at-ms": { type: "string" },
       pid: { type: "string" },
+      "source-thread-id": { type: "string" },
+      "artifact-path": { type: "string" },
       error: { type: "string" },
     },
   });
   const { project, platform, version, label, stage, status, error } = values;
+  const sourceThreadId = values["source-thread-id"];
+  const artifactPath = values["artifact-path"];
   const jobId = values["job-id"];
   const percent = Number(values.percent);
   if (
@@ -157,6 +161,8 @@ async function runCli() {
     updatedAtMs:
       values["updated-at-ms"] === undefined ? undefined : Number(values["updated-at-ms"]),
     pid: values.pid === undefined ? undefined : Number(values.pid),
+    sourceThreadId,
+    artifactPath,
   });
 }
 

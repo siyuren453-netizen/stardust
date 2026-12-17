@@ -281,6 +281,7 @@ const cli = Command.make("build-android-custom", {
           return yield* new GlimmerScriptError({ message: "APK 签名证书指纹与配置不符。" });
         yield* checkApk(signed);
         yield* fs.rename(signed, output);
+        yield* progress(100, "打包完成", output);
         yield* Console.log(`Android 安装包已生成：${output}`);
       }).pipe(
         Effect.ensuring(

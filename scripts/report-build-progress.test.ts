@@ -20,6 +20,8 @@ it("uses the server's recorded port and writes the new fallback path when offlin
     percent: 20,
     status: "running",
     updatedAtMs: 1_700_000_000_000,
+    sourceThreadId: "thread-report",
+    artifactPath: "/Volumes/SSD/Releases/Glimmer.apk",
   } as const;
   const requests: { url?: string; authorization?: string }[] = [];
   const server = NodeHttp.createServer((request, response) => {

@@ -1530,12 +1530,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                     : undefined
                 }
               >
-                {props.subagentSummary.running > 0
-                  ? gt("Subagents {total} · {running} running", {
-                      total: props.subagentSummary.total,
-                      running: props.subagentSummary.running,
-                    })
-                  : gt("Subagents {total}", { total: props.subagentSummary.total })}
+                {props.subagentSummary.failed > 0
+                  ? gt(
+                      "{count, plural, one {{count} subagent failed} other {{count} subagents failed}}",
+                      { count: props.subagentSummary.failed },
+                    )
+                  : props.subagentSummary.running > 0
+                    ? gt("Subagents {total} · {running} running", {
+                        total: props.subagentSummary.total,
+                        running: props.subagentSummary.running,
+                      })
+                    : gt("Subagents {total}", { total: props.subagentSummary.total })}
               </Text>
             </View>
           ) : null}

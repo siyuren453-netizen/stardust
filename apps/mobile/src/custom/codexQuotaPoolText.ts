@@ -20,6 +20,10 @@ const CODEX_POOL_ZH_CN = {
   "Auto-switch · {threshold}%": "自动切号 · 阈值 {threshold}%",
   "Auto-switch · When empty": "自动切号 · 用完再切",
   "{usable}/{total} ready": "{usable}/{total} 可用",
+  "Can continue {canTakeOver}/{total} · Available {usable}/{totalAccounts}":
+    "可接手 {canTakeOver}/{total} · 总计可用 {usable}/{totalAccounts}",
+  "Quota unknown · {count}": "额度未知 · {count}",
+  "Quota unknown": "额度未知",
   "{count} accounts": "{count} 个账号",
   "Inspect accounts ({count})": "展开单号状态（{count} 个账号）",
   "Hide accounts": "收起单号状态",

@@ -12737,5 +12737,6 @@
   "fd47ebcfb8b5daf5": "状態別",
   "5b9264438cf5dae2": "The preview could not be opened.",
   "3ab6691a024c5d4d": "Unknown error removing project.",
-  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?"
+  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?",
+  "5e7f0a9ce92a63a5": "{count, plural, one {{count} 件のサブタスクが失敗} other {{count} 件のサブタスクが失敗}}"
 }

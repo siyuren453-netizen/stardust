@@ -16,6 +16,7 @@ import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar"
 import { cn } from "../lib/cn";
 import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
+import { BuildProgressBanner } from "./BuildProgressBanner";
 import { clearFileTransferNotice } from "./fileTransferManager";
 import {
   TransferListPaginationFooter,
@@ -387,7 +388,16 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           keyExtractor={(item) => item.id}
           refreshControl={listRefreshControl}
           contentContainerStyle={listContentContainerStyle}
-          ListHeaderComponent={dropboxHeaderElement}
+          ListHeaderComponent={
+            <>
+              {dropboxHeaderElement}
+              <BuildProgressBanner
+                variant="card"
+                environmentId={props.selectedEnvironmentId ?? null}
+                appearance={props.appearance}
+              />
+            </>
+          }
           ListEmptyComponent={dropboxEmptyElement}
           ListFooterComponent={
             <TransferListPaginationFooter

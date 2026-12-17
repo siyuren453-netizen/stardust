@@ -389,6 +389,24 @@ export type ServerProviders = typeof ServerProviders.Type;
 export const isProviderAvailable = (snapshot: ServerProvider): boolean =>
   snapshot.availability !== "unavailable";
 
+/**
+ * Codex can continue a conversation through another native login only when both
+ * provider instances advertise the same continuation group. A missing group is
+ * deliberately not treated as a shared pool because the server cannot resume it.
+ */
+export const isCodexQuotaPoolContinuationCompatible = (
+  source: Pick<ServerProvider, "instanceId" | "continuation"> | undefined,
+  candidate: Pick<ServerProvider, "instanceId" | "continuation">,
+): boolean => {
+  const groupKey = source?.continuation?.groupKey;
+  return (
+    source !== undefined &&
+    source.instanceId !== candidate.instanceId &&
+    groupKey !== undefined &&
+    candidate.continuation?.groupKey === groupKey
+  );
+};
+
 export const isCustomApiEndpointProvider = (
   snapshot: Pick<ServerProvider, "driver" | "auth">,
 ): boolean =>

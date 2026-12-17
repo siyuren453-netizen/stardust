@@ -17,3 +17,9 @@ export function inboxReasonSource(reason: string): string {
 export function inboxLabel(reason: string): string {
   return uiText(inboxReasonSource(reason));
 }
+
+export function isInboxReason(reason: string | null | undefined, source: string): boolean {
+  return Object.entries(reasonSources).some(
+    ([localized, english]) => localized === reason && english === source,
+  );
+}

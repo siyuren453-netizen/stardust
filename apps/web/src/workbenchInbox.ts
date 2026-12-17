@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { backgroundWorkDefersThreadCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { isThreadFailureActionable } from "@t3tools/client-runtime/state/thread-settled";
 import type { SidebarThreadSummary } from "./types";
 
 export type InboxThread = Pick<
@@ -31,18 +32,15 @@ export function inboxReason(
   if (thread.deletedAt) return null;
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") return "待授权";
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") return "待回答";
-  if (thread.archivedAt || thread.lineage.relationshipToParent === "subagent") return null;
+  if (thread.archivedAt) return null;
   // A previous failed run must not reappear while a replacement run is in progress.
   const active = ["preparing", "queued", "starting", "running", "waiting"].includes(
     thread.runtime?.status ?? "",
   );
   if (active || inboxHoldsBackgroundWork(thread)) return null;
   const completed = thread.latestRun?.completedAt;
-  if (
-    thread.latestRun?.status === "failed" &&
-    (!thread.settledAt || Date.parse(completed ?? "") > Date.parse(thread.settledAt))
-  )
-    return "运行失败";
+  if (isThreadFailureActionable(thread)) return "运行失败";
+  if (thread.lineage.relationshipToParent === "subagent") return null;
   const watermark = thread.lastVisitedAt === undefined ? visited : thread.lastVisitedAt;
   if (
     thread.latestRun?.status === "completed" &&

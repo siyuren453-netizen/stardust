@@ -359,6 +359,51 @@ describe("codexQuotaPool summary & account identity", () => {
     ).toBe(true);
   });
 
+  it("counts only continuation-compatible accounts for the current conversation", () => {
+    const active = makeCodexProvider({
+      id: "codex-active",
+      groupKey: "group-a",
+      sessionUsed: 100,
+      weeklyUsed: 100,
+    });
+    const sameGroup = makeCodexProvider({
+      id: "codex-same-group",
+      groupKey: "group-a",
+      sessionUsed: 10,
+      weeklyUsed: 20,
+    });
+    const otherGroup = makeCodexProvider({
+      id: "codex-other-group",
+      groupKey: "group-b",
+      sessionUsed: 10,
+      weeklyUsed: 20,
+    });
+    const unknownQuota = makeCodexProvider({
+      id: "codex-unknown-quota",
+      groupKey: "group-a",
+    });
+
+    const summary = buildCodexQuotaPoolSummary({
+      providers: [active, sameGroup, otherGroup, unknownQuota],
+      settings: { codexQuotaPoolEnabled: true, codexQuotaPoolThreshold: 90 },
+      activeInstanceId: active.instanceId,
+      now: NOW,
+    });
+
+    expect(summary?.totalCount).toBe(4);
+    expect(summary?.totalUsableCount).toBe(3);
+    expect(summary?.usableCount).toBe(2);
+    expect(summary?.canTakeOverCount).toBe(1);
+    expect(summary?.unknownCount).toBe(1);
+    expect(
+      summary?.accounts.find((account) => account.instanceId === otherGroup.instanceId),
+    ).toMatchObject({
+      inPool: false,
+      usable: true,
+    });
+    expect(summary?.sessionRemainingPercent).toBe(90);
+  });
+
   it("reports pool-wide auth issue when every Codex account is unauthenticated", () => {
     const expired = makeCodexProvider({
       id: "codex-1",

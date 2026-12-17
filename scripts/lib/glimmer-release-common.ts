@@ -245,11 +245,14 @@ export const mobileBuildProgress = Effect.fn("Glimmer.mobileBuildProgress")(func
   platform: "android" | "ios",
   version: string,
 ) {
+  const environment = yield* HostProcess.Environment;
+  const sourceThreadId = environment.T3CODE_THREAD_ID?.trim();
   const path = yield* Path.Path;
   const startedAt = yield* Clock.currentTimeMillis;
   const random = yield* SecureRandom.SecureRandom;
   const job = yield* random.uuidV4();
   let current = 0;
+  let artifactPath: string | undefined;
   const report = (percent: number, stage: string, status: "running" | "succeeded" | "failed") =>
     runTool("node", [
       path.join(root, "scripts", "report-build-progress.mjs"),
@@ -262,6 +265,8 @@ export const mobileBuildProgress = Effect.fn("Glimmer.mobileBuildProgress")(func
       `--status=${status}`,
       `--started-at-ms=${startedAt}`,
       `--pid=${process.pid}`,
+      ...(sourceThreadId ? [`--source-thread-id=${sourceThreadId}`] : []),
+      ...(status === "succeeded" && artifactPath ? [`--artifact-path=${artifactPath}`] : []),
       ...(status === "failed" ? ["--error=请查看打包日志。"] : []),
     ]).pipe(Effect.ignore);
   yield* Effect.addFinalizer((exit) =>
@@ -269,10 +274,11 @@ export const mobileBuildProgress = Effect.fn("Glimmer.mobileBuildProgress")(func
       ? report(100, "打包完成", "succeeded")
       : report(current, "打包失败", "failed"),
   );
-  return (percent: number, stage: string) =>
+  return (percent: number, stage: string, outputPath?: string) =>
     Effect.sync(() => {
       current = percent;
-    }).pipe(Effect.andThen(report(percent, stage, "running")));
+      if (outputPath !== undefined) artifactPath = outputPath;
+    }).pipe(Effect.andThen(outputPath ? Effect.void : report(percent, stage, "running")));
 }, Effect.provide(SecureRandom.layerWebCrypto));
 
 export const glimmerSessionToken = Effect.fn("Glimmer.sessionToken")(function* (stateDir: string) {
@@ -286,24 +292,26 @@ export const glimmerSessionToken = Effect.fn("Glimmer.sessionToken")(function* (
   return token.trim();
 });
 
+export const localGlimmerClient = Effect.fn("Glimmer.localClient")(function* (
+  port: number,
+  token: string,
+) {
+  const http = yield* HttpClient.HttpClient;
+  return http.pipe(
+    HttpClient.mapRequest((request) =>
+      request.pipe(
+        HttpClientRequest.prependUrl(`http://127.0.0.1:${port}`),
+        HttpClientRequest.bearerToken(token),
+        HttpClientRequest.setHeader("x-t3-orchestration-protocol", "2"),
+      ),
+    ),
+  );
+});
+
 export const localGlimmerRequest = Effect.fn("Glimmer.localRequest")(
-  function* (
-    port: number,
-    endpoint: string,
-    token: string,
-    method: "GET" | "POST" | "DELETE" = "GET",
-    file?: string,
-  ) {
-    const http = yield* HttpClient.HttpClient;
-    const base = HttpClientRequest.make(method)(`http://127.0.0.1:${port}${endpoint}`).pipe(
-      HttpClientRequest.bearerToken(token),
-      HttpClientRequest.setHeader("x-t3-orchestration-protocol", "2"),
-    );
-    const request = file
-      ? yield* HttpClientRequest.bodyFile(base, file, { contentType: "application/octet-stream" })
-      : base;
-    const response = yield* http.execute(request);
-    if (method === "DELETE" && response.status === 404) return {};
+  function* (port: number, endpoint: string, token: string) {
+    const http = yield* localGlimmerClient(port, token);
+    const response = yield* http.get(endpoint);
     if (response.status < 200 || response.status >= 300) {
       return yield* new GlimmerScriptError({
         message: `本机微光接口返回 HTTP ${response.status}。`,

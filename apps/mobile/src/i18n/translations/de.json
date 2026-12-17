@@ -1909,7 +1909,6 @@
   "f52699681565ffa1": "Synced live from your host",
   "67070d5478b6aeec": "Refresh limits",
   "1e382df814e27c70": "This conversation",
-  "1934eb77e087ac0e": "Smart quota pool · {usable}/{total} accounts ready",
   "1437b5d11addf455": "No limits yet. Tap Refresh to try again.",
   "302398e7c1e867fd": "Other model limits on this account",
   "43afdb9d5f7919e0": "Hide account details",
@@ -1917,7 +1916,6 @@
   "9d92bbcbc8d05cb8": "Current",
   "2eceb66f2c507445": "5h {percent}%",
   "103aec42b6a8de7e": "Weekly {percent}%",
-  "7371e41e0852885f": "Available",
   "9348d2d891cc934b": "Exhausted",
   "2d34c85dbe0a3516": "This service doesn’t report subscription limits.",
   "a3e23483fe2bf690": "See remaining limits for your other services below.",
@@ -6762,5 +6760,7 @@
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Tool-Aufrufe im Chat",
   "f7415e0344dfc4a5": "Expand conversation process by default",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "5e7f0a9ce92a63a5": "{count, plural, one {{count} Subagent fehlgeschlagen} other {{count} Subagenten fehlgeschlagen}}",
+  "dc1a523aeb121479": "Fehlgeschlagene Subagenten anzeigen"
 }

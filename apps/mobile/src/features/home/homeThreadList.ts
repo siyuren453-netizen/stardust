@@ -32,6 +32,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import type { ThreadListV2ListItem } from "../threads/threadListV2";
+import type { ThreadSubagentSummary } from "../threads/threadSubagentSummary";
 
 export type HomeProjectSortOrder = Exclude<SidebarProjectSortOrder, "manual">;
 
@@ -295,6 +296,7 @@ export function extractHomeGlimmerHeroSessions(input: {
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
+  readonly subagentSummaryByParentKey?: ReadonlyMap<string, ThreadSubagentSummary>;
 }): HomeGlimmerHeroSessionPartition {
   const projectKeys = input.projectRefs
     ? new Set(input.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
@@ -318,7 +320,8 @@ export function extractHomeGlimmerHeroSessions(input: {
     const supportsSettlement = input.settlementEnvironmentIds?.has(thread.environmentId) ?? true;
     if (supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages) continue;
 
-    if (isGlimmerAttentionThread(thread)) {
+    const failedSubagents = input.subagentSummaryByParentKey?.get(threadKey)?.failed ?? 0;
+    if (isGlimmerAttentionThread(thread) || failedSubagents > 0) {
       attentionThreads.push(thread);
       heroThreadKeys.add(threadKey);
     } else if (isGlimmerRunningThread(thread)) {

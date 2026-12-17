@@ -290,29 +290,40 @@ function RunningTime({ thread }: { thread: SidebarThreadSummary }) {
 export function ThreadSubagentBadge({
   total,
   running,
+  failed = 0,
 }: {
   readonly total: number;
   readonly running: number;
+  readonly failed?: number;
 }) {
   const gt = useGT();
   if (total <= 0) {
     return null;
   }
   const runningCount = Math.min(Math.max(0, running), total);
+  const failedCount = Math.min(Math.max(0, failed), total);
   const isRunning = runningCount > 0;
   const compactCount =
     isRunning && runningCount < total
       ? `${runningCount}/${total}`
       : `${isRunning ? runningCount : total}`;
-  const description = isRunning
-    ? gt("{total, plural, one {{total} subagent} other {{total} subagents}} · {running} running", {
-        total,
-        running: runningCount,
-      })
-    : gt("{total, plural, one {{total} subagent} other {{total} subagents}}", {
-        total,
-        $context: "sidebar subagent badge",
-      });
+  const description =
+    failedCount > 0
+      ? gt("{count, plural, one {{count} subagent failed} other {{count} subagents failed}}", {
+          count: failedCount,
+        })
+      : isRunning
+        ? gt(
+            "{total, plural, one {{total} subagent} other {{total} subagents}} · {running} running",
+            {
+              total,
+              running: runningCount,
+            },
+          )
+        : gt("{total, plural, one {{total} subagent} other {{total} subagents}}", {
+            total,
+            $context: "sidebar subagent badge",
+          });
   return (
     <SharedTooltipTrigger
       side="top"

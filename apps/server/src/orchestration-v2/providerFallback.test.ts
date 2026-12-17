@@ -575,6 +575,35 @@ describe("Codex quota pool", () => {
     expect(codexQuotaPoolStartCandidates({ ...input, threshold: 100 })).toEqual([]);
   });
 
+  it("does not offer an account from another continuation group", () => {
+    const source = makeCodexProvider({
+      instanceId: "source",
+      continuationGroup: "group-a",
+      windows: [session(100)],
+    });
+    const sameGroup = makeCodexProvider({
+      instanceId: "same-group",
+      continuationGroup: "group-a",
+      windows: [session(10)],
+    });
+    const otherGroup = makeCodexProvider({
+      instanceId: "other-group",
+      continuationGroup: "group-b",
+      windows: [session(10)],
+    });
+
+    expect(
+      codexQuotaPoolStartCandidates({
+        sourceInstanceId: source.instanceId,
+        candidates: [otherGroup.instanceId, sameGroup.instanceId],
+        providers: [source, otherGroup, sameGroup],
+        blockedInstanceIds: new Set(),
+        threshold: 100,
+        now,
+      }),
+    ).toEqual([sameGroup.instanceId]);
+  });
+
   it.each([
     {
       cause: "a full quota window",

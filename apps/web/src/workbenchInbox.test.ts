@@ -87,6 +87,9 @@ describe("workbench attention and resume", () => {
       "运行失败",
     );
     expect(inboxReason(thread({ latestRun: run("failed"), settledAt: "2026-10-07" }))).toBeNull();
+    expect(inboxReason(thread({ latestRun: run("completed"), lastVisitedAt: "2026-10-05" }))).toBe(
+      "有新结果",
+    );
   });
   it("does not carry a failed result into a replacement active run", () => {
     expect(

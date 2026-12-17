@@ -14,11 +14,13 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createBuildProgressStore,
+  buildProgressItemsForThread,
   formatBuildProgressEta,
   formatBuildProgressPlatform,
   shouldPollBuildProgress,
   smoothBuildProgressEta,
   type BuildProgressItem,
+  type BuildProgressFetchResult,
 } from "./buildProgress";
 import type { CustomServerConnection } from "./customHttp";
 
@@ -43,6 +45,18 @@ function job(overrides: Partial<BuildProgressItem["job"]> = {}): BuildProgressIt
 }
 
 describe("mobile build progress", () => {
+  it("keeps unowned and historical jobs in the global list only", () => {
+    const items = [
+      { job: job({ jobId: "legacy" }), eta: null },
+      { job: job({ jobId: "current", sourceThreadId: "thread-current" }), eta: null },
+      { job: job({ jobId: "other", sourceThreadId: "thread-other" }), eta: null },
+    ];
+    expect(
+      buildProgressItemsForThread(items, "thread-current").map(({ job: item }) => item.jobId),
+    ).toEqual(["current"]);
+    expect(buildProgressItemsForThread(items, null)).toBe(items);
+  });
+
   it("smooths a changed estimate against the elapsed time and formats it in Chinese", () => {
     const initial = smoothBuildProgressEta(70_000, 1_000, null);
     const smoothed = smoothBuildProgressEta(84_000, 5_000, initial);
@@ -69,17 +83,17 @@ describe("mobile build progress", () => {
   it("shares a poller, switches cadence as jobs start or finish, and aborts on the last unsubscribe", async () => {
     vi.useFakeTimers();
     try {
-      const pending = Promise.withResolvers<readonly BuildProgressItem["job"][]>();
+      const pending = Promise.withResolvers<BuildProgressFetchResult>();
       const fetchStatus = vi
         .fn<
           (
             _connection: CustomServerConnection,
             signal: AbortSignal,
-          ) => Promise<readonly BuildProgressItem["job"][]>
+          ) => Promise<BuildProgressFetchResult>
         >()
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([job()])
-        .mockResolvedValueOnce([job({ status: "succeeded" })])
+        .mockResolvedValueOnce({ jobs: [], history: [] })
+        .mockResolvedValueOnce({ jobs: [job()], history: [] })
+        .mockResolvedValueOnce({ jobs: [job({ status: "succeeded" })], history: [] })
         .mockReturnValueOnce(pending.promise);
       const store = createBuildProgressStore({
         fetchStatus,
@@ -107,13 +121,13 @@ describe("mobile build progress", () => {
       expect(signal?.aborted).toBe(false);
       stopThread();
       expect(signal?.aborted).toBe(true);
-      pending.resolve([job()]);
+      pending.resolve({ jobs: [job()], history: [] });
       await vi.advanceTimersByTimeAsync(8_000);
       expect(store.getSnapshot(environmentId)).toEqual([]);
       expect(fetchStatus).toHaveBeenCalledTimes(4);
       expect(vi.getTimerCount()).toBe(0);
 
-      fetchStatus.mockResolvedValueOnce([]);
+      fetchStatus.mockResolvedValueOnce({ jobs: [], history: [] });
       const stopOnResume = store.subscribe(environmentId, { connection, onChange: vi.fn() });
       await vi.advanceTimersByTimeAsync(0);
       await vi.advanceTimersByTimeAsync(0);
@@ -182,6 +196,43 @@ describe("mobile build progress", () => {
       latePoll.resolve(response([old, running, failed]));
       await vi.advanceTimersByTimeAsync(0);
       expect(ids()).toEqual([running.jobId, old.jobId]);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps completed history out of a thread view and can send a finished artifact to file transfer", async () => {
+    vi.useFakeTimers();
+    try {
+      const historical = job({
+        jobId: "history-1",
+        status: "succeeded",
+        finishedAtMs: 12_000,
+        artifactPath: "/Volumes/SSD/Releases/Glimmer.apk",
+      });
+      const fetchStatus = vi.fn().mockResolvedValue({ jobs: [], history: [historical] });
+      const pushTransfer = vi.fn(async () => undefined);
+      const store = createBuildProgressStore({
+        fetchStatus,
+        dismissJob: vi.fn(),
+        pushTransfer,
+        now: () => 13_000,
+      });
+      const stop = store.subscribe(environmentId, { connection, onChange: vi.fn() });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getSnapshot(environmentId)).toEqual([
+        { job: historical, eta: null, historical: true },
+      ]);
+      expect(
+        buildProgressItemsForThread(store.getSnapshot(environmentId), "thread-current"),
+      ).toEqual([]);
+      expect(await store.pushTransfer(environmentId, historical.jobId)).toBe(true);
+      expect(pushTransfer).toHaveBeenCalledWith(
+        connection,
+        historical.jobId,
+        expect.any(AbortSignal),
+      );
       stop();
     } finally {
       vi.useRealTimers();

@@ -103,6 +103,7 @@ function formatCodexAccountDetail(
   tPool: ReturnType<typeof useCodexQuotaPoolText>,
   gt: ReturnType<typeof useGT>,
 ): string {
+  if (!account.inPool && !account.active) return tPool("Outside pool");
   if (account.usable) {
     const parts: string[] = [];
     if (account.sessionWindow) {
@@ -111,7 +112,7 @@ function formatCodexAccountDetail(
     if (account.weeklyWindow) {
       parts.push(gt("Weekly {percent}%", { percent: account.weeklyWindow.remainingPercent }));
     }
-    return parts.length > 0 ? parts.join(" · ") : gt("Available");
+    return parts.length > 0 ? parts.join(" · ") : tPool("No quota data");
   }
   if (account.authIssue) return tPool(account.authIssue);
   if (account.blocked) return tPool(account.blocked);
@@ -530,10 +531,18 @@ export function ThreadQuotaDetails(
                   </AppText>
                 ) : activeCard.isPooled && activeCard.accountCount >= 2 ? (
                   <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                    {gt("Smart quota pool · {usable}/{total} accounts ready", {
-                      usable: activeCard.usableCount,
-                      total: activeCard.accountCount,
-                    })}
+                    {tPool(
+                      "Can continue {canTakeOver}/{total} · Available {usable}/{totalAccounts}",
+                      {
+                        canTakeOver: activeCard.canTakeOverCount,
+                        total: activeCard.takeOverCandidateCount,
+                        usable: activeCard.totalUsableCount,
+                        totalAccounts: activeCard.accountCount,
+                      },
+                    )}
+                    {activeCard.unknownCount > 0
+                      ? ` · ${tPool("Quota unknown")} ${activeCard.unknownCount}`
+                      : ""}
                   </AppText>
                 ) : activeCard.statusText ? (
                   <AppText
@@ -658,6 +667,16 @@ export function ThreadQuotaDetails(
                                 className="font-t3-semibold text-foreground"
                               >
                                 {gt("Current", { $context: "active account badge" })}
+                              </AppText>
+                            </View>
+                          ) : null}
+                          {!account.inPool && !account.active ? (
+                            <View className="rounded bg-subtle px-1.5 py-0.5">
+                              <AppText
+                                textRole="micro"
+                                className="font-t3-medium text-foreground-muted"
+                              >
+                                {tPool("Outside pool")}
                               </AppText>
                             </View>
                           ) : null}

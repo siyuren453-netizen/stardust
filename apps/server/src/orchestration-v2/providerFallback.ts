@@ -1,5 +1,6 @@
 import {
   DEFAULT_MODEL_FALLBACK_CHAINS,
+  isCodexQuotaPoolContinuationCompatible,
   isCodexQuotaPoolEligibleProvider,
   isProviderAvailable,
   type ModelSelection,
@@ -552,7 +553,7 @@ export function codexQuotaPoolMembers(
   return providers
     .filter(
       (provider) =>
-        provider.instanceId !== sourceInstanceId &&
+        isCodexQuotaPoolContinuationCompatible(source, provider) &&
         isCodexQuotaPoolEligibleProvider(provider) &&
         provider.continuation?.groupKey === groupKey &&
         provider.auth.status === "authenticated" &&
@@ -580,8 +581,16 @@ export function codexQuotaPoolStartCandidates(
     return [];
   const candidates = input.candidates.filter((instanceId) => {
     if (input.blockedInstanceIds.has(instanceId)) return false;
-    if (exhausted || remaining === null) return true;
     const provider = input.providers.find((candidate) => candidate.instanceId === instanceId);
+    if (
+      source.continuation?.groupKey !== undefined &&
+      (provider === undefined ||
+        !isCodexQuotaPoolEligibleProvider(provider) ||
+        !isCodexQuotaPoolContinuationCompatible(source, provider))
+    ) {
+      return false;
+    }
+    if (exhausted || remaining === null) return true;
     if (provider === undefined) return false;
     const alternative = evaluateCodexFallbackHealth(provider, 0, 0, input.now);
     return (alternative.bottleneckRemainingPercent ?? -1) > remaining;

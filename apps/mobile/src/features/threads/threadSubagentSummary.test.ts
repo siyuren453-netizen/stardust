@@ -102,6 +102,7 @@ describe("threadSubagentSummary", () => {
     expect(summary.get(scopedThreadKey(parent.environmentId, parent.id))).toEqual({
       total: 2,
       running: 1,
+      failed: 0,
     });
   });
 
@@ -256,9 +257,13 @@ describe("threadSubagentSummary", () => {
     });
 
     const summary = buildThreadSubagentSummaryByParentKey([l1, l2, l3]);
-    expect(summary.get(scopedThreadKey(envId, rootId))).toEqual({ total: 3, running: 1 });
-    expect(summary.get(scopedThreadKey(envId, l1.id))).toEqual({ total: 2, running: 1 });
-    expect(summary.get(scopedThreadKey(envId, l2.id))).toEqual({ total: 1, running: 0 });
+    expect(summary.get(scopedThreadKey(envId, rootId))).toEqual({
+      total: 3,
+      running: 1,
+      failed: 0,
+    });
+    expect(summary.get(scopedThreadKey(envId, l1.id))).toEqual({ total: 2, running: 1, failed: 0 });
+    expect(summary.get(scopedThreadKey(envId, l2.id))).toEqual({ total: 1, running: 0, failed: 0 });
 
     const merged = mergeThreadAllSubagents({
       target: { environmentId: envId, threadId: rootId },
@@ -279,5 +284,81 @@ describe("threadSubagentSummary", () => {
       { child: l2.id, depth: 2, boost: true },
       { child: l3.id, depth: 3, boost: true },
     ]);
+  });
+
+  it("counts actionable failures once through nested and remote delegated children", () => {
+    const envId = EnvironmentId.make("env-1");
+    const remoteEnvId = EnvironmentId.make("env-remote");
+    const parent = makeShell({ id: "failure-parent" });
+    const failed = makeShell({
+      id: "failure-child",
+      latestRun: {
+        runId: RunId.make("failed-run"),
+        status: "failed",
+        requestedAt: "2026-01-01T00:01:00Z",
+        startedAt: "2026-01-01T00:01:01Z",
+        completedAt: "2026-01-01T00:01:02Z",
+        assistantMessageId: null,
+      },
+      lineage: {
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent",
+        sideChat: false,
+        workflowStep: false,
+        rootThreadId: parent.id,
+      },
+    });
+    const remoteFailed = makeShell({
+      environmentId: remoteEnvId,
+      id: "remote-failure",
+      latestRun: failed.latestRun,
+      delegatedFrom: {
+        environmentId: envId,
+        threadId: parent.id,
+        title: "failure-parent",
+      },
+    });
+    const summary = buildThreadSubagentSummaryByParentKey([parent, failed, remoteFailed]);
+    expect(summary.get(scopedThreadKey(envId, parent.id))).toEqual({
+      total: 2,
+      running: 0,
+      failed: 2,
+    });
+  });
+
+  it("keeps an 89-child summary bounded and preserves a failure after a state round trip", () => {
+    const envId = EnvironmentId.make("env-large");
+    const parent = makeShell({ id: "large-parent", environmentId: envId });
+    const children = Array.from({ length: 89 }, (_, index) =>
+      makeShell({
+        id: `large-child-${index}`,
+        environmentId: envId,
+        lineage: {
+          parentThreadId: parent.id,
+          relationshipToParent: "subagent",
+          sideChat: false,
+          workflowStep: false,
+          rootThreadId: parent.id,
+        },
+        ...(index === 17
+          ? {
+              latestRun: {
+                runId: RunId.make("large-failure"),
+                status: "failed" as const,
+                requestedAt: "2026-01-01T00:01:00Z",
+                startedAt: "2026-01-01T00:01:01Z",
+                completedAt: "2026-01-01T00:01:02Z",
+                assistantMessageId: null,
+              },
+            }
+          : {}),
+      }),
+    );
+    const summary = buildThreadSubagentSummaryByParentKey([parent, ...children]);
+    expect(summary.get(scopedThreadKey(envId, parent.id))).toEqual({
+      total: 89,
+      running: 0,
+      failed: 1,
+    });
   });
 });

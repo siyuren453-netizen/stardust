@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  isCodexQuotaPoolContinuationCompatible,
   isCodexQuotaPoolEligibleProvider,
   isProviderAvailable,
   type ModelSelection,
@@ -214,6 +215,10 @@ export interface CodexQuotaPoolSummary {
   readonly totalCount: number;
   readonly availableCount: number;
   readonly usableCount: number;
+  readonly totalUsableCount: number;
+  readonly canTakeOverCount: number;
+  readonly takeOverCandidateCount: number;
+  readonly unknownCount: number;
   readonly activeInstanceId: ProviderInstanceId | null;
   readonly sessionRemainingPercent: number | null;
   readonly sessionResetsInMs: number | null;
@@ -304,8 +309,19 @@ export function buildCodexQuotaPoolSummary(input: {
     }),
   );
 
+  const accounts = evaluated.map((account) => ({
+    ...account,
+    inPool:
+      activeProvider === undefined ||
+      account.active ||
+      (enabled &&
+        account.available &&
+        (activeProvider.continuation?.groupKey === undefined ||
+          isCodexQuotaPoolContinuationCompatible(activeProvider, account.provider))),
+  }));
+
   // Hermes lacks Array#toSorted; copy before sorting.
-  const accounts = [...evaluated].sort((left, right) => {
+  const sortedAccounts = [...accounts].sort((left, right) => {
     if (left.usable !== right.usable) return Number(right.usable) - Number(left.usable);
     if (left.active !== right.active) return Number(right.active) - Number(left.active);
     const leftRem = left.bottleneckRemainingPercent ?? -1;
@@ -314,13 +330,49 @@ export function buildCodexQuotaPoolSummary(input: {
     return left.identity.name.localeCompare(right.identity.name);
   });
 
-  const session = aggregatePooledWindow(accounts, "session");
-  const weekly = aggregatePooledWindow(accounts, "weekly");
-  const availableCount = accounts.filter((account) => account.available).length;
-  const usableCount = accounts.filter((account) => account.usable).length;
+  const session = aggregatePooledWindow(sortedAccounts, "session");
+  const weekly = aggregatePooledWindow(sortedAccounts, "weekly");
+  const availableCount = sortedAccounts.filter((account) => account.available).length;
+  const totalUsableCount = sortedAccounts.filter((account) => account.usable).length;
+  const usableCount = sortedAccounts.filter((account) => account.inPool && account.usable).length;
+  const activeAccount = sortedAccounts.find((account) => account.active);
+  const canSwitch =
+    activeAccount !== undefined &&
+    activeProvider?.continuation?.groupKey !== undefined &&
+    (activeAccount.blocked !== undefined ||
+      !activeAccount.available ||
+      activeAccount.exhausted ||
+      (activeAccount.bottleneckRemainingPercent !== null &&
+        input.settings?.codexQuotaPoolThreshold !== 100 &&
+        100 - activeAccount.bottleneckRemainingPercent >= threshold));
+  const canTakeOverCount = canSwitch
+    ? sortedAccounts.filter((account) => {
+        if (!account.inPool || account.active || !account.usable || account.windows.length === 0)
+          return false;
+        if (
+          activeAccount.bottleneckRemainingPercent === null ||
+          activeAccount.exhausted ||
+          activeAccount.blocked !== undefined ||
+          !activeAccount.available
+        ) {
+          return true;
+        }
+        return (
+          account.bottleneckRemainingPercent !== null &&
+          account.bottleneckRemainingPercent > activeAccount.bottleneckRemainingPercent
+        );
+      }).length
+    : 0;
+  const takeOverCandidateCount =
+    activeAccount === undefined
+      ? 0
+      : sortedAccounts.filter((account) => account.inPool && !account.active).length;
+  const unknownCount = sortedAccounts.filter(
+    (account) => account.inPool && account.usable && account.windows.length === 0,
+  ).length;
   const poolAuthIssue =
-    accounts.length > 0 && accounts.every((account) => account.authIssue !== undefined)
-      ? accounts.some((account) => account.authIssue === "Sign-in expired")
+    sortedAccounts.length > 0 && sortedAccounts.every((account) => account.authIssue !== undefined)
+      ? sortedAccounts.some((account) => account.authIssue === "Sign-in expired")
         ? ("Sign-in expired" as const)
         : ("Not signed in" as const)
       : undefined;
@@ -345,7 +397,11 @@ export function buildCodexQuotaPoolSummary(input: {
     weeklyResetsInMs: weekly.resetsInMs,
     bottleneckRemainingPercent,
     poolAuthIssue,
-    accounts,
+    accounts: sortedAccounts,
+    totalUsableCount,
+    canTakeOverCount,
+    takeOverCandidateCount,
+    unknownCount,
   };
 }
 

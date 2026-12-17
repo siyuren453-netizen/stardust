@@ -2,7 +2,11 @@
 import * as DateTime from "effect/DateTime";
 import { DEFAULT_SNOOZE_PRESETS, type SnoozePresetSetting } from "@t3tools/contracts/settings";
 
-import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+  type PendingSubagentRequest,
+} from "./models.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -486,4 +490,26 @@ export function hasUnseenRunFailure(
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(failedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
   return failedAtMs > lastVisitedAtMs;
+}
+
+/**
+ * A failed run still needs a person until it is settled, replaced by active work, or superseded
+ * by a later run. Read state is deliberately separate from this decision so a failure cannot
+ * disappear from the attention list merely because its conversation was opened.
+ */
+export function isThreadFailureActionable(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "runtime" | "settledAt"> &
+    Partial<Pick<EnvironmentThreadShell, "settledOverride">>,
+): boolean {
+  const run = thread.latestRun;
+  if (run?.status !== "failed" || threadRuntimeIsActive(thread.runtime)) return false;
+  if (thread.settledOverride === "settled") return false;
+  const failedAt = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
+  if (thread.settledAt !== null && thread.settledAt !== undefined) {
+    const settledAt = Date.parse(thread.settledAt);
+    if (!Number.isNaN(failedAt) && !Number.isNaN(settledAt) && failedAt <= settledAt) {
+      return false;
+    }
+  }
+  return true;
 }

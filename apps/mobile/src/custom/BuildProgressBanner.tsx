@@ -20,6 +20,7 @@ import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import { useEnvironmentScopeDenied, usePreparedConnection } from "../state/session";
 import {
   buildProgressStore,
+  buildProgressItemsForThread,
   formatBuildProgressEta,
   formatBuildProgressPlatform,
   shouldPollBuildProgress,
@@ -31,6 +32,8 @@ import { resolveCustomServerConnectionFromPrepared } from "./customHttp";
 
 type BuildProgressBannerProps = {
   readonly environmentId: EnvironmentId | null;
+  /** A thread detail should only show build work started by that thread. */
+  readonly threadId?: string | null | undefined;
   readonly appearance: MobileThemeAppearance;
   readonly visible?: boolean;
 } & (
@@ -52,12 +55,18 @@ function BuildProgressRow({
   item,
   tokens,
   onDismiss,
+  environmentId,
+  onPushTransfer,
 }: {
   readonly item: BuildProgressItem;
   readonly tokens: GlimmerDepthTokens;
   readonly onDismiss?: (() => Promise<boolean>) | undefined;
+  readonly environmentId: EnvironmentId;
+  readonly onPushTransfer?: (() => Promise<boolean>) | undefined;
 }) {
   const [dismissState, setDismissState] = useState<"idle" | "pending" | "failed">("idle");
+  const navigation = useNavigation();
+  const [pushState, setPushState] = useState<"idle" | "pending" | "done" | "failed">("idle");
   const { job, eta } = item;
   const running = job.status === "running";
   const succeeded = job.status === "succeeded";
@@ -70,6 +79,11 @@ function BuildProgressRow({
     if (!onDismiss || dismissState === "pending") return;
     setDismissState("pending");
     setDismissState((await onDismiss()) ? "idle" : "failed");
+  };
+  const push = async () => {
+    if (!onPushTransfer || pushState === "pending" || pushState === "done") return;
+    setPushState("pending");
+    setPushState((await onPushTransfer()) ? "done" : "failed");
   };
 
   return (
@@ -102,6 +116,32 @@ function BuildProgressRow({
           {summary}
         </AppText>
       ) : null}
+      {onPushTransfer && !running && pushState !== "done" ? (
+        <Pressable
+          accessibilityRole="button"
+          style={styles.action}
+          onPress={() => void push()}
+          disabled={pushState === "pending"}
+        >
+          <AppText
+            style={[styles.detail, { color: pushState === "failed" ? tokens.bad : tokens.accent }]}
+          >
+            {pushState === "pending"
+              ? "正在送到文件互传…"
+              : pushState === "failed"
+                ? "送到文件互传失败，重试"
+                : "送到文件互传"}
+          </AppText>
+        </Pressable>
+      ) : pushState === "done" ? (
+        <Pressable
+          accessibilityRole="button"
+          style={styles.action}
+          onPress={() => navigation.navigate("FileTransfer", { environmentId })}
+        >
+          <AppText style={[styles.detail, { color: tokens.accent }]}>打开文件互传</AppText>
+        </Pressable>
+      ) : null}
       {running ? (
         <View style={[styles.track, { backgroundColor: tokens.statusAccentBg }]}>
           <View style={{ width: `${percent}%`, height: "100%", backgroundColor: color }} />
@@ -111,12 +151,18 @@ function BuildProgressRow({
   );
 }
 
-function BuildProgressStrip({
+function BuildProgressList({
+  environmentId,
+  operateDenied,
+  globalList,
   items,
   top,
   stacked,
   tokens,
 }: {
+  readonly environmentId: EnvironmentId;
+  readonly operateDenied: boolean;
+  readonly globalList: boolean;
   readonly items: readonly [BuildProgressItem, ...BuildProgressItem[]];
   readonly top?: number | undefined;
   readonly stacked?: boolean | undefined;
@@ -124,13 +170,15 @@ function BuildProgressStrip({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [first] = items;
+  const running = first.job.status === "running";
+  const failed = items.filter(({ job }) => job.status === "failed").length;
   const platform = formatBuildProgressPlatform(first.job.platform);
 
   return (
     <View
       style={[
-        stacked ? styles.stripStacked : styles.strip,
-        stacked ? null : { top: top ?? 0 },
+        globalList ? styles.card : stacked ? styles.stripStacked : styles.strip,
+        globalList || stacked ? null : { top: top ?? 0 },
         { backgroundColor: tokens.sheet, borderColor: tokens.line },
       ]}
     >
@@ -142,10 +190,18 @@ function BuildProgressStrip({
         style={styles.stripButton}
       >
         <AppText numberOfLines={1} style={[styles.stripTitle, { color: tokens.t1 }]}>
-          {items.length === 1 ? `${platform} 打包` : `${platform} 打包 · 另 ${items.length - 1} 项`}
+          {globalList
+            ? `打包记录 · ${items.length}`
+            : items.length === 1
+              ? `${platform} 打包`
+              : `${platform} 打包 · 另 ${items.length - 1} 项`}
         </AppText>
         <AppText style={[styles.detail, GLIMMER_TABULAR_NUM_STYLE, { color: tokens.accent }]}>
-          {`${buildPercent(first)}% · ${formatBuildProgressEta(first.eta)}`}
+          {running
+            ? `${buildPercent(first)}% · ${formatBuildProgressEta(first.eta)}`
+            : failed
+              ? `${failed} 项失败`
+              : "已完成"}
         </AppText>
         <SymbolView
           name={expanded ? "chevron.up" : "chevron.down"}
@@ -157,7 +213,22 @@ function BuildProgressStrip({
       {expanded ? (
         <ScrollView nestedScrollEnabled style={[styles.stripDetails, { borderColor: tokens.line }]}>
           {items.map((item) => (
-            <BuildProgressRow key={item.job.jobId} item={item} tokens={tokens} />
+            <BuildProgressRow
+              environmentId={environmentId}
+              key={`${environmentId}:${item.job.jobId}`}
+              item={item}
+              tokens={tokens}
+              onDismiss={
+                operateDenied || item.historical
+                  ? undefined
+                  : () => buildProgressStore.dismiss(environmentId, item.job.jobId)
+              }
+              onPushTransfer={
+                operateDenied || item.job.status !== "succeeded" || !item.job.artifactPath
+                  ? undefined
+                  : () => buildProgressStore.pushTransfer(environmentId, item.job.jobId)
+              }
+            />
           ))}
         </ScrollView>
       ) : null}
@@ -212,52 +283,29 @@ export function BuildProgressBanner(props: BuildProgressBannerProps) {
     },
     [environmentId, navigation, prepared, visible],
   );
-  const items = useSyncExternalStore(subscribe, () =>
+  const allItems = useSyncExternalStore(subscribe, () =>
     buildProgressStore.getSnapshot(enabled ? environmentId : null),
   );
+  const items = buildProgressItemsForThread(allItems, props.threadId);
 
-  if (items.length === 0 || environmentId === null) return null;
-  const tokens = getGlimmerDepthTokens(props.appearance);
-  if (props.variant === "strip") {
-    const [first, ...rest] = items.filter(({ job }) => job.status === "running");
-    return first ? (
-      <BuildProgressStrip
-        key={environmentId}
-        items={[first, ...rest]}
-        top={props.top}
-        stacked={props.stacked}
-        tokens={tokens}
-      />
-    ) : null;
-  }
-
+  const [first, ...rest] = items;
+  if (!first || environmentId === null) return null;
   return (
-    <View
-      style={[
-        styles.card,
-        { backgroundColor: tokens.activeCardBg, borderColor: tokens.activeCardSubtleBorder },
-      ]}
-    >
-      <AppText accessibilityRole="header" style={[styles.name, { color: tokens.t1 }]}>
-        打包进度
-      </AppText>
-      {items.map((item) => (
-        <BuildProgressRow
-          key={`${environmentId}:${item.job.jobId}`}
-          item={item}
-          tokens={tokens}
-          onDismiss={
-            operateDenied
-              ? undefined
-              : () => buildProgressStore.dismiss(environmentId, item.job.jobId)
-          }
-        />
-      ))}
-    </View>
+    <BuildProgressList
+      key={JSON.stringify([environmentId, props.threadId])}
+      globalList={props.variant === "card"}
+      environmentId={environmentId}
+      operateDenied={operateDenied}
+      items={[first, ...rest]}
+      top={props.variant === "strip" ? props.top : undefined}
+      stacked={props.variant === "strip" && props.stacked}
+      tokens={getGlimmerDepthTokens(props.appearance)}
+    />
   );
 }
 
 const styles = StyleSheet.create({
+  action: { minHeight: 40, justifyContent: "center" },
   card: {
     marginHorizontal: 16,
     marginTop: 8,
@@ -284,7 +332,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    minHeight: 28,
+    minHeight: 36,
     paddingHorizontal: 10,
     paddingVertical: 4,
   },

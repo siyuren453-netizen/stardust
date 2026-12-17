@@ -715,6 +715,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <ThreadSubagentBadge
                   total={subagentSummary.total}
                   running={subagentSummary.running}
+                  failed={subagentSummary.failed}
                 />
               ) : null}
               <TaskBoardDot cwd={thread.worktreePath ?? projectCwd} threadId={thread.id} />

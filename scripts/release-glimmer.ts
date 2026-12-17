@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- Hash large installers incrementally and detach the Windows updater.
-import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics nodeBuiltinImport:off -- Detach the Windows updater.
 import * as NodeChildProcess from "node:child_process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
@@ -8,10 +7,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { Command, Flag } from "effect/cli";
-import { assertGlimmerListener } from "./glimmer-hot-reload-status.ts";
+import { fileHash, uploadGlimmerFiles } from "./glimmer-transfer-upload.ts";
 import {
   compareVersions,
   decodeJson,
@@ -19,11 +17,8 @@ import {
   fields,
   glimmerAssetNames,
   glimmerRepoRoot,
-  glimmerRuntime,
-  glimmerSessionToken,
   GlimmerScriptError,
   glimmerVersion,
-  localGlimmerRequest,
   readJson,
   releaseDirtyFiles,
   releaseNotes,
@@ -82,22 +77,6 @@ const windowsProductVersion = (version: string, file: string) =>
         : new GlimmerScriptError({ message: `Windows 产物版本与 v${version} 不符。` }),
     ),
   );
-
-const fileHash = Effect.fn("Glimmer.release.hash")(function* (file: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const stat = yield* fs.stat(file);
-  if (stat.type !== "File" || stat.size <= 0n)
-    return yield* new GlimmerScriptError({ message: `没有找到有效的安装包：${file}` });
-  const hash = NodeCrypto.createHash("sha256");
-  yield* fs.stream(file).pipe(
-    Stream.runForEach((chunk) =>
-      Effect.sync(() => {
-        hash.update(chunk);
-      }),
-    ),
-  );
-  return hash.digest("hex");
-});
 
 const copyVerified = Effect.fn("Glimmer.release.copyVerified")(function* (
   from: string,
@@ -350,6 +329,7 @@ const cli = Command.make("release-glimmer", {
             "test",
             "run",
             "scripts/glimmer-release-common.test.ts",
+            "scripts/glimmer-transfer-upload.test.ts",
             "scripts/build-desktop-artifact.test.ts",
             "scripts/update-release-package-versions.test.ts",
           ],
@@ -685,59 +665,13 @@ const cli = Command.make("release-glimmer", {
 
       if (mobilePlatforms.length > 0) {
         yield* fs.makeDirectory(mobileDir, { recursive: true });
-        const runtime = yield* glimmerRuntime;
-        yield* assertGlimmerListener(runtime);
-        const token = yield* glimmerSessionToken(runtime.stateDir);
-        const transfer = (
-          route: string,
-          method: "GET" | "POST" | "DELETE" = "GET",
-          file?: string,
-        ) =>
-          localGlimmerRequest(
-            runtime.port,
-            `/api/custom/file-transfer/${route}`,
-            token,
-            method,
-            file,
-          );
-        const response = yield* transfer("items");
-        if (response.ok !== true || !Array.isArray(response.items))
-          return yield* new GlimmerScriptError({ message: "无法读取文件中转站列表。" });
-        const items = rows(response.items);
+        const files = [];
         for (const platform of mobilePlatforms) {
-          const name = names[platform];
-          const source = artifact(platform);
-          const size = Number((yield* fs.stat(source)).size);
-          yield* copyVerified(source, path.join(mobileDir, name), hashes.get(platform)!);
-          if (
-            !items.some(
-              (item) => item.kind === "file" && item.name === name && item.sizeBytes === size,
-            )
-          ) {
-            const result = yield* transfer(
-              `upload?name=${encodeURIComponent(name)}`,
-              "POST",
-              source,
-            );
-            const item = fields(result.item);
-            if (result.ok !== true || item.name !== name || item.sizeBytes !== size)
-              return yield* new GlimmerScriptError({ message: `中转站未确认完整保存 ${name}。` });
-          }
+          const file = path.join(mobileDir, names[platform]);
+          yield* copyVerified(artifact(platform), file, hashes.get(platform)!);
+          files.push(file);
         }
-        for (const item of items) {
-          const match = /^Glimmer-(Android|iOS)-v(\d+\.\d+\.\d+)\.(apk|ipa)$/u.exec(
-            text(item.name),
-          );
-          if (item.kind !== "file" || typeof item.id !== "string" || !match) continue;
-          const platform = match[1] === "Android" ? "android" : "ios";
-          if (
-            mobilePlatforms.includes(platform) &&
-            match[3] === (platform === "android" ? "apk" : "ipa") &&
-            compareVersions(match[2]!, version) < 0
-          ) {
-            yield* transfer(`items/${encodeURIComponent(item.id)}`, "DELETE");
-          }
-        }
+        yield* uploadGlimmerFiles(files);
         yield* archivePrevious(
           mobileDir,
           version,

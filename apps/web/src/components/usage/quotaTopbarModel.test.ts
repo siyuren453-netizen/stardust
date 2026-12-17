@@ -152,6 +152,12 @@ describe("quota topbar data", () => {
     expect(
       pool.accounts.find(({ provider }) => provider.instanceId === excluded.instanceId)?.inPool,
     ).toBe(false);
+    const poolCard = buildSidebarQuotaCards({
+      accounts: quotaAccounts(presentations),
+      codexPool: pool,
+      now,
+    })[0];
+    expect(poolCard).toMatchObject({ totalCount: 6, usableCount: 2 });
     expect(
       pool.accounts.find(({ provider }) => provider.instanceId === blocked.instanceId)?.blocked,
     ).toBe("Credits exhausted");

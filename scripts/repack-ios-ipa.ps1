@@ -55,7 +55,7 @@ $BuildProgressVersion = $ResolvedVersion
 $BuildProgressPercent = 5
 
 function Send-BuildProgress {
-    param([int]$Percent, [string]$Stage, [string]$Status = "running")
+    param([int]$Percent, [string]$Stage, [string]$Status = "running", [string]$ArtifactPath = "")
     $script:BuildProgressPercent = $Percent
     try {
         $Node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -66,6 +66,10 @@ function Send-BuildProgress {
             "--version=$BuildProgressVersion", "--stage=$Stage", "--percent=$Percent",
             "--status=$Status", "--started-at-ms=$BuildProgressStartedAt", "--pid=$PID"
         )
+        if (-not [string]::IsNullOrWhiteSpace($env:T3CODE_THREAD_ID)) {
+            $ReportArgs += "--source-thread-id=$($env:T3CODE_THREAD_ID.Trim())"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ArtifactPath)) { $ReportArgs += "--artifact-path=$ArtifactPath" }
         if ($Status -eq "failed") { $ReportArgs += "--error=请查看 iOS 打包日志。" }
         & $Node.Source @ReportArgs *> $null
     } catch {
@@ -567,7 +571,7 @@ try {
     Write-Host ("[完成] 微光 iOS 重打包成功：{0}" -f $OutItem.FullName) -ForegroundColor Green
     Write-Host ("  文件大小：{0:N2} MB | 总耗时：{1:N1} 秒（Metro {2:N1}s + Hermes {3:N1}s + ZIP {4:N1}s）" -f ($OutItem.Length / 1MB), $TotalTimer.Elapsed.TotalSeconds, $BundleElapsedSec, $HermesElapsedSec, $RepackTimer.Elapsed.TotalSeconds)
     Write-Host "  提示：直接将该 .ipa 导入 SideStore / AltStore / Sideloadly 侧载即可。" -ForegroundColor DarkGray
-    Send-BuildProgress 100 "打包完成" "succeeded"
+    Send-BuildProgress 100 "打包完成" "succeeded" $ResolvedOutIpa
 } catch {
     Send-BuildProgress $BuildProgressPercent "打包失败" "failed"
     throw

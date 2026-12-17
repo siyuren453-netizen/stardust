@@ -67,7 +67,7 @@ $BuildProgressVersion = $ResolvedVersion
 $BuildProgressPercent = 5
 
 function Send-BuildProgress {
-    param([int]$Percent, [string]$Stage, [string]$Status = "running")
+    param([int]$Percent, [string]$Stage, [string]$Status = "running", [string]$ArtifactPath = "")
     $script:BuildProgressPercent = $Percent
     try {
         $Node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -78,6 +78,10 @@ function Send-BuildProgress {
             "--version=$BuildProgressVersion", "--stage=$Stage", "--percent=$Percent",
             "--status=$Status", "--started-at-ms=$BuildProgressStartedAt", "--pid=$PID"
         )
+        if (-not [string]::IsNullOrWhiteSpace($env:T3CODE_THREAD_ID)) {
+            $ReportArgs += "--source-thread-id=$($env:T3CODE_THREAD_ID.Trim())"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ArtifactPath)) { $ReportArgs += "--artifact-path=$ArtifactPath" }
         if ($Status -eq "failed") { $ReportArgs += "--error=请查看 Android 打包日志。" }
         & $Node.Source @ReportArgs *> $null
     } catch {
@@ -923,7 +927,7 @@ gradle.projectsEvaluated { g ->
     Write-Host ""
     Write-Host ("[完成] 微光 Android APK 本地构建成功：{0} ({1:N2} MB，耗时 {2:N1} 秒)" -f $FinalItem.FullName, ($FinalItem.Length / 1MB), $TotalTimer.Elapsed.TotalSeconds) -ForegroundColor Green
     Write-Host "  $Badging"
-    Send-BuildProgress 100 "打包完成" "succeeded"
+    Send-BuildProgress 100 "打包完成" "succeeded" $ResolvedOutApk
 } catch {
     Send-BuildProgress $BuildProgressPercent "打包失败" "failed"
     throw

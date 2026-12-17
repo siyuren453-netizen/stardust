@@ -11,6 +11,7 @@ import {
   effectiveSnoozed,
   hasQueuedTurnStart,
   hasUnseenRunFailure,
+  isThreadFailureActionable,
   pickSnoozePreset,
   resolveSnoozePresets,
   snoozeWakeLabel,
@@ -238,6 +239,43 @@ describe("hasUnseenRunFailure", () => {
     expect(
       hasUnseenRunFailure({ latestRun: undated, lastVisitedAt: "2026-04-10T09:00:30.000Z" }),
     ).toBe(true);
+  });
+});
+
+describe("isThreadFailureActionable", () => {
+  const failedRun = {
+    runId: RunId.make("failed-run"),
+    status: "failed" as const,
+    requestedAt: "2026-04-10T08:00:00.000Z",
+    startedAt: "2026-04-10T08:00:01.000Z",
+    completedAt: "2026-04-10T08:00:30.000Z",
+    assistantMessageId: null,
+  };
+
+  it("keeps an unresolved failure actionable after it was read", () => {
+    expect(
+      isThreadFailureActionable({
+        latestRun: failedRun,
+        runtime: null,
+        settledAt: null,
+        settledOverride: null,
+      }),
+    ).toBe(true);
+  });
+
+  it.each([
+    { name: "active replacement", runtime: { status: "running" } },
+    { name: "settled", settledAt: "2026-04-10T09:00:00.000Z" },
+    { name: "settled override", settledOverride: "settled" as const },
+  ])("does not repeat a $name failure", ({ runtime, settledAt, settledOverride }) => {
+    expect(
+      isThreadFailureActionable({
+        latestRun: failedRun,
+        runtime: runtime ? ({ ...runtime, activeRunId: null } as never) : null,
+        settledAt: settledAt ?? null,
+        settledOverride: settledOverride ?? null,
+      }),
+    ).toBe(false);
   });
 });
 

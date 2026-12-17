@@ -6,7 +6,7 @@ import { groupSidebarByProvider } from "./sidebarProviderGrouping";
 
 type SubtaskThread = Pick<
   SidebarThreadSummary,
-  "id" | "environmentId" | "lineage" | "archivedAt" | "deletedAt"
+  "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt" | "deletedAt"
 >;
 export const subtaskThreadKey = (thread: Pick<SubtaskThread, "id" | "environmentId">) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -15,15 +15,28 @@ export function buildSubtaskTree<T extends SubtaskThread>(threads: readonly T[])
   const parentByKey = new Map<string, T>();
   // A corrupt/self/cyclic lineage must never hide a conversation.
   for (const thread of byKey.values()) {
-    if (thread.lineage.relationshipToParent !== "subagent" || !thread.lineage.parentThreadId)
-      continue;
+    const parentKey =
+      thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId
+        ? scopedThreadKey(scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId))
+        : thread.delegatedFrom
+          ? scopedThreadKey(
+              scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId),
+            )
+          : null;
+    if (!parentKey) continue;
     const seen = new Set([subtaskThreadKey(thread)]);
     let cursor: T | undefined = thread;
     let valid = true;
-    while (cursor?.lineage.relationshipToParent === "subagent" && cursor.lineage.parentThreadId) {
-      const key = scopedThreadKey(
-        scopeThreadRef(cursor.environmentId, cursor.lineage.parentThreadId),
-      );
+    while (cursor) {
+      const key =
+        cursor.lineage.relationshipToParent === "subagent" && cursor.lineage.parentThreadId
+          ? scopedThreadKey(scopeThreadRef(cursor.environmentId, cursor.lineage.parentThreadId))
+          : cursor.delegatedFrom
+            ? scopedThreadKey(
+                scopeThreadRef(cursor.delegatedFrom.environmentId, cursor.delegatedFrom.threadId),
+              )
+            : null;
+      if (!key) break;
       if (seen.has(key)) {
         valid = false;
         break;
@@ -31,9 +44,7 @@ export function buildSubtaskTree<T extends SubtaskThread>(threads: readonly T[])
       seen.add(key);
       cursor = byKey.get(key);
     }
-    const parent = byKey.get(
-      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)),
-    );
+    const parent = byKey.get(parentKey);
     if (valid && parent) parentByKey.set(subtaskThreadKey(thread), parent);
   }
   const children = new Map<string, T[]>();

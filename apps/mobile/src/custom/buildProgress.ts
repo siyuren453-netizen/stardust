@@ -31,12 +31,15 @@ const Job = Schema.Struct({
   estimatedTotalMs: Schema.NullOr(Schema.Number),
   estimatedRemainingMs: Schema.NullOr(Schema.Number),
   pid: Schema.optionalKey(Schema.Number),
+  sourceThreadId: Schema.optionalKey(Schema.String),
+  artifactPath: Schema.optionalKey(Schema.String),
   error: Schema.optionalKey(Schema.String),
 });
 
 const Status = Schema.Struct({
   ok: Schema.Literal(true),
   jobs: Schema.Array(Job),
+  history: Schema.optionalKey(Schema.Array(Job)),
   historyAvgDurationMs: Schema.Record(Schema.String, Schema.Number),
   serverNowMs: Schema.Number,
   updatedAt: Schema.String,
@@ -44,7 +47,17 @@ const Status = Schema.Struct({
 
 const decodeStatus = Schema.decodeUnknownSync(Status);
 const decodeJobs = Schema.decodeUnknownSync(Schema.Array(Job));
+const decodePushTransferResult = Schema.decodeUnknownSync(
+  Schema.Struct({
+    ok: Schema.Literal(true),
+    item: Schema.Struct({ id: Schema.NonEmptyString, kind: Schema.Literal("file") }),
+  }),
+);
 const EMPTY_JOBS: readonly BuildProgressItem[] = [];
+export type BuildProgressFetchResult = {
+  readonly jobs: readonly (typeof Job.Type)[];
+  readonly history: readonly (typeof Job.Type)[];
+};
 export function formatBuildProgressEta(eta: BuildProgressItem["eta"]): string {
   if (eta === null) return "估算中";
   if (eta.remainingMs < 1_000) return "即将完成";
@@ -76,7 +89,18 @@ export function formatBuildProgressPlatform(platform: string): string {
   }
 }
 
-async function fetchStatus(connection: CustomServerConnection, signal: AbortSignal) {
+export function buildProgressItemsForThread(
+  items: readonly BuildProgressItem[],
+  threadId: string | null | undefined,
+): readonly BuildProgressItem[] {
+  if (threadId === null || threadId === undefined) return items;
+  return items.filter(({ job, historical }) => !historical && job.sourceThreadId === threadId);
+}
+
+async function fetchStatus(
+  connection: CustomServerConnection,
+  signal: AbortSignal,
+): Promise<BuildProgressFetchResult> {
   const response = await fetchCustomApi({
     connection,
     pathname: `${jobsPath}/status`,
@@ -84,7 +108,8 @@ async function fetchStatus(connection: CustomServerConnection, signal: AbortSign
     signal,
   });
   if (!response.ok) throw new Error(`Build progress GET failed (${response.status})`);
-  return decodeStatus(await response.json()).jobs;
+  const status = decodeStatus(await response.json());
+  return { jobs: status.jobs, history: status.history ?? [] } satisfies BuildProgressFetchResult;
 }
 
 async function dismissJob(connection: CustomServerConnection, jobId: string, signal: AbortSignal) {
@@ -97,6 +122,21 @@ async function dismissJob(connection: CustomServerConnection, jobId: string, sig
   if (!response.ok) throw new Error(`Build progress DELETE failed (${response.status})`);
 }
 
+async function pushTransfer(
+  connection: CustomServerConnection,
+  jobId: string,
+  signal: AbortSignal,
+) {
+  const response = await fetchCustomApi({
+    connection,
+    pathname: `${jobsPath}/${encodeURIComponent(jobId)}/push-transfer`,
+    method: "POST",
+    signal,
+  });
+  if (!response.ok) throw new Error(`Build artifact transfer failed (${response.status})`);
+  decodePushTransferResult(await response.json());
+}
+
 interface Subscription {
   readonly connection: CustomServerConnection;
   readonly onChange: () => void;
@@ -104,13 +144,24 @@ interface Subscription {
 
 interface EnvironmentProgress {
   readonly subscriptions: Set<Subscription>;
+  readonly transfers: Map<string, AbortController>;
   readonly dismissals: Map<string, AbortController>;
   items: readonly BuildProgressItem[];
   release?: () => void;
 }
 
-export function createBuildProgressStore(deps = { fetchStatus, dismissJob, now: Date.now }) {
+type BuildProgressStoreDeps = {
+  readonly fetchStatus: typeof fetchStatus;
+  readonly dismissJob: typeof dismissJob;
+  readonly pushTransfer?: typeof pushTransfer;
+  readonly now: () => number;
+};
+
+export function createBuildProgressStore(
+  deps: BuildProgressStoreDeps = { fetchStatus, dismissJob, now: Date.now },
+) {
   const environments = new Map<EnvironmentId, EnvironmentProgress>();
+  const transferJob = deps.pushTransfer ?? pushTransfer;
 
   function publish(entry: EnvironmentProgress, items: readonly BuildProgressItem[]) {
     const next = items.length > 0 ? items : EMPTY_JOBS;
@@ -122,13 +173,19 @@ export function createBuildProgressStore(deps = { fetchStatus, dismissJob, now: 
   function watch(entry: EnvironmentProgress, connection: CustomServerConnection) {
     entry.release = subscribeCustomEvents(connection, "build-progress", {
       interval: () => buildProgressPollInterval(entry.items),
-      poll: async (signal) => ({ jobs: await deps.fetchStatus(connection, signal) }),
+      poll: (signal) => deps.fetchStatus(connection, signal),
       receive: (payload) => {
         if (!payload || typeof payload !== "object" || !("jobs" in payload)) return;
         const jobs = decodeJobs(payload.jobs);
+        const history = "history" in payload ? decodeJobs(payload.history) : [];
+        const activeIds = new Set(jobs.map((job) => job.jobId));
+        const allJobs = [
+          ...jobs,
+          ...history.filter((job) => !activeIds.has(job.jobId) && job.status !== "running"),
+        ];
         const sampledAtMs = deps.now();
         const previousJobs = new Map(entry.items.map((item) => [item.job.jobId, item]));
-        const items = jobs.map((job) => {
+        const items = allJobs.map((job) => {
           const previous = previousJobs.get(job.jobId);
           return {
             job,
@@ -140,6 +197,7 @@ export function createBuildProgressStore(deps = { fetchStatus, dismissJob, now: 
                     previous?.job.startedAtMs === job.startedAtMs ? previous.eta : null,
                   )
                 : null,
+            historical: !activeIds.has(job.jobId),
           };
         });
         items.sort(
@@ -161,6 +219,7 @@ export function createBuildProgressStore(deps = { fetchStatus, dismissJob, now: 
       if (entry === undefined) {
         entry = {
           subscriptions: new Set(),
+          transfers: new Map(),
           dismissals: new Map(),
           items: EMPTY_JOBS,
         };
@@ -174,6 +233,7 @@ export function createBuildProgressStore(deps = { fetchStatus, dismissJob, now: 
         if (!current.subscriptions.delete(subscription) || current.subscriptions.size > 0) return;
         current.release?.();
         for (const request of current.dismissals.values()) request.abort();
+        for (const request of current.transfers.values()) request.abort();
         environments.delete(environmentId);
       };
     },
@@ -182,7 +242,8 @@ export function createBuildProgressStore(deps = { fetchStatus, dismissJob, now: 
       const entry = environments.get(environmentId);
       const subscriber = entry && Array.from(entry.subscriptions).at(-1);
       const item = entry?.items.find(({ job }) => job.jobId === jobId);
-      if (!entry || !subscriber || !item || item.job.status === "running") return false;
+      if (!entry || !subscriber || !item || item.job.status === "running" || item.historical)
+        return false;
       if (entry.dismissals.has(jobId)) return false;
       const request = new AbortController();
       entry.dismissals.set(jobId, request);
@@ -201,6 +262,32 @@ export function createBuildProgressStore(deps = { fetchStatus, dismissJob, now: 
         return false;
       } finally {
         entry.dismissals.delete(jobId);
+      }
+    },
+
+    async pushTransfer(environmentId: EnvironmentId, jobId: string): Promise<boolean> {
+      const entry = environments.get(environmentId);
+      const subscriber = entry && Array.from(entry.subscriptions).at(-1);
+      const item = entry?.items.find(({ job }) => job.jobId === jobId);
+      if (
+        !entry ||
+        !subscriber ||
+        !item ||
+        entry.transfers.has(jobId) ||
+        item.job.status !== "succeeded" ||
+        !item.job.artifactPath
+      ) {
+        return false;
+      }
+      const request = new AbortController();
+      entry.transfers.set(jobId, request);
+      try {
+        await transferJob(subscriber.connection, jobId, request.signal);
+        return !request.signal.aborted;
+      } catch {
+        return false;
+      } finally {
+        entry.transfers.delete(jobId);
       }
     },
   };
