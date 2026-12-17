@@ -1,9 +1,15 @@
+import { RegistryContext } from "@effect/atom-react";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { act, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 
-vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("expo-haptics", () => ({
+  selectionAsync: vi.fn().mockResolvedValue(undefined),
+  notificationAsync: vi.fn().mockResolvedValue(undefined),
+  NotificationFeedbackType: { Success: "success", Warning: "warning" },
+}));
 vi.mock("react-native-svg", () => ({
   default: (props: { children?: ReactNode }) => <svg>{props.children}</svg>,
   Path: () => <path />,
@@ -21,10 +27,12 @@ function flattenStyle(style: unknown): Record<string, string | number> | undefin
 }
 
 vi.mock("react-native", () => ({
+  ActivityIndicator: () => null,
   Platform: { OS: "ios" },
   Pressable: (props: {
     testID?: string;
     accessibilityLabel?: string;
+    disabled?: boolean;
     onPress?: () => void;
     children?: ReactNode;
     style?: unknown;
@@ -35,6 +43,7 @@ vi.mock("react-native", () => ({
       <button
         data-testid={props.testID}
         aria-label={props.accessibilityLabel}
+        disabled={props.disabled}
         style={flattenStyle(resolvedStyle)}
         onClick={props.onPress}
       >
@@ -71,16 +80,23 @@ vi.mock("../components/ProviderIcon", () => ({
     <span data-testid={`provider-icon-${props.provider ?? "unknown"}`} />
   ),
 }));
-vi.mock("@effect/atom-react", async () => {
-  const React = await import("react");
-  return {
-    RegistryContext: React.createContext(null),
-    useAtomValue: () => false,
-  };
-});
+vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../components/ui/Sheet", () => ({
+  Sheet: (props: { children: ReactNode }) => <div role="dialog">{props.children}</div>,
+}));
+vi.mock("../components/ui/RefreshControl", () => ({ RefreshControl: () => null }));
+vi.mock("../i18n/I18nProvider", () => ({ useFormattingLocale: () => "en-US" }));
+vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeVariables: {} }),
+}));
+const refreshing = Atom.make(false);
+const failures = Atom.make<readonly string[]>([]);
+const updatedAt = Atom.make<number | null>(null);
 vi.mock("../features/usage/usageLimitsRefresh", () => ({
-  limitsRefreshingAnyAtom: () => ({}),
-  refreshEnvironmentLimits: vi.fn(),
+  limitsRefreshingAnyAtom: () => refreshing,
+  limitsLatestRefreshedAtAtom: () => updatedAt,
+  limitsRefreshFailuresAtom: () => failures,
+  refreshEnvironmentLimits: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("../lib/clock", () => ({
   useNowMinuteMs: () => Date.parse("2026-12-09T12:00:00.000Z"),
@@ -116,6 +132,10 @@ vi.mock("../components/ui/SheetHeader", () => ({
   SheetHeader: (props: { title: string }) => <h2>{props.title}</h2>,
 }));
 
+import { refreshEnvironmentLimits } from "../features/usage/usageLimitsRefresh";
+import * as mobileClock from "../lib/clock";
+import { makeMagpieQuotaFixture } from "../test-fixtures";
+import { ThreadQuotaPill } from "./ThreadQuotaPill";
 import { ThreadQuotaBar } from "./ThreadQuotaBar";
 
 describe("ThreadQuotaBar", () => {
@@ -124,6 +144,7 @@ describe("ThreadQuotaBar", () => {
     const container = document.createElement("div");
     const root = createRoot(container);
     const onOpenModelPicker = vi.fn();
+    vi.mocked(refreshEnvironmentLimits).mockClear();
     try {
       act(() => {
         root.render(
@@ -147,9 +168,11 @@ describe("ThreadQuotaBar", () => {
       act(() => {
         (bar as HTMLButtonElement).click();
       });
+      expect(refreshEnvironmentLimits).not.toHaveBeenCalled();
       const sheet = container.querySelector('[role="dialog"]');
       expect(sheet).not.toBeNull();
       expect(sheet?.textContent).toContain("Subscription quota");
+      expect(sheet?.textContent).toContain("Offline");
       expect(sheet?.textContent).toContain("Claude");
       expect(sheet?.textContent).toContain("Codex");
       expect(sheet?.textContent).toContain("Gemini");
@@ -258,6 +281,111 @@ describe("ThreadQuotaBar", () => {
       ).toBe("22%");
     } finally {
       act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows the selected model first, keeps context and waits for dismissal to switch", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const { providers, usageLimitSources, now } = makeMagpieQuotaFixture();
+    using _clock = vi.spyOn(mobileClock, "useNowMinuteMs").mockReturnValue(now);
+    const config = { providers, usageLimitSources };
+    const onOpenModelPicker = vi.fn(() =>
+      expect(container.querySelector('[role="dialog"]')).toBeNull(),
+    );
+    const render = (instance: string, model: string, connected = true) => {
+      act(() =>
+        root.render(
+          <ThreadQuotaBar
+            environmentId={EnvironmentId.make("env-1")}
+            serverConfig={config}
+            activeSelection={{ instanceId: ProviderInstanceId.make(instance), model }}
+            connected={connected}
+            contextDetails={<span>Context 84%</span>}
+            appearance="dark"
+            onOpenModelPicker={onOpenModelPicker}
+          />,
+        ),
+      );
+    };
+    const details = () =>
+      container.querySelector('[data-testid="quota-detail-sheet"]')!.textContent!;
+    try {
+      render("codex", "codex/gpt-6.3-astra");
+      act(() =>
+        container.querySelector<HTMLButtonElement>('[data-testid="thread-quota-bar"]')!.click(),
+      );
+      expect(details()).toContain("GPT-6.3 Astra");
+      expect(details()).toContain("Remaining quota");
+      expect(details()).toMatch(/70%.*Resets in.*96%/);
+      expect(details()).toContain("Context 84%");
+      render("antigravity", "gemini-4-neon", false);
+      expect(details()).toMatch(/96%.*70%/);
+      expect(details()).toContain("Offline");
+      expect(
+        container.querySelector<HTMLButtonElement>('[aria-label="Refresh limits"]')?.disabled,
+      ).toBe(true);
+      render("unknown", "other");
+      expect(details()).toContain("No limits yet.");
+      act(() =>
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="quota-detail-switch-model"]')!
+          .click(),
+      );
+      expect(onOpenModelPicker).toHaveBeenCalledOnce();
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses shared refresh state and distinguishes offline, unsupported and failed refreshes", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const registry = AtomRegistry.make();
+    const { providers, instanceId } = makeMagpieQuotaFixture();
+    const config = { providers };
+    const render = (connected: boolean) => {
+      act(() =>
+        root.render(
+          <RegistryContext value={registry}>
+            <ThreadQuotaPill
+              environmentId={EnvironmentId.make("env-2")}
+              serverConfig={config}
+              activeSelection={{ instanceId, model: "gpt-6.2-sol" }}
+              connected={connected}
+              appearance="light"
+            />
+          </RegistryContext>,
+        ),
+      );
+    };
+    const refresh = () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Refresh limits"]')!;
+    vi.mocked(refreshEnvironmentLimits).mockClear();
+    try {
+      render(false);
+      act(() => container.querySelector("button")!.click());
+      expect(refreshEnvironmentLimits).not.toHaveBeenCalled();
+      expect(refresh().disabled).toBe(true);
+      act(() => registry.set(refreshing, true));
+      render(true);
+      expect(refresh().disabled).toBe(true);
+      expect(container.textContent).toContain("Refreshing limits");
+      act(() => {
+        registry.set(refreshing, false);
+        registry.set(failures, ["env-2"]);
+      });
+      expect(container.textContent).toContain("Could not refresh");
+      expect(container.textContent).toContain("doesn’t report subscription limits");
+      await act(async () => refresh().click());
+      expect(refreshEnvironmentLimits).toHaveBeenCalledOnce();
+    } finally {
+      act(() => root.unmount());
+      registry.dispose();
       vi.unstubAllGlobals();
     }
   });

@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { makeMagpieQuotaFixture } from "../test-fixtures";
 import { buildHttpQuotaSourceUnifiedCard } from "./codexQuotaPoolCards";
 import {
   buildQuotaPaceSummary,
@@ -123,6 +124,51 @@ describe("quotaPaceModel", () => {
       usedPercent: 22,
       overPace: false,
     });
+  });
+
+  it("uses the active account and the reset of the window limiting its quota", () => {
+    const { providers, now } = makeMagpieQuotaFixture();
+    const gemini = providers[1]!;
+    const current = {
+      ...gemini,
+      instanceId: ProviderInstanceId.make("active"),
+      usageLimits: {
+        checkedAt: gemini.checkedAt,
+        windows: [
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "5h",
+            usedPercent: 10,
+            resetsAt: new Date(now + 3_600_000).toISOString(),
+          },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 93,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ] as const,
+      },
+    };
+    const overview = buildThreadQuotaOverview({
+      providers: [gemini, current],
+      activeSelection: { instanceId: current.instanceId, model: "antigravity/gpt-6.2-sol" },
+      now,
+    });
+    expect(buildQuotaPaceSummary(overview).items[2]).toMatchObject({
+      productName: "GPT",
+      remainingPercent: 7,
+      resetsInMs: 86_400_000,
+      pacePercent: 86,
+    });
+    const missing = buildThreadQuotaOverview({
+      providers: [gemini, current],
+      activeSelection: { instanceId: current.instanceId, model: "gemini-4-neon" },
+      now,
+    });
+    expect(buildQuotaPaceSummary(missing).items[2]?.remainingPercent).toBeNull();
   });
 
   it("formats durations, reset phrases, and relative times in natural Chinese", () => {
@@ -255,6 +301,28 @@ describe("quotaPaceModel", () => {
     expect(summary.items[2]).toMatchObject({
       productName: "Gemini",
       usedPercent: 22,
+      overPace: false,
+    });
+
+    const withoutReset = buildQuotaPaceSummary({
+      ...overview,
+      cards: overview.cards.map((card) =>
+        card.driver !== "codex"
+          ? card
+          : {
+              ...card,
+              primaryWindows: [
+                ...card.primaryWindows,
+                { key: "weekly", label: "Weekly", percent: 40, resetsInMs: null },
+              ],
+              headlinePercent: 40,
+            },
+      ),
+    });
+    expect(withoutReset.items[1]).toMatchObject({
+      remainingPercent: 40,
+      pacePercent: null,
+      resetsInMs: null,
       overPace: false,
     });
 

@@ -1971,7 +1971,9 @@ function ThreadDetailBody(
     Keyboard.dismiss();
     void Haptics.selectionAsync().catch(() => undefined);
     setQuotaOpen(true);
-    void refreshEnvironmentLimits(appAtomRegistry, props.environmentId, { automatic: true });
+    if (props.connectionStateLabel === "connected") {
+      void refreshEnvironmentLimits(appAtomRegistry, props.environmentId, { automatic: true });
+    }
   };
   const conversationTools: Extract<AppBarMenuItem, { readonly onPress: () => void }>[] = [
     ...(assistantActions?.menuItems ?? []),

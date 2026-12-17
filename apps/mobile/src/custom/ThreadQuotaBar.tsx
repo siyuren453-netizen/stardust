@@ -1,9 +1,4 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ServerConfig as T3ServerConfig,
-} from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT, useLocale } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
@@ -19,39 +14,37 @@ import {
   limitsRefreshingAnyAtom,
   refreshEnvironmentLimits,
 } from "../features/usage/usageLimitsRefresh";
-import { useNowMinuteMs } from "../lib/clock";
-import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
-import { isChineseLocale, useCodexQuotaPoolText } from "./codexQuotaPool";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
+import { isChineseLocale } from "./codexQuotaPool";
 import {
   buildQuotaPaceSummary,
   formatQuotaResetPhrase,
   type QuotaPaceItem,
   type QuotaPaceSummary,
 } from "./quotaPaceModel";
-import { buildThreadQuotaOverview } from "./threadQuota";
+import type { ThreadQuotaOverview } from "./threadQuota";
+import {
+  ThreadQuotaDetails,
+  useThreadQuotaOverview,
+  type ThreadQuotaPillProps,
+} from "./ThreadQuotaPill";
 
-export interface ThreadQuotaBarProps {
+export interface ThreadQuotaBarProps extends Omit<
+  ThreadQuotaPillProps,
+  "compactRail" | "activeModelLabel"
+> {
   readonly contextDetails?: ReactNode;
-  readonly environmentId: EnvironmentId;
-  readonly serverConfig: T3ServerConfig | null;
-  readonly activeSelection: ModelSelection | null;
-  readonly connected?: boolean | undefined;
-  readonly appearance: MobileThemeAppearance;
-  readonly onOpenModelPicker?: (() => void) | undefined;
 }
 
-/**
- * Shared 3-provider quota progress tracks used by both the Thread Quota Detail sheet (手机-额度详情)
- * and the Overview Subscription Quota card (手机-04).
- */
 export function SubscriptionQuotaTrackList(props: {
   readonly summary: QuotaPaceSummary;
   readonly appearance: MobileThemeAppearance;
   readonly variant?: "stacked" | "inline";
 }) {
   const gt = useGT();
-  const tokens = getGlimmerDepthTokens(props.appearance);
+  const tokens = useGlimmerDepthTokens(props.appearance);
   const variant = props.variant ?? "stacked";
 
   const renderTrack = (item: QuotaPaceItem) => {
@@ -202,32 +195,21 @@ export function SubscriptionQuotaTrackList(props: {
   );
 }
 
-/**
- * Quota entry for the Android thread overlay.
- */
 export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
   const gt = useGT();
   const registry = use(RegistryContext);
-  const nowMs = useNowMinuteMs();
-  const tPool = useCodexQuotaPoolText();
-  const tokens = getGlimmerDepthTokens(props.appearance);
+  const tokens = useGlimmerDepthTokens(props.appearance);
   const [sheetOpen, setSheetOpen] = useState(false);
 
-  const overview = buildThreadQuotaOverview({
-    providers: props.serverConfig?.providers ?? [],
-    settings: props.serverConfig?.settings,
-    usageLimitSources: props.serverConfig?.usageLimitSources,
-    activeSelection: props.activeSelection,
-    now: nowMs,
-    connected: props.connected ?? true,
-    t: tPool,
-  });
+  const overview = useThreadQuotaOverview(props);
   const summary = buildQuotaPaceSummary(overview);
 
   const handleOpen = () => {
     void Haptics.selectionAsync().catch(() => undefined);
     setSheetOpen(true);
-    void refreshEnvironmentLimits(registry, props.environmentId, { automatic: true });
+    if (props.connected !== false) {
+      void refreshEnvironmentLimits(registry, props.environmentId, { automatic: true });
+    }
   };
 
   return (
@@ -312,32 +294,30 @@ export function ThreadQuotaBar(props: ThreadQuotaBarProps) {
         </View>
       </Pressable>
 
-      {sheetOpen ? <ThreadQuotaSheet {...props} onClose={() => setSheetOpen(false)} /> : null}
+      {sheetOpen ? (
+        <QuotaSheet {...props} overview={overview} onClose={() => setSheetOpen(false)} />
+      ) : null}
     </>
   );
 }
 
-export function ThreadQuotaSheet(props: ThreadQuotaBarProps & { readonly onClose: () => void }) {
+type ThreadQuotaSheetProps = ThreadQuotaBarProps & { readonly onClose: () => void };
+
+export function ThreadQuotaSheet(props: ThreadQuotaSheetProps) {
+  const overview = useThreadQuotaOverview(props);
+  return <QuotaSheet {...props} overview={overview} />;
+}
+
+function QuotaSheet(props: ThreadQuotaSheetProps & { readonly overview: ThreadQuotaOverview }) {
   const gt = useGT();
-  const zh = isChineseLocale(useLocale());
-  const nowMs = useNowMinuteMs();
-  const tPool = useCodexQuotaPoolText();
-  const tokens = getGlimmerDepthTokens(props.appearance);
-  const sharedRefreshing = useAtomValue(limitsRefreshingAnyAtom(props.environmentId));
   const [open, setOpen] = useState(true);
   const modelPickerAfterDismiss = useRef(false);
-  const summary = buildQuotaPaceSummary(
-    buildThreadQuotaOverview({
-      providers: props.serverConfig?.providers ?? [],
-      settings: props.serverConfig?.settings,
-      usageLimitSources: props.serverConfig?.usageLimitSources,
-      activeSelection: props.activeSelection,
-      now: nowMs,
-      connected: props.connected ?? true,
-      t: tPool,
-    }),
-  );
-  const resetPhrase = formatQuotaResetPhrase(summary.soonestResetMs, zh);
+  const switchModel = props.onOpenModelPicker
+    ? () => {
+        modelPickerAfterDismiss.current = true;
+        setOpen(false);
+      }
+    : undefined;
   const close = () => setOpen(false);
   const handleDismiss = () => {
     props.onClose();
@@ -350,7 +330,7 @@ export function ThreadQuotaSheet(props: ThreadQuotaBarProps & { readonly onClose
   return (
     <PaneSheet
       isOpen={open}
-      detents={formSheetDetents(props.contextDetails ? 0.72 : 0.5)}
+      detents={formSheetDetents(props.contextDetails ? 0.72 : props.activeSelection ? 0.65 : 0.5)}
       prefersHorizontalBars
       onDismiss={handleDismiss}
       onNativeDismiss={handleDismiss}
@@ -360,57 +340,70 @@ export function ThreadQuotaSheet(props: ThreadQuotaBarProps & { readonly onClose
         presentation="inline"
         onClose={close}
       />
-      <ScrollView
-        testID="quota-detail-sheet"
-        contentContainerStyle={{
-          paddingHorizontal: 18,
+      {props.activeSelection ? (
+        <ThreadQuotaDetails {...props} onOpenModelPicker={switchModel} />
+      ) : (
+        <QuotaSummary {...props} onOpenModelPicker={switchModel} />
+      )}
+    </PaneSheet>
+  );
+}
+
+function QuotaSummary(props: ThreadQuotaBarProps & { readonly overview: ThreadQuotaOverview }) {
+  const gt = useGT();
+  const zh = isChineseLocale(useLocale());
+  const tokens = useGlimmerDepthTokens(props.appearance);
+  const sharedRefreshing = useAtomValue(limitsRefreshingAnyAtom(props.environmentId));
+  const summary = buildQuotaPaceSummary(props.overview);
+  const resetPhrase = formatQuotaResetPhrase(summary.soonestResetMs, zh);
+  return (
+    <ScrollView
+      testID="quota-detail-sheet"
+      contentContainerStyle={{
+        paddingHorizontal: 18,
+        paddingTop: 12,
+        paddingBottom: 24,
+        gap: 14,
+      }}
+    >
+      <SubscriptionQuotaTrackList summary={summary} appearance={props.appearance} />
+      <View
+        style={{
+          borderTopWidth: 1,
+          borderTopColor: tokens.line,
           paddingTop: 12,
-          paddingBottom: 24,
-          gap: 14,
+          flexDirection: "row",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 8,
         }}
       >
-        <SubscriptionQuotaTrackList summary={summary} appearance={props.appearance} />
-        <View
-          style={{
-            borderTopWidth: 1,
-            borderTopColor: tokens.line,
-            paddingTop: 12,
-            flexDirection: "row",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 8,
-          }}
-        >
-          <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t3 }]}>
-            {summary.referencePacePercent !== null
+        <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t3 }]}>
+          {props.connected === false
+            ? gt("Offline")
+            : summary.referencePacePercent !== null
               ? gt("Time elapsed {percent}%", { percent: summary.referencePacePercent })
               : sharedRefreshing
                 ? gt("Syncing limits…")
                 : gt("Live from host")}
+        </Text>
+        {resetPhrase ? (
+          <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t2 }]}>
+            {resetPhrase}
           </Text>
-          {resetPhrase ? (
-            <Text style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 13, color: tokens.t2 }]}>
-              {resetPhrase}
-            </Text>
-          ) : null}
-        </View>
-        {props.onOpenModelPicker ? (
-          <Pressable
-            testID="quota-detail-switch-model"
-            accessibilityRole="button"
-            onPress={() => {
-              modelPickerAfterDismiss.current = true;
-              close();
-            }}
-            className="min-h-[44px] justify-center self-start"
-          >
-            <Text style={{ color: tokens.accentText, fontWeight: "600" }}>
-              {gt("Switch model")}
-            </Text>
-          </Pressable>
         ) : null}
-        {props.contextDetails}
-      </ScrollView>
-    </PaneSheet>
+      </View>
+      {props.onOpenModelPicker ? (
+        <Pressable
+          testID="quota-detail-switch-model"
+          accessibilityRole="button"
+          onPress={props.onOpenModelPicker}
+          className="min-h-[44px] justify-center self-start"
+        >
+          <Text style={{ color: tokens.accentText, fontWeight: "600" }}>{gt("Switch model")}</Text>
+        </Pressable>
+      ) : null}
+      {props.contextDetails}
+    </ScrollView>
   );
 }

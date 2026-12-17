@@ -1,46 +1,19 @@
 import { useGT } from "gt-react-native";
 import { deriveMobileContextLiquidState } from "./contextLiquid";
-import { buildThreadQuotaOverview } from "./threadQuota";
-
-const ANTIGRAVITY_QUOTA_MODEL_NAMES = {
-  claude: "Claude",
-  gpt: "GPT",
-  gemini: "Gemini",
-};
-
-function providerLabel(
-  driver: string | null,
-  shortLabel: string,
-  model: string | null | undefined,
-) {
-  if (driver === "claudeAgent") return "Claude";
-  if (driver === "codex") return "Codex";
-  if (driver === "antigravity") {
-    const normalized = model?.trim().toLowerCase() ?? "";
-    if (normalized.startsWith("claude-")) return ANTIGRAVITY_QUOTA_MODEL_NAMES.claude;
-    if (normalized.startsWith("gpt-")) return ANTIGRAVITY_QUOTA_MODEL_NAMES.gpt;
-    return ANTIGRAVITY_QUOTA_MODEL_NAMES.gemini;
-  }
-  return shortLabel;
-}
+import { buildThreadQuotaOverview, type ThreadQuotaConfig } from "./threadQuota";
 
 export function useThreadHeaderMetricsText() {
   const gt = useGT();
   return {
     contextPercent: (percent: number) => gt("Context {percent}%", { percent }),
     contextLabel: (label: string) => gt("Context {label}", { label }),
+    remainingQuota: (remaining: number) => gt("{remaining}% left", { remaining }),
     quotaPlaceholder: `${gt("Quota")} –`,
   };
 }
 
 export function buildThreadHeaderMetrics(input: {
-  readonly serverConfig:
-    | Pick<
-        Parameters<typeof buildThreadQuotaOverview>[0],
-        "providers" | "settings" | "usageLimitSources"
-      >
-    | null
-    | undefined;
+  readonly serverConfig: ThreadQuotaConfig | null | undefined;
   readonly activeSelection: Parameters<typeof buildThreadQuotaOverview>[0]["activeSelection"];
   readonly projection: Parameters<typeof deriveMobileContextLiquidState>[0];
   readonly hostLabel?: string | null;
@@ -62,7 +35,7 @@ export function buildThreadHeaderMetrics(input: {
   const card = overview.activeCard;
   const quota =
     card?.headlinePercent != null
-      ? `${providerLabel(card.driver, card.shortLabel, input.activeSelection?.model)} ${card.headlinePercent}%`
+      ? `${card.shortLabel} ${input.text.remainingQuota(card.headlinePercent)}`
       : null;
   const context = deriveMobileContextLiquidState(input.projection);
   const contextText = context.hasData
@@ -78,7 +51,7 @@ export function buildThreadHeaderMetrics(input: {
     subtitle: [quota, contextText, input.hostLabel].filter(Boolean).join(" · "),
     iosSubtitle: [
       quota ?? input.text.quotaPlaceholder,
-      contextText ?? input.text.contextLabel("–"),
+      contextText,
       input.iosHostLabel ?? input.hostLabel,
     ]
       .filter(Boolean)
