@@ -47,9 +47,6 @@ const CODEX_SWITCH_ZH_CN = {
     "当前账号暂不可用。智能切号已关闭，发送前不会自动换号。",
   "Using workspace credits": "可继续使用余额",
   "No quota data": "暂无额度数据",
-  "Can continue {canTakeOver}/{total} · Available {usable}/{totalAccounts}":
-    "可接手 {canTakeOver}/{total} · 总计可用 {usable}/{totalAccounts}",
-  "Quota unknown · {count}": "额度未知 · {count}",
   "Enable Codex smart switching": "开启 Codex 智能切号",
   "When a Codex account runs out of quota, another account with more quota can continue the same conversation, including background tasks.":
     "Codex 账号额度用完时，会换到能继续当前对话、额度更充足的账号。后台任务也会自动切换。",

@@ -1706,23 +1706,7 @@ export function SidebarQuotaSummaryPopover({
                                 "text-xs font-medium text-muted-foreground",
                               )}
                             >
-                              {card.canTakeOverCount !== undefined &&
-                              card.takeOverCandidateCount !== undefined &&
-                              card.totalUsableCount !== undefined ? (
-                                t(
-                                  "Can continue {canTakeOver}/{total} · Available {usable}/{totalAccounts}",
-                                  {
-                                    canTakeOver: card.canTakeOverCount,
-                                    total: card.takeOverCandidateCount,
-                                    usable: card.totalUsableCount,
-                                    totalAccounts: card.totalCount ?? 0,
-                                  },
-                                )
-                              ) : (
-                                <>
-                                  {card.usableCount ?? 0}/{card.totalCount ?? 0}
-                                </>
-                              )}
+                              {card.usableCount ?? 0}/{card.totalCount ?? 0}
                             </span>
                           ) : null}
                         </span>
@@ -1756,12 +1740,6 @@ export function SidebarQuotaSummaryPopover({
                       ) : (
                         <p className="text-xs text-muted-foreground">{t("No quota data")}</p>
                       )}
-                      {card.unknownCount ? (
-                        <p className="text-2xs text-muted-foreground">
-                          {t("Quota unknown · {count}", { count: card.unknownCount })}
-                        </p>
-                      ) : null}
-
                       {card.codexPool && (isMultiCodex || row?.probeFailed) ? (
                         <div className="pt-0.5">
                           <CodexPoolDetails

@@ -156,34 +156,6 @@ export function codexQuotaPool(
       ? [{ ...provider, usageLimits: { ...provider.usageLimits, windows } }]
       : [],
   );
-  const activeAccount = accounts.find(({ provider }) => provider.instanceId === active?.instanceId);
-  const totalUsableCount = accounts.filter(
-    ({ available, authIssue, blocked, exhausted }) =>
-      available && !authIssue && !blocked && !exhausted,
-  ).length;
-  const canSwitch =
-    activeAccount !== undefined &&
-    active?.continuation?.groupKey !== undefined &&
-    (activeAccount.blocked !== undefined ||
-      !activeAccount.available ||
-      activeAccount.exhausted ||
-      (activeAccount.windows.length > 0 &&
-        settings.codexQuotaPoolThreshold !== 100 &&
-        100 - Math.min(...activeAccount.windows.map((window) => remainingPercent(window))) >=
-          settings.codexQuotaPoolThreshold));
-  const takeoverCandidates = accounts.filter(
-    ({ provider, inPool }) => inPool && provider.instanceId !== active?.instanceId,
-  );
-  const canTakeOverCount = canSwitch
-    ? takeoverCandidates.filter(
-        ({ available, authIssue, blocked, exhausted, windows }) =>
-          available && !authIssue && !blocked && !exhausted && windows.length > 0,
-      ).length
-    : 0;
-  const unknownCount = accounts.filter(
-    ({ inPool, available, authIssue, blocked, exhausted, windows }) =>
-      inPool && available && !authIssue && !blocked && !exhausted && windows.length === 0,
-  ).length;
   const limits = collectLimitAccounts(
     new Map([
       [
@@ -233,10 +205,6 @@ export function codexQuotaPool(
     accounts,
     activeInstanceId: active?.instanceId,
     settings,
-    totalUsableCount,
-    canTakeOverCount,
-    takeOverCandidateCount: active === undefined ? 0 : takeoverCandidates.length,
-    unknownCount,
   };
 }
 
@@ -847,10 +815,6 @@ export interface SidebarQuotaCardItem {
   readonly codexPoolEnabled?: boolean | undefined;
   readonly codexPoolThreshold?: number | undefined;
   readonly usableCount?: number | undefined;
-  readonly totalUsableCount?: number | undefined;
-  readonly canTakeOverCount?: number | undefined;
-  readonly takeOverCandidateCount?: number | undefined;
-  readonly unknownCount?: number | undefined;
   readonly totalCount?: number | undefined;
   readonly authIssue?: CodexAccountAuthIssueKey | undefined;
   readonly blocked?: string | undefined;
@@ -913,10 +877,6 @@ export function buildSidebarQuotaCards(input: {
       codexPoolThreshold: codexPool.settings.codexQuotaPoolThreshold,
       usableCount,
       totalCount: codexPool.accounts.length,
-      totalUsableCount: codexPool.totalUsableCount,
-      canTakeOverCount: codexPool.canTakeOverCount,
-      takeOverCandidateCount: codexPool.takeOverCandidateCount,
-      unknownCount: codexPool.unknownCount,
       authIssue,
       minRemaining,
       windows,

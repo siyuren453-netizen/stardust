@@ -531,18 +531,10 @@ export function ThreadQuotaDetails(
                   </AppText>
                 ) : activeCard.isPooled && activeCard.accountCount >= 2 ? (
                   <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                    {tPool(
-                      "Can continue {canTakeOver}/{total} · Available {usable}/{totalAccounts}",
-                      {
-                        canTakeOver: activeCard.canTakeOverCount,
-                        total: activeCard.takeOverCandidateCount,
-                        usable: activeCard.totalUsableCount,
-                        totalAccounts: activeCard.accountCount,
-                      },
-                    )}
-                    {activeCard.unknownCount > 0
-                      ? ` · ${tPool("Quota unknown")} ${activeCard.unknownCount}`
-                      : ""}
+                    {gt("Smart quota pool · {usable}/{total} accounts ready", {
+                      usable: activeCard.usableCount,
+                      total: activeCard.accountCount,
+                    })}
                   </AppText>
                 ) : activeCard.statusText ? (
                   <AppText
@@ -667,16 +659,6 @@ export function ThreadQuotaDetails(
                                 className="font-t3-semibold text-foreground"
                               >
                                 {gt("Current", { $context: "active account badge" })}
-                              </AppText>
-                            </View>
-                          ) : null}
-                          {!account.inPool && !account.active ? (
-                            <View className="rounded bg-subtle px-1.5 py-0.5">
-                              <AppText
-                                textRole="micro"
-                                className="font-t3-medium text-foreground-muted"
-                              >
-                                {tPool("Outside pool")}
                               </AppText>
                             </View>
                           ) : null}

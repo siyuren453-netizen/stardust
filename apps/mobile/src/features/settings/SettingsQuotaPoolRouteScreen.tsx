@@ -585,11 +585,9 @@ function EnvironmentQuotaPoolContent(props: {
         trailing={
           codexPoolSummary ? (
             <Text className="px-2 text-xs tabular-nums text-foreground-muted">
-              {t("Can continue {canTakeOver}/{total} · Available {usable}/{totalAccounts}", {
-                canTakeOver: codexPoolSummary.canTakeOverCount,
-                total: codexPoolSummary.takeOverCandidateCount,
-                usable: codexPoolSummary.totalUsableCount,
-                totalAccounts: codexPoolSummary.totalCount,
+              {t("{usable}/{total} ready", {
+                usable: codexPoolSummary.usableCount,
+                total: codexPoolSummary.totalCount,
               })}
             </Text>
           ) : null
@@ -628,11 +626,6 @@ function EnvironmentQuotaPoolContent(props: {
                   />
                 ) : null}
               </View>
-            ) : null}
-            {codexPoolSummary.unknownCount > 0 ? (
-              <Text className="px-4 pb-2 text-xs text-foreground-muted">
-                {t("Quota unknown · {count}", { count: codexPoolSummary.unknownCount })}
-              </Text>
             ) : null}
             {codexPoolSummary.accounts.map((account, index) => (
               <CodexPoolPreviewAccountRow

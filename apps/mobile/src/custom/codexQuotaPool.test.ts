@@ -391,10 +391,7 @@ describe("codexQuotaPool summary & account identity", () => {
     });
 
     expect(summary?.totalCount).toBe(4);
-    expect(summary?.totalUsableCount).toBe(3);
     expect(summary?.usableCount).toBe(2);
-    expect(summary?.canTakeOverCount).toBe(1);
-    expect(summary?.unknownCount).toBe(1);
     expect(
       summary?.accounts.find((account) => account.instanceId === otherGroup.instanceId),
     ).toMatchObject({

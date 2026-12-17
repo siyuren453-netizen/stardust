@@ -215,10 +215,6 @@ export interface CodexQuotaPoolSummary {
   readonly totalCount: number;
   readonly availableCount: number;
   readonly usableCount: number;
-  readonly totalUsableCount: number;
-  readonly canTakeOverCount: number;
-  readonly takeOverCandidateCount: number;
-  readonly unknownCount: number;
   readonly activeInstanceId: ProviderInstanceId | null;
   readonly sessionRemainingPercent: number | null;
   readonly sessionResetsInMs: number | null;
@@ -333,43 +329,7 @@ export function buildCodexQuotaPoolSummary(input: {
   const session = aggregatePooledWindow(sortedAccounts, "session");
   const weekly = aggregatePooledWindow(sortedAccounts, "weekly");
   const availableCount = sortedAccounts.filter((account) => account.available).length;
-  const totalUsableCount = sortedAccounts.filter((account) => account.usable).length;
   const usableCount = sortedAccounts.filter((account) => account.inPool && account.usable).length;
-  const activeAccount = sortedAccounts.find((account) => account.active);
-  const canSwitch =
-    activeAccount !== undefined &&
-    activeProvider?.continuation?.groupKey !== undefined &&
-    (activeAccount.blocked !== undefined ||
-      !activeAccount.available ||
-      activeAccount.exhausted ||
-      (activeAccount.bottleneckRemainingPercent !== null &&
-        input.settings?.codexQuotaPoolThreshold !== 100 &&
-        100 - activeAccount.bottleneckRemainingPercent >= threshold));
-  const canTakeOverCount = canSwitch
-    ? sortedAccounts.filter((account) => {
-        if (!account.inPool || account.active || !account.usable || account.windows.length === 0)
-          return false;
-        if (
-          activeAccount.bottleneckRemainingPercent === null ||
-          activeAccount.exhausted ||
-          activeAccount.blocked !== undefined ||
-          !activeAccount.available
-        ) {
-          return true;
-        }
-        return (
-          account.bottleneckRemainingPercent !== null &&
-          account.bottleneckRemainingPercent > activeAccount.bottleneckRemainingPercent
-        );
-      }).length
-    : 0;
-  const takeOverCandidateCount =
-    activeAccount === undefined
-      ? 0
-      : sortedAccounts.filter((account) => account.inPool && !account.active).length;
-  const unknownCount = sortedAccounts.filter(
-    (account) => account.inPool && account.usable && account.windows.length === 0,
-  ).length;
   const poolAuthIssue =
     sortedAccounts.length > 0 && sortedAccounts.every((account) => account.authIssue !== undefined)
       ? sortedAccounts.some((account) => account.authIssue === "Sign-in expired")
@@ -398,10 +358,6 @@ export function buildCodexQuotaPoolSummary(input: {
     bottleneckRemainingPercent,
     poolAuthIssue,
     accounts: sortedAccounts,
-    totalUsableCount,
-    canTakeOverCount,
-    takeOverCandidateCount,
-    unknownCount,
   };
 }
 
