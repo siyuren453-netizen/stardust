@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { preferredMac } from "@t3tools/contracts";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -73,7 +74,7 @@ import {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, Pressable, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
@@ -174,36 +175,55 @@ function SectionTitle(props: { readonly children: string }) {
   );
 }
 
-function AddProjectShell(props: { readonly children: ReactNode; readonly title: string }) {
+const sectionGap = Platform.OS === "android" ? 16 : 10;
+
+function AddProjectShell(props: {
+  readonly children: ReactNode;
+  readonly title: string;
+  readonly browser?: FolderBrowserOptions | null;
+}) {
   const insets = useSafeAreaInsets();
+  const contentContainerStyle = {
+    paddingHorizontal: Platform.OS === "android" ? 16 : 20,
+    paddingTop: 16,
+    paddingBottom: Math.max(insets.bottom, 18) + 18,
+  };
 
   return (
     // A collapsible wrapper lets formSheet resizing mistake the full-height view for a header and collapse the ScrollView.
     <SettingsScreen title={props.title}>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{
-          paddingHorizontal: Platform.OS === "android" ? 16 : 20,
-          paddingTop: 16,
-          paddingBottom: Math.max(insets.bottom, 18) + 18,
-          gap: Platform.OS === "android" ? 16 : 10,
-        }}
-      >
-        {props.children}
-      </ScrollView>
+      {props.browser ? (
+        <FolderBrowser {...props.browser} contentContainerStyle={contentContainerStyle}>
+          {props.children}
+        </FolderBrowser>
+      ) : (
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={{ ...contentContainerStyle, gap: sectionGap }}
+        >
+          {props.children}
+        </ScrollView>
+      )}
     </SettingsScreen>
   );
 }
 
-function ListSection(props: { readonly children: ReactNode }) {
+function ListSection(props: {
+  readonly children: ReactNode;
+  readonly isFirst?: boolean;
+  readonly isLast?: boolean;
+}) {
+  const radius = Platform.OS === "android" ? 28 : 24;
   return (
     <View
-      className={
-        Platform.OS === "android"
-          ? "overflow-hidden rounded-[28px] bg-grouped-card"
-          : "overflow-hidden rounded-[24px] bg-grouped-card"
-      }
+      className="overflow-hidden bg-grouped-card"
+      style={{
+        borderTopLeftRadius: props.isFirst === false ? 0 : radius,
+        borderTopRightRadius: props.isFirst === false ? 0 : radius,
+        borderBottomLeftRadius: props.isLast === false ? 0 : radius,
+        borderBottomRightRadius: props.isLast === false ? 0 : radius,
+      }}
     >
       {props.children}
     </View>
@@ -1079,17 +1099,23 @@ export function AddProjectRepositoryScreen(props: {
   );
 }
 
-function FolderBrowser(props: {
+interface FolderBrowserOptions {
   readonly environment: EnvironmentOption;
   readonly pathInput: string;
-  readonly setPathInput: (path: string) => void;
   readonly navigateToBrowsePath: (input: {
     readonly browseDirectoryPath: string;
     readonly selectedDirectoryName?: string;
   }) => Promise<boolean>;
   readonly pinnedDirectoryName?: string;
   readonly cloning?: boolean;
-}) {
+}
+
+function FolderBrowser(
+  props: FolderBrowserOptions & {
+    readonly children: ReactNode;
+    readonly contentContainerStyle: ViewStyle;
+  },
+) {
   const messages = useMessages();
   const browsePath = getFilesystemBrowsePath(props.pathInput, props.environment.platform);
   const browseInput =
@@ -1127,55 +1153,81 @@ function FolderBrowser(props: {
   );
   const gt = useGT();
 
+  const loading = fileAccess.isPending || (browseState.isPending && browseState.data === null);
+  const hasHeaderRow = loading || browsePath.canBrowseUp;
   return (
-    <>
-      <SectionTitle>{gt("Browse folders")}</SectionTitle>
-      {!canReadFiles && !fileAccess.isPending ? (
-        <ErrorBanner
-          message={fileAccess.error ?? gt("This connection cannot browse host folders.")}
-        />
-      ) : null}
-      {browseState.error === null ? null : isMissingCloneParentBrowseFailure({
-          cloning: props.cloning === true,
-          failure: browseState.failure,
-        }) ? (
-        <Text className="text-sm text-foreground-muted">
-          {gt("This folder does not exist yet. Cloning creates it.")}
-        </Text>
-      ) : (
-        <ErrorBanner message={browseState.error} />
-      )}
-      <ListSection>
-        {fileAccess.isPending || (browseState.isPending && browseState.data === null) ? (
-          <View className="items-center py-5">
-            <AppActivityIndicator colorClassName="accent-icon-muted" />
-          </View>
-        ) : null}
-        {browsePath.canBrowseUp ? (
+    <LegendList
+      renderScrollComponent={ScrollView}
+      className="flex-1"
+      keyboardShouldPersistTaps="handled"
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={props.contentContainerStyle}
+      data={visibleBrowseEntries}
+      keyExtractor={(entry) => entry.fullPath}
+      estimatedItemSize={52}
+      extraData={{
+        hasHeaderRow,
+        count: visibleBrowseEntries.length,
+        navigate: props.navigateToBrowsePath,
+      }}
+      ListHeaderComponent={
+        <View style={{ gap: sectionGap, paddingBottom: hasHeaderRow ? 0 : sectionGap }}>
+          {props.children}
+          <SectionTitle>{gt("Browse folders")}</SectionTitle>
+          {!canReadFiles && !fileAccess.isPending ? (
+            <ErrorBanner
+              message={fileAccess.error ?? gt("This connection cannot browse host folders.")}
+            />
+          ) : null}
+          {browseState.error === null ? null : isMissingCloneParentBrowseFailure({
+              cloning: props.cloning === true,
+              failure: browseState.failure,
+            }) ? (
+            <Text className="text-sm text-foreground-muted">
+              {gt("This folder does not exist yet. Cloning creates it.")}
+            </Text>
+          ) : (
+            <ErrorBanner message={browseState.error} />
+          )}
+          {hasHeaderRow ? (
+            <ListSection isLast={visibleBrowseEntries.length === 0}>
+              {loading ? (
+                <View className="items-center py-5">
+                  <AppActivityIndicator colorClassName="accent-icon-muted" />
+                </View>
+              ) : null}
+              {browsePath.canBrowseUp ? (
+                <ListRow
+                  title=".."
+                  icon={
+                    <SymbolView
+                      name="arrow.turn.left.up"
+                      size={Platform.OS === "android" ? 24 : 17}
+                      tintColorClassName="accent-icon-muted"
+                      type="monochrome"
+                    />
+                  }
+                  isFirst
+                  right={null}
+                  onPress={() => {
+                    if (browsePath.parentPath) {
+                      void props.navigateToBrowsePath({
+                        browseDirectoryPath: browsePath.parentPath,
+                      });
+                    }
+                  }}
+                />
+              ) : null}
+            </ListSection>
+          ) : null}
+        </View>
+      }
+      renderItem={({ item: entry, index }) => (
+        <ListSection
+          isFirst={index === 0 && !hasHeaderRow}
+          isLast={index === visibleBrowseEntries.length - 1}
+        >
           <ListRow
-            title=".."
-            icon={
-              <SymbolView
-                name="arrow.turn.left.up"
-                size={Platform.OS === "android" ? 24 : 17}
-                tintColorClassName="accent-icon-muted"
-                type="monochrome"
-              />
-            }
-            isFirst
-            right={null}
-            onPress={() => {
-              if (browsePath.parentPath) {
-                void props.navigateToBrowsePath({
-                  browseDirectoryPath: browsePath.parentPath,
-                });
-              }
-            }}
-          />
-        ) : null}
-        {visibleBrowseEntries.map((entry, index) => (
-          <ListRow
-            key={entry.fullPath}
             title={entry.name}
             icon={
               <SymbolView
@@ -1194,9 +1246,9 @@ function FolderBrowser(props: {
               });
             }}
           />
-        ))}
-      </ListSection>
-    </>
+        </ListSection>
+      )}
+    />
   );
 }
 
@@ -1534,7 +1586,10 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
   };
 
   return (
-    <AddProjectShell title={gt("Local folder")}>
+    <AddProjectShell
+      title={gt("Local folder")}
+      browser={environment ? { environment, navigateToBrowsePath, pathInput } : null}
+    >
       {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
         <>
@@ -1547,12 +1602,6 @@ export function AddProjectLocalFolderScreen(props: { readonly environmentId?: st
             disabled={!canCreateProject || isBrowseNavigating || isSubmitting}
             onPress={submitPath}
             loading={isSubmitting}
-          />
-          <FolderBrowser
-            environment={environment}
-            navigateToBrowsePath={navigateToBrowsePath}
-            pathInput={pathInput}
-            setPathInput={setPathInput}
           />
         </>
       ) : (
@@ -1691,7 +1740,20 @@ export function AddProjectDestinationScreen(props: {
   };
 
   return (
-    <AddProjectShell title={gt("Clone destination")}>
+    <AddProjectShell
+      title={gt("Clone destination")}
+      browser={
+        environment
+          ? {
+              environment,
+              navigateToBrowsePath,
+              pathInput,
+              pinnedDirectoryName: cloneDirectoryName,
+              cloning: Boolean(remoteUrl),
+            }
+          : null
+      }
+    >
       {error ? <ErrorBanner message={error} /> : null}
       {repositoryTitle ? (
         <View className="rounded-[24px] bg-grouped-card px-4 py-3">
@@ -1715,14 +1777,6 @@ export function AddProjectDestinationScreen(props: {
               {gt("This connection cannot clone projects.")}
             </Text>
           ) : null}
-          <FolderBrowser
-            environment={environment}
-            navigateToBrowsePath={navigateToBrowsePath}
-            pathInput={pathInput}
-            setPathInput={setPathInput}
-            pinnedDirectoryName={cloneDirectoryName}
-            cloning={Boolean(remoteUrl)}
-          />
         </>
       ) : (
         <EmptyEnvironmentState />

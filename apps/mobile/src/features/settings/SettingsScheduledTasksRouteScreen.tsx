@@ -11,7 +11,6 @@ import {
 import { readEnvironmentScope } from "../../state/session";
 import type {
   EnvironmentId,
-  ProjectId,
   ScheduledTask,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
@@ -42,7 +41,8 @@ import {
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import type { MessageResolver } from "../../i18n/messages";
-import { useRef, useState, type ReactNode } from "react";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { AppState, Platform, Pressable, TextInput as RNTextInput, View } from "react-native";
@@ -66,7 +66,7 @@ import { usePreparedConnection } from "../../state/session";
 import { buildModelOptions } from "../../lib/modelOptions";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
-import { useEnvironmentQuery } from "../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { usePaginatedBranches } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -79,7 +79,7 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 import { WorkspacePageBar } from "../layout/workspace/WorkspacePageBar";
 import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
-import { ScheduledTasksV3Section } from "./ScheduledTasksV3List";
+import { ScheduledTasksV3List, type ScheduledTasksV3SectionProps } from "./ScheduledTasksV3List";
 import {
   changeDraftProject,
   editDraft,
@@ -438,6 +438,24 @@ function PickerRow(props: {
   );
 }
 
+function useLiveScheduledTasks(environments: readonly SettingsTarget[]) {
+  const liveAtom = useMemo(
+    () =>
+      Atom.make((get) =>
+        environments.map((environment) => {
+          const { environmentId } = environment;
+          return {
+            environment,
+            result: get(serverEnvironment.scheduledTasksLive({ environmentId, input: {} })),
+            canOperate: get(serverEnvironment.upsertScheduledTask.permissionAtom(environmentId)),
+          };
+        }),
+      ),
+    [environments],
+  );
+  return useAtomValue(liveAtom);
+}
+
 export function SettingsScheduledTasksRouteScreen() {
   const gt = useGT();
   const [now, setNow] = useState(Date.now);
@@ -471,6 +489,44 @@ export function SettingsScheduledTasksRouteScreen() {
     navigation.navigate("SettingsScheduledTaskNew");
   };
 
+  const m = useMessages();
+  const actionsFor = useTaskActions();
+  const live = useLiveScheduledTasks(visibleEnvironments);
+  const groups = live.map(({ environment, result, canOperate }): ScheduledTasksV3SectionProps => {
+    const { environmentId } = environment;
+    const data = AsyncResult.getOrElse(result, () => null);
+    const projectIds =
+      selectedProjectKey === null
+        ? null
+        : new Set(
+            selectedGroup?.members
+              .filter((member) => member.project.environmentId === environmentId)
+              .map((member) => member.project.id),
+          );
+    const tasks = data?.tasks ?? [];
+    return {
+      appearance: themeAppearance,
+      environmentId,
+      environmentLabel: visibleEnvironments.length > 1 ? environment.label : null,
+      tasks: projectIds === null ? tasks : tasks.filter((task) => projectIds.has(task.projectId)),
+      timeZone: data?.timeZone,
+      loading: result._tag === "Initial",
+      error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, m) : null,
+      now,
+      canOperate,
+      describeSchedule,
+      onEdit: (task) => {
+        startEditor({
+          environmentId,
+          environmentLabel: environment.label,
+          draft: editDraft(task),
+        });
+        navigation.navigate("SettingsScheduledTaskEdit");
+      },
+      ...actionsFor(environmentId),
+    };
+  });
+
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bgCanvas }}>
       <WorkspacePageBar
@@ -484,46 +540,10 @@ export function SettingsScheduledTasksRouteScreen() {
           },
         ]}
       />
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        contentInsetAdjustmentBehavior="automatic"
-        showsVerticalScrollIndicator={false}
-        className="flex-1"
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 4,
-          gap: 16,
-          paddingBottom: Math.max(insets.bottom, 18) + 24,
-        }}
-      >
-        {visibleEnvironments.length > 0 ? (
-          visibleEnvironments.map((environment) => (
-            <EnvironmentTasks
-              key={environment.environmentId}
-              environment={environment}
-              showEnvironmentLabel={visibleEnvironments.length > 1}
-              now={now}
-              projectIds={
-                selectedProjectKey === null
-                  ? null
-                  : (selectedGroup?.members
-                      .filter(
-                        (member) => member.project.environmentId === environment.environmentId,
-                      )
-                      .map((member) => member.project.id) ?? [])
-              }
-              onEdit={(task) => {
-                startEditor({
-                  environmentId: environment.environmentId,
-                  environmentLabel: environment.label,
-                  draft: editDraft(task),
-                });
-                navigation.navigate("SettingsScheduledTaskEdit");
-              }}
-            />
-          ))
-        ) : (
+      <ScheduledTasksV3List
+        groups={groups}
+        paddingBottom={Math.max(insets.bottom, 18) + 24}
+        empty={
           <View
             style={{
               backgroundColor: tokens.surfaceCard,
@@ -537,8 +557,8 @@ export function SettingsScheduledTasksRouteScreen() {
                 : gt("No environments match these filters. Change the filter above.")}
             </Text>
           </View>
-        )}
-      </ScrollView>
+        }
+      />
     </View>
   );
 }
@@ -1609,32 +1629,8 @@ function WebhookScheduleDetails({
   );
 }
 
-function EnvironmentTasks({
-  environment,
-  showEnvironmentLabel,
-  now,
-  projectIds,
-  onEdit,
-}: {
-  readonly environment: SettingsTarget;
-  readonly showEnvironmentLabel: boolean;
-  readonly now: number;
-  readonly projectIds: readonly ProjectId[] | null;
-  readonly onEdit: (task: ScheduledTask) => void;
-}) {
+function useTaskActions() {
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
-  const environmentId = environment.environmentId;
-  const tasks = useEnvironmentQuery(
-    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
-  );
-  const visibleTasks =
-    tasks.data?.tasks.filter(
-      (task) => projectIds === null || projectIds.includes(task.projectId),
-    ) ?? [];
-  const canOperate = useAtomValue(
-    serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
-  );
   const setEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
     reportFailure: false,
@@ -1654,38 +1650,29 @@ function EnvironmentTasks({
     }
   };
 
-  const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
-    const result =
-      action === "run"
-        ? await runNow({ environmentId, input: { id: task.id } })
-        : action === "toggle"
-          ? await setEnabled({ environmentId, input: { id: task.id, enabled: !task.enabled } })
-          : await remove({ environmentId, input: { id: task.id } });
-    failure(
-      action === "run"
-        ? gt("Could not run task")
-        : action === "toggle"
-          ? gt("Could not update task")
-          : gt("Could not delete task"),
-      result,
-    );
-  };
-
   return (
-    <ScheduledTasksV3Section
-      appearance={themeAppearance}
-      environmentId={environmentId}
-      environmentLabel={showEnvironmentLabel ? environment.label : null}
-      tasks={visibleTasks}
-      timeZone={tasks.data?.timeZone}
-      loading={!tasks.data && !tasks.error}
-      error={tasks.error ?? null}
-      now={now}
-      canOperate={canOperate}
-      describeSchedule={describeSchedule}
-      onEdit={onEdit}
-      onOpenThread={(task) => {
+    environmentId: EnvironmentId,
+  ): Pick<ScheduledTasksV3SectionProps, "onOpenThread" | "onToggle" | "onRunNow" | "onDelete"> => {
+    const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+      const result =
+        action === "run"
+          ? await runNow({ environmentId, input: { id: task.id } })
+          : action === "toggle"
+            ? await setEnabled({ environmentId, input: { id: task.id, enabled: !task.enabled } })
+            : await remove({ environmentId, input: { id: task.id } });
+      failure(
+        action === "run"
+          ? gt("Could not run task")
+          : action === "toggle"
+            ? gt("Could not update task")
+            : gt("Could not delete task"),
+        result,
+      );
+    };
+
+    return {
+      onOpenThread: (task) => {
         if (task.threadId === null) return;
         selectDetail({
           name: "Thread",
@@ -1694,10 +1681,10 @@ function EnvironmentTasks({
             threadId: String(task.threadId),
           },
         });
-      }}
-      onToggle={(task) => void act(task, "toggle")}
-      onRunNow={(task) => void act(task, "run")}
-      onDelete={(task) =>
+      },
+      onToggle: (task) => void act(task, "toggle"),
+      onRunNow: (task) => void act(task, "run"),
+      onDelete: (task) =>
         Dialog.alert(gt("Delete task?"), task.title, [
           { text: gt("Cancel"), style: "cancel" },
           {
@@ -1705,8 +1692,7 @@ function EnvironmentTasks({
             style: "destructive",
             onPress: () => void act(task, "delete"),
           },
-        ])
-      }
-    />
-  );
+        ]),
+    };
+  };
 }

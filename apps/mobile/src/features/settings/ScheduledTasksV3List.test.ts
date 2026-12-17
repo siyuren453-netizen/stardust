@@ -19,6 +19,7 @@ vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
 vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 vi.mock("../../components/ui/NeutralStatusMark", () => ({ NeutralStatusMark: () => null }));
+vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: () => null }));
 vi.mock("../../components/ui/ThemedSwitch", () => ({ ThemedSwitch: () => null }));
 vi.mock("../../i18n/I18nProvider", () => ({ useFormattingLocale: () => "zh-CN" }));
 vi.mock("./scheduledTaskPresentation", () => ({ formatNextScheduledTaskRun: () => "" }));
