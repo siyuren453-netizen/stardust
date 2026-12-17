@@ -299,7 +299,7 @@ export function ProviderInstanceIcon(props: {
               style={{
                 fontSize: 11,
                 fontWeight: "600",
-                lineHeight: 9,
+                lineHeight: 13,
                 ...(accentColor ? { color: providerAccentForegroundColor(accentColor) } : {}),
               }}
             >

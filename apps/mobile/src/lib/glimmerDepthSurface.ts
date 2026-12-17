@@ -480,7 +480,7 @@ export function getGlimmerHeroTimerStyle(
     size === "large"
       ? {
           fontSize: 34,
-          lineHeight: 62,
+          lineHeight: 40,
           fontWeight: "600",
           letterSpacing: -1.2,
           color: t.numColor,
