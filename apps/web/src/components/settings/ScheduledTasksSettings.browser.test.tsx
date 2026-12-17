@@ -254,6 +254,20 @@ async function fillTitleAndPrompt() {
 }
 
 describe("ScheduledTasksSettings", () => {
+  it("keeps the schedule title, next run and creation action in the top bar", async () => {
+    setup();
+    state.tasks = [{ ...task, nextRunAt: "2026-09-18T09:00:00.000Z" }];
+    await using screen = await render(<ScheduledTasksSettings />);
+    const title = screen.getByRole("heading", { name: "Scheduling workspace" });
+    await expect.element(title).toBeVisible();
+    const bar = title.element().closest("[data-page-top-bar]")!;
+    expect(bar).not.toBeNull();
+    await expect.element(page.elementLocator(bar).getByText(/Next run at/)).toBeVisible();
+    const create = screen.getByRole("button", { name: "New schedule" });
+    await expect.element(create).toBeVisible();
+    expect(bar.querySelector("[data-page-top-bar-actions]")?.contains(create.element())).toBe(true);
+  });
+
   it("only deletes a scheduled task after confirmation, including after cancelling", async () => {
     setup();
     await using screen = await render(

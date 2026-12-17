@@ -11,10 +11,12 @@ import { SettingsTopBarContext } from "../settings/SettingsTopBarContext";
  */
 export function PageTopBar(props: {
   readonly title: ReactNode;
+  readonly titleClassName?: string;
   readonly titleLevel?: 1 | 2;
   readonly tags?: ReactNode;
   readonly tagsClassName?: string;
   readonly actions?: ReactNode;
+  readonly actionsClassName?: string;
   readonly className?: string;
 }) {
   const Heading = props.titleLevel === 2 ? "h2" : "h1";
@@ -33,7 +35,12 @@ export function PageTopBar(props: {
       {settingsTopBar?.title ? (
         <div className="min-w-0">{settingsTopBar.title}</div>
       ) : (
-        <Heading className="min-w-[12.5rem] flex-1 basis-0 truncate text-sm font-semibold text-foreground max-[24rem]:min-w-0">
+        <Heading
+          className={cn(
+            "min-w-[12.5rem] flex-1 basis-0 truncate text-sm font-semibold text-foreground max-[24rem]:min-w-0",
+            props.titleClassName,
+          )}
+        >
           {props.title}
         </Heading>
       )}
@@ -51,7 +58,10 @@ export function PageTopBar(props: {
       {props.actions || settingsTopBar?.trailingAction ? (
         <div
           data-page-top-bar-actions=""
-          className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]"
+          className={cn(
+            "flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]",
+            props.actionsClassName,
+          )}
         >
           {props.actions}
           {settingsTopBar?.trailingAction}

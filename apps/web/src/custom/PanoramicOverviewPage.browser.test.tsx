@@ -191,6 +191,31 @@ function setupScenario(
 }
 
 describe("PanoramicOverviewPage", () => {
+  it("keeps the board title, view tabs and refresh action in the top bar", async () => {
+    using _scenario = setupScenario([], []);
+    await using screen = await render(
+      <div className="w-[640px]">
+        <PanoramicFlowView />
+      </div>,
+    );
+    const title = screen.getByRole("heading", { name: overviewText("Panoramic board") });
+    await expect.element(title).toBeVisible();
+    const bar = title.element().closest("[data-page-top-bar]")!;
+    expect(bar).not.toBeNull();
+    const refresh = screen.getByRole("button", { name: overviewText("Refresh board") });
+    await expect.element(refresh).toBeVisible();
+    const actions = bar.querySelector("[data-page-top-bar-actions]")!;
+    expect(actions.contains(refresh.element())).toBe(true);
+    expect(
+      actions.contains(screen.getByRole("button", { name: overviewText("Filters") }).element()),
+    ).toBe(true);
+    const tabs = screen.getByRole("tablist", { name: overviewText("Panoramic board") }).element();
+    expect(bar.contains(tabs)).toBe(true);
+    expect(tabs.getBoundingClientRect().right).toBeLessThanOrEqual(
+      actions.getBoundingClientRect().left,
+    );
+  });
+
   it("renders the 3-column card flow canvas with 1px orthogonal SVG connectors, static running lamp dots, highlights hover chains, and never overlaps hover actions over status text", async () => {
     const sessionA = makeThread({
       id: ThreadId.make("sess-a"),
@@ -968,7 +993,7 @@ describe("PanoramicOverviewPage", () => {
       const readAppRegion = (element: Element) =>
         window.getComputedStyle(element).getPropertyValue("-webkit-app-region").trim();
 
-      const header = screen.container.querySelector<HTMLElement>("[data-liquid-workspace-header]")!;
+      const header = screen.container.querySelector<HTMLElement>("[data-page-top-bar]")!;
       expect(header).not.toBeNull();
       expect(header.classList.contains("drag-region")).toBe(true);
       expect(readAppRegion(header)).toBe("drag");

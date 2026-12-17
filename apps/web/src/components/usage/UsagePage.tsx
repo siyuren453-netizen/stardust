@@ -34,13 +34,7 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
-import {
-  ArrowLeftIcon,
-  CircleAlertIcon,
-  ChevronDownIcon,
-  InfoIcon,
-  SlidersHorizontalIcon,
-} from "lucide-react";
+import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useQuotaRefresh } from "./useQuotaRefresh";
 import {
@@ -94,11 +88,10 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Toggle } from "../ui/toggle-group";
 import { UsageSegments as ToggleGroup } from "./UsageSegments";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { WorkspaceBreadcrumb, WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
+import { WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { PageTopBar } from "../shell/PageTopBar";
 import { useCloseUsage } from "../sidebar/mainAppLocation";
-import { isElectron } from "~/env";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
@@ -512,28 +505,6 @@ export function UsagePage() {
             </Toggle>
           ))}
         </ToggleGroup>
-        {apple ? (
-          <UsageRefreshButton
-            iconOnly
-            busy={isRefreshing}
-            disabled={refreshDisabled}
-            onClick={refreshWindow}
-            label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
-          />
-        ) : (
-          <Button
-            onClick={refreshWindow}
-            aria-label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
-            aria-busy={isRefreshing}
-            disabled={refreshDisabled}
-            size="icon-sm"
-            variant="ghost"
-          >
-            <span key={motionTick} data-usage-refresh>
-              <RefreshIcon size="sm" refreshing={false} />
-            </span>
-          </Button>
-        )}
       </div>
       <div
         className={cn(
@@ -594,28 +565,6 @@ export function UsagePage() {
             ))}
           </SelectPopup>
         </Select>
-        {apple ? (
-          <UsageRefreshButton
-            iconOnly
-            busy={isRefreshing}
-            disabled={refreshDisabled}
-            onClick={refreshWindow}
-            label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
-          />
-        ) : (
-          <Button
-            onClick={refreshWindow}
-            aria-label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
-            aria-busy={isRefreshing}
-            disabled={refreshDisabled}
-            size="icon-sm"
-            variant="ghost"
-          >
-            <span key={motionTick} data-usage-refresh>
-              <RefreshIcon size="sm" refreshing={false} />
-            </span>
-          </Button>
-        )}
       </div>
     </div>
   );
@@ -625,31 +574,41 @@ export function UsagePage() {
         data-usage-page
         className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground"
       >
-        <WorkspacePageHeader electron={isElectron} className="border-b">
-          <div className="shrink-0 [-webkit-app-region:no-drag]">
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={uiText("Back")}
-              onClick={() => void closeUsage()}
-            >
-              <ArrowLeftIcon aria-hidden />
-            </Button>
-          </div>
-          <WorkspaceBreadcrumb
-            ariaLabel={copy("Usage breadcrumb")}
-            className="usage-breadcrumb min-w-0"
-          >
-            <li aria-current="page" className="shrink-0 font-medium">
-              <h1>{gt("Quota")}</h1>
-            </li>
-          </WorkspaceBreadcrumb>
-          {isRefreshing || (!showingLimits && (showingKept || (shown !== null && isPartial))) ? (
-            <span className="usage-updating" role="status">
-              {uiText("Updating")}
-            </span>
-          ) : null}
-        </WorkspacePageHeader>
+        <PageTopBar
+          title={gt("Quota")}
+          titleClassName="usage-page-title font-medium"
+          tags={
+            isRefreshing || (!showingLimits && (showingKept || (shown !== null && isPartial))) ? (
+              <span className="usage-updating" role="status">
+                {uiText("Updating")}
+              </span>
+            ) : null
+          }
+          actions={
+            apple ? (
+              <UsageRefreshButton
+                iconOnly
+                busy={isRefreshing}
+                disabled={refreshDisabled}
+                onClick={refreshWindow}
+                label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
+              />
+            ) : (
+              <Button
+                onClick={refreshWindow}
+                aria-label={showingLimits ? uiText("Refresh limits") : uiText("Refresh usage")}
+                aria-busy={isRefreshing}
+                disabled={refreshDisabled}
+                size="icon-sm"
+                variant="ghost"
+              >
+                <span key={motionTick} data-usage-refresh>
+                  <RefreshIcon size="sm" refreshing={false} />
+                </span>
+              </Button>
+            )
+          }
+        />
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="expanded" data-slot="workspace-page-container">
             <div className="@container/usage-header min-w-0">{topbarContent}</div>

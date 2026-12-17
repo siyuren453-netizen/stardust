@@ -1890,7 +1890,6 @@ export const zhCN: Record<string, string> = {
   "Video preview": "视频预览",
   "Loading video": "正在加载视频",
   "View release on GitHub": "在 GitHub 上查看版本",
-  "Usage breadcrumb": "用量导航",
   to: "至",
   "Past 24h": "过去 24 小时",
   "{count} days": "{count} 天",

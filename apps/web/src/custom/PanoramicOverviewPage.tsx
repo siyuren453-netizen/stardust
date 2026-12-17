@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { memo, use, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { PageTopBar } from "../components/shell/PageTopBar";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
 import { Badge } from "../components/ui/badge";
@@ -37,7 +37,6 @@ import {
 } from "../components/ui/select";
 import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
-import { isElectron } from "../env";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { getProjectDisplayTitle } from "../i18n/projectTitle";
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
@@ -771,20 +770,16 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="@container/panoramic flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
-        {/* Layer 1: Clean title + view switcher + refresh (no close button; use left 48px rail) */}
-        <WorkspacePageHeader
-          electron={isElectron}
-          showQuota={false}
-          className="relative z-20 gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
-        >
-          <div className="flex h-full min-w-0 flex-1 items-center gap-3">
-            <h1 className="hidden shrink-0 text-xs leading-4 font-semibold tracking-tight text-foreground @min-[36rem]/panoramic:block">
-              {t("Panoramic board")}
-            </h1>
+        <PageTopBar
+          className="relative z-20 border-(--glimmer-line) bg-transparent"
+          title={t("Panoramic board")}
+          titleClassName="min-w-0 flex-none text-xs leading-4 tracking-tight @max-[36rem]/panoramic:sr-only"
+          tagsClassName="h-full"
+          tags={
             <div
               role="tablist"
               aria-label={t("Panoramic board")}
-              className="[-webkit-app-region:no-drag] flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @min-[36rem]/panoramic:flex-none @min-[36rem]/panoramic:shrink-0"
+              className="[-webkit-app-region:no-drag] flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {tabs.map((tab) => {
                 const selected = activeTab === tab.id;
@@ -816,53 +811,53 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                 );
               })}
             </div>
-          </div>
-
-          <div className="[-webkit-app-region:no-drag] ml-auto flex h-full shrink-0 items-center gap-1.5">
-            {isMultiHost ? (
-              <Select
-                value={effectiveSelectedHostId}
-                onValueChange={(value) => {
-                  setSelectedHostId(value ?? ALL_HOSTS_VALUE);
-                }}
-              >
-                <SelectTrigger size="xs" variant="ghost" aria-label={t("Filter by host")}>
-                  <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
-                  <SelectValue>
-                    {effectiveSelectedHostId === ALL_HOSTS_VALUE
-                      ? t("All hosts")
-                      : (labelById.get(effectiveSelectedHostId as EnvironmentId) ??
-                        effectiveSelectedHostId)}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value={ALL_HOSTS_VALUE}>{t("All hosts")}</SelectItem>
-                  {multiHostTargets.map((target) => (
-                    <SelectItem key={target.environmentId} value={target.environmentId}>
-                      {target.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            ) : null}
-            {activeTab !== "swarm" ? (
-              <>
-                <div className="@min-[48rem]/panoramic:hidden">
-                  <Button
-                    size="icon-sm"
-                    variant={
-                      (activeTab === "sessions" ? hasSessionFilter : hasAssistantFilter)
-                        ? "secondary"
-                        : "ghost-muted"
-                    }
-                    aria-label={t("Filters")}
-                    aria-expanded={compactFiltersOpen}
-                    onClick={() => setCompactFiltersOpen((open) => !open)}
-                  >
-                    <SlidersHorizontalIcon aria-hidden />
-                  </Button>
-                </div>
-                <div className="flex h-full items-center">
+          }
+          actionsClassName="h-full"
+          actions={
+            <>
+              {isMultiHost ? (
+                <Select
+                  value={effectiveSelectedHostId}
+                  onValueChange={(value) => {
+                    setSelectedHostId(value ?? ALL_HOSTS_VALUE);
+                  }}
+                >
+                  <SelectTrigger size="xs" variant="ghost" aria-label={t("Filter by host")}>
+                    <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
+                    <SelectValue>
+                      {effectiveSelectedHostId === ALL_HOSTS_VALUE
+                        ? t("All hosts")
+                        : (labelById.get(effectiveSelectedHostId as EnvironmentId) ??
+                          effectiveSelectedHostId)}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    <SelectItem value={ALL_HOSTS_VALUE}>{t("All hosts")}</SelectItem>
+                    {multiHostTargets.map((target) => (
+                      <SelectItem key={target.environmentId} value={target.environmentId}>
+                        {target.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : null}
+              {activeTab !== "swarm" ? (
+                <>
+                  <div className="@min-[48rem]/panoramic:hidden">
+                    <Button
+                      size="icon-sm"
+                      variant={
+                        (activeTab === "sessions" ? hasSessionFilter : hasAssistantFilter)
+                          ? "secondary"
+                          : "ghost-muted"
+                      }
+                      aria-label={t("Filters")}
+                      aria-expanded={compactFiltersOpen}
+                      onClick={() => setCompactFiltersOpen((open) => !open)}
+                    >
+                      <SlidersHorizontalIcon aria-hidden />
+                    </Button>
+                  </div>
                   <Button
                     size="icon-sm"
                     variant="ghost-muted"
@@ -872,11 +867,11 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                   >
                     <RefreshCwIcon aria-hidden />
                   </Button>
-                </div>
-              </>
-            ) : null}
-          </div>
-        </WorkspacePageHeader>
+                </>
+              ) : null}
+            </>
+          }
+        />
 
         {activeTab !== "swarm" && (subagentErrors.length > 0 || swarmErrors.length > 0) ? (
           <p role="status" className="whitespace-pre-line px-3 py-1 text-xs text-destructive">
