@@ -12,6 +12,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
+  LEGACY_NOTIFICATION_EVENTS,
   EnvironmentId,
   MilestoneId,
   RunId,
@@ -426,6 +427,11 @@ describe("WebPushService persistence, delivery, 404/410 pruning & routes", () =>
           expect(cfg2.vapidPublicKey).toBe(firstPublicKey);
           expect(cfg2.subscriptionCount).toBe(2);
 
+          const filtered = yield* service.sendNotification(
+            { title: "Done", body: "Task completed", tag: "done", url: "/" },
+            { category: "completion" },
+          );
+          expect(filtered.attempted).toBe(0);
           const result = yield* service.sendTest();
           expect(result.ok).toBe(true);
           expect(result.attempted).toBe(2);
@@ -740,6 +746,7 @@ describe("WebPushService persistence, delivery, 404/410 pruning & routes", () =>
         yield* Effect.gen(function* () {
           const service = yield* WebPushService;
           const loaded = yield* service.listSubscriptions;
+          expect(loaded[0]?.notificationEvents).toEqual(LEGACY_NOTIFICATION_EVENTS);
           expect(loaded.map((entry) => entry.endpoint)).toEqual([
             "https://web.push.apple.com/safe",
           ]);
@@ -1149,6 +1156,7 @@ describe("MilestoneHub Web Push dispatcher", () => {
           const hub = yield* MilestoneHub.MilestoneHub;
           yield* webPush.subscribe({
             endpoint: "https://web.push.apple.com/concurrent-device",
+            notificationEvents: LEGACY_NOTIFICATION_EVENTS,
             keys: sub.keys,
           });
 

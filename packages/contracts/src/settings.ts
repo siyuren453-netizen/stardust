@@ -293,6 +293,29 @@ export const NotificationMode = Schema.Literals([
 ]);
 export type NotificationMode = typeof NotificationMode.Type;
 
+export const NotificationEvents = Schema.Struct({
+  approval: Schema.Boolean,
+  input: Schema.Boolean,
+  completion: Schema.Boolean,
+  failure: Schema.Boolean,
+});
+export type NotificationEvents = typeof NotificationEvents.Type;
+export const isNotificationEvents = Schema.is(NotificationEvents);
+
+export const DEFAULT_NOTIFICATION_EVENTS: NotificationEvents = {
+  approval: true,
+  input: true,
+  completion: false,
+  failure: false,
+};
+
+export const LEGACY_NOTIFICATION_EVENTS: NotificationEvents = {
+  approval: true,
+  input: true,
+  completion: true,
+  failure: true,
+};
+
 export const QuitConfirmationMode = Schema.Literals(["direct", "hold", "double-click"]);
 export type QuitConfirmationMode = typeof QuitConfirmationMode.Type;
 const DEFAULT_QUIT_CONFIRMATION_MODE: QuitConfirmationMode = "hold";
@@ -492,6 +515,9 @@ export type ModelFallbackChains = typeof ModelFallbackChains.Type;
 export const ClientSettingsSchema = Schema.Struct({
   sidebarCategories: SidebarCategorySettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_CATEGORY_SETTINGS)),
+  ),
+  notificationEvents: NotificationEvents.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_NOTIFICATION_EVENTS)),
   ),
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -2427,6 +2453,7 @@ export function requiredScopesForProjectMutation(
 
 export const ClientSettingsPatch = Schema.Struct({
   sidebarCategories: Schema.optionalKey(SidebarCategorySettings),
+  notificationEvents: Schema.optionalKey(NotificationEvents),
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),

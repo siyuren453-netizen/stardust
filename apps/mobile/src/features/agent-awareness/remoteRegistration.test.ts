@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import { Cookies, FetchHttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { LEGACY_NOTIFICATION_EVENTS, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
 import { verifyDpopProof } from "@t3tools/shared/dpop";
 import * as messages from "../../i18n/messages";
@@ -48,6 +48,7 @@ import {
   setAgentAwarenessRelayTokenProvider,
   subscribeAgentAwarenessRegistrationStatus,
   syncAgentAwarenessLocale,
+  syncAgentNotificationEvents,
   updateAgentAwarenessRegistrationPreferences,
   type AgentAwarenessRegistrationError,
   type AgentAwarenessRegistrationServices,
@@ -290,7 +291,10 @@ const layerPersistenceTest = Layer.merge(
     MobilePreferencesStore,
     MobilePreferencesStore.of({
       load: Effect.tryPromise({
-        try: () => loadPreferences(),
+        try: async () => ({
+          notificationEvents: LEGACY_NOTIFICATION_EVENTS,
+          ...(await loadPreferences()),
+        }),
         catch: (cause) => new MobilePreferencesLoadError({ cause }),
       }),
       savePatch: unexpectedStorage,
@@ -366,6 +370,34 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     publishWidgetMock.mockClear();
     widgetMocks.dismissEnded.mockReset();
     environmentConfigsMock.configs.clear();
+  });
+
+  it("registers only actionable alerts by default and respects per-event changes", () => {
+    const request = {
+      deviceId: "device-1",
+      label: "Phone",
+      iosMajorVersion: 18,
+      notificationsEnabled: true,
+      locale: "zh",
+    };
+    expect(
+      makeRelayDeviceRegistrationRequest({ ...request, preferences: {} }).preferences,
+    ).toMatchObject({
+      notifyOnApproval: true,
+      notifyOnInput: true,
+      notifyOnCompletion: false,
+      notifyOnFailure: false,
+    });
+    const notificationEvents = { approval: false, input: true, completion: true, failure: false };
+    expect(
+      makeRelayDeviceRegistrationRequest({ ...request, preferences: { notificationEvents } })
+        .preferences,
+    ).toMatchObject({
+      notifyOnApproval: false,
+      notifyOnInput: true,
+      notifyOnCompletion: true,
+      notifyOnFailure: false,
+    });
   });
 
   it("disables push features in Personal Team relay registrations", () => {
@@ -653,7 +685,26 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           ? yield* Effect.promise(() => updatedRequest.text())
           : String(updatedInit?.body);
       const payload: unknown = JSON.parse(body);
-      expect(payload).toMatchObject({ preferences: { locale: "zh" } });
+      expect(payload).toMatchObject({ preferences: { locale: "zh", notifyOnCompletion: true } });
+      vi.mocked(loadPreferences).mockResolvedValue({
+        liveActivitiesEnabled: false,
+        notificationEvents: { ...LEGACY_NOTIFICATION_EVENTS, completion: false },
+      });
+      syncAgentNotificationEvents();
+      yield* runBackgroundOperations();
+      expect(deviceCalls()).toHaveLength(3);
+      const [changedRequest, changedInit] = deviceCalls()[2]!;
+      const changedBody =
+        changedRequest instanceof Request
+          ? yield* Effect.promise(() => changedRequest.text())
+          : String(changedInit?.body);
+      expect(JSON.parse(changedBody)).toMatchObject({
+        preferences: {
+          notifyOnCompletion: false,
+          notifyOnFailure: true,
+          notificationsEnabled: true,
+        },
+      });
     }).pipe(Effect.provide(layerRelayTest));
   });
 

@@ -119,6 +119,32 @@ const withClientSettings = <A, E, R>(
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("DesktopClientSettings", () => {
+  it.effect("keeps all legacy thread alerts until a category is explicitly disabled", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const { clientSettingsPath, stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* DesktopClientSettings.DesktopClientSettings;
+        yield* fs.makeDirectory(stateDir, { recursive: true });
+        yield* fs.writeFileString(clientSettingsPath, '{"notificationMode":"sound"}');
+        const settings = Option.getOrThrow(yield* service.get);
+        assert.deepEqual(settings.notificationEvents, {
+          approval: true,
+          input: true,
+          completion: true,
+          failure: true,
+        });
+        yield* service.set({
+          ...settings,
+          notificationEvents: { ...settings.notificationEvents, approval: false },
+        });
+        const saved = Option.getOrThrow(yield* service.get);
+        assert.equal(saved.notificationMode, "sound");
+        assert.equal(saved.notificationEvents.approval, false);
+      }),
+    ),
+  );
+
   it.effect("enables math once for a saved false and preserves later user choices", () =>
     withClientSettings(
       Effect.gen(function* () {

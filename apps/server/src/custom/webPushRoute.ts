@@ -1,7 +1,11 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Input from "./customInput.ts";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import {
+  NotificationEvents,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -10,6 +14,7 @@ import { authenticateRawRouteWithScope } from "../http.ts";
 import * as WebPushService from "./webPushService.ts";
 
 const subscription = Schema.Struct({
+  notificationEvents: Schema.optionalKey(NotificationEvents),
   endpoint: Input.boundedString(4096),
   expirationTime: Schema.optionalKey(Schema.NullOr(Schema.Finite)),
   keys: Schema.Struct({ p256dh: Input.boundedString(512), auth: Input.boundedString(256) }),

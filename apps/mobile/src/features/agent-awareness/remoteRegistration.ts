@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { AppState, Platform } from "react-native";
 import { msg } from "gt-react-native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { DEFAULT_NOTIFICATION_EVENTS, type EnvironmentId } from "@t3tools/contracts";
 import {
   type RelayDeviceRegistrationRequest,
   type RelayAgentActivitySnapshotResponse,
@@ -61,6 +61,7 @@ const AgentAwarenessOperation = Schema.Literals([
   "read-live-activity-registration-relay-token",
   "load-device-registration-identifier",
   "load-device-registration-preferences",
+  "save-device-notification-preferences",
   "load-device-unregistration-identifier",
   "read-live-activity-push-token",
   "load-live-activity-registration-identifier",
@@ -702,6 +703,11 @@ function enqueueDeviceRegistration(
   startPendingDeviceRegistration();
 }
 
+export function syncAgentNotificationEvents(): void {
+  if (!relayTokenProvider || !relayTokenProviderIdentity) return;
+  enqueueDeviceRegistration({}, "notification preferences registration failed", true);
+}
+
 export function syncAgentAwarenessLocale(): void {
   if (!relayTokenProvider || !relayTokenProviderIdentity) return;
   enqueueDeviceRegistration({}, "notification language registration failed", true);
@@ -741,8 +747,24 @@ const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* 
       ),
     ),
   ]);
+  if (expectedGeneration !== deviceRegistrationGeneration) return;
+  const initialized = storedPreferences.notificationEvents
+    ? storedPreferences
+    : yield* preferencesStore
+        .update((current) => ({
+          notificationEvents: current.notificationEvents ?? DEFAULT_NOTIFICATION_EVENTS,
+        }))
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgentAwarenessOperationError({
+                operation: "save-device-notification-preferences",
+                cause,
+              }),
+          ),
+        );
   const preferences = mergeAgentAwarenessRegistrationPreferences(
-    storedPreferences,
+    initialized,
     input.preferencesOverride,
   );
   if (expectedGeneration !== deviceRegistrationGeneration) return;

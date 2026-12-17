@@ -11,6 +11,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSessionId,
+  DEFAULT_NOTIFICATION_EVENTS,
+  LEGACY_NOTIFICATION_EVENTS,
   EnvironmentId,
   MilestoneId,
   RunId,
@@ -148,6 +150,7 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
         NodeFSP.writeFile(configFile, JSON.stringify({ enabled: true, serverUrl: url })),
       );
       const service = yield* makeBarkPushServiceForDir(stateDir, {});
+      expect((yield* service.getConfig).notificationEvents).toEqual(LEGACY_NOTIFICATION_EVENTS);
       expect((yield* service.getConfig).serverUrl).toBe(url);
       expect(yield* Effect.promise(() => NodeFSP.readFile(secretFile, "utf8"))).toBe(url);
       expect(yield* Effect.promise(() => NodeFSP.readFile(configFile, "utf8"))).not.toContain(url);
@@ -183,6 +186,7 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
           const initial = yield* service.getConfig;
           expect(initial.enabled).toBe(false);
           expect(initial.configured).toBe(false);
+          expect(initial.notificationEvents).toEqual(DEFAULT_NOTIFICATION_EVENTS);
           expect(initial.serverUrl).toBe("");
 
           // Enabling without a serverUrl must fail validation.
@@ -194,6 +198,7 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
           const saved = yield* service.saveConfig({
             enabled: true,
             serverUrl: "https://api.day.app/MyKey987654///",
+            notificationEvents: { ...DEFAULT_NOTIFICATION_EVENTS, approval: false },
           });
           expect(saved.enabled).toBe(true);
           expect(saved.configured).toBe(true);
@@ -210,6 +215,7 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
         expect(parsedFile).toEqual({
           enabled: true,
           updatedAt: savedUpdatedAt,
+          notificationEvents: { ...DEFAULT_NOTIFICATION_EVENTS, approval: false },
         });
 
         // Second instance reloads persisted config from disk.
@@ -220,10 +226,12 @@ describe("BarkPushService persistence, delivery, retry & safety", () => {
           expect(reloaded.configured).toBe(true);
           expect(reloaded.serverUrl).toBe("https://api.day.app/MyKey987654");
           expect(reloaded.updatedAt).toBe(savedUpdatedAt);
+          expect(reloaded.notificationEvents.approval).toBe(false);
 
           // Disabling with empty URL is allowed to clear configuration.
           const cleared = yield* service.saveConfig({ enabled: false, serverUrl: "" });
           expect(cleared.enabled).toBe(false);
+          expect(cleared.notificationEvents).toEqual(reloaded.notificationEvents);
           expect(cleared.configured).toBe(false);
           expect(cleared.serverUrl).toBe("");
         }).pipe(Effect.provide(layerWithOptions({ stateDir, fetchImpl: fetchMock })));
@@ -987,6 +995,7 @@ describe("MilestoneHub Bark Push dispatcher", () => {
           yield* bark.saveConfig({
             enabled: true,
             serverUrl: "https://api.day.app/ConcurrentKey1",
+            notificationEvents: LEGACY_NOTIFICATION_EVENTS,
           });
 
           // 1) A stalled request must not block subsequent pushes (even > concurrency slots).
