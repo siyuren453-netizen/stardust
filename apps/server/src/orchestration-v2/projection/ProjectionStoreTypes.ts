@@ -395,10 +395,8 @@ export interface ActiveShellIndexEntry extends Pick<
 > {
   /** False only when no run, request, work item, or watch can make the shell live. */
   readonly mayBeLive: boolean;
-  /** The latest presented run, used to retain an unhandled failed subagent without decoding it. */
-  readonly latestRunStatus?: string | null;
-  readonly latestRunFailureAtMs?: number;
-  readonly hasActiveRun?: boolean;
+  /** The full shell can present an unhandled failure from its latest or queue-blocking run. */
+  readonly mayHaveActionableFailure?: boolean;
   readonly isAssistant?: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
   readonly hasRemoteTasks: boolean;

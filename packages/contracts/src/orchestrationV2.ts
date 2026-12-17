@@ -2618,7 +2618,7 @@ export function isLiveSubagentShell(
 
 /** Whether the latest failed run still needs handling by the user. */
 export function isFailedRunActionable(input: {
-  readonly latestRunStatus: string | null | undefined;
+  readonly latestRunStatus: OrchestrationV2ShellThreadStatus | null | undefined;
   readonly latestRunFailureAtMs: number;
   readonly hasActiveRun: boolean;
   readonly settledOverride: "settled" | "active" | null | undefined;

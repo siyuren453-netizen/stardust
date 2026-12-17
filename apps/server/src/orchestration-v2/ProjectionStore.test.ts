@@ -59,6 +59,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
+import { hasSubagentShellDependents, loadSubscriberShellSnapshot } from "./ShellStream.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 
@@ -285,6 +286,106 @@ const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate
 
   return threadId;
 });
+
+it.effect("trimmed subscriber snapshots load failed children and drop them when handled", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const rootId = yield* addRolledBackRecoveryCandidate("failed-subagent");
+    const root = yield* store.getThreadProjection(rootId);
+    const now = root.updatedAt;
+    const middleId = ThreadId.make("subagent:middle");
+    const failedId = ThreadId.make("subagent:failed");
+    const idleId = ThreadId.make("subagent:idle");
+    for (const [id, parentThreadId] of [
+      [middleId, rootId],
+      [failedId, middleId],
+      [idleId, rootId],
+    ] as const) {
+      yield* store.apply({
+        id: EventId.make(`event:${id}:created`),
+        type: "thread.created",
+        threadId: id,
+        occurredAt: now,
+        payload: {
+          ...root.thread,
+          id,
+          lineage: { parentThreadId, relationshipToParent: "subagent", rootThreadId: rootId },
+        },
+      });
+    }
+    assert.isTrue(yield* hasSubagentShellDependents(sql, middleId));
+    assert.isFalse(yield* hasSubagentShellDependents(sql, failedId));
+
+    const snapshotIds = Effect.gen(function* () {
+      const { snapshot } = yield* loadSubscriberShellSnapshot({
+        sql,
+        listShellIndex: store.listActiveShellIndex(),
+        readThreads: (threadIds) =>
+          store.readShellSnapshot({
+            location: "active",
+            ...(threadIds === undefined ? {} : { threadIds }),
+          }),
+        listProjects: Effect.succeed([]),
+        latestSequence: Effect.succeed(0),
+        options: { omitIdleSubagents: true, omitOlderSettled: false },
+      });
+      return snapshot.threads.map((thread) => thread.id);
+    });
+    assert.sameMembers(yield* snapshotIds, [rootId, middleId]);
+    const run = {
+      ...root.runs[0]!,
+      id: RunId.make("run:subagent:failed"),
+      threadId: failedId,
+      status: "failed" as const,
+      completedAt: now,
+    };
+    yield* store.apply({
+      id: EventId.make("event:subagent:failed:run"),
+      type: "run.created",
+      threadId: failedId,
+      occurredAt: now,
+      payload: run,
+    });
+    assert.sameMembers(yield* snapshotIds, [rootId, middleId, failedId]);
+
+    const child = yield* store.getThreadProjection(failedId);
+    yield* store.apply({
+      id: EventId.make("event:subagent:failed:settled"),
+      type: "thread.metadata-updated",
+      threadId: failedId,
+      occurredAt: now,
+      payload: { ...child.thread, settledOverride: "settled", settledAt: now },
+    });
+    assert.sameMembers(yield* snapshotIds, [rootId, middleId]);
+
+    yield* store.apply({
+      id: EventId.make("event:subagent:failed:unsettled"),
+      type: "thread.metadata-updated",
+      threadId: failedId,
+      occurredAt: now,
+      payload: { ...child.thread, settledOverride: "active", settledAt: null },
+    });
+    assert.sameMembers(yield* snapshotIds, [rootId, middleId, failedId]);
+    const later = DateTime.add(now, { seconds: 1 });
+    yield* store.apply({
+      id: EventId.make("event:subagent:retry:run"),
+      type: "run.created",
+      threadId: failedId,
+      occurredAt: later,
+      payload: {
+        ...run,
+        id: RunId.make("run:subagent:retry"),
+        ordinal: 2,
+        status: "completed",
+        requestedAt: later,
+        startedAt: later,
+        completedAt: later,
+      },
+    });
+    assert.sameMembers(yield* snapshotIds, [rootId, middleId]);
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("routes full projection reads to readers and retains uncommitted writer state", () =>
   Effect.gen(function* () {

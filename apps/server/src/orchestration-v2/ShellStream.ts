@@ -181,17 +181,7 @@ function buildActiveShellSnapshot(input: {
 type ShellTrimRow = Pick<
   OrchestrationV2ThreadShell,
   "id" | "projectId" | "lineage" | "settledOverride" | "settledAt"
-> & {
-  readonly hasRemoteTasks?: boolean;
-  readonly status?: OrchestrationV2ThreadShell["status"];
-  readonly activityRunStatus?: OrchestrationV2ThreadShell["activityRunStatus"];
-  readonly latestRunRequestedAt?: OrchestrationV2ThreadShell["latestRunRequestedAt"];
-  readonly latestRunStartedAt?: OrchestrationV2ThreadShell["latestRunStartedAt"];
-  readonly latestRunCompletedAt?: OrchestrationV2ThreadShell["latestRunCompletedAt"];
-  readonly latestRunStatus?: string | null;
-  readonly latestRunFailureAtMs?: number;
-  readonly hasActiveRun?: boolean;
-};
+> & { readonly hasRemoteTasks?: boolean };
 
 /**
  * What a subscriber's trims read across every active row. Computed from full shells or from the
@@ -205,7 +195,6 @@ interface ShellTrimFacts {
   /** Undefined when no thread is settled, so none is older. */
   readonly olderSettledBeforeMs: number | undefined;
   readonly olderSettledCounts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
-  readonly actionableFailureSubagentIds: ReadonlySet<string>;
 }
 
 const NEWEST_SETTLED_KEPT = 25;
@@ -214,16 +203,12 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const subagentParentIds = new Set<string>();
   const subagentThreadIds = new Set<string>();
   const remoteTaskParentIds = new Set<string>();
-  const actionableFailureSubagentIds = new Set<string>();
   const settledTimes: Array<number> = [];
   for (const row of rows) {
     if (row.hasRemoteTasks === true) remoteTaskParentIds.add(row.id);
     if (row.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(row.id);
       if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
-      if (isActionableFailedShellRow(row)) {
-        actionableFailureSubagentIds.add(row.id);
-      }
     } else if (
       isListedThreadLineage(row.lineage) &&
       row.settledOverride === "settled" &&
@@ -249,27 +234,21 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
     remoteTaskParentIds,
     olderSettledBeforeMs,
     olderSettledCounts: Array.from(counts, ([projectId, count]) => ({ projectId, count })),
-    actionableFailureSubagentIds,
   };
 }
 
-function isActionableFailedShellRow(row: ShellTrimRow): boolean {
-  const failureAt =
-    row.latestRunFailureAtMs ??
-    row.latestRunCompletedAt ??
-    row.latestRunStartedAt ??
-    row.latestRunRequestedAt;
-  return isFailedRunActionable({
-    latestRunStatus: row.latestRunStatus ?? row.status,
-    latestRunFailureAtMs:
-      typeof failureAt === "number"
-        ? failureAt
-        : failureAt
-          ? DateTime.toEpochMillis(failureAt)
-          : Number.NaN,
-    hasActiveRun: row.hasActiveRun ?? row.activityRunStatus !== null,
-    settledOverride: row.settledOverride,
-    settledAtMs: row.settledAt == null ? null : DateTime.toEpochMillis(row.settledAt),
+export function isIdleSubagentShell(thread: OrchestrationV2ThreadShell): boolean {
+  if (thread.lineage.relationshipToParent !== "subagent" || isLiveSubagentShell(thread)) {
+    return false;
+  }
+  const failedAt =
+    thread.latestRunCompletedAt ?? thread.latestRunStartedAt ?? thread.latestRunRequestedAt;
+  return !isFailedRunActionable({
+    latestRunStatus: thread.latestRunId == null ? null : thread.status,
+    latestRunFailureAtMs: failedAt == null ? Number.NaN : DateTime.toEpochMillis(failedAt),
+    hasActiveRun: false,
+    settledOverride: thread.settledOverride,
+    settledAtMs: thread.settledAt == null ? null : DateTime.toEpochMillis(thread.settledAt),
   });
 }
 
@@ -287,16 +266,11 @@ function hiddenChildAncestorIds(
 
 function omitIdleSubagentShellsWith(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-  facts: Pick<
-    ShellTrimFacts,
-    "subagentParentIds" | "remoteTaskParentIds" | "actionableFailureSubagentIds"
-  >,
+  facts: Pick<ShellTrimFacts, "subagentParentIds" | "remoteTaskParentIds">,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   return threads.filter(
     (thread) =>
-      thread.lineage.relationshipToParent !== "subagent" ||
-      isLiveSubagentShell(thread) ||
-      isActionableFailedShellRow(thread) ||
+      !isIdleSubagentShell(thread) ||
       facts.subagentParentIds.has(thread.id) ||
       facts.remoteTaskParentIds.has(thread.id),
   );
@@ -341,7 +315,7 @@ function omitOlderSettledShellsWith(
 
 /**
  * Idle subagent children have no sidebar row, so clients that opt in read them from their thread
- * family instead. A child stays while it is live or the parent of another child, so the request
+ * family instead. A child stays while it is live, has an unhandled failure, or parents another child, so the request
  * and working walks over shell rows never meet a gap in a nested chain. It also stays as the
  * parent of a task in a linked environment, whose clients nest that task under it.
  */
@@ -386,7 +360,7 @@ export function omitOlderSettledShells(input: {
   return omitOlderSettledShellsWith(input, shellTrimFacts(input.threads));
 }
 
-export interface ShellSubscriberOptions {
+interface ShellSubscriberOptions {
   readonly omitIdleSubagents: boolean;
   readonly omitOlderSettled: boolean;
 }
@@ -422,7 +396,7 @@ function shellSubscriberThreadIds(
       (!options.omitIdleSubagents ||
         entry.mayBeLive ||
         entry.hasRemoteTasks ||
-        facts.actionableFailureSubagentIds.has(entry.id) ||
+        entry.mayHaveActionableFailure ||
         facts.subagentParentIds.has(entry.id)),
   );
   const ancestorIds = hiddenChildAncestorIds([
@@ -832,48 +806,56 @@ export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamIt
   });
 }
 
+/** The active dependents that keep an otherwise idle subagent in a subscriber's shell. */
+export const hasSubagentShellDependents = Effect.fn("ShellStream.hasSubagentShellDependents")(
+  function* (sql: SqlClient.SqlClient, threadId: ThreadId) {
+    const [row] = yield* sql<{ readonly has_dependents: number }>`
+      SELECT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads child
+        WHERE child.deleted_at IS NULL AND child.archived_at IS NULL
+          AND json_valid(child.payload_json)
+          AND json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+          AND json_extract(child.payload_json, '$.lineage.parentThreadId') = ${threadId}
+      ) OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_subagents task
+        WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
+          AND task.child_thread_id IS NULL
+          AND json_type(task.payload_json, '$.remoteChild') = 'object'
+      ) AS has_dependents
+    `.pipe(NodeSqliteClient.readOnly);
+    return row?.has_dependents === 1;
+  },
+);
+
 export function shellStreamItemFromThreadShell(input: {
   readonly stored: Extract<ShellApplicationEvent, { readonly event: unknown }>;
   readonly shell: OrchestrationV2ThreadShell | null;
   readonly omitIdleSubagents?: boolean;
+  readonly keepIdleSubagent?: boolean;
 }): Extract<
   OrchestrationV2ShellStreamItem,
   { readonly kind: "thread.updated" | "thread.removed" }
 > {
-  if (input.shell !== null) {
-    if (
-      input.omitIdleSubagents === true &&
-      input.shell.lineage.relationshipToParent === "subagent" &&
-      !isLiveSubagentShell(input.shell) &&
-      !isActionableFailedShellRow(input.shell)
-    ) {
-      return {
-        kind: "thread.removed",
-        sequence: input.stored.sequence,
-        location: "active",
-        threadId: input.shell.id,
-      };
-    }
-    if (input.shell.archivedAt !== null) {
-      return {
-        kind: "thread.removed",
-        sequence: input.stored.sequence,
-        location: "active",
-        threadId: input.shell.id,
-      };
-    }
+  const { shell, stored } = input;
+  if (
+    shell === null ||
+    shell.archivedAt !== null ||
+    (input.omitIdleSubagents === true &&
+      input.keepIdleSubagent !== true &&
+      isIdleSubagentShell(shell))
+  ) {
     return {
-      kind: "thread.updated",
-      sequence: input.stored.sequence,
+      kind: "thread.removed",
+      sequence: stored.sequence,
       location: "active",
-      thread: input.shell,
+      threadId: stored.event.threadId,
     };
   }
 
   return {
-    kind: "thread.removed",
-    sequence: input.stored.sequence,
+    kind: "thread.updated",
+    sequence: stored.sequence,
     location: "active",
-    threadId: input.stored.event.threadId,
+    thread: shell,
   };
 }

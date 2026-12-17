@@ -1,4 +1,4 @@
-import { pendingGuestMessageCount } from "@t3tools/contracts";
+import { isFailedRunActionable, pendingGuestMessageCount } from "@t3tools/contracts";
 import { threadErrorSummary } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../../sourceControl/threadPullRequests.ts";
 import type {
@@ -96,6 +96,21 @@ export function makeProjectionShellReads(
         AND json_extract(steer.payload_json, '$.createdBy') = 'user'
     )`;
   };
+
+  // Mirrors latestExecutedRun: the run that ended last (runRanAfter).
+  const lastExecutedRunId = sql`(
+    SELECT candidate.run_id
+    FROM orchestration_v2_projection_runs candidate
+    WHERE candidate.thread_id = t.thread_id
+      AND candidate.status <> 'queued'
+      AND NOT (
+        candidate.status = 'cancelled'
+        AND json_extract(candidate.payload_json, '$.startedAt') IS NULL
+      )
+    ORDER BY candidate.completed_at IS NULL DESC, candidate.completed_at DESC,
+      candidate.ordinal DESC, candidate.run_id DESC
+    LIMIT 1
+  )`;
 
   const selectShellThreadRows = (
     threadId?: ThreadId,
@@ -294,20 +309,8 @@ export function makeProjectionShellReads(
           )
           LEFT JOIN orchestration_v2_projection_runs presented
             ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
-          LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = (
-            SELECT candidate.run_id
-            FROM orchestration_v2_projection_runs candidate
-            WHERE candidate.thread_id = t.thread_id
-              AND candidate.status <> 'queued'
-              AND NOT (
-                candidate.status = 'cancelled'
-                AND json_extract(candidate.payload_json, '$.startedAt') IS NULL
-              )
-            -- latestExecutedRun: the run that ended last (runRanAfter).
-            ORDER BY candidate.completed_at IS NULL DESC, candidate.completed_at DESC,
-              candidate.ordinal DESC, candidate.run_id DESC
-            LIMIT 1
-          ) AND blocked.status = 'failed'
+          LEFT JOIN orchestration_v2_projection_runs blocked
+            ON blocked.run_id = ${lastExecutedRunId} AND blocked.status = 'failed'
           WHERE ${includeDeleted ? sql`1 = 1` : sql`t.deleted_at IS NULL`}${
             listedOnly
               ? sql` AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
@@ -1269,9 +1272,8 @@ export function makeProjectionShellReads(
       readonly pinned_at: string | null;
       readonly pin_order_key: string | null;
       readonly snoozed_until: string | null;
-      readonly latest_run_status: string | null;
       readonly latest_run_failure_at: string | null;
-      readonly has_active_run: number;
+      readonly blocking_failure_at: string | null;
       readonly may_be_live: number;
       readonly has_remote_tasks: number;
       readonly is_assistant: number;
@@ -1289,17 +1291,15 @@ export function makeProjectionShellReads(
         ${indexedField("$.pinnedAt")} AS pinned_at,
         ${indexedField("$.pinOrderKey")} AS pin_order_key,
         ${indexedField("$.snoozedUntil")} AS snoozed_until,
-        presented.status AS latest_run_status,
-        COALESCE(presented.completed_at, json_extract(presented.payload_json, '$.startedAt'), presented.requested_at)
-          AS latest_run_failure_at,
-        t.thread_id IN (
-          SELECT active_run.thread_id FROM orchestration_v2_projection_runs active_run
-          WHERE active_run.status IN ('preparing', 'starting', 'running', 'waiting')
-            AND NOT ${isSilentShellRun("active_run")}
-        ) AS has_active_run,
+        CASE WHEN presented.status = 'failed' THEN
+          COALESCE(presented.completed_at, json_extract(presented.payload_json, '$.startedAt'), presented.requested_at, '')
+        END AS latest_run_failure_at,
+        CASE WHEN blocked.status = 'failed' THEN
+          COALESCE(blocked.completed_at, json_extract(blocked.payload_json, '$.startedAt'), blocked.requested_at, '')
+        END AS blocking_failure_at,
         -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
         -- and pending background work. Each source is one list for the whole read, found
-        -- through its partial index, so finished threads cost no lookups.
+        -- through its partial index.
         (
           t.thread_id IN (
             SELECT r.thread_id FROM orchestration_v2_projection_runs r
@@ -1345,32 +1345,53 @@ export function makeProjectionShellReads(
             AND json_type(subagent.payload_json, '$.remoteChild') = 'object'
         ) AS has_remote_tasks
       FROM orchestration_v2_projection_threads t
-      LEFT JOIN orchestration_v2_projection_runs presented
-        ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
+      LEFT JOIN orchestration_v2_projection_runs presented ON presented.run_id = CASE
+        WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+          AND ${indexedField("$.settledOverride")} IS NOT 'settled'
+        THEN ${presentedShellRunId(sql.literal("t.thread_id"))}
+      END
+      LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = CASE
+        WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+          AND ${indexedField("$.settledOverride")} IS NOT 'settled'
+        THEN ${lastExecutedRunId}
+      END
       WHERE t.deleted_at IS NULL
         AND t.archived_at IS NULL
       ORDER BY t.updated_at ASC, t.thread_id ASC
     `;
-    return rows.map((row): ActiveShellIndexEntry => ({
-      id: ThreadId.make(row.thread_id),
-      projectId: ProjectId.make(row.project_id),
-      lineage: shellIndexLineage(row),
-      settledOverride:
+    return rows.map((row): ActiveShellIndexEntry => {
+      const settledOverride =
         row.settled_override === "settled" || row.settled_override === "active"
           ? row.settled_override
-          : null,
-      settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
-      pinnedAt: row.pinned_at === null ? null : DateTime.makeUnsafe(row.pinned_at),
-      pinOrderKey: row.pin_order_key,
-      snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
-      latestRunStatus: row.latest_run_status,
-      latestRunFailureAtMs:
-        row.latest_run_failure_at === null ? Number.NaN : Date.parse(row.latest_run_failure_at),
-      hasActiveRun: row.has_active_run === 1,
-      mayBeLive: row.may_be_live === 1,
-      hasRemoteTasks: row.has_remote_tasks === 1,
-      isAssistant: row.is_assistant === 1,
-    }));
+          : null;
+      const settledAt = row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at);
+      const failureIsActionable = (at: string | null) =>
+        at !== null &&
+        isFailedRunActionable({
+          latestRunStatus: "failed",
+          latestRunFailureAtMs: Date.parse(at),
+          hasActiveRun: false,
+          settledOverride,
+          settledAtMs: settledAt === null ? null : DateTime.toEpochMillis(settledAt),
+        });
+      return {
+        id: ThreadId.make(row.thread_id),
+        projectId: ProjectId.make(row.project_id),
+        lineage: shellIndexLineage(row),
+        settledOverride,
+        settledAt,
+        pinnedAt: row.pinned_at === null ? null : DateTime.makeUnsafe(row.pinned_at),
+        pinOrderKey: row.pin_order_key,
+        snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
+        mayHaveActionableFailure:
+          row.may_be_live !== 1 &&
+          (failureIsActionable(row.latest_run_failure_at) ||
+            failureIsActionable(row.blocking_failure_at)),
+        mayBeLive: row.may_be_live === 1,
+        hasRemoteTasks: row.has_remote_tasks === 1,
+        isAssistant: row.is_assistant === 1,
+      };
+    });
   }, Effect.mapError(shellSnapshotReadError));
 
   const listActiveThreads = Effect.fn("ProjectionStore.listActiveThreads")(function* (

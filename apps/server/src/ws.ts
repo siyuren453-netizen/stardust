@@ -149,6 +149,8 @@ import {
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
+  hasSubagentShellDependents,
+  isIdleSubagentShell,
   dedupeShellEnrichment,
   loadOlderSettledThreadsPage,
   loadShellSnapshotParts,
@@ -1227,10 +1229,18 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               batchedShells === null
                 ? yield* threadManagement.getThreadShell(threadId)
                 : (batchedShells.get(threadId) ?? null);
+            const omitIdleSubagents = input.omitIdleSubagents === true;
+            const keepIdleSubagent =
+              omitIdleSubagents &&
+              shell !== null &&
+              shell.archivedAt === null &&
+              isIdleSubagentShell(shell) &&
+              (yield* hasSubagentShellDependents(sql, shell.id));
             return shellStreamItemFromThreadShell({
               stored,
               shell,
-              omitIdleSubagents: input.omitIdleSubagents === true,
+              omitIdleSubagents,
+              keepIdleSubagent,
             });
           }),
         { concurrency: 8 },
@@ -1346,7 +1356,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       }
 
       subagentThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds());
-
       const loaded = yield* loadProjectMetadataSnapshot(highWater);
       // Read before replying: the range is budgeted above, and a prune pass during the read
       // publishes its boundary first, so the recheck below catches deleted rows.

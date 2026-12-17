@@ -5,7 +5,7 @@ import type {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -28,6 +28,7 @@ import {
   shellStreamItemsFromInitialSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
+  type ShellApplicationEvent,
 } from "./ShellStream.ts";
 
 const emptyShellSnapshot = {
@@ -217,38 +218,14 @@ describe("omitIdleSubagentShells", () => {
     ).toBe(false);
   });
 
-  it("keeps an unhandled failed child, then drops it when settled or rerun", () => {
-    const failed = row("failed", "root", {
-      status: "failed",
-      latestRunCompletedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
-      settledAt: null,
-      settledOverride: null,
-    });
-    expect(omitIdleSubagentShells([row("root", null), failed]).map((thread) => thread.id)).toEqual([
-      "root",
-      "failed",
-    ]);
-    const settled = { ...failed, settledAt: DateTime.makeUnsafe("2026-09-01T01:00:00Z") };
-    expect(omitIdleSubagentShells([row("root", null), settled]).map((thread) => thread.id)).toEqual(
-      ["root"],
-    );
-    const rerun = {
-      ...failed,
-      status: "completed" as const,
-      latestRunCompletedAt: DateTime.makeUnsafe("2026-09-01T02:00:00Z"),
-    };
-    expect(omitIdleSubagentShells([row("root", null), rerun]).map((thread) => thread.id)).toEqual([
-      "root",
-    ]);
-  });
-
   it("applies the failed-child trim to incremental shell events", () => {
-    const stored = {
-      sequence: 3,
-      event: { threadId: "failed" },
-    } as Extract<import("./ShellStream.ts").ShellApplicationEvent, { readonly event: unknown }>;
+    const stored = { sequence: 3, event: { threadId: ThreadId.make("failed") } } satisfies Extract<
+      ShellApplicationEvent,
+      { readonly event: unknown }
+    >;
     const failed = row("failed", "root", {
       status: "failed",
+      latestRunId: RunId.make("run:failed"),
       latestRunCompletedAt: DateTime.makeUnsafe("2026-09-01T00:00:00Z"),
     });
     expect(
@@ -261,6 +238,18 @@ describe("omitIdleSubagentShells", () => {
         omitIdleSubagents: true,
       }),
     ).toMatchObject({ kind: "thread.removed", threadId: "failed" });
+    const completed = { ...failed, status: "completed" as const };
+    expect(
+      shellStreamItemFromThreadShell({ stored, shell: completed, omitIdleSubagents: true }),
+    ).toMatchObject({ kind: "thread.removed", threadId: "failed" });
+    expect(
+      shellStreamItemFromThreadShell({
+        stored,
+        shell: completed,
+        omitIdleSubagents: true,
+        keepIdleSubagent: true,
+      }),
+    ).toMatchObject({ kind: "thread.updated", thread: completed });
   });
 });
 
