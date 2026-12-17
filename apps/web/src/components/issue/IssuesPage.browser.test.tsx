@@ -5,10 +5,13 @@ import {
   type IssueListResult,
 } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { testUiLocale } from "../../../test/uiLocale";
 
 const selectedIssue = {
   who: "all",
@@ -24,6 +27,9 @@ const state = vi.hoisted(() => ({
   search: {} as Partial<typeof selectedIssue>,
   answers: [] as ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
   refresh: vi.fn(),
+  error: null as string | null,
+  retry: vi.fn(),
+  loadPage: vi.fn(),
 }));
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
@@ -55,15 +61,16 @@ vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
 }));
+vi.mock(import("~/state/use-atom-command"), () => ({ useAtomCommand: () => state.loadPage }));
 vi.mock(import("~/state/issues"), async (original) => ({
   ...(await original()),
   useIssueList: (() => ({
     answers: state.answers,
     isPending: false,
-    error: null,
+    error: state.error,
     refresh: state.refresh,
     reload: () => {},
-    retry: () => {},
+    retry: state.retry,
   })) as never,
 }));
 
@@ -79,6 +86,9 @@ function setup() {
   state.search = selectedIssue;
   state.answers = [];
   state.refresh.mockReset();
+  state.error = null;
+  state.retry.mockReset();
+  state.loadPage.mockReset();
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
 }
 
@@ -177,4 +187,145 @@ it("shows one sign-in prompt for GitHub and recovers after retrying the list", a
   await screen.rerender(<IssuesPage />);
   await expect.element(screen.getByRole("button", { name: /Fix the example/ })).toBeVisible();
   await expect.element(prompt).not.toBeInTheDocument();
+});
+
+it("shows a failed tracker once even when its project error lands in a different group", async () => {
+  setup();
+  using _locale = testUiLocale("zh-CN");
+  state.search = { who: "all", status: "open" };
+  const environmentId = EnvironmentId.make("env-1");
+  const detail = "Linear rejected the API key.";
+  const tracker = {
+    tracker: IssueTrackerKind.make("linear"),
+    host: "linear.app",
+    projectCount: 1,
+    capabilities: null,
+    configured: false,
+    detail,
+  };
+  state.answers = [
+    [
+      environmentId,
+      {
+        viewers: {},
+        trackers: [
+          {
+            ...tracker,
+            tracker: IssueTrackerKind.make("github"),
+            host: "github.com",
+            configured: true,
+            detail: null,
+          },
+          tracker,
+        ],
+        errors: [{ projectId: ProjectId.make("web"), projectTitle: "Web", message: detail }],
+        entries: [],
+        nextCursors: {},
+      },
+    ],
+  ];
+  await using screen = await render(<IssuesPage />);
+  expect(screen.getByText(detail, { exact: true }).elements()).toHaveLength(0);
+  expect(screen.getByText(/Linear 不接受/).elements()).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "打开设置", exact: true }));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/settings/source-control",
+    search: { machine: environmentId },
+    hash: "issue-trackers",
+  });
+  await userEvent.click(screen.getByRole("button", { name: "重试", exact: true }));
+  expect(state.refresh).toHaveBeenCalledOnce();
+});
+
+it("offers project settings when no project has an issue source", async () => {
+  setup();
+  state.search = { who: "all", status: "open" };
+  await using screen = await render(<IssuesPage />);
+  await userEvent.click(screen.getByRole("button", { name: "Project settings" }));
+  expect(state.navigate).toHaveBeenCalledWith(
+    expect.objectContaining({ to: "/settings/projects" }),
+  );
+});
+
+it("retries a failed read even if another environment returned no sources", async () => {
+  setup();
+  state.search = { who: "all", status: "open" };
+  state.error =
+    "Issue operation listProjects failed: The project's issue tracker binding could not be read.";
+  state.answers = [
+    [
+      EnvironmentId.make("other"),
+      {
+        viewers: {},
+        trackers: [],
+        errors: [],
+        entries: [],
+        nextCursors: {},
+      },
+    ],
+  ];
+  await using screen = await render(<IssuesPage />);
+  expect(screen.getByText(state.error).elements()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Project settings" }).elements()).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+  expect(state.retry).toHaveBeenCalledOnce();
+});
+
+it("only marks the failed source for retry when loading more", async () => {
+  setup();
+  state.search = { who: "all", status: "open" };
+  state.answers = [
+    [
+      EnvironmentId.make("env-1"),
+      {
+        viewers: {},
+        trackers: ["github", "gitlab"].map((kind) => ({
+          tracker: IssueTrackerKind.make(kind),
+          host: kind + ".com",
+          projectCount: 1,
+          capabilities: null,
+          configured: true,
+          detail: null,
+        })),
+        errors: [],
+        entries: [],
+        nextCursors: { "github.com org/web": "abc", "gitlab.com org/api": "2" },
+      },
+    ],
+  ];
+  state.loadPage.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("Failed to fetch"))));
+  await using screen = await render(<IssuesPage />);
+  await userEvent.click(screen.getByRole("button", { name: "Load more" }).first());
+  expect(screen.getByRole("button", { name: "Retry", exact: true }).elements()).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Load more" }).elements()).toHaveLength(1);
+  expect(screen.getByText("Failed to fetch").elements()).toHaveLength(0);
+  state.loadPage.mockResolvedValue(
+    AsyncResult.success({
+      viewers: {},
+      trackers: [],
+      errors: [],
+      entries: [],
+      nextCursors: {},
+    }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+  expect(state.loadPage.mock.calls[1]?.[0].input.cursors).toEqual({ "github.com org/web": "abc" });
+  expect(screen.getByRole("button", { name: "Retry", exact: true }).elements()).toHaveLength(0);
+});
+
+it("distinguishes connection permissions from a tracker account and keeps unknown errors", async () => {
+  setup();
+  using _locale = testUiLocale("zh-CN");
+  state.search = { who: "all", status: "open" };
+  state.error = "The authenticated token is missing required scope: orchestration:read.";
+  await using screen = await render(<IssuesPage />);
+  await expect.element(screen.getByText(/没有读取议题的权限/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "打开设置", exact: true }));
+  expect(state.navigate).toHaveBeenCalledWith({ to: "/settings/connections" });
+  state.error = "Unexpected custom tracker error";
+  await screen.rerender(<IssuesPage />);
+  await expect.element(screen.getByText(state.error)).toBeVisible();
+  expect(screen.getByRole("button", { name: "打开设置" }).elements()).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", { name: "重试", exact: true }));
+  expect(state.retry).toHaveBeenCalledOnce();
 });
