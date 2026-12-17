@@ -8,7 +8,7 @@ import {
   issueTrackerKey,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
-import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import type {
   EnvironmentId,
@@ -56,12 +56,12 @@ import {
 } from "~/components/pullRequest/PullRequestListFilters";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
+import { describeIssueError, issueNotices } from "./issueListErrors";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
 import { SavedViewsMenu } from "~/components/SavedViewsMenu";
 import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactFilterMenu";
-import { PullRequestsUnavailableState } from "~/components/pullRequest/PullRequestsUnavailableState";
 import { RightPanelTabs } from "~/components/RightPanelTabs";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
@@ -134,8 +134,9 @@ const SORT_OPTIONS = [
   },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueListSort>>;
 
+type IssuePage = HeldIssuePage & { failuresByHost: ReadonlyMap<string, string> };
+
 const PAGE_SIZE = 50;
-const GITHUB_AUTH_REQUIRED = "GitHub authentication is unavailable. Sign in and retry.";
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
@@ -185,7 +186,7 @@ function hostOptionsFor(
             unavailable:
               tracker.detail === null
                 ? resolve(msg("Unavailable"))
-                : issueTrackerDetailText(tracker.detail, resolve),
+                : describeIssueError(tracker.detail, resolve).message,
           }),
     })),
   ];
@@ -237,7 +238,7 @@ export function IssuesPage() {
       );
   const list = useIssueList(targets);
 
-  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
+  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, IssuePage>>(new Map());
   const held = holdIssuePages(list.answers, pages);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
@@ -246,27 +247,30 @@ export function IssuesPage() {
     const page = held.get(environmentId);
     const cursors = page ? issueCursorsForHost(page.nextCursors, host) : {};
     if (!page || Object.keys(cursors).length === 0 || loadingMore !== null) return;
-    setLoadingMore(`${environmentId} ${host}`);
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
     if (!input) return;
+    setLoadingMore(`${environmentId} ${host}`);
     const result = await loadPage({ environmentId, input: { ...input, cursors } });
     setLoadingMore(null);
-    const failure = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
+    const failuresByHost = new Map(
+      pages.get(environmentId)?.answer === page.answer
+        ? pages.get(environmentId)?.failuresByHost
+        : undefined,
+    );
+    if (result._tag === "Failure") {
+      failuresByHost.set(
+        host,
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("The next page failed.")),
+      );
+    } else {
+      failuresByHost.delete(host);
+    }
     setPages((current) => {
       const next = new Map(current);
-      next.set(
-        environmentId,
-        continueIssuePage(
-          page,
-          result._tag === "Failure"
-            ? {
-                failure:
-                  failure instanceof Error ? failure.message : m(msg("The next page failed.")),
-              }
-            : result.value,
-          cursors,
-        ),
-      );
+      next.set(environmentId, {
+        ...(result._tag === "Failure" ? page : continueIssuePage(page, result.value, cursors)),
+        failuresByHost,
+      });
       return next;
     });
   };
@@ -314,29 +318,10 @@ export function IssuesPage() {
         )
       : held;
   const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated").map(
-    (group) => {
-      const authEnvironments = new Set<EnvironmentId>();
-      if (group.tracker.tracker === "github") {
-        const trackerKey = issueTrackerKey(group.tracker);
-        for (const [environmentId, page] of shown) {
-          if (
-            page.answer.trackers.some(
-              (tracker) =>
-                tracker.detail === GITHUB_AUTH_REQUIRED && issueTrackerKey(tracker) === trackerKey,
-            )
-          ) {
-            authEnvironments.add(environmentId);
-          }
-        }
-        for (const error of group.errors) {
-          if (error.message === GITHUB_AUTH_REQUIRED) authEnvironments.add(error.environmentId);
-        }
-      }
-      return { ...group, authEnvironments };
-    },
+    (group) => ({ ...group, notices: issueNotices(group, shown, resolve) }),
   );
-  const waitingForSignIn =
-    groups.some((group) => group.authEnvironments.size > 0) &&
+  const waitingForSetup =
+    groups.some((group) => group.notices.some((notice) => notice.settings)) &&
     groups.every((group) => !group.tracker.configured);
   // Restarting an in-flight read loses the scopes already loaded.
   useLiveRefresh(
@@ -346,7 +331,7 @@ export function IssuesPage() {
     {
       key: JSON.stringify(targets),
       // Keep a failed listing visible until retry, while still refreshing any readable trackers.
-      enabled: list.error === null && !waitingForSignIn,
+      enabled: list.error === null && !waitingForSetup,
     },
   );
   const filterScopes = issueFilterScopes(
@@ -532,25 +517,95 @@ export function IssuesPage() {
     return () => document.removeEventListener("keydown", onRightPanelKeyDown);
   }, []);
 
-  // Every writable scope the workspace has, for the composer.
-
   const showTracker = groups.length > 1;
-  const noneAnswered = list.answers.length === 0;
+  const listProblem = list.error ? describeIssueError(list.error, resolve) : null;
+  const listError = listProblem?.message;
+  const settingsButtons = (
+    settings: ReturnType<typeof describeIssueError>["settings"],
+    environmentIds: readonly EnvironmentId[],
+  ) => {
+    if (!settings) return null;
+    if (settings === "connections") {
+      return (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => void navigate({ to: "/settings/connections" })}
+        >
+          {gt("Open settings")}
+        </Button>
+      );
+    }
+    const hash =
+      settings === "issue-trackers" || settings === "source-control"
+        ? settings
+        : sourceControlHostSettingsSearchId(settings);
+    return environmentIds.map((environmentId) => {
+      const label = environmentLabels.get(environmentId);
+      return (
+        <Button
+          key={environmentId}
+          size="xs"
+          variant="outline"
+          onClick={() =>
+            void navigate({
+              to: "/settings/source-control",
+              search: { machine: environmentId },
+              hash,
+            })
+          }
+        >
+          {environmentIds.length > 1 && label ? (
+            <T>
+              Open settings for <Var>{label}</Var>
+            </T>
+          ) : (
+            gt("Open settings")
+          )}
+        </Button>
+      );
+    });
+  };
 
-  const listBody: ReactNode = !issuesSupported ? (
-    <PullRequestsUnavailableState
-      title={gt("Issues unavailable")}
-      error={gt("Update this environment's Stardust server to browse issues.")}
-    />
-  ) : noneAnswered && list.isPending ? (
+  const loadingList = issuesSupported && list.answers.length === 0 && list.isPending;
+  const targetIds = targets.map((target) => target.environmentId);
+  const listAction = settingsButtons(
+    issuesSupported ? listProblem?.settings : "connections",
+    targetIds,
+  );
+  const listBody: ReactNode = loadingList ? (
     <PullRequestListGhost />
-  ) : noneAnswered && list.error ? (
-    <PullRequestsUnavailableState
-      title={gt("Could not load issues")}
-      error={list.error}
-      onRetry={list.retry}
-      refreshing={list.isPending}
-    />
+  ) : !issuesSupported || (groups.length === 0 && listError) ? (
+    <Empty>
+      <EmptyMedia variant="icon">
+        <IssueGlyph.issue />
+      </EmptyMedia>
+      <EmptyHeader>
+        <EmptyTitle>
+          {issuesSupported ? gt("Could not load issues") : gt("Issues unavailable")}
+        </EmptyTitle>
+        <EmptyDescription>
+          {issuesSupported
+            ? listError
+            : gt("Update this environment's Stardust server to browse issues.")}
+        </EmptyDescription>
+      </EmptyHeader>
+      <div className="flex flex-wrap justify-center gap-2">
+        {listAction}
+        {issuesSupported && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={list.retry}
+            disabled={list.isPending}
+            aria-busy={list.isPending}
+          >
+            <RefreshIcon size="sm" refreshing={list.isPending} />
+            <T>Retry</T>
+          </Button>
+        )}
+      </div>
+    </Empty>
   ) : everyProjectHidden ? (
     <Empty>
       <EmptyMedia variant="icon">
@@ -573,24 +628,45 @@ export function IssuesPage() {
         <IssueGlyph.issue />
       </EmptyMedia>
       <EmptyHeader>
-        <EmptyTitle>
-          <T>No trackers to read</T>
-        </EmptyTitle>
+        <EmptyTitle>{gt("No issue sources found")}</EmptyTitle>
         <EmptyDescription>
-          <T>Add a project whose remote is on a supported tracker.</T>
+          {chosenHost
+            ? gt("No visible project uses this issue source. Try showing all sources.")
+            : gt(
+                "Add a project with a supported repository or link a project to a Linear team in settings.",
+              )}
         </EmptyDescription>
       </EmptyHeader>
+      <EmptyContent>
+        {chosenHost ? (
+          <Button variant="outline" onClick={() => updateSearch({ host: undefined })}>
+            {gt("Show all sources")}
+          </Button>
+        ) : (
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => void navigate({ to: "/settings/projects" })}
+            >
+              {gt("Project settings")}
+            </Button>
+            {settingsButtons("issue-trackers", targetIds)}
+          </div>
+        )}
+      </EmptyContent>
     </Empty>
   ) : (
     <div className="flex flex-col gap-6">
-      {list.error ? (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
+      {listError ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
           <span>
             <T>
-              <Var>{list.error}</Var> Showing the issues that loaded.
+              <Var>{listError}</Var> Showing the issues that loaded.
             </T>
           </span>
-          <Button size="xs" variant="outline" onClick={list.retry}>
+          {listAction}
+          <Button size="xs" variant="outline" onClick={list.retry} disabled={list.isPending}>
             <T>Retry</T>
           </Button>
         </div>
@@ -613,74 +689,33 @@ export function IssuesPage() {
                 })}
               </span>
             </h2>
-            {group.authEnvironments.size > 0 ? (
-              <div className="flex flex-col gap-2 px-3 py-2">
-                <p role="status" className="text-sm text-muted-foreground">
-                  <T>Sign in to GitHub in settings, then retry to load issues.</T>
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {[...group.authEnvironments].map((environmentId) => {
-                    const label = environmentLabels.get(environmentId);
-                    return (
-                      <Button
-                        key={environmentId}
-                        size="xs"
-                        variant="outline"
-                        onClick={() =>
-                          void navigate({
-                            to: "/settings/source-control",
-                            search: { machine: environmentId },
-                            hash: sourceControlHostSettingsSearchId("github"),
-                          })
-                        }
-                      >
-                        {label && group.authEnvironments.size > 1 ? (
-                          <T>
-                            Open settings for <Var>{label}</Var>
-                          </T>
-                        ) : (
-                          gt("Open settings")
-                        )}
-                      </Button>
-                    );
-                  })}
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={list.refresh}
-                    disabled={list.isPending}
-                    aria-busy={list.isPending}
-                  >
-                    <T>Retry</T>
-                  </Button>
+            {group.notices.map(({ message, environments, projects: affected, settings }) =>
+              message === listError ? null : (
+                <div key={message} className="flex flex-col gap-2 px-3 py-2">
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {affected.size > 0
+                      ? gt("{projects}: {message}", {
+                          projects: [...affected].join(", "),
+                          message,
+                        })
+                      : message}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {settingsButtons(settings, [...environments])}
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={list.refresh}
+                      disabled={list.isPending}
+                      aria-busy={list.isPending}
+                    >
+                      <T>Retry</T>
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            ) : null}
-            {!group.tracker.configured && group.tracker.detail !== GITHUB_AUTH_REQUIRED ? (
-              <p className="px-3 text-sm text-muted-foreground">
-                {group.tracker.detail === null
-                  ? gt("This tracker cannot be read right now.")
-                  : issueTrackerDetailText(group.tracker.detail, resolve)}
-              </p>
-            ) : null}
-            {group.errors
-              .filter(
-                (error) =>
-                  !group.authEnvironments.has(error.environmentId) ||
-                  error.message !== GITHUB_AUTH_REQUIRED,
-              )
-              .map((error) => (
-                <p
-                  key={`${error.environmentId}:${error.projectTitle}`}
-                  className="px-3 text-xs text-destructive"
-                >
-                  {error.projectTitle}: {error.message}
-                </p>
-              ))}
-            {group.tracker.configured &&
-            group.rows.length === 0 &&
-            group.errors.length === 0 &&
-            group.authEnvironments.size === 0 ? (
+              ),
+            )}
+            {group.tracker.configured && group.rows.length === 0 && group.notices.length === 0 ? (
               <p className="px-3 text-sm text-muted-foreground">
                 {debouncedQuery ? (
                   <T>Nothing matches that.</T>
@@ -714,11 +749,22 @@ export function IssuesPage() {
               );
             })}
             {group.more.map((environmentId) => {
-              const moreFailure = held.get(environmentId)?.moreFailure ?? null;
+              const page = pages.get(environmentId);
+              const failure =
+                page?.answer === held.get(environmentId)?.answer
+                  ? page?.failuresByHost.get(group.tracker.host)
+                  : undefined;
+              const moreProblem = failure ? describeIssueError(failure, resolve) : null;
+              const moreFailure = moreProblem?.message;
               return (
                 <Fragment key={environmentId}>
-                  {moreFailure === null ? null : (
-                    <p className="px-3 text-xs text-destructive">{moreFailure}</p>
+                  {!moreFailure ||
+                  moreFailure === listError ||
+                  group.notices.some((notice) => notice.message === moreFailure) ? null : (
+                    <div className="flex flex-wrap items-center gap-2 px-3">
+                      <p className="text-xs text-destructive">{moreFailure}</p>
+                      {settingsButtons(moreProblem?.settings, [environmentId])}
+                    </div>
                   )}
                   <Button
                     size="sm"
@@ -729,7 +775,7 @@ export function IssuesPage() {
                   >
                     {loadingMore === `${environmentId} ${group.tracker.host}` ? (
                       <T>Loading…</T>
-                    ) : moreFailure === null ? (
+                    ) : !moreFailure ? (
                       <T>Load more</T>
                     ) : (
                       <T>Retry</T>
