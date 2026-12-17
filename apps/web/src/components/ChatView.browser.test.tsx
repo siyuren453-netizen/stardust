@@ -240,6 +240,20 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
     .getByTestId("composer-editor")
     .element()
     .closest<HTMLElement>('[data-slot="composer-host"]')!;
+  const checkControlOrder = () => {
+    const agent = page.getByRole("button", { name: "Choose agent" }).element();
+    const permissions = host.querySelector("[data-composer-perm-mode]")!;
+    const model = host.querySelector("[data-chat-provider-model-picker]")!;
+    expect(agent.getBoundingClientRect().right).toBeLessThanOrEqual(
+      permissions.getBoundingClientRect().left,
+    );
+    expect(permissions.getBoundingClientRect().right).toBeLessThanOrEqual(
+      model.getBoundingClientRect().left,
+    );
+  };
+  await page.viewport(1440, 812);
+  await vi.waitFor(checkControlOrder);
+  await page.viewport(906, 812);
   host.style.width = "320px";
   await vi.waitFor(() => {
     const name = host.querySelector<HTMLElement>("[data-model-chip-middot]")!;
@@ -247,6 +261,7 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
     expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
     const effort = host.querySelector<HTMLElement>("[data-v9-cosmic-tier-pill]")!;
     expect(effort).toHaveTextContent("High");
+    checkControlOrder();
     const trigger = name.closest("button")!;
     for (const target of [name, effort]) {
       const { x, y, width, height } = target.getBoundingClientRect();
