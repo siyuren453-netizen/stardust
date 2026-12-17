@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { readableOnLightCode, readableSyntaxColor } from "./readableSyntaxTheme";
+import {
+  readableOnDarkCode,
+  readableOnLightCode,
+  readableSyntaxColor,
+} from "./readableSyntaxTheme";
 
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((start) => {
@@ -11,7 +15,11 @@ function luminance(hex: string): number {
 }
 
 function contrast(foreground: string, background: string): number {
-  return (luminance(background) + 0.05) / (luminance(foreground) + 0.05);
+  const foregroundLuminance = luminance(foreground);
+  const backgroundLuminance = luminance(background);
+  return foregroundLuminance > backgroundLuminance
+    ? (foregroundLuminance + 0.05) / (backgroundLuminance + 0.05)
+    : (backgroundLuminance + 0.05) / (foregroundLuminance + 0.05);
 }
 
 // pierre-light's faintest syntax colors: yellow, cyan, orange, teal, green, pink.
@@ -49,5 +57,18 @@ describe("readableOnLightCode", () => {
   it("keeps an alpha suffix and ignores non-hex values", () => {
     expect(readableOnLightCode("#d5a91080")).toMatch(/80$/);
     expect(readableOnLightCode("var(--x)")).toBe("var(--x)");
+  });
+});
+
+describe("readableOnDarkCode", () => {
+  it("brings pierre-dark comments to 4.5:1 on the dark code background", () => {
+    const readable = readableOnDarkCode("#737373");
+    expect(readable).not.toBe("#737373");
+    expect(contrast(readable, "#171717")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(readable, "#0a0a0a")).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps readable colors unchanged", () => {
+    expect(readableOnDarkCode("#a3a3a3")).toBe("#a3a3a3");
   });
 });
