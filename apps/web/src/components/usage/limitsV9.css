@@ -209,7 +209,7 @@ html:root[data-theme-id="stardust"] [data-lv9-root] {
   padding: 0 10px;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   background: var(--fill);
   color: var(--fg);
   white-space: nowrap;
@@ -273,7 +273,7 @@ html:root[data-theme-id="stardust"] [data-lv9-root] {
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
@@ -478,7 +478,7 @@ html:root[data-theme-id] [data-lv9-root][data-lv9~="vessel-outer"] .usage-rings 
   justify-content: center;
   white-space: nowrap;
   font-size: 12px;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--fg);
   line-height: 1;
@@ -721,7 +721,7 @@ html:root[data-theme-id]
 }
 [data-lv9-root] [data-lv9~="mini-orb"] [data-lv9~="orb-val"] {
   font-size: 12px;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: -0.02em;
 }
 [data-lv9-root] [data-lv9~="flip-icon-btn"] {
@@ -779,7 +779,7 @@ html:root[data-theme-id]
 }
 [data-lv9-root] [data-lv9~="cap-row-val"] [data-lv9~="cap-row-next"] {
   color: var(--ok-text, var(--ok));
-  font-weight: 650;
+  font-weight: 600;
 }
 [data-lv9-root] [data-lv9~="optical-meter"] {
   position: relative;
@@ -1253,7 +1253,7 @@ html:root[data-theme-id]
   padding: 0 12px;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
   background: var(--ac);
   color: var(--v9-on-ac);
   white-space: nowrap;
@@ -1516,7 +1516,7 @@ html:root[data-theme-id]
 }
 [data-lv9-root] [data-lv9~="orbit-figure"] {
   font-size: 20px;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: -0.03em;
 }
 [data-lv9-root] [data-lv9~="orbit-caption"] {
