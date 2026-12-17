@@ -122,6 +122,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   popupAlign?: "start" | "end";
   triggerClassName?: string;
   triggerLabel?: string;
+  showActiveAgent?: boolean;
   triggerAriaLabel?: string;
   onOpenChange?: (open: boolean) => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
@@ -191,6 +192,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const useChip = Boolean(
     props.isComposerOwned &&
     (!props.splitComposerTrigger || props.compact) &&
+    !props.showActiveAgent &&
     !props.selectedModels &&
     !props.triggerLabel,
   );
@@ -341,7 +343,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     .filter(Boolean)
     .join(" · ");
 
-  const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
+  const triggerText =
+    props.triggerLabel ??
+    (props.showActiveAgent && activeEntry
+      ? `${activeEntry.displayName} · ${multipleLabel ?? triggerTitle}`
+      : (multipleLabel ?? triggerTitle));
   const triggerTextProps = {
     className: cn(
       "min-w-0 overflow-hidden truncate",
@@ -452,7 +458,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             data-stardust-model-chip={useChip || undefined}
             aria-description={useChip ? triggerTooltipContent : undefined}
             aria-label={[
-              props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
+              props.triggerAriaLabel ??
+                props.triggerLabel ??
+                (props.showActiveAgent ? triggerText : (allModelNames ?? triggerLabel)),
               props.triggerDetail ?? null,
             ]
               .filter(Boolean)
