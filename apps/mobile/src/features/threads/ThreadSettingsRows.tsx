@@ -22,7 +22,8 @@ export function ModelRow(props: ModelRowProps) {
   return (
     <ModelRowContent
       {...props}
-      labelNumberOfLines={1}
+      minimumHeight={52}
+      selectedClassName={props.selected ? "bg-primary/10" : undefined}
       trailingSelection={<SelectedCheckmark selected={props.selected} />}
     />
   );

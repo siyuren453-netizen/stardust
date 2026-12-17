@@ -1063,6 +1063,11 @@ function ThreadDetailBody(
     jumpMessageId !== null &&
     selectedThreadFeed.some((entry) => entry.type === "message" && entry.id === jumpMessageId);
   const historyForJump = props.historyControls;
+  const feedHistory =
+    historyForJump &&
+    (!isScreenActive || contentPresentationKind !== "ready" || jumpMessageId !== null)
+      ? { ...historyForJump, automaticCursor: null }
+      : historyForJump;
   // History down to the message in one request; another page if it is not
   // there yet.
   const loadEarlierForJump = useEffectEvent(() => {
@@ -1799,6 +1804,7 @@ function ThreadDetailBody(
     Keyboard.dismiss();
     navigation.dispatch(
       StackActions.push("ThreadSettingsSheet", {
+        showControls: true,
         environmentId: props.environmentId,
         threadId: props.selectedThread.id,
         draftKey: props.composerDraftKey ?? selectedThreadKey,
@@ -2185,7 +2191,7 @@ function ThreadDetailBody(
                       : estimatedOverlayHeight + Math.max(FEED_END_GAP, floatingCoverageTarget)
                   }
                   contentMaxWidth={contentMaxWidth}
-                  historyControls={props.historyControls}
+                  historyControls={feedHistory}
                   contentSideInsets={deriveContentSideInsets(nativeMetrics)}
                   layoutVariant={layoutVariant}
                   usesAutomaticContentInsets={props.usesAutomaticContentInsets}

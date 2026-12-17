@@ -276,6 +276,21 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
               />
             )}
             {searchField}
+            {inline
+              ? props.actions?.map((action) =>
+                  action.overflowOnly ? null : (
+                    <ScreenHeaderButton
+                      key={action.accessibilityLabel}
+                      accessibilityLabel={action.accessibilityLabel}
+                      icon={action.icon}
+                      iconScale={action.iconScale}
+                      selected={action.selected}
+                      disabled={action.disabled || action.loading}
+                      onPress={action.onPress}
+                    />
+                  ),
+                )
+              : null}
             {inline ? menuView : null}
             {inline ? confirmButton : null}
           </View>

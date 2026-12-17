@@ -1,7 +1,43 @@
+import type { ThreadHistoryMeta } from "@t3tools/client-runtime/state/thread-history-merge";
+
 export interface ThreadWorkGroupScrollPosition {
   readonly rowId: string;
   readonly offsetWithinRow: number;
   readonly scrollOffset: number;
+}
+
+export function automaticHistoryCursor(
+  history: Pick<ThreadHistoryMeta, "historyCursor" | "hasMoreHistory" | "loading" | "error">,
+  ready: boolean,
+) {
+  return ready && history.hasMoreHistory && !history.loading && history.error === null
+    ? history.historyCursor
+    : null;
+}
+
+export function createShortFeedHistoryLoader() {
+  const requested = new Set<string>();
+  let stopped = false;
+  return {
+    stop() {
+      stopped = true;
+    },
+    take(cursor: string, contentHeight: number, viewportHeight: number, followingEnd: boolean) {
+      if (
+        stopped ||
+        !followingEnd ||
+        viewportHeight <= 0 ||
+        contentHeight <= 0 ||
+        contentHeight > viewportHeight + 1 ||
+        requested.size >= 3 ||
+        requested.has(cursor)
+      ) {
+        return false;
+      }
+      requested.add(cursor);
+      return true;
+    },
+  };
 }
 
 export function resolveThreadWorkGroupInitialScroll(

@@ -193,14 +193,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     loadedListKey,
     settling,
     handleViewportLayout,
+    stopShortHistory,
     handleScroll,
-    handleMetricsChange,
+    handleListLayout,
     attachList,
     handleReady,
   } = useThreadFeedViewportScroll({
     listRef,
     feedThreadKey,
     feedLength: props.feed.length,
+    historyControls: props.historyControls,
     splitLayout,
     windowWidth,
     settledPaneWidth,
@@ -340,7 +342,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     jumpToMessageId,
     jumpReady,
     presentedFeed,
-    onJumpedToMessage: props.onJumpedToMessage,
+    onJumpedToMessage: () => {
+      stopShortHistory();
+      props.onJumpedToMessage?.();
+    },
   });
 
   const {
@@ -700,9 +705,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             estimatedItemSize={180}
             initialScrollAtEnd
             onReady={handleReady}
-            onLayout={handleMetricsChange}
+            onLayout={handleListLayout}
             onItemSizeChanged={handleItemSizeChanged}
             onScroll={handleScroll}
+            onScrollBeginDrag={stopShortHistory}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>
@@ -723,6 +729,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   <View onTouchStart={props.onInteractiveTouch}>
                     <ThreadFeedLoadEarlierControl
                       {...props.historyControls}
+                      onLoadEarlier={() => {
+                        stopShortHistory();
+                        props.historyControls?.onLoadEarlier();
+                      }}
                       mutedColor={iconSubtleColor}
                     />
                   </View>

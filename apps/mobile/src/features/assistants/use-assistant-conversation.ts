@@ -57,6 +57,8 @@ import { m } from "../../i18n/messages";
 
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 
+import { useAppActive } from "../../lib/appState";
+import { automaticHistoryCursor } from "../threads/thread-feed-scroll-position";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { buildMobileFailureRetryTurnInput } from "../../custom/FailureDiagnosticCard";
 import { deriveReplyDetails } from "../threads/feed/replyDetails";
@@ -214,8 +216,18 @@ export function useAssistantConversation(
   const [followUpMode, setFollowUpMode] = useState<AssistantFollowUpMode>("steer");
   const [feedCache] = useState(() => createThreadFeedCache());
   const projection = Option.getOrNull(threadState.data);
-  const scroll = useAssistantConversationScroll(isFocused && projection !== null);
   const history = threadState.history;
+  const appActive = useAppActive();
+  const loadEarlier = () => {
+    void loadEarlierHistory({ environmentId, input: { threadId } });
+  };
+  const scroll = useAssistantConversationScroll(isFocused && projection !== null, {
+    cursor: automaticHistoryCursor(
+      history,
+      appActive && props.connectionPhase === "connected" && Option.isNone(threadState.error),
+    ),
+    load: loadEarlier,
+  });
   const historyControls =
     projection !== null && (history.hasMoreHistory || history.error !== null)
       ? {
@@ -225,7 +237,7 @@ export function useAssistantConversation(
           onLoadEarlier: () => {
             if (!history.hasMoreHistory || history.loading) return;
             scroll.preserveReadingPosition();
-            void loadEarlierHistory({ environmentId, input: { threadId } });
+            loadEarlier();
           },
         }
       : undefined;

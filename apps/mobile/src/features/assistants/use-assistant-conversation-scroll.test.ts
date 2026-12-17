@@ -6,6 +6,16 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { useAssistantConversationScroll } from "./use-assistant-conversation-scroll";
 
+function renderConversation(load: () => void) {
+  const probe: { scroll?: ReturnType<typeof useAssistantConversationScroll> } = {};
+  function Conversation() {
+    probe.scroll = useAssistantConversationScroll(true, { cursor: "older", load });
+    return null;
+  }
+  renderToStaticMarkup(createElement(Conversation));
+  return probe.scroll!;
+}
+
 it("keeps short content at the top and only follows overflowing messages at the end", () => {
   const frames = new Map<number, FrameRequestCallback>();
   let nextFrame = 0;
@@ -22,13 +32,8 @@ it("keeps short content at the top and only follows overflowing messages at the 
   };
   using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
   const scrollToEnd = vi.fn();
-  const probe: { scroll?: ReturnType<typeof useAssistantConversationScroll> } = {};
-  function Conversation() {
-    probe.scroll = useAssistantConversationScroll(true);
-    return null;
-  }
-  renderToStaticMarkup(createElement(Conversation));
-  const scroll = probe.scroll!;
+  const load = vi.fn();
+  const scroll = renderConversation(load);
   scroll.scrollRef.current = { scrollToEnd } as unknown as LegendListRef;
   const resize = (height: number) =>
     scroll.handleLayout({ nativeEvent: { layout: { height } } } as LayoutChangeEvent);
@@ -36,11 +41,13 @@ it("keeps short content at the top and only follows overflowing messages at the 
   // Content size includes the 104pt header clearance and all padding.
   scroll.handleContentSizeChange(300, 250);
   flushFrame();
+  expect(load).not.toHaveBeenCalled();
   resize(500);
   flushFrame();
   scroll.followLatestMessage();
   flushFrame();
   expect(scrollToEnd).not.toHaveBeenCalled();
+  expect(load).toHaveBeenCalledOnce();
 
   scroll.handleContentSizeChange(300, 800);
   flushFrame();
@@ -83,3 +90,29 @@ it("keeps short content at the top and only follows overflowing messages at the 
   flushFrame();
   expect(scrollToEnd).toHaveBeenCalledTimes(4);
 });
+
+it.each(["drag", "manual load"] as const)(
+  "keeps automatic paging off after a %s",
+  (interaction) => {
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const load = vi.fn();
+    const scroll = renderConversation(load);
+    scroll.handleLayout({ nativeEvent: { layout: { height: 500 } } } as LayoutChangeEvent);
+    if (interaction === "drag") {
+      scroll.handleScrollBeginDrag();
+      scroll.handleScrollEndDrag({
+        nativeEvent: {
+          contentOffset: { y: 0 },
+          layoutMeasurement: { height: 500 },
+          contentSize: { height: 300 },
+        },
+      } as NativeSyntheticEvent<NativeScrollEvent>);
+    } else {
+      scroll.preserveReadingPosition();
+    }
+    scroll.followLatestMessage();
+    scroll.handleContentSizeChange(300, 300);
+    expect(load).not.toHaveBeenCalled();
+  },
+);

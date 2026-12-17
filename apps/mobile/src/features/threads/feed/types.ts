@@ -85,6 +85,7 @@ export const DISCLOSURE_DETAIL_DELAY_MS = 135;
 export const DISCLOSURE_DETAIL_FADE_MS = 70;
 
 export interface ThreadFeedHistoryControls {
+  readonly automaticCursor?: string | null;
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
