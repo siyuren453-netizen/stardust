@@ -2,8 +2,11 @@ import { getResolvedOrResolveTheme, registerCustomTheme, type DiffsTheme } from 
 
 /** pierre-light with every syntax color darkened until it reads on every light code surface. */
 export const READABLE_LIGHT_THEME_NAME = "t3-light";
+export const READABLE_DARK_THEME_NAME = "t3-dark";
 
 const MIN_CONTRAST = 4.5;
+// pierre-dark's outer code surface is #171717, which is lighter than its editor background.
+const DARKEST_DARK_CODE_LUMINANCE = 0.008568;
 // The darkest light code surface is a changed word on a deleted line (#f8d3d4, luminance
 // 0.71), rounded down for margin.
 const DARKEST_SURFACE_LUMINANCE = 0.69;
@@ -18,6 +21,11 @@ function contrastOnLightCode(rgb: readonly [number, number, number]): number {
   return (DARKEST_SURFACE_LUMINANCE + 0.05) / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
 }
 
+function contrastOnDarkCode(rgb: readonly [number, number, number]): number {
+  const [r, g, b] = rgb.map(channelLuminance) as [number, number, number];
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) / (DARKEST_DARK_CODE_LUMINANCE + 0.05);
+}
+
 /** Darkens a #rrggbb(aa) color in steps that keep its hue until it reads on light code. */
 export function readableOnLightCode(color: string, minContrast = MIN_CONTRAST): string {
   const match = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color);
@@ -30,6 +38,26 @@ export function readableOnLightCode(color: string, minContrast = MIN_CONTRAST): 
   if (contrastOnLightCode(rgb) >= minContrast) return color;
   while (contrastOnLightCode(rgb) < minContrast) {
     rgb = rgb.map((channel) => Math.floor(channel * 0.96)) as [number, number, number];
+  }
+  return `#${rgb.map((channel) => channel.toString(16).padStart(2, "0")).join("")}${match[2] ?? ""}`;
+}
+
+/** Lightens a #rrggbb(aa) color until it reads on the dark code surface. */
+export function readableOnDarkCode(color: string, minContrast = MIN_CONTRAST): string {
+  const match = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(color);
+  if (!match) return color;
+  let rgb = [0, 2, 4].map((start) => Number.parseInt(match[1]!.slice(start, start + 2), 16)) as [
+    number,
+    number,
+    number,
+  ];
+  if (contrastOnDarkCode(rgb) >= minContrast) return color;
+  while (contrastOnDarkCode(rgb) < minContrast) {
+    rgb = rgb.map((channel) => Math.min(255, Math.ceil(channel * 1.04 + 1))) as [
+      number,
+      number,
+      number,
+    ];
   }
   return `#${rgb.map((channel) => channel.toString(16).padStart(2, "0")).join("")}${match[2] ?? ""}`;
 }
@@ -64,6 +92,20 @@ function withReadableSyntax(theme: ZedTheme): ZedTheme {
   return { ...theme, name: READABLE_LIGHT_THEME_NAME, style: { ...theme.style, syntax } };
 }
 
+function withReadableDarkComments(theme: ZedTheme): ZedTheme {
+  const syntax = Object.fromEntries(
+    Object.entries(theme.style.syntax ?? {}).map(([scope, style]) => [
+      scope,
+      (scope === "comment" || scope === "comment.doc") && (typeof style === "string" || style.color)
+        ? typeof style === "string"
+          ? readableOnDarkCode(style)
+          : { ...style, color: readableOnDarkCode(style.color!) }
+        : style,
+    ]),
+  );
+  return { ...theme, name: READABLE_DARK_THEME_NAME, style: { ...theme.style, syntax } };
+}
+
 // Themes resolve on the main thread and reach the diff workers already resolved.
 registerCustomTheme(
   READABLE_LIGHT_THEME_NAME,
@@ -71,6 +113,16 @@ registerCustomTheme(
     const base = await getResolvedOrResolveTheme("pierre-light", "highlights");
     if (!base.zed) throw new Error("pierre-light has no Highlights palette");
     return withReadableSyntax(base.zed);
+  },
+  "zed",
+);
+
+registerCustomTheme(
+  READABLE_DARK_THEME_NAME,
+  async () => {
+    const base = await getResolvedOrResolveTheme("pierre-dark", "highlights");
+    if (!base.zed) throw new Error("pierre-dark has no Highlights palette");
+    return withReadableDarkComments(base.zed);
   },
   "zed",
 );
