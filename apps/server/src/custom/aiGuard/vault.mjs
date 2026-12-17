@@ -16,7 +16,8 @@ const {
   scrypt,
 } = NodeCrypto;
 import * as NodeFS from "node:fs";
-const { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync } = NodeFS;
+const { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, chmodSync, renameSync } =
+  NodeFS;
 import * as NodePath from "node:path";
 const { join } = NodePath;
 
@@ -27,7 +28,10 @@ export class InputError extends Error {}
 export function atomic(path, data) {
   const tmp = path + "." + randomUUID();
   writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flag: "wx" });
+  // After rename another writer could already have replaced the destination.
+  const file = statSync(tmp);
   renameSync(tmp, path);
+  return file;
 }
 function decode(secret) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -213,17 +217,26 @@ export function vault(dir) {
     writeFileSync(keyPath, randomBytes(32), { flag: "wx", mode: 0o600 });
   chmodSync(keyPath, 0o600);
   const key = readFileSync(keyPath);
-  let state = existsSync(path)
-    ? unseal(JSON.parse(readFileSync(path, "utf8")), key)
-    : { entries: [], config: settings({}), notes: {} };
-  function save(next) {
-    atomic(path, seal(next, key));
-    state = next;
+  let cached;
+  function load() {
+    const file = statSync(path, { throwIfNoEntry: false });
+    if (!cached || file?.mtimeMs !== cached.file?.mtimeMs || file?.ino !== cached.file?.ino) {
+      const state = file
+        ? unseal(JSON.parse(readFileSync(path, "utf8")), key)
+        : { entries: [], config: settings({}), notes: {} };
+      cached = { file, state };
+    }
+    return cached.state;
   }
-  if (!existsSync(path)) save(state);
+  function save(next) {
+    const file = atomic(path, seal(next, key));
+    cached = { file, state: next };
+  }
+  const initial = load();
+  if (!cached.file) save(initial);
   else chmodSync(path, 0o600);
-  function codes() {
-    return state.entries.map((e) => {
+  function codes(entries) {
+    return entries.map((e) => {
       const login = loginName(e);
       const loginHint = maskedLogin(login);
       const title = e.label === e.account ? "" : e.label;
@@ -241,13 +254,14 @@ export function vault(dir) {
       };
     });
   }
-  function findEntry(id) {
-    const entry = state.entries.find((e) => e.id === id);
+  function findEntry(entries, id) {
+    const entry = entries.find((e) => e.id === id);
     requireValid(entry, "条目不存在");
     return entry;
   }
   function saveLogin(input) {
-    const previous = input.id === undefined ? undefined : findEntry(input.id);
+    const state = load();
+    const previous = input.id === undefined ? undefined : findEntry(state.entries, input.id);
     const entry = loginRecord(input, previous);
     requireValid(
       !entry.account || !state.entries.some((e) => e !== previous && e.account === entry.account),
@@ -261,6 +275,7 @@ export function vault(dir) {
   }
   function importLogins(items, accounts) {
     requireValid(Array.isArray(items) && items.length > 0 && items.length <= 1000);
+    const state = load();
     const match = guardLoginMatcher(accounts);
     const seen = new Set();
     const entries = [...state.entries];
@@ -308,11 +323,13 @@ export function vault(dir) {
     return { updated, skipped: items.length - updated };
   }
   return {
-    codes,
+    codes() {
+      return codes(load().entries);
+    },
     saveLogin,
     importLogins,
     loginDetail({ id, field }) {
-      const entry = findEntry(id);
+      const entry = findEntry(load().entries, id);
       if (field === "details") return { login: loginName(entry), label: entry.label };
       if (field === "login" && loginName(entry)) return { value: loginName(entry) };
       if (field === "password" && entry.password) return { value: entry.password };
@@ -320,17 +337,23 @@ export function vault(dir) {
       throw new InputError("未保存这项登录信息");
     },
     get config() {
-      return state.config;
+      return load().config;
     },
     view() {
+      const state = load();
       const { url, ...config } = state.config;
-      return { codes: codes(), config: { ...config, configured: !!url }, notes: state.notes };
+      return {
+        codes: codes(state.entries),
+        config: { ...config, configured: !!url },
+        notes: state.notes,
+      };
     },
     add(input) {
       const entry = parseOTP(input);
       return saveLogin({ ...entry, login: loginName(entry) });
     },
     remove(id) {
+      const state = load();
       requireValid(
         state.entries.some((e) => e.id === id),
         "条目不存在",
@@ -344,14 +367,16 @@ export function vault(dir) {
           typeof note === "string" &&
           note.length <= 100,
       );
+      const state = load();
       save({ ...state, notes: { ...state.notes, [account]: note.trim() } });
     },
     configure(input) {
+      const state = load();
       save({ ...state, config: settings({ ...input, url: input.url ?? state.config.url }) });
     },
     async backup(password) {
       const salt = randomBytes(16);
-      return { salt: salt.toString("base64"), ...seal(state, await derive(password, salt)) };
+      return { salt: salt.toString("base64"), ...seal(load(), await derive(password, salt)) };
     },
     async restore(password, blob) {
       try {

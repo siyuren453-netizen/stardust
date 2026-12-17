@@ -7,11 +7,12 @@ import * as NodeOS from "node:os";
 const { tmpdir } = NodeOS;
 import * as NodePath from "node:path";
 const { join } = NodePath;
-import { accountRef, parseOTP, totp, vault } from "./vault.mjs";
+import { accountRef, InputError, parseOTP, totp, vault } from "./vault.mjs";
 import { usage, portOf, classify, overview } from "./accounts.mjs";
 import * as guardApi from "./guards.mjs";
 import { engine, verified, schedule, eligible } from "./warm.mjs";
 import { createGuard } from "./service.mjs";
+vi.mock("node:fs", { spy: true });
 const { command, normalize } = guardApi;
 function temp(t) {
   const d = mkdtempSync(join(tmpdir(), "guard-"));
@@ -93,6 +94,50 @@ test("加密落盘、口令还原、错误口令和篡改", async (t) => {
   NodeAssert.equal(b.view().notes.test, "note");
   NodeAssert.equal(b.codes().length, 1);
   NodeAssert.equal(vault(d).codes().length, 1);
+});
+test("vault refreshes before reads and preserves external edits before writes", (t) => {
+  const dir = temp(t);
+  const path = join(dir, "config.json");
+  const first = vault(dir);
+  NodeFS.utimesSync(path, 1, 1);
+  const second = vault(dir);
+  first.configure({ daily: true });
+  NodeFS.utimesSync(path, 1, 1);
+  NodeAssert.equal(second.config.daily, true);
+  const { id } = first.saveLogin({ login: "fixture@example.org" });
+  second.note("test", "shared");
+  NodeAssert.equal(first.view().notes.test, "shared");
+  NodeAssert.equal(vault(dir).codes()[0].id, id);
+  first.remove(id);
+  NodeAssert.throws(() => second.loginDetail({ id, field: "details" }), InputError);
+});
+test("vault reads an in-place edit once and reuses its own writes", (t) => {
+  const dir = temp(t);
+  const path = join(dir, "config.json");
+  const store = vault(dir);
+  const original = readFileSync(path);
+  store.note("test", "local");
+  readFileSync.mockClear();
+  NodeAssert.equal(store.view().notes.test, "local");
+  NodeAssert.equal(readFileSync.mock.calls.length, 0);
+  writeFileSync(path, original);
+  NodeFS.utimesSync(path, 1, 1);
+  NodeAssert.deepEqual(store.view().notes, {});
+  NodeAssert.deepEqual(store.codes(), []);
+  NodeAssert.equal(store.config.daily, false);
+  NodeAssert.equal(readFileSync.mock.calls.length, 1);
+});
+test("vault never serves stale data after corruption or removal", (t) => {
+  const dir = temp(t);
+  const path = join(dir, "config.json");
+  const store = vault(dir);
+  store.note("test", "saved");
+  writeFileSync(path, "{");
+  NodeFS.utimesSync(path, 1, 1);
+  NodeAssert.throws(() => store.view(), SyntaxError);
+  NodeAssert.throws(() => store.note("other", "new"), SyntaxError);
+  rmSync(path);
+  NodeAssert.deepEqual(store.view().notes, {});
 });
 test("原验证码可在同一条记录补全登录信息，列表与备份不含明文", async (t) => {
   const dir = temp(t);
