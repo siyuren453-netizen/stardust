@@ -738,6 +738,46 @@ it("shortens the option summary before the model name in the split composer trig
   await expect.poll(() => detail.scrollWidth <= detail.clientWidth).toBe(true);
 });
 
+it("keeps the docked home picker inside a narrow workspace beside the sidebar", async () => {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(800, 720);
+  await using _viewport = { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+  const id = ProviderInstanceId.make("codex");
+  await using screen = await render(
+    <main
+      data-slot="workspace-main-shell"
+      className="fixed inset-y-0 right-0 flex w-96 items-end p-4"
+    >
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={id}
+        model="test"
+        lockedProvider={null}
+        instanceEntries={[]}
+        modelOptionsByInstance={new Map()}
+        isComposerOwned
+        effortColumn={<div />}
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={() => {}}
+      />
+    </main>,
+  );
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog).toBeVisible();
+  const main = screen.getByRole("main").element() as HTMLElement;
+  await vi.waitFor(() => {
+    const bounds = dialog.element().getBoundingClientRect();
+    expect(bounds.left).toBeGreaterThanOrEqual(main.getBoundingClientRect().left);
+    expect(bounds.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(dialog.element()).toHaveAttribute("data-side", "top");
+  });
+  main.style.width = "480px";
+  await vi.waitFor(() => {
+    expect(dialog.element().getBoundingClientRect().width).toBeCloseTo(416, 0);
+  });
+});
+
 it("switches between split triggers and opens the selected model's channel inside a narrow window", async () => {
   const id = ProviderInstanceId.make("gateway");
   const entries = deriveProviderInstanceEntries([

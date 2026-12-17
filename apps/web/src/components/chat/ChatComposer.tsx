@@ -1651,6 +1651,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               controlsBarProps={{
                 desktopConversation: props.approvalDock && routeKind === "server",
                 compactFooter: isComposerFooterCompact,
+                isMobileViewport,
                 environmentId,
                 workspaceCwd: gitCwd,
                 routeKind: typeof composerDraftTarget === "string" ? "draft" : routeKind,

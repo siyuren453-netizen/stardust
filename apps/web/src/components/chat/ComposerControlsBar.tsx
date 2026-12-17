@@ -62,6 +62,7 @@ export function ComposerControlsBar(props: {
   permissionsShownInStrip: boolean;
   desktopConversation?: boolean | undefined;
   compactFooter?: boolean | undefined;
+  isMobileViewport: boolean;
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
@@ -179,9 +180,8 @@ export function ComposerControlsBar(props: {
     controlSize,
     unifiedModelPicker,
   );
-  const splitDesktopTrigger = Boolean(
-    props.desktopConversation && !composerControlsCollapsed && !props.compactFooter,
-  );
+  const splitDesktopTrigger = Boolean(props.desktopConversation && !props.isMobileViewport);
+  const compactSplitTrigger = splitDesktopTrigger && Boolean(props.compactFooter);
   const accounts = splitDesktopTrigger
     ? providerInstanceEntries.filter(
         (entry) => entry.driverKind === selectedProvider && entry.enabled,
@@ -267,10 +267,10 @@ export function ComposerControlsBar(props: {
         : {})}
       environmentId={environmentId}
       workspaceCwd={props.workspaceCwd}
-      compact={false}
+      compact={compactSplitTrigger}
       isComposerOwned
       splitComposerTrigger={splitDesktopTrigger}
-      compactAgentTrigger={accountPicker !== null}
+      compactAgentTrigger={accountPicker !== null || compactSplitTrigger}
       // The trigger grows away from this edge when its model or effort label changes.
       popupAlign="start"
       disabled={providerCatalogPending || isSendBusy}
@@ -299,7 +299,7 @@ export function ComposerControlsBar(props: {
       triggerClassName={cn(
         "group/model-trigger",
         splitDesktopTrigger && "max-w-64",
-        splitDesktopTrigger && effort.detail && "min-w-40",
+        splitDesktopTrigger && !compactSplitTrigger && effort.detail && "min-w-40",
         MODEL_TRIGGER_STATES,
         "shrink",
         composerControlsCollapsed && "text-xs!",

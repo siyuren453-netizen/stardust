@@ -164,6 +164,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   }, [isMenuOpen]);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const [workspace, setWorkspace] = useState<Element>();
   const popupRef = useRef<HTMLDivElement | null>(null);
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
@@ -189,7 +190,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       : selectedInstanceOptions[0]);
   const useChip = Boolean(
     props.isComposerOwned &&
-    !props.splitComposerTrigger &&
+    (!props.splitComposerTrigger || props.compact) &&
     !props.selectedModels &&
     !props.triggerLabel,
   );
@@ -218,7 +219,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
 
   const accountNumber =
-    useChip && showInstanceBadge
+    useChip && !props.splitComposerTrigger && showInstanceBadge
       ? props.instanceEntries
           .filter((entry) => entry.driverKind === activeEntry.driverKind)
           .findIndex((entry) => entry.instanceId === activeEntry.instanceId) + 1
@@ -441,7 +442,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       <PopoverTrigger
         render={
           <ComposerControl
-            ref={triggerRef}
+            ref={(trigger) => {
+              triggerRef.current = trigger;
+              if (trigger && docked && props.isComposerOwned) {
+                setWorkspace(trigger.closest('[data-slot="workspace-main-shell"]') ?? undefined);
+              }
+            }}
             title={useChip || props.splitComposerTrigger ? triggerTooltipContent : undefined}
             data-stardust-model-chip={useChip || undefined}
             aria-description={useChip ? triggerTooltipContent : undefined}
@@ -580,7 +586,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               {triggerText}
             </SharedTooltipTrigger>
           )}
-          {props.splitComposerTrigger && props.triggerDetail ? (
+          {props.splitComposerTrigger && !props.compact && props.triggerDetail ? (
             <span className="min-w-0 flex-1 truncate text-muted-foreground">
               · {props.triggerDetail}
             </span>
@@ -629,6 +635,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           ? {
               side: "top" as const,
               sideOffset: 10,
+              collisionBoundary: workspace,
               collisionAvoidance: { side: "shift", align: "shift" } as const,
             }
           : {})}
