@@ -35,7 +35,16 @@ async function findTarget(
   return children.find((candidate) => matchesTarget(candidate, target));
 }
 
+const MAX_CACHED_ELEMENTS = 128;
 const cachedElements = new Map<number, Element>();
+
+function cacheElement(windowId: number, element: Element): void {
+  cachedElements.delete(windowId);
+  cachedElements.set(windowId, element);
+  if (cachedElements.size > MAX_CACHED_ELEMENTS) {
+    cachedElements.delete(cachedElements.keys().next().value!);
+  }
+}
 
 async function prepareTarget(
   App: (typeof import("@crowecawcaw/xa11y"))["App"],
@@ -46,7 +55,7 @@ async function prepareTarget(
     cachedElements.delete(target.windowId);
     return false;
   }
-  cachedElements.set(target.windowId, element);
+  cacheElement(target.windowId, element);
   return true;
 }
 
@@ -58,7 +67,7 @@ async function focusTarget(
   if (!element) {
     element = await findTarget(App, target);
     if (!element) return false;
-    cachedElements.set(target.windowId, element);
+    cacheElement(target.windowId, element);
   }
   try {
     await element.focus();
