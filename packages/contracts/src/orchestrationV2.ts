@@ -2616,6 +2616,28 @@ export function isLiveSubagentShell(
   );
 }
 
+/** Whether the latest failed run still needs handling by the user. */
+export function isFailedRunActionable(input: {
+  readonly latestRunStatus: string | null | undefined;
+  readonly latestRunFailureAtMs: number;
+  readonly hasActiveRun: boolean;
+  readonly settledOverride: "settled" | "active" | null | undefined;
+  readonly settledAtMs: number | null | undefined;
+}): boolean {
+  if (input.latestRunStatus !== "failed" || input.hasActiveRun) return false;
+  if (input.settledOverride === "settled") return false;
+  if (
+    input.settledAtMs !== null &&
+    input.settledAtMs !== undefined &&
+    Number.isFinite(input.latestRunFailureAtMs) &&
+    Number.isFinite(input.settledAtMs) &&
+    input.latestRunFailureAtMs <= input.settledAtMs
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * A settled top-level thread settled before `beforeMs`. Shells that omit older settled threads
  * count every such thread, so the server and clients share this one rule.

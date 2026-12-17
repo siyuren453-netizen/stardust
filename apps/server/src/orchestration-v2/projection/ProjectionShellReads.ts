@@ -1269,6 +1269,9 @@ export function makeProjectionShellReads(
       readonly pinned_at: string | null;
       readonly pin_order_key: string | null;
       readonly snoozed_until: string | null;
+      readonly latest_run_status: string | null;
+      readonly latest_run_failure_at: string | null;
+      readonly has_active_run: number;
       readonly may_be_live: number;
       readonly has_remote_tasks: number;
       readonly is_assistant: number;
@@ -1286,6 +1289,14 @@ export function makeProjectionShellReads(
         ${indexedField("$.pinnedAt")} AS pinned_at,
         ${indexedField("$.pinOrderKey")} AS pin_order_key,
         ${indexedField("$.snoozedUntil")} AS snoozed_until,
+        presented.status AS latest_run_status,
+        COALESCE(presented.completed_at, json_extract(presented.payload_json, '$.startedAt'), presented.requested_at)
+          AS latest_run_failure_at,
+        t.thread_id IN (
+          SELECT active_run.thread_id FROM orchestration_v2_projection_runs active_run
+          WHERE active_run.status IN ('preparing', 'starting', 'running', 'waiting')
+            AND NOT ${isSilentShellRun("active_run")}
+        ) AS has_active_run,
         -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
         -- and pending background work. Each source is one list for the whole read, found
         -- through its partial index, so finished threads cost no lookups.
@@ -1334,6 +1345,8 @@ export function makeProjectionShellReads(
             AND json_type(subagent.payload_json, '$.remoteChild') = 'object'
         ) AS has_remote_tasks
       FROM orchestration_v2_projection_threads t
+      LEFT JOIN orchestration_v2_projection_runs presented
+        ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
       WHERE t.deleted_at IS NULL
         AND t.archived_at IS NULL
       ORDER BY t.updated_at ASC, t.thread_id ASC
@@ -1350,6 +1363,10 @@ export function makeProjectionShellReads(
       pinnedAt: row.pinned_at === null ? null : DateTime.makeUnsafe(row.pinned_at),
       pinOrderKey: row.pin_order_key,
       snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
+      latestRunStatus: row.latest_run_status,
+      latestRunFailureAtMs:
+        row.latest_run_failure_at === null ? Number.NaN : Date.parse(row.latest_run_failure_at),
+      hasActiveRun: row.has_active_run === 1,
       mayBeLive: row.may_be_live === 1,
       hasRemoteTasks: row.has_remote_tasks === 1,
       isAssistant: row.is_assistant === 1,
