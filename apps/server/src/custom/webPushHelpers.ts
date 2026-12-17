@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - RFC 8291/8292 Web Push cryptography and VAPID signing require direct Node crypto APIs.
 import * as NodeCrypto from "node:crypto";
 
+import { isNotificationEvents, type NotificationEvents } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 
 import { classifyEndpointHost } from "../egress.ts";
@@ -17,6 +18,7 @@ export interface WebPushSubscriptionKeys {
 }
 
 export interface WebPushSubscriptionInput {
+  readonly notificationEvents?: NotificationEvents;
   readonly endpoint: string;
   readonly keys: WebPushSubscriptionKeys;
   readonly expirationTime?: number | null | undefined;
@@ -24,6 +26,7 @@ export interface WebPushSubscriptionInput {
 }
 
 export interface StoredWebPushSubscription {
+  readonly notificationEvents: NotificationEvents;
   readonly endpoint: string;
   readonly keys: WebPushSubscriptionKeys;
   readonly expirationTime: number | null;
@@ -369,6 +372,9 @@ export function validateWebPushSubscriptionInput(
     ok: true,
     subscription: {
       endpoint: validatedEndpoint.url,
+      ...(isNotificationEvents(record.notificationEvents)
+        ? { notificationEvents: record.notificationEvents }
+        : {}),
       keys: { p256dh, auth },
       expirationTime,
       ...(userAgent === undefined ? {} : { userAgent }),

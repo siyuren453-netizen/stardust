@@ -21,6 +21,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { ArchiveIcon, ChevronRightIcon, Globe2Icon, SquarePenIcon } from "lucide-react";
 import React, { memo, useContext, useEffect, useState } from "react";
 import { useIsMobile } from "~/hooks/useMediaQuery";
+import { useServerConfigs } from "../../../state/entities";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { displayThreadTitle, uiText } from "~/i18n";
 import { m } from "~/i18n/messages";
@@ -145,6 +146,8 @@ export interface SidebarThreadRowProps {
 }
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
+  const configs = useServerConfigs();
+  const issuesEnabled = configs.get(props.thread.environmentId)?.settings.issuesEnabled === true;
   const uiText = useUiText();
   const gt = useGT();
   const resolveMessage = useMessages();
@@ -717,7 +720,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <TaskBoardDot cwd={thread.worktreePath ?? projectCwd} threadId={thread.id} />
             </div>
             <span className="inline-flex shrink-0 items-center gap-1.5 empty:hidden">
-              {thread.issues?.length ? (
+              {issuesEnabled && thread.issues?.length ? (
                 <ThreadIssueBadgeControl
                   threadRef={threadRef}
                   links={thread.issues}

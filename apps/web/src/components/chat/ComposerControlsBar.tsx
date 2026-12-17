@@ -1,11 +1,9 @@
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { composerFloatingLayerProps } from "./composerEventScope";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, CircleAlertIcon } from "lucide-react";
+import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
 import {
@@ -180,50 +178,6 @@ export function ComposerControlsBar(props: {
     controlSize,
     unifiedModelPicker,
   );
-  const splitDesktopTrigger = Boolean(props.desktopConversation && !props.isMobileViewport);
-  const compactSplitTrigger = splitDesktopTrigger && Boolean(props.compactFooter);
-  const accounts = splitDesktopTrigger
-    ? providerInstanceEntries.filter(
-        (entry) => entry.driverKind === selectedProvider && entry.enabled,
-      )
-    : [];
-  const activeAccount = accounts.find((entry) => entry.instanceId === selectedInstanceId);
-  const accountPicker =
-    activeAccount && accounts.length > 1 ? (
-      <Menu>
-        <MenuTrigger
-          render={
-            <ComposerControl
-              size="xs"
-              className="h-7 min-w-12 shrink gap-1.5 rounded-md px-1.5 text-stardust-body"
-            />
-          }
-          aria-label={gt("Account {name}", { name: activeAccount.displayName })}
-        >
-          <span className="max-w-20 truncate">{activeAccount.displayName}</span>
-          <ChevronDownIcon aria-hidden className="size-3" />
-        </MenuTrigger>
-        <MenuPopup side="top" align="start" {...composerFloatingLayerProps}>
-          {accounts.map((entry) => {
-            const reason = getModelDisabledReason?.(entry.instanceId, selectedModel);
-            return (
-              <MenuItem
-                key={entry.instanceId}
-                disabled={
-                  Boolean(reason) ||
-                  !entry.isAvailable ||
-                  !entry.models.some((model) => model.slug === selectedModel)
-                }
-                title={reason ?? undefined}
-                onClick={() => onProviderModelSelect(entry.instanceId, selectedModel)}
-              >
-                {entry.displayName}
-              </MenuItem>
-            );
-          })}
-        </MenuPopup>
-      </Menu>
-    ) : null;
   const restingBlockDefs = showModeBlock
     ? [
         {
@@ -267,10 +221,9 @@ export function ComposerControlsBar(props: {
         : {})}
       environmentId={environmentId}
       workspaceCwd={props.workspaceCwd}
-      compact={compactSplitTrigger}
+      compact={false}
       isComposerOwned
-      splitComposerTrigger={splitDesktopTrigger}
-      compactAgentTrigger={accountPicker !== null || compactSplitTrigger}
+      showActiveAgent
       // The trigger grows away from this edge when its model or effort label changes.
       popupAlign="start"
       disabled={providerCatalogPending || isSendBusy}
@@ -298,8 +251,8 @@ export function ComposerControlsBar(props: {
       size={controlSize}
       triggerClassName={cn(
         "group/model-trigger",
-        splitDesktopTrigger && "max-w-64",
-        splitDesktopTrigger && !compactSplitTrigger && effort.detail && "min-w-40",
+        "max-w-64",
+        effort.detail && "min-w-40",
         MODEL_TRIGGER_STATES,
         "shrink",
         composerControlsCollapsed && "text-xs!",
@@ -381,7 +334,6 @@ export function ComposerControlsBar(props: {
           />
         </div>
       </>
-      {accountPicker}
       {composerModelPicker}
       {!unifiedModelPicker && (
         <ComposerEffortMenu

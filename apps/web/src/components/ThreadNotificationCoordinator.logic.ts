@@ -1,9 +1,21 @@
+import type { NotificationEvents } from "@t3tools/contracts/settings";
+import type { SidebarThreadStatus } from "./Sidebar.logic";
 import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 
 export type ThreadNotificationKind = "input" | "completion" | "waiting";
+
+export function threadNotificationEvent(
+  kind: ThreadNotificationKind,
+  status: SidebarThreadStatus,
+): keyof NotificationEvents {
+  if (kind === "completion" || kind === "waiting") return "completion";
+  if (status === "approval" || status === "request") return "approval";
+  if (status === "failed" || status === "limited") return "failure";
+  return "input";
+}
 
 export interface ThreadNotificationObservation {
   /** Status and request key, or status and run without a request, while the thread needs attention. */

@@ -1,4 +1,8 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import {
+  __setClientSettingsForTests,
+  __resetClientSettingsPersistenceForTests,
+} from "../hooks/useSettings";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const { fetchWebCustomApiMock, readPrimaryEnvironmentIdMock } = vi.hoisted(() => ({
@@ -20,6 +24,7 @@ import {
   __resetWebPushClientForTests,
   __subscribeWebPushStateForTests,
   refreshWebPushState,
+  subscribeWebPush,
 } from "./webPushClient";
 
 const ENV_A = EnvironmentId.make("env-webpush-a");
@@ -116,8 +121,33 @@ describe("webPushClient", () => {
       unsubscribe();
     }
     __resetWebPushClientForTests();
+    __resetClientSettingsPersistenceForTests();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("uploads the current device event selection with a browser subscription", async () => {
+    const notificationEvents = { approval: false, input: true, completion: true, failure: false };
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, notificationEvents });
+    vi.stubGlobal("localStorage", { getItem: () => "1" });
+    const endpoint = "https://push.example/sub-1";
+    const subscription = {
+      endpoint,
+      options: {},
+      toJSON: () => ({ endpoint, keys: { p256dh: "test", auth: "test" } }),
+    };
+    Object.assign(navigator.serviceWorker, {
+      register: vi.fn(),
+      ready: Promise.resolve({ pushManager: { getSubscription: async () => subscription } }),
+    });
+    fetchWebCustomApiMock
+      .mockResolvedValueOnce(makeWebPushConfigResponse(1))
+      .mockResolvedValueOnce(Response.json({ ok: true, subscriptionCount: 1 }));
+    expect((await subscribeWebPush()).ok).toBe(true);
+    expect(JSON.parse(fetchWebCustomApiMock.mock.calls[1]![1].body)).toMatchObject({
+      endpoint,
+      notificationEvents,
+    });
   });
 
   it("retries automatically on re-entry after initial load failure and stops refetching after success", async () => {

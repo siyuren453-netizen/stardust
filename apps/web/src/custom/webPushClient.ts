@@ -2,6 +2,13 @@ import type { AnyRouter } from "@tanstack/react-router";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
+import { readWebPushOptIn, writeWebPushOptIn } from "../clientPersistenceStorage";
+import {
+  ensureClientSettingsHydrated,
+  getClientSettings,
+  persistClientSettingsPatch,
+  subscribeClientSettings,
+} from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "../state/environments";
 import { primaryServerConfigAtom } from "../state/server";
@@ -9,7 +16,6 @@ import { fetchWebCustomApi } from "./customHttpClient";
 import { webPushText } from "./i18n/webPushText";
 
 const SERVICE_WORKER_URL = "/sw.js";
-const WEB_PUSH_OPT_IN_STORAGE_KEY = "stardust.custom.webPush.enabled.v1";
 const DEFAULT_ENVIRONMENT_KEY = "__default__";
 
 export type WebPushSupportState =
@@ -151,28 +157,6 @@ function detectWebPushEnvironment(): WebPushEnvironmentInfo {
     isSecureContext,
     permission,
   };
-}
-
-function readOptInFlag(): boolean {
-  if (typeof localStorage === "undefined") return false;
-  try {
-    return localStorage.getItem(WEB_PUSH_OPT_IN_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function writeOptInFlag(enabled: boolean): void {
-  if (typeof localStorage === "undefined") return;
-  try {
-    if (enabled) {
-      localStorage.setItem(WEB_PUSH_OPT_IN_STORAGE_KEY, "1");
-    } else {
-      localStorage.removeItem(WEB_PUSH_OPT_IN_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage quota or private browsing errors.
-  }
 }
 
 const initialSnapshotCache = new Map<string, WebPushStateSnapshot>();
@@ -490,6 +474,7 @@ async function uploadSubscriptionToServer(
       },
       body: JSON.stringify({
         endpoint: json.endpoint,
+        notificationEvents: getClientSettings().notificationEvents,
         expirationTime: json.expirationTime ?? null,
         keys: { p256dh, auth },
       }),
@@ -541,6 +526,7 @@ export async function subscribeWebPush(options?: {
   }
 
   try {
+    await ensureClientSettingsHydrated();
     let permission = Notification.permission;
     if (permission === "default" && options?.requestPermission !== false) {
       permission = await Notification.requestPermission();
@@ -605,7 +591,12 @@ export async function subscribeWebPush(options?: {
       return { ok: false, message: uploaded.message };
     }
 
-    writeOptInFlag(true);
+    if (!readWebPushOptIn()) {
+      await persistClientSettingsPatch({
+        notificationEvents: getClientSettings().notificationEvents,
+      });
+      writeWebPushOptIn(true);
+    }
     const successMessage = webPushText("Background push enabled on this device.");
     slot.revision += 1;
     slot.inFlight = null;
@@ -672,7 +663,7 @@ export async function unsubscribeWebPush(options?: {
       await subscription.unsubscribe().catch(() => undefined);
     }
 
-    writeOptInFlag(false);
+    writeWebPushOptIn(false);
     const message = webPushText("Background push disabled on this device.");
     updateSlotSnapshot(slot, {
       busy: false,
@@ -821,6 +812,7 @@ export function startWebPushSync(router?: AnyRouter): () => void {
 
   let resyncing = false;
   let lastSyncedKey: string | null = null;
+  let events = getClientSettings().notificationEvents;
 
   const trySilentSync = async () => {
     if (resyncing) return;
@@ -830,16 +822,19 @@ export function startWebPushSync(router?: AnyRouter): () => void {
     }
 
     resyncing = true;
+    const syncingEvents = events;
     try {
       const registration = await registerWebPushServiceWorker().catch(() => null);
       if (!registration?.pushManager) return;
 
       const existing = await registration.pushManager.getSubscription();
-      if (!existing && !readOptInFlag()) {
+      if (!existing && !readWebPushOptIn()) {
         return;
       }
       const target = resolveEnvironmentTarget();
-      const syncKey = existing ? `${target.key}:${existing.endpoint}` : null;
+      const syncKey = existing
+        ? `${target.key}:${existing.endpoint}:${JSON.stringify(syncingEvents)}`
+        : null;
       if (syncKey && lastSyncedKey === syncKey && getWebPushSnapshotByKey(target.key).subscribed) {
         return;
       }
@@ -850,13 +845,22 @@ export function startWebPushSync(router?: AnyRouter): () => void {
         environmentId: target.environmentId,
       });
       if (result.ok && result.endpoint) {
-        lastSyncedKey = `${target.key}:${result.endpoint}`;
+        lastSyncedKey = `${target.key}:${result.endpoint}:${JSON.stringify(syncingEvents)}`;
       }
     } finally {
       resyncing = false;
+      if (events !== syncingEvents) void trySilentSync();
     }
   };
 
+  disposers.push(
+    subscribeClientSettings(() => {
+      const next = getClientSettings().notificationEvents;
+      if (next === events) return;
+      events = next;
+      void trySilentSync();
+    }),
+  );
   void trySilentSync();
 
   // Re-run silent sync once the primary server environment connects and authenticates.

@@ -1,7 +1,11 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Input from "./customInput.ts";
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import {
+  NotificationEvents,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -10,7 +14,11 @@ import { authenticateRawRouteWithScope } from "../http.ts";
 import * as BarkPushService from "./barkPushService.ts";
 
 const decodeConfig = Schema.decodeUnknownOption(
-  Schema.Struct({ enabled: Schema.Boolean, serverUrl: Input.boundedString(4096) }),
+  Schema.Struct({
+    notificationEvents: Schema.optionalKey(NotificationEvents),
+    enabled: Schema.Boolean,
+    serverUrl: Input.boundedString(4096),
+  }),
 );
 function jsonNoStore(body: unknown, status = 200) {
   return HttpServerResponse.jsonUnsafe(body, {
@@ -67,6 +75,7 @@ export function makeBarkPushRoutes() {
       return jsonNoStore({
         ok: true,
         enabled: config.enabled,
+        notificationEvents: config.notificationEvents,
         configured: config.configured,
         serverUrl: config.serverUrl,
         maskedUrl: config.maskedUrl,
@@ -104,11 +113,13 @@ export function makeBarkPushRoutes() {
       const barkPush = yield* BarkPushService.BarkPushService;
       const saved = yield* barkPush.saveConfig({
         enabled: body.enabled,
+        notificationEvents: body.notificationEvents,
         serverUrl: body.serverUrl,
       });
       return jsonNoStore({
         ok: true,
         enabled: saved.enabled,
+        notificationEvents: saved.notificationEvents,
         configured: saved.configured,
         serverUrl: saved.serverUrl,
         maskedUrl: saved.maskedUrl,

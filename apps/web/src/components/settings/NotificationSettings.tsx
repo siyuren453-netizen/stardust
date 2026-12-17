@@ -1,5 +1,6 @@
+import { NOTIFICATION_EVENT_LABELS } from "@t3tools/client-runtime/contract-labels";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useWebPushText } from "../../custom/i18n/webPushText";
@@ -16,6 +17,7 @@ import {
   NOTIFICATION_MODE_LABELS,
   unlockNotificationAudio,
 } from "../../threadNotifications";
+import { Switch } from "../ui/switch";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -27,6 +29,10 @@ export function NotificationSettings() {
   const gt = useGT();
   const m = useMessages();
   const { t } = useWebPushText();
+  const inAppNotificationsEnabled = useScopedSettings(
+    (settings) => settings.inAppNotificationsEnabled,
+  );
+  const events = useScopedSettings((settings) => settings.notificationEvents);
   const mode = useScopedSettings((settings) => settings.notificationMode);
   const updateSettings = useUpdateScopedSettings();
   const webPush = useWebPushState();
@@ -135,6 +141,41 @@ export function NotificationSettings() {
           </Select>
         }
       />
+
+      <SettingsRow
+        id="in-app-notifications"
+        title={gt("In-app notifications")}
+        description={
+          <T>
+            Show a toast when another thread finishes, fails, or needs input or approval while this
+            app has focus.
+          </T>
+        }
+        control={
+          <Switch
+            checked={inAppNotificationsEnabled}
+            onCheckedChange={(checked) => updateSettings({ inAppNotificationsEnabled: checked })}
+            aria-label={gt("In-app notifications")}
+          />
+        }
+      />
+
+      {NOTIFICATION_EVENT_LABELS.map(([event, label]) => (
+        <SettingsRow
+          key={event}
+          devicePreference
+          title={m(label)}
+          control={
+            <Switch
+              aria-label={m(label)}
+              checked={events[event]}
+              onCheckedChange={(checked) =>
+                updateSettings({ notificationEvents: { ...events, [event]: checked } })
+              }
+            />
+          }
+        />
+      ))}
 
       {!isElectron ? (
         <SettingsRow

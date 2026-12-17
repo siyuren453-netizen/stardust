@@ -18,7 +18,13 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_NOTIFICATION_EVENTS,
+  LEGACY_NOTIFICATION_EVENTS,
+  isNotificationEvents,
+  type NotificationEvents,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
@@ -26,7 +32,11 @@ import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriorit
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
 import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
-import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
+import {
+  AGENT_AWARENESS_REGISTRATION_KEY,
+  MobileStorageDecodeError,
+  MobileStorageEncodeError,
+} from "./mobile-storage";
 
 const PREFERENCES_KEY = "t3code.preferences";
 const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
@@ -144,6 +154,7 @@ export interface Preferences {
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
+  readonly notificationEvents?: NotificationEvents;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -261,6 +272,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
+    notificationEvents?: NotificationEvents;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -332,6 +344,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
   }
 
+  if (isNotificationEvents(parsed.notificationEvents)) {
+    preferences.notificationEvents = parsed.notificationEvents;
+  }
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
   }
@@ -671,6 +686,15 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
+    // Older phones registered all four events even without a local activity preference.
+    if (
+      parsed?.notificationEvents === undefined &&
+      (typeof parsed?.liveActivitiesEnabled === "boolean" ||
+        (yield* secureStorage.getItem(AGENT_AWARENESS_REGISTRATION_KEY))?.trim())
+    ) {
+      parsed = { ...parsed, notificationEvents: LEGACY_NOTIFICATION_EVENTS };
+      yield* saveJson(yield* encode(PREFERENCES_KEY, parsed));
+    }
     if (parsed === null) return {};
     const sanitized = sanitizePreferences(parsed);
     if (
@@ -718,7 +742,13 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
-            const next: Preferences = { ...current, ...patch };
+            const next: Preferences = {
+              ...current,
+              ...(patch.liveActivitiesEnabled !== undefined && !current.notificationEvents
+                ? { notificationEvents: DEFAULT_NOTIFICATION_EVENTS }
+                : {}),
+              ...patch,
+            };
             const payload = yield* encode(PREFERENCES_KEY, withNavigationVersion(next));
             yield* saveJson(payload);
             return next;

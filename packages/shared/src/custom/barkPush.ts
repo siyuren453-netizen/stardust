@@ -1,4 +1,7 @@
+import type { NotificationEvents } from "@t3tools/contracts/settings";
+
 export interface BarkPushConfig {
+  readonly notificationEvents?: NotificationEvents | undefined;
   readonly enabled: boolean;
   readonly configured: boolean;
   readonly serverUrl: string;

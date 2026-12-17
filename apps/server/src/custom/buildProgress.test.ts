@@ -720,6 +720,7 @@ describe("buildProgressService & buildProgressRoute", () => {
             getConfig: Effect.succeed({
               enabled: true,
               configured: true,
+              notificationEvents: { approval: true, input: true, completion: true, failure: true },
               serverUrl: "https://api.day.app/testkey1234",
               maskedUrl: "https://api.day.app/te***34",
               updatedAt: "2026-12-01T00:00:00.000Z",

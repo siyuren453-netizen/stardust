@@ -106,6 +106,28 @@ describe("mobile connection storage", () => {
     vi.clearAllMocks();
   });
 
+  it("keeps existing push registrations opted into all events until a device preference changes", async () => {
+    await mocks.setItemAsync(
+      "t3code.agent-awareness.registration",
+      JSON.stringify({ identity: "old", signature: "old" }),
+    );
+    const all = { approval: true, input: true, completion: true, failure: true };
+    expect((await loadPreferences()).notificationEvents).toEqual(all);
+    const notificationEvents = { ...all, input: false };
+    await savePreferencesPatch({ notificationEvents });
+    expect((await loadPreferences()).notificationEvents).toEqual(notificationEvents);
+  });
+
+  it("does not mistake a new activity preference for a pre-upgrade registration", async () => {
+    await savePreferencesPatch({ liveActivitiesEnabled: true });
+    expect((await loadPreferences()).notificationEvents).toEqual({
+      approval: true,
+      input: true,
+      completion: false,
+      failure: false,
+    });
+  });
+
   it("persists v3 display preferences and retains them when another preference changes", async () => {
     await savePreferencesPatch({
       keepScreenAwake: true,

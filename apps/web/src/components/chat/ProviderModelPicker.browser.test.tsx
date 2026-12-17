@@ -847,3 +847,51 @@ it("switches between split triggers and opens the selected model's channel insid
   await first.click();
   await expect.element(screen.getByRole("button", { name: "First model" })).toBeVisible();
 });
+
+it("uses one trigger for the active agent, account switching, and model submission", async () => {
+  const entries = deriveProviderInstanceEntries(
+    ["Primary", "Backup"].map((name, index) => ({
+      instanceId: ProviderInstanceId.make(`claude-${index}`),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: `Claude ${name}`,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const selected = vi.fn();
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={entries[0]!.instanceId}
+      model="primary-model"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={
+        new Map(
+          entries.map((entry, index) => [
+            entry.instanceId,
+            [{ slug: index === 0 ? "primary-model" : "backup-model", name: `Model ${index + 1}` }],
+          ]),
+        )
+      }
+      isComposerOwned
+      showActiveAgent
+      onInstanceModelChange={selected}
+    />,
+  );
+
+  expect(screen.getByRole("button", { name: /Claude Primary.*Model 1/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Choose agent" })).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /Claude Primary.*Model 1/ }).click();
+  const toolbar = page.getByRole("toolbar", { name: "Agents" });
+  await toolbar.getByRole("button", { name: "Claude Backup", exact: true }).click();
+  await page.getByRole("option", { name: /Model 2/ }).click();
+  expect(selected).toHaveBeenCalledWith(entries[1]!.instanceId, "backup-model");
+});

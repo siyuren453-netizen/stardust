@@ -2,7 +2,7 @@ import type {
   BarkPushConfig,
   BarkPushStoreState as SharedBarkPushStoreState,
 } from "@t3tools/shared/custom/bark-push";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { isNotificationEvents, type EnvironmentId } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
 import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "../state/environments";
@@ -140,6 +140,9 @@ function readErrorMessage(payload: Record<string, unknown> | null, fallback: str
 function parseConfigPayload(payload: Record<string, unknown>): BarkPushConfigSnapshot {
   return Object.freeze({
     enabled: payload.enabled === true,
+    notificationEvents: isNotificationEvents(payload.notificationEvents)
+      ? payload.notificationEvents
+      : undefined,
     configured: payload.configured === true,
     serverUrl: typeof payload.serverUrl === "string" ? payload.serverUrl : "",
     maskedUrl: typeof payload.maskedUrl === "string" ? payload.maskedUrl : "",
@@ -227,6 +230,7 @@ export function refreshBarkPushConfig(
 export async function saveBarkPushConfig(
   input: {
     readonly enabled: boolean;
+    readonly notificationEvents?: BarkPushConfig["notificationEvents"];
     readonly serverUrl: string;
   },
   environmentId?: EnvironmentId | null,
@@ -242,6 +246,7 @@ export async function saveBarkPushConfig(
       },
       body: JSON.stringify({
         enabled: input.enabled,
+        notificationEvents: input.notificationEvents,
         serverUrl: input.serverUrl,
       }),
     });

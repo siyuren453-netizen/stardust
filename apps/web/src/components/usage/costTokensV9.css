@@ -271,7 +271,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   padding: 0 10px;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   background: var(--fill);
   color: var(--fg);
   white-space: nowrap;
@@ -308,8 +308,8 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13.5px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 600;
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
@@ -400,7 +400,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 
 [data-ctv9-root] [data-ctv9="hero-kicker"] {
   font-size: 12.2px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--fg-2);
   display: flex;
   align-items: center;
@@ -727,7 +727,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="prov-right-main"] {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
 }
 

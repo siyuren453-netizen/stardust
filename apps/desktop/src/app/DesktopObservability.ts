@@ -42,6 +42,7 @@ const DESKTOP_BACKEND_CHILD_LOG_FIBER_ID = "#backend-child";
 const DESKTOP_TRACE_BATCH_WINDOW_MS = 1_000;
 const DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_BYTES = 1024 * 1024;
 const DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_CHUNKS = 256;
+const DESKTOP_BACKEND_OUTPUT_LOG_CACHE_MAX_ENTRIES = 32;
 
 export interface RotatingLogFileWriter {
   readonly writeBytes: (chunk: Uint8Array) => Effect.Effect<void>;
@@ -575,6 +576,9 @@ const layerBackendOutputLogFactory = Layer.effect(
           Effect.map((sink) => {
             const next = new Map(cache);
             next.set(cacheKey, sink);
+            if (next.size > DESKTOP_BACKEND_OUTPUT_LOG_CACHE_MAX_ENTRIES) {
+              next.delete(next.keys().next().value!);
+            }
             return { sink, next };
           }),
           Effect.flatMap(({ sink, next }) =>

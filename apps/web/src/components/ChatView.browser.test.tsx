@@ -241,14 +241,13 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
     .element()
     .closest<HTMLElement>('[data-slot="composer-host"]')!;
   const checkControlOrder = () => {
-    const agent = page.getByRole("button", { name: "Choose agent" }).element();
     const permissions = host.querySelector("[data-composer-perm-mode]")!;
     const model = host.querySelector("[data-chat-provider-model-picker]")!;
-    expect(agent.getBoundingClientRect().right).toBeLessThanOrEqual(
-      permissions.getBoundingClientRect().left,
+    expect(model.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      permissions.getBoundingClientRect().right,
     );
-    expect(permissions.getBoundingClientRect().right).toBeLessThanOrEqual(
-      model.getBoundingClientRect().left,
+    expect(model.getBoundingClientRect().right).toBeLessThanOrEqual(
+      host.getBoundingClientRect().right,
     );
   };
   await page.viewport(1440, 812);
@@ -256,19 +255,15 @@ it("keeps the conversation title and branch readable in a 906px workspace with q
   await page.viewport(906, 812);
   host.style.width = "320px";
   await vi.waitFor(() => {
-    const name = host.querySelector<HTMLElement>("[data-model-chip-middot]")!;
-    expect(name).toHaveTextContent("5.4 Research");
+    const name = host.querySelector<HTMLElement>("[data-chat-provider-model-picker-label]")!;
+    expect(name).toHaveTextContent("Codex · 5.4 Research");
     expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
-    const effort = host.querySelector<HTMLElement>("[data-v9-cosmic-tier-pill]")!;
-    expect(effort).toHaveTextContent("High");
     checkControlOrder();
     const trigger = name.closest("button")!;
-    for (const target of [name, effort]) {
-      const { x, y, width, height } = target.getBoundingClientRect();
-      expect(document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button")).toBe(
-        trigger,
-      );
-    }
+    const { x, y, width, height } = name.getBoundingClientRect();
+    expect(document.elementFromPoint(x + width / 2, y + height / 2)?.closest("button")).toBe(
+      trigger,
+    );
     const footer = host.querySelector<HTMLElement>("[data-chat-composer-footer]")!;
     const send = footer.querySelector<HTMLElement>("[data-composer-send]")!.getBoundingClientRect();
     expect(send.right).toBeLessThanOrEqual(footer.getBoundingClientRect().right);
@@ -321,7 +316,7 @@ it("opening Settings without a page event closes the composer model picker and p
   await expect.element(permissions).not.toBeInTheDocument();
 });
 
-it("opens a linked Linear issue from an inactive thread's sidebar badge", async () => {
+it("hides linked Linear issues when the optional feature is disabled", async () => {
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
@@ -351,26 +346,29 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
     title: "Keep tabs visible",
   };
   const grouped = threadWithHistory("issue-grouped", 1);
-  using _environment = installFakeEnvironment([
-    first,
-    {
-      ...linked,
-      issues: [issue],
-      pullRequests: [
-        {
-          host: "github.com",
-          repository: "pingdotgg/t3code",
-          number: 124,
-          url: "https://github.com/pingdotgg/t3code/pull/124",
-          source: "manual",
-          linkedAt: "2026-01-01T00:00:00.000Z",
-          snapshot: null,
-          stack: null,
-        },
-      ],
-    },
-    { ...grouped, issues: [completed, issue] },
-  ]);
+  using _environment = installFakeEnvironment(
+    [
+      first,
+      {
+        ...linked,
+        issues: [issue],
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "pingdotgg/t3code",
+            number: 124,
+            url: "https://github.com/pingdotgg/t3code/pull/124",
+            source: "manual",
+            linkedAt: "2026-01-01T00:00:00.000Z",
+            snapshot: null,
+            stack: null,
+          },
+        ],
+      },
+      { ...grouped, issues: [completed, issue] },
+    ],
+    { settings: { issuesEnabled: false } },
+  );
   const liveTitle = "Add keyboard shortcuts to the sidebar";
   using _detail = answerRpc(WS_METHODS.issuesDetail, (input: IssueRef) => {
     const isCompleted = input.key === completed.key;
@@ -420,6 +418,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   });
   await using _settings = await installChatSettings({
     legacySidebarEnabled: false,
+    sidebarThreadPreviewCount: 10,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   await page.viewport(1400, 900);
@@ -431,63 +430,13 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
     // AppRoot brings its own router.
     router: false,
   });
+  await userEvent.click(page.getByRole("button", { name: "By project" }));
   const project = page.getByRole("button", { name: "render 3", exact: true });
   await expect.element(project).toBeVisible();
   if (project.element().getAttribute("aria-expanded") !== "true") await project.click();
-  const badge = page.getByRole("button", {
-    name: `Issue ${issue.displayKey}: ${issue.title}, Open`,
-  });
-  await expect.element(badge).toBeVisible();
-  expect(badge.element().querySelector("span")).toHaveClass(/text-emerald-600/);
-  expect(badge.element()).toHaveTextContent("123");
-  expect(badge.element()).not.toHaveTextContent("#");
-  const prBadge = page.getByRole("link", { name: "PR #124, status pending" });
-  await expect.element(prBadge).toHaveTextContent("124");
-  for (const control of [badge, prBadge]) {
-    expect(control.element().querySelector("span")).toHaveClass(
-      "contents",
-      "text-xs",
-      "tabular-nums",
-    );
-  }
-  const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
-  await vi.waitFor(() =>
-    expect(groupedBadge.element().querySelector("span")).toHaveClass(/text-emerald-600/),
-  );
-  await userEvent.hover(badge);
-  const issueName = `Issue ${issue.displayKey}: ${liveTitle}`;
-  const previewLink = page.getByRole("link", { name: issueName });
-  await userEvent.hover(previewLink.getByText("sam", { exact: true }));
-  await expect.element(previewLink).toBeVisible();
-  const contextMenu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-  await act(() => previewLink.element().dispatchEvent(contextMenu));
-  expect(contextMenu.defaultPrevented).toBe(false);
-  await userEvent.click(badge);
-  const issueRow = page
-    .getByRole("region", { name: "Linked issues" })
-    .getByRole("link", { name: issueName });
-  await expect.element(issueRow.getByRole("img", { name: "Open" })).toBeVisible();
-  await expect.element(issueRow.getByRole("img", { name: "3 comments" })).toBeVisible();
-  await expect.element(issueRow.getByRole("img", { name: "Linear" })).toBeVisible();
-  await expect.element(issueRow.getByText(issue.scope, { exact: true })).toBeVisible();
-  await userEvent.click(issueRow);
-  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
-  await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
-  await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
-  if (!page.getByRole("region", { name: "Thread details" }).query()) {
-    await userEvent.click(page.getByRole("button", { name: "Toggle thread details panel" }));
-  }
-  await userEvent.click(
-    page.getByRole("region", { name: "Thread details" }).getByText("Project", { exact: true }),
-  );
-  await expect
-    .element(
-      page.getByRole("region", { name: "Thread details" }).getByRole("link", {
-        name: issueName,
-        exact: true,
-      }),
-    )
-    .toBeVisible();
+  expect(
+    page.getByRole("button", { name: `Issue ${issue.displayKey}: ${issue.title}, Open` }).query(),
+  ).toBeNull();
 });
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {

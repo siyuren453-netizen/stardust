@@ -56,6 +56,40 @@ describe("clientPersistenceStorage", () => {
     },
   );
 
+  it.each([{ notificationMode: "off" }, { inAppNotificationsEnabled: true }])(
+    "preserves legacy notification delivery and subsequent event choices for %j",
+    async (saved) => {
+      const testWindow = getTestWindow();
+      testWindow.localStorage.setItem("t3code:client-settings:v1", JSON.stringify(saved));
+      const { readBrowserClientSettings, writeBrowserClientSettings } =
+        await import("./clientPersistenceStorage");
+      const settings = readBrowserClientSettings()!;
+      expect(settings).toMatchObject({
+        ...saved,
+        notificationEvents: { approval: true, input: true, completion: true, failure: true },
+      });
+      writeBrowserClientSettings({
+        ...settings,
+        notificationEvents: DEFAULT_CLIENT_SETTINGS.notificationEvents,
+      });
+      expect(readBrowserClientSettings()?.notificationEvents).toEqual(
+        DEFAULT_CLIENT_SETTINGS.notificationEvents,
+      );
+    },
+  );
+
+  it("keeps a pre-existing browser push subscription even without other client settings", async () => {
+    const testWindow = getTestWindow();
+    testWindow.localStorage.setItem("stardust.custom.webPush.enabled.v1", "1");
+    const { readBrowserClientSettings } = await import("./clientPersistenceStorage");
+    expect(readBrowserClientSettings()?.notificationEvents).toEqual({
+      approval: true,
+      input: true,
+      completion: true,
+      failure: true,
+    });
+  });
+
   it("enables legacy math once and persists a later choice to disable it", async () => {
     const testWindow = getTestWindow();
     const key = "t3code:client-settings:v1";

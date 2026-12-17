@@ -3,7 +3,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { MilestoneEvent } from "@t3tools/contracts";
+import {
+  DEFAULT_NOTIFICATION_EVENTS,
+  LEGACY_NOTIFICATION_EVENTS,
+  type NotificationEvents,
+  type MilestoneEvent,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -21,6 +26,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
+import { PUSH_TITLES, pushEvent } from "./pushMilestone.ts";
 import {
   decodeVapid,
   DEFAULT_VAPID_SUBJECT,
@@ -220,28 +226,9 @@ export function mapMilestoneToWebPushNotification(
     readonly threadTitle: string | null;
   },
 ): WebPushNotificationPayload | null {
-  if (event.isSubagentChild || event.threadId === null) {
-    return null;
-  }
-
-  let title: string | null = null;
-  if (event.type === "thread.run_settled") {
-    if (event.outcome === "completed") {
-      title = "任务已完成";
-    } else if (event.outcome === "failed") {
-      title = "任务执行失败";
-    }
-  } else if (event.type === "thread.needs_input") {
-    if (event.kind === "approval") {
-      title = "需要你的审批";
-    } else if (event.kind === "user_input") {
-      title = "等待你的回复";
-    }
-  }
-
-  if (title === null) {
-    return null;
-  }
+  const category = pushEvent(event, "web");
+  if (category === null || event.threadId === null) return null;
+  const title = PUSH_TITLES[category];
 
   const rawBody = input.threadTitle?.trim() ?? "";
   const body = rawBody.length > 0 ? truncateText(rawBody, 140) : "点击查看会话详情";
@@ -307,6 +294,7 @@ async function loadStoredSubscriptions(
       const record = item as Record<string, unknown>;
       deduped.set(validated.subscription.endpoint, {
         endpoint: validated.subscription.endpoint,
+        notificationEvents: validated.subscription.notificationEvents ?? LEGACY_NOTIFICATION_EVENTS,
         keys: validated.subscription.keys,
         expirationTime: validated.subscription.expirationTime ?? null,
         ...(validated.subscription.userAgent === undefined
@@ -355,7 +343,10 @@ export class WebPushService extends Context.Service<
     readonly listSubscriptions: Effect.Effect<ReadonlyArray<StoredWebPushSubscription>>;
     readonly sendNotification: (
       payload: WebPushNotificationPayload,
-      options?: { readonly endpoint?: string | undefined },
+      options?: {
+        readonly endpoint?: string | undefined;
+        readonly category?: keyof NotificationEvents;
+      },
     ) => Effect.Effect<WebPushBroadcastResult, WebPushPersistenceError>;
     readonly sendTest: (options?: {
       readonly endpoint?: string | undefined;
@@ -511,6 +502,10 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
           const existing = subscriptions.get(validated.subscription.endpoint);
           const next: StoredWebPushSubscription = {
             endpoint: validated.subscription.endpoint,
+            notificationEvents:
+              validated.subscription.notificationEvents ??
+              existing?.notificationEvents ??
+              DEFAULT_NOTIFICATION_EVENTS,
             keys: validated.subscription.keys,
             expirationTime: validated.subscription.expirationTime ?? null,
             ...(validated.subscription.userAgent === undefined
@@ -715,13 +710,17 @@ export const makeWebPushServiceForDir = Effect.fn("WebPushService.makeForDir")(f
     "WebPushService.sendNotification",
   )(function* (payload, sendOptions) {
     const endpointFilter = sendOptions?.endpoint?.trim();
-    const targets = endpointFilter
+    const candidates = endpointFilter
       ? (() => {
           const matched = subscriptions.get(endpointFilter);
           return matched ? [matched] : [];
         })()
       : [...subscriptions.values()];
 
+    const category = sendOptions?.category;
+    const targets = category
+      ? candidates.filter((target) => target.notificationEvents[category])
+      : candidates;
     if (targets.length === 0) {
       return {
         ok: false,
@@ -821,16 +820,13 @@ const startWebPushMilestoneDispatcher = Effect.fn("WebPushService.startMilestone
       event: MilestoneEvent,
     ) {
       // Fast-path filter before touching subscription list or projection store.
-      const candidate = mapMilestoneToWebPushNotification(event, {
-        environmentId,
-        threadTitle: null,
-      });
-      if (candidate === null || event.threadId === null) {
+      const category = pushEvent(event, "web");
+      if (category === null || event.threadId === null) {
         return;
       }
 
       const activeSubscriptions = yield* webPush.listSubscriptions;
-      if (activeSubscriptions.length === 0) {
+      if (!activeSubscriptions.some((subscription) => subscription.notificationEvents[category])) {
         return;
       }
 
@@ -845,7 +841,7 @@ const startWebPushMilestoneDispatcher = Effect.fn("WebPushService.startMilestone
         return;
       }
 
-      yield* webPush.sendNotification(payload);
+      yield* webPush.sendNotification(payload, { category });
     });
 
     const events = yield* hub.subscribe();
