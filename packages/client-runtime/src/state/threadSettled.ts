@@ -1,5 +1,6 @@
 // @effect-diagnostics globalDate:off -- UI snooze presets use local calendar boundaries and Intl labels.
 import * as DateTime from "effect/DateTime";
+import { isFailedRunActionable } from "@t3tools/contracts";
 import { DEFAULT_SNOOZE_PRESETS, type SnoozePresetSetting } from "@t3tools/contracts/settings";
 
 import {
@@ -502,14 +503,13 @@ export function isThreadFailureActionable(
     Partial<Pick<EnvironmentThreadShell, "settledOverride">>,
 ): boolean {
   const run = thread.latestRun;
-  if (run?.status !== "failed" || threadRuntimeIsActive(thread.runtime)) return false;
-  if (thread.settledOverride === "settled") return false;
-  const failedAt = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
-  if (thread.settledAt !== null && thread.settledAt !== undefined) {
-    const settledAt = Date.parse(thread.settledAt);
-    if (!Number.isNaN(failedAt) && !Number.isNaN(settledAt) && failedAt <= settledAt) {
-      return false;
-    }
-  }
-  return true;
+  const failedAt = Date.parse(run?.completedAt ?? run?.startedAt ?? run?.requestedAt ?? "");
+  const settledAt = thread.settledAt == null ? null : Date.parse(thread.settledAt);
+  return isFailedRunActionable({
+    latestRunStatus: run?.status,
+    latestRunFailureAtMs: failedAt,
+    hasActiveRun: threadRuntimeIsActive(thread.runtime),
+    settledOverride: thread.settledOverride,
+    settledAtMs: settledAt,
+  });
 }
