@@ -21,6 +21,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { ArchiveIcon, ChevronRightIcon, Globe2Icon, SquarePenIcon } from "lucide-react";
 import React, { memo, useContext, useEffect, useState } from "react";
 import { useIsMobile } from "~/hooks/useMediaQuery";
+import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { displayThreadTitle, uiText } from "~/i18n";
 import { m } from "~/i18n/messages";
@@ -103,7 +104,6 @@ export interface SidebarThreadRowProps {
   orderedProjectThreadKeys: readonly string[];
   isActive: boolean;
   openPullRequestsInRightPanel: boolean;
-  issuesEnabled: boolean;
   jumpLabel: string | null;
   appSettingsConfirmThreadArchive: boolean;
   renamingThreadKey: string | null;
@@ -146,6 +146,10 @@ export interface SidebarThreadRowProps {
 }
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
+  const issuesEnabled = useEnvironmentSettings(
+    props.thread.environmentId,
+    (settings) => settings.issuesEnabled,
+  );
   const uiText = useUiText();
   const gt = useGT();
   const resolveMessage = useMessages();
@@ -155,7 +159,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     orderedProjectThreadKeys,
     isActive,
     openPullRequestsInRightPanel,
-    issuesEnabled,
     jumpLabel,
     appSettingsConfirmThreadArchive,
     renamingThreadKey,

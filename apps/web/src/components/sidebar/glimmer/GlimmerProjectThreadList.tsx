@@ -27,7 +27,6 @@ export interface SidebarProjectThreadListProps {
   activeRouteThreadKey: string | null;
   activeThreadKeys: ReadonlySet<string> | null;
   openPullRequestsInRightPanel: boolean;
-  issuesEnabled: boolean;
   threadJumpLabelByKey: ReadonlyMap<string, string>;
   appSettingsConfirmThreadArchive: boolean;
   renamingThreadKey: string | null;
@@ -91,7 +90,6 @@ export const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
     activeRouteThreadKey,
     activeThreadKeys,
     openPullRequestsInRightPanel,
-    issuesEnabled,
     threadJumpLabelByKey,
     appSettingsConfirmThreadArchive,
     renamingThreadKey,
@@ -200,7 +198,6 @@ export const SidebarProjectThreadList = memo(function SidebarProjectThreadList(
               orderedProjectThreadKeys={orderedProjectThreadKeys}
               isActive={activeRouteThreadKey === threadKey}
               openPullRequestsInRightPanel={openPullRequestsInRightPanel}
-              issuesEnabled={issuesEnabled}
               jumpLabel={threadJumpLabelByKey.get(threadKey) ?? null}
               appSettingsConfirmThreadArchive={appSettingsConfirmThreadArchive}
               renamingThreadKey={renamingThreadKey}

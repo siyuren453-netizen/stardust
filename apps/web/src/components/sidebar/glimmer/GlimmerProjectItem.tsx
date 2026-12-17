@@ -9,7 +9,7 @@ import { useMessages } from "gt-react";
 import { ChevronRightIcon, FolderIcon, SquarePenIcon } from "lucide-react";
 import React, { memo, useContext } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { useClientSettings, useEnvironmentSettings } from "~/hooks/useSettings";
+import { useClientSettings } from "~/hooks/useSettings";
 import { inboxReasonSource } from "~/i18n/inboxLabel";
 import { useUiText } from "~/i18n/useUiText";
 import { platformProfile } from "~/lib/PlatformProfile";
@@ -127,10 +127,6 @@ export const SidebarProjectItem = memo(function SidebarProjectItem(props: Sideba
           (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
         ),
       );
-  const issuesEnabled = useEnvironmentSettings(
-    projectThreads[0]?.environmentId ?? project.memberProjectRefs[0]?.environmentId ?? null,
-    (settings) => settings.issuesEnabled,
-  );
   const projectPreferenceKeys = projectExpansionPreferenceKeys(project);
   const projectExpanded = useUiStateStore((state) =>
     project.providerLabel
@@ -466,7 +462,6 @@ export const SidebarProjectItem = memo(function SidebarProjectItem(props: Sideba
         activeRouteThreadKey={activeRouteThreadKey}
         activeThreadKeys={activeThreadKeys}
         openPullRequestsInRightPanel={openPullRequestsInRightPanel}
-        issuesEnabled={issuesEnabled}
         threadJumpLabelByKey={threadJumpLabelByKey}
         appSettingsConfirmThreadArchive={actions.appSettingsConfirmThreadArchive}
         renamingThreadKey={actions.renamingThreadKey}
