@@ -14,7 +14,7 @@ import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { act, fakeTimers, render } from "../../test/render";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { overviewText } from "./i18n/overviewText";
-import { PanoramicFlowView } from "./PanoramicOverviewPage";
+import { PanoramicFlowView, PanoramicOverviewPage } from "./PanoramicOverviewPage";
 
 const mockState = vi.hoisted(() => ({
   threads: [] as EnvironmentThreadShell[],
@@ -35,6 +35,7 @@ vi.mock("../state/entities", () => ({
   useThreadShells: () => mockState.threads,
   useQuietThreadShells: () => mockState.threads,
   useProjects: () => mockState.projects,
+  useThreadProjection: () => null,
   useServerConfigs: () => new Map(),
 }));
 
@@ -70,6 +71,10 @@ vi.mock("../lib/archivedThreadsState", () => ({
       refresh: () => undefined,
     };
   },
+}));
+
+vi.mock("../hooks/useHandleNewThread", () => ({
+  useHandleNewThread: () => ({ defaultProjectRef: null, handleNewThread: vi.fn() }),
 }));
 
 vi.mock("../hooks/useThreadActions", () => ({
@@ -214,6 +219,38 @@ describe("PanoramicOverviewPage", () => {
     expect(tabs.getBoundingClientRect().right).toBeLessThanOrEqual(
       actions.getBoundingClientRect().left,
     );
+  });
+
+  it("shows task counts once in the overview filters and keeps them when filtering", async () => {
+    using _scenario = setupScenario(
+      [],
+      [
+        makeThread({
+          id: ThreadId.make("waiting"),
+          title: "Review change",
+          hasPendingUserInput: true,
+        }),
+        makeThread({ id: ThreadId.make("done-a"), title: "Build app" }),
+        makeThread({ id: ThreadId.make("done-b"), title: "Run tests" }),
+      ],
+    );
+    await using screen = await render(<PanoramicOverviewPage />);
+
+    await expect.element(screen.getByText("Review change")).toBeVisible();
+    await expect.element(screen.getByText("Build app")).toBeVisible();
+    const tabs = screen.getByRole("tablist");
+    expect(tabs.getByText("0", { exact: true }).all()).toHaveLength(2);
+    for (const count of ["1", "2", "3"]) {
+      expect(screen.getByText(count, { exact: true }).all()).toHaveLength(1);
+      await expect.element(tabs.getByText(count, { exact: true })).toBeVisible();
+    }
+
+    await tabs.getByText("2", { exact: true }).click();
+    await expect.element(screen.getByText("Review change")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Build app")).toBeVisible();
+    expect(screen.getByText("2", { exact: true }).all()).toHaveLength(1);
+    await tabs.getByText("3", { exact: true }).click();
+    await expect.element(screen.getByText("Review change")).toBeVisible();
   });
 
   it("renders the 3-column card flow canvas with 1px orthogonal SVG connectors, static running lamp dots, highlights hover chains, and never overlaps hover actions over status text", async () => {

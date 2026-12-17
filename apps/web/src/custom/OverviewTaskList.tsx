@@ -299,22 +299,6 @@ export function OverviewTaskList({
     (primaryEnvironmentId !== null
       ? activeButlers.find((thread) => thread.environmentId === primaryEnvironmentId)
       : undefined) ?? activeButlers[0];
-  const metrics = [
-    {
-      id: "needs_you",
-      label: text("Needs your attention"),
-      count: groups.needs_you.length,
-      activeColor: "text-warning-foreground",
-    },
-    { id: "running", label: text("Running now"), count: groups.running.length },
-    { id: "done", label: text("Recently completed"), count: groups.done.length },
-    {
-      id: "error",
-      label: text("Needs a fix"),
-      count: groups.error.length,
-      activeColor: "text-destructive",
-    },
-  ] as const;
   const canAskButler = useEnvironmentScope(
     butler?.environmentId ?? null,
     AuthOrchestrationOperateScope,
@@ -370,32 +354,23 @@ export function OverviewTaskList({
     ["needs_you", text("Needs your attention"), groups.needs_you.length],
     ["running", text("In progress"), groups.running.length],
     ["done", text("Recently completed"), groups.done.length],
-    ...(groups.error.length > 0 || view === "error"
-      ? ([["error", text("Needs a fix"), groups.error.length]] as const)
-      : []),
+    ["error", text("Needs a fix"), groups.error.length],
   ];
   const sections = [
     {
       id: "needs_you" as const,
       title: text("Needs your attention"),
       rows: groups.needs_you,
-      totalCount: groups.needs_you.length,
     },
-    ...(groups.error.length > 0 || view === "error"
-      ? [
-          {
-            id: "error" as const,
-            title: text("Needs a fix"),
-            rows: groups.error,
-            totalCount: groups.error.length,
-          },
-        ]
-      : []),
+    {
+      id: "error" as const,
+      title: text("Needs a fix"),
+      rows: groups.error,
+    },
     {
       id: "running" as const,
       title: text("In progress"),
       rows: groups.running,
-      totalCount: groups.running.length,
     },
     {
       id: "done" as const,
@@ -469,35 +444,10 @@ export function OverviewTaskList({
         </span>
       </WorkspaceSubbar>
       <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4.5 py-4">
-        <div className="grid shrink-0 grid-cols-2 overflow-hidden rounded-rail-item border border-border sm:grid-cols-4">
-          {metrics.map((metric) => (
-            <button
-              type="button"
-              key={metric.id}
-              aria-pressed={view === metric.id}
-              onClick={() => selectView(view === metric.id ? "all" : metric.id)}
-              className="flex items-baseline justify-between gap-2 border-border px-3.5 py-2.5 text-start not-first:border-l hover:bg-accent focus-visible:outline-ring"
-            >
-              <span className="text-xs text-muted-foreground">{metric.label}</span>
-              <strong
-                className={cn(
-                  "text-lg font-semibold tabular-nums",
-                  metric.count === 0
-                    ? "text-muted-foreground"
-                    : "activeColor" in metric
-                      ? metric.activeColor
-                      : "text-foreground",
-                )}
-              >
-                {metric.count}
-              </strong>
-            </button>
-          ))}
-        </div>
         {sections
           .filter((section) => view === section.id || (view === "all" && section.rows.length > 0))
           .map((section) => (
-            <WorkspaceList key={section.id} title={section.title} count={section.totalCount}>
+            <WorkspaceList key={section.id} title={section.title}>
               {section.rows.length ? (
                 <>
                   {section.rows.map(({ thread, status }) => (
