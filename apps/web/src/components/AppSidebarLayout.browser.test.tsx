@@ -218,6 +218,20 @@ describe("native fullscreen layout", () => {
 });
 
 describe("shared desktop shell", () => {
+  it("keeps the usage title and refresh action in the top bar without a back button", async () => {
+    await using screen = await render(<UsagePage />, { router: "/usage" });
+    const title = screen.getByRole("heading", { name: "Quota" });
+    await expect.element(title).toBeVisible();
+    const bar = title.element().closest("[data-page-top-bar]")!;
+    expect(bar).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Back", exact: true }).query()).toBeNull();
+    const refresh = screen.getByRole("button", { name: "Refresh limits" });
+    await expect.element(refresh).toBeVisible();
+    expect(bar.querySelector("[data-page-top-bar-actions]")?.contains(refresh.element())).toBe(
+      true,
+    );
+  });
+
   it("keeps labeled sidebar navigation available on every utility page and restores it after collapse", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
     await page.viewport(906, 812);

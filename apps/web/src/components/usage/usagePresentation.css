@@ -2118,7 +2118,7 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   .usage-ribbon .usage-kpi-value strong {
     font-size: 27px;
   }
-  .usage-breadcrumb h1 {
+  .usage-page-title {
     font-size: 26px;
     font-weight: 700;
     line-height: 1.25;
