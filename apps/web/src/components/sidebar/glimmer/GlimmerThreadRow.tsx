@@ -103,6 +103,7 @@ export interface SidebarThreadRowProps {
   orderedProjectThreadKeys: readonly string[];
   isActive: boolean;
   openPullRequestsInRightPanel: boolean;
+  issuesEnabled: boolean;
   jumpLabel: string | null;
   appSettingsConfirmThreadArchive: boolean;
   renamingThreadKey: string | null;
@@ -154,6 +155,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     orderedProjectThreadKeys,
     isActive,
     openPullRequestsInRightPanel,
+    issuesEnabled,
     jumpLabel,
     appSettingsConfirmThreadArchive,
     renamingThreadKey,
@@ -717,7 +719,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <TaskBoardDot cwd={thread.worktreePath ?? projectCwd} threadId={thread.id} />
             </div>
             <span className="inline-flex shrink-0 items-center gap-1.5 empty:hidden">
-              {thread.issues?.length ? (
+              {issuesEnabled && thread.issues?.length ? (
                 <ThreadIssueBadgeControl
                   threadRef={threadRef}
                   links={thread.issues}
