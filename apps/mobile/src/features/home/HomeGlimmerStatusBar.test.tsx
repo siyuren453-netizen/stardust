@@ -4,10 +4,12 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
 import { HomeAttentionCard } from "./HomeAttentionCard";
+import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
 import { makeThreadShellFixture, makeMagpieQuotaFixture } from "../../test-fixtures";
 
 const harness = vi.hoisted(() => ({
   respond: vi.fn(),
+  quickReply: vi.fn(),
   canOperate: true,
   requests: {} as object,
   children: [] as object[],
@@ -32,6 +34,30 @@ vi.mock("react-native", () => ({
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ScrollView: ({ children }: { children?: ReactNode }) => <div data-horizontal>{children}</div>,
+  TextInput: ({
+    value,
+    onChangeText,
+    onSubmitEditing,
+    accessibilityLabel,
+    editable,
+  }: {
+    value?: string;
+    onChangeText?: (value: string) => void;
+    onSubmitEditing?: () => void;
+    accessibilityLabel?: string;
+    editable?: boolean;
+  }) => (
+    <input
+      aria-label={accessibilityLabel}
+      value={value}
+      disabled={editable === false}
+      onChange={(event) => onChangeText?.(event.currentTarget.value)}
+      onInput={(event) => onChangeText?.(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") onSubmitEditing?.();
+      }}
+    />
+  ),
   Pressable: ({
     children,
     accessibilityLabel,
@@ -64,6 +90,18 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("@tabler/icons-react-native/IconActivity", () => ({ default: () => null }));
+vi.mock("@t3tools/client-runtime/clock", () => ({
+  toServerClock: (_id: unknown, now: number) => now,
+}));
+vi.mock("@t3tools/client-runtime/operations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/operations")>()),
+  displayThreadTitle: (title: string) => title,
+}));
+vi.mock("@t3tools/client-runtime/state/models", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/models")>()),
+  resolveThreadWorkingStartedAt: () => "2026-06-01T00:00:00.000Z",
+}));
 vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("../../lib/modelOptions", () => ({ buildModelOptions: () => harness.models }));
@@ -111,6 +149,7 @@ function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.models = [];
   harness.changeModel.mockClear();
+  harness.quickReply.mockReset();
   const container = document.createElement("div");
   const root = createRoot(container);
   return {
@@ -119,6 +158,76 @@ function setup() {
     [Symbol.dispose]: () => act(() => root.unmount()),
   };
 }
+
+describe("Home quick replies", () => {
+  it("keeps the reply until durable enqueue succeeds and leaves it for retry after failure", async () => {
+    let resolve: (() => void) | undefined;
+    using screen = setup();
+    harness.quickReply.mockImplementationOnce(
+      () =>
+        new Promise<void>((res) => {
+          resolve = res;
+        }),
+    );
+    const thread = makeThreadShellFixture({ title: "Running task" });
+    act(() =>
+      screen.root.render(
+        <HomeGlimmerHeroSection
+          nowMs={Date.parse("2026-06-01T00:03:00.000Z")}
+          getModel={() => "Model"}
+          attentionThreads={[]}
+          runningThreads={[thread]}
+          getProject={() => "Project"}
+          getMachineLabel={() => "Mac"}
+          onSelectThread={vi.fn()}
+          onQuickReplyThread={harness.quickReply}
+        />,
+      ),
+    );
+    const row = [...screen.container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Running task"),
+    )!;
+    act(() => {
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    const input = () => screen.container.querySelector("input") as HTMLInputElement | null;
+    const setDraft = (value: string) => {
+      act(() => {
+        const element = input()!;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(element, value);
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    setDraft("Keep this text");
+    expect(input()?.value).toBe("Keep this text");
+    const send = () =>
+      screen.container.querySelector('button[aria-label="Send quick reply"]') as HTMLButtonElement;
+    if (!input()) throw new Error(screen.container.innerHTML);
+    await act(async () => send().click());
+    expect(input()?.value).toBe("Keep this text");
+    expect(send().disabled).toBe(true);
+    await act(async () => resolve?.());
+    expect(input()).toBeNull();
+
+    const retryRow = [...screen.container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Running task"),
+    )!;
+    act(() => {
+      retryRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    setDraft("Retry this text");
+    harness.quickReply.mockRejectedValueOnce(new Error("write failed"));
+    await act(async () =>
+      (
+        screen.container.querySelector('button[aria-label="Send quick reply"]') as HTMLButtonElement
+      ).click(),
+    );
+    expect(screen.container.textContent).toContain("Failed to save the queued message.");
+    expect(input()?.value).toBe("Retry this text");
+    expect(screen.container.querySelector('button[aria-label="Try again"]')).toBeDefined();
+  });
+});
 
 describe("Account quotas", () => {
   it("opens the limits for the same pooled account shown in settings", () => {
@@ -312,6 +421,51 @@ describe("Home requests", () => {
     expect(screen.container.textContent).toContain("Which project?");
     act(() => button("Answer")!.click());
     expect(onOpen).toHaveBeenCalledOnce();
+    act(() => button("View")!.click());
+    expect(onOpen).toHaveBeenCalledTimes(2);
     expect(harness.respond).not.toHaveBeenCalled();
+  });
+  it("shows safe single-select answers on the home card and submits only once", async () => {
+    using screen = setup();
+    harness.canOperate = true;
+    harness.requests = {
+      userInputs: [
+        {
+          requestId: "question-a",
+          responseCapability: "live",
+          questions: [
+            {
+              id: "choice",
+              header: "Choice",
+              question: "Which one?",
+              options: [
+                { label: "Use current", description: "Use current" },
+                { label: "Start fresh", description: "Start fresh" },
+              ],
+              multiSelect: false,
+              allowCustomAnswer: false,
+            },
+          ],
+        },
+      ],
+    };
+    harness.respond.mockReset().mockResolvedValueOnce({ _tag: "Success" });
+    const { button, onOpen } = renderRequest(
+      screen,
+      makeThreadShellFixture({ hasPendingUserInput: true }),
+    );
+    expect(button("Use current")).toBeDefined();
+    act(() => button("Answer")!.click());
+    expect(onOpen).toHaveBeenCalledOnce();
+    await act(async () => button("Use current")!.click());
+    expect(harness.respond).toHaveBeenCalledWith({
+      environmentId: thread.environmentId,
+      input: {
+        threadId: thread.id,
+        requestId: "question-a",
+        answers: { choice: "Use current" },
+      },
+    });
+    expect(button("Use current")!.disabled).toBe(true);
   });
 });

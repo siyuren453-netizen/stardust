@@ -147,7 +147,9 @@ interface HomeScreenProps {
   readonly onStartPhoneLocalChat?: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
-  readonly onQuickReplyThread?: (thread: EnvironmentThreadShell, text: string) => void;
+  readonly onQuickReplyThread?:
+    | ((thread: EnvironmentThreadShell, text: string) => Promise<void> | void)
+    | undefined;
   readonly onOpenArchivedThread?: (ref: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;

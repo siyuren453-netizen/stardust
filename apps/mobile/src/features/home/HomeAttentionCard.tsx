@@ -4,12 +4,13 @@ import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   approvalTextParts,
+  type ThreadUserInputQuestion,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
@@ -86,10 +87,25 @@ function RequestCard(
   const { thread, target, approval, input, model, onOpen } = props;
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
+  const respondToUserInput = useAtomCommand(threadEnvironment.respondToUserInput, {
+    reportFailure: false,
+  });
   const [state, setState] = useState<"idle" | "submitting" | "failed" | "sent">("idle");
+  const submittingRef = useRef(false);
   const busy = state === "submitting" || state === "sent";
   const asking =
     !approval && (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input");
+  const directQuestion = input?.questions.length === 1 ? input.questions[0] : undefined;
+  const canAnswerDirectly =
+    asking &&
+    canOperate &&
+    input?.responseCapability === "live" &&
+    directQuestion !== undefined &&
+    directQuestion.multiSelect === false &&
+    directQuestion.allowCustomAnswer === false &&
+    directQuestion.options.length > 0 &&
+    directQuestion.options.length <= 4 &&
+    directQuestion.options.every((option) => option.preview === undefined);
   const command = approval?.requestKind === "command" && !approval.pushHooks;
   const detail =
     approval?.detail &&
@@ -112,12 +128,29 @@ function RequestCard(
     !detail.hiddenLength &&
     !detail.parts.some((part) => part.named);
   const approve = async () => {
-    if (!canApprove || busy) return;
+    if (!canApprove || busy || submittingRef.current) return;
+    submittingRef.current = true;
     setState("submitting");
     const result = await respond({
       environmentId: target.environmentId,
       input: { threadId: target.threadId, requestId: approval.requestId, decision: "accept" },
     });
+    submittingRef.current = false;
+    setState(result._tag === "Failure" ? "failed" : "sent");
+  };
+  const answerOption = async (question: ThreadUserInputQuestion, value: string) => {
+    if (!canAnswerDirectly || busy || submittingRef.current) return;
+    submittingRef.current = true;
+    setState("submitting");
+    const result = await respondToUserInput({
+      environmentId: target.environmentId,
+      input: {
+        threadId: target.threadId,
+        requestId: input!.requestId,
+        answers: { [question.id]: value },
+      },
+    });
+    submittingRef.current = false;
     setState(result._tag === "Failure" ? "failed" : "sent");
   };
   const summary = approval
@@ -167,6 +200,30 @@ function RequestCard(
       {approval?.reason ? (
         <AppText className="text-sm text-foreground-secondary">{approval.reason}</AppText>
       ) : null}
+      {canAnswerDirectly ? (
+        <View className="gap-2">
+          {directQuestion.options.map((option) => {
+            const value = option.value ?? option.label.trim();
+            return (
+              <Pressable
+                key={value}
+                accessibilityRole="button"
+                disabled={busy}
+                accessibilityState={{ busy, disabled: busy }}
+                onPress={() => void answerOption(directQuestion, value)}
+                className="min-h-[48px] rounded-2xl border border-border bg-subtle px-3 py-2 active:opacity-70 disabled:opacity-50"
+              >
+                <AppText className="text-base font-t3-medium">{option.label}</AppText>
+                {option.description && option.description !== option.label ? (
+                  <AppText className="text-sm text-foreground-secondary">
+                    {option.description}
+                  </AppText>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
       <View className="flex-row gap-3">
         {canApprove || asking ? (
           <Pressable
@@ -202,7 +259,9 @@ function RequestCard(
           accessibilityLiveRegion="polite"
           className="text-sm text-danger-foreground"
         >
-          {gt("Failed to submit approval decision.")}
+          {approval
+            ? gt("Failed to submit approval decision.")
+            : gt("Could not send your answer. Try again.")}
         </AppText>
       ) : null}
     </View>

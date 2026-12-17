@@ -27,11 +27,9 @@ import {
   isPhoneLocalWorkspaceReady,
   subscribePhoneLocalWorkspaceReady,
 } from "../settings/components/PhoneLocalSetupCards";
-import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
-import { setComposerDraftText } from "../../state/use-composer-drafts";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
 import { useWorkspaceState } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -145,14 +143,13 @@ export function HomeRouteScreen() {
     }
     selectThreadRoute({ environmentId: String(thread.environmentId), threadId: String(thread.id) });
   };
-  const handleQuickReplyThread = (thread: EnvironmentThreadShell, text: string) => {
+  const handleQuickReplyThread = async (thread: EnvironmentThreadShell, text: string) => {
     const trimmed = text.trim();
     if (trimmed.length === 0) {
-      handleSelectThread(thread);
       return;
     }
     const metadata = makeQueuedMessageMetadata();
-    void enqueueThreadOutboxMessage({
+    await enqueueThreadOutboxMessage({
       environmentId: thread.environmentId,
       threadId: thread.id,
       messageId: MessageId.make(metadata.messageId),
@@ -164,10 +161,7 @@ export function HomeRouteScreen() {
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       dispatchMode: "steer",
       createdAt: metadata.createdAt,
-    }).catch(() => {
-      setComposerDraftText(scopedThreadKey(thread.environmentId, thread.id), trimmed);
     });
-    handleSelectThread(thread);
   };
   const handleOpenArchivedThread = (ref: {
     readonly environmentId: EnvironmentId;

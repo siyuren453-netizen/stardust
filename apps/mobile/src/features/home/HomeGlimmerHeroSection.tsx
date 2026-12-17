@@ -5,7 +5,7 @@ import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/mod
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
@@ -47,7 +47,7 @@ export interface HomeGlimmerHeroSectionProps {
   readonly getMachineLabel: (thread: EnvironmentThreadShell) => string;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onQuickReplyThread?:
-    | ((thread: EnvironmentThreadShell, text: string) => void)
+    | ((thread: EnvironmentThreadShell, text: string) => Promise<void> | void)
     | undefined;
 }
 
@@ -65,20 +65,38 @@ function ActivityRow(props: {
   const m = useMessages();
   const [replyOpen, setReplyOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const [submitState, setSubmitState] = useState<"idle" | "submitting" | "failed">("idle");
+  const submittingRef = useRef(false);
   const { thread } = props;
   const tokens = useGlimmerDepthTokens();
   const openThread = () => props.onSelectThread(thread);
-  const submit = () => {
+  const submit = async () => {
     const message = draft.trim();
-    if (!message || !props.onQuickReplyThread) return;
+    if (
+      !message ||
+      !props.onQuickReplyThread ||
+      submitState === "submitting" ||
+      submittingRef.current
+    )
+      return;
     void Haptics.selectionAsync().catch(() => undefined);
-    setDraft("");
-    setReplyOpen(false);
-    props.onQuickReplyThread(thread, message);
+    submittingRef.current = true;
+    setSubmitState("submitting");
+    try {
+      await props.onQuickReplyThread(thread, message);
+      submittingRef.current = false;
+      setDraft("");
+      setReplyOpen(false);
+      setSubmitState("idle");
+    } catch {
+      submittingRef.current = false;
+      setSubmitState("failed");
+    }
   };
   const title = displayThreadTitle(thread.title, m);
 
   const toggleReply = () => {
+    if (submitState === "submitting") return;
     void Haptics.selectionAsync().catch(() => undefined);
     setReplyOpen(!replyOpen);
   };
@@ -133,8 +151,9 @@ function ActivityRow(props: {
       {replyOpen ? (
         <View className="mb-2 flex-row items-center gap-1 rounded-[22px] bg-subtle pl-3">
           <TextInput
+            editable={submitState !== "submitting"}
             onBlur={() => {
-              if (!draft.trim()) setReplyOpen(false);
+              if (!draft.trim() && submitState !== "submitting") setReplyOpen(false);
             }}
             autoFocus
             value={draft}
@@ -143,14 +162,14 @@ function ActivityRow(props: {
             placeholderTextColorClassName="accent-placeholder"
             accessibilityLabel={gt("Add a note")}
             returnKeyType="send"
-            onSubmitEditing={submit}
+            onSubmitEditing={() => void submit()}
             className="min-h-[48px] min-w-0 flex-1 text-base text-foreground"
           />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Send quick reply")}
-            disabled={!draft.trim()}
-            onPress={submit}
+            accessibilityLabel={submitState === "failed" ? gt("Try again") : gt("Send quick reply")}
+            disabled={!draft.trim() || submitState === "submitting"}
+            onPress={() => void submit()}
             className="size-12 items-center justify-center active:opacity-75 disabled:opacity-40"
           >
             <SymbolView
@@ -161,6 +180,15 @@ function ActivityRow(props: {
             />
           </Pressable>
         </View>
+      ) : null}
+      {submitState === "failed" ? (
+        <AppText
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          className="mb-2 text-sm text-danger-foreground"
+        >
+          {gt("Failed to save the queued message.")}
+        </AppText>
       ) : null}
     </View>
   );
