@@ -3,7 +3,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { MilestoneEvent } from "@t3tools/contracts";
+import {
+  DEFAULT_NOTIFICATION_EVENTS,
+  LEGACY_NOTIFICATION_EVENTS,
+  isNotificationEvents,
+  type NotificationEvents,
+  type MilestoneEvent,
+} from "@t3tools/contracts";
 import { buildTailscaleHttpsBaseUrl, readTailscaleStatus } from "@t3tools/tailscale";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -24,6 +30,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
+import { PUSH_TITLES, pushEvent } from "./pushMilestone.ts";
 import {
   collectErrorChainDetails,
   formatBarkNetworkError,
@@ -70,6 +77,7 @@ const BarkWirePayloadJson = Schema.fromJsonString(
 const encodeBarkWirePayloadJson = Schema.encodeSync(BarkWirePayloadJson);
 
 export interface BarkConfig {
+  readonly notificationEvents: NotificationEvents;
   readonly enabled: boolean;
   readonly serverUrl: string;
   readonly updatedAt: string;
@@ -343,32 +351,9 @@ export function mapMilestoneToBarkNotification(
     readonly threadTitle: string | null;
   },
 ): BarkNotification | null {
-  if (event.threadId === null) {
-    return null;
-  }
-
-  let title: string | null = null;
-  if (
-    event.type === "thread.run_settled" &&
-    !event.isSubagentChild &&
-    event.workflowRunId === undefined
-  ) {
-    if (event.outcome === "completed") {
-      title = "任务已完成";
-    } else if (event.outcome === "failed") {
-      title = "任务执行失败";
-    }
-  } else if (event.type === "thread.needs_input") {
-    if (event.kind === "approval") {
-      title = "需要你的审批";
-    } else if (event.kind === "user_input") {
-      title = "等待你的回复";
-    }
-  }
-
-  if (title === null) {
-    return null;
-  }
+  const category = pushEvent(event, "bark");
+  if (category === null || event.threadId === null) return null;
+  const title = PUSH_TITLES[category];
 
   const rawBody = input.threadTitle?.trim() ?? "";
   const body = rawBody.length > 0 ? truncateText(rawBody, 140) : "点击查看会话详情";
@@ -457,6 +442,9 @@ async function loadStoredBarkConfig(
     );
     return {
       enabled: record.enabled === true,
+      notificationEvents: isNotificationEvents(record.notificationEvents)
+        ? record.notificationEvents
+        : LEGACY_NOTIFICATION_EVENTS,
       ...(legacyUrl === undefined ? {} : { legacyUrl }),
       updatedAt:
         typeof record.updatedAt === "string" && record.updatedAt.length > 0
@@ -505,6 +493,7 @@ function toPublicConfig(config: BarkConfig): BarkPublicConfig {
   const configured = config.serverUrl.length > 0 && tryValidateBarkServerUrl(config.serverUrl).ok;
   return {
     enabled: config.enabled,
+    notificationEvents: config.notificationEvents,
     configured,
     serverUrl: config.serverUrl,
     maskedUrl: configured ? maskBarkServerUrl(config.serverUrl) : "",
@@ -517,6 +506,7 @@ export class BarkPushService extends Context.Service<
   {
     readonly getConfig: Effect.Effect<BarkPublicConfig>;
     readonly saveConfig: (input: {
+      readonly notificationEvents?: NotificationEvents | undefined;
       readonly enabled: boolean;
       readonly serverUrl: string;
     }) => Effect.Effect<BarkPublicConfig, BarkPushValidationError | BarkPushPersistenceError>;
@@ -547,7 +537,11 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
     });
 
   const stored = yield* Effect.promise(() => loadStoredBarkConfig(configPath));
-  const { legacyUrl, ...metadata } = stored ?? { enabled: false, updatedAt: nowIsoString() };
+  const { legacyUrl, ...metadata } = stored ?? {
+    enabled: false,
+    notificationEvents: DEFAULT_NOTIFICATION_EVENTS,
+    updatedAt: nowIsoString(),
+  };
   const savedUrl = Option.map(yield* secretStore.get(BARK_URL_SECRET_NAME), (bytes) =>
     Buffer.from(bytes).toString("utf8"),
   );
@@ -627,6 +621,7 @@ export const makeBarkPushServiceForDir = Effect.fn("BarkPushService.makeForDir")
 
       const nextConfig: BarkConfig = {
         enabled: input.enabled,
+        notificationEvents: input.notificationEvents ?? currentConfig.notificationEvents,
         serverUrl: normalizedUrl,
         updatedAt: DateTime.formatIso(yield* DateTime.now),
         ...(currentConfig.iconUrl === undefined ? {} : { iconUrl: currentConfig.iconUrl }),
@@ -863,16 +858,13 @@ const startBarkMilestoneDispatcher = Effect.fn("BarkPushService.startMilestoneDi
     const handleMilestone = Effect.fn("BarkPushService.handleMilestone")(function* (
       event: MilestoneEvent,
     ) {
-      const candidate = mapMilestoneToBarkNotification(event, {
-        environmentId,
-        threadTitle: null,
-      });
-      if (candidate === null || event.threadId === null) {
+      const category = pushEvent(event, "bark");
+      if (category === null || event.threadId === null) {
         return;
       }
 
       const config = yield* barkPush.getConfig;
-      if (!config.enabled || !config.configured) {
+      if (!config.enabled || !config.configured || !config.notificationEvents[category]) {
         return;
       }
 

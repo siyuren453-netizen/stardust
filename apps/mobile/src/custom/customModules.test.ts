@@ -747,6 +747,7 @@ describe("mobile Bark push validation & API", () => {
   });
 
   it("calls GET/POST bark-push endpoints with Bearer auth and guards invalid saves", async () => {
+    const notificationEvents = { approval: true, input: false, completion: false, failure: true };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -761,14 +762,20 @@ describe("mobile Bark push validation & API", () => {
           configured: true,
           serverUrl: "https://api.day.app/AbCdEf123456",
           maskedUrl: "https://api.day.app/AbC****456",
+          notificationEvents,
         });
       }
       if (url.endsWith(BARK_PUSH_CONFIG_PATH) && method === "POST") {
-        const body = JSON.parse(String(init?.body)) as { enabled: boolean; serverUrl: string };
+        const body = JSON.parse(String(init?.body)) as {
+          enabled: boolean;
+          serverUrl: string;
+          notificationEvents: typeof notificationEvents;
+        };
         return makeJsonResponse({
           ok: true,
           enabled: body.enabled,
           serverUrl: body.serverUrl,
+          notificationEvents: body.notificationEvents,
           updatedAt: "2026-11-29T04:00:00.000Z",
         });
       }
@@ -785,6 +792,7 @@ describe("mobile Bark push validation & API", () => {
     expect(fetched.ok).toBe(true);
     if (fetched.ok) {
       expect(fetched.config.enabled).toBe(true);
+      expect(fetched.config.notificationEvents).toEqual(notificationEvents);
       expect(fetched.config.serverUrl).toBe("https://api.day.app/AbCdEf123456");
     }
 
@@ -802,11 +810,13 @@ describe("mobile Bark push validation & API", () => {
       connection: TEST_CONNECTION,
       enabled: true,
       serverUrl: "https://api.day.app/NewKey999///",
+      notificationEvents: { ...notificationEvents, input: true },
       fetchImpl: fetchMock,
     });
     expect(saved.ok).toBe(true);
     if (saved.ok) {
       expect(saved.config.serverUrl).toBe("https://api.day.app/NewKey999");
+      expect(saved.config.notificationEvents).toEqual({ ...notificationEvents, input: true });
     }
 
     const tested = await sendBarkPushTest({

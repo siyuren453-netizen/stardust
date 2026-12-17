@@ -1,3 +1,4 @@
+import { isNotificationEvents } from "@t3tools/contracts/settings";
 import {
   normalizeAndValidateBarkUrl as validateUrl,
   type BarkPushConfig,
@@ -68,6 +69,9 @@ export async function fetchBarkPushConfig(input: {
       ok: true,
       config: {
         enabled: payload.enabled === true,
+        notificationEvents: isNotificationEvents(payload.notificationEvents)
+          ? payload.notificationEvents
+          : undefined,
         configured: payload.configured === true || serverUrl.length > 0,
         serverUrl,
         maskedUrl,
@@ -88,6 +92,7 @@ export async function fetchBarkPushConfig(input: {
 export async function saveBarkPushConfig(input: {
   readonly connection: CustomServerConnection | null | undefined;
   readonly enabled: boolean;
+  readonly notificationEvents?: BarkPushConfig["notificationEvents"];
   readonly serverUrl: string;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -120,6 +125,7 @@ export async function saveBarkPushConfig(input: {
       signal: input.signal,
       body: JSON.stringify({
         enabled: input.enabled,
+        notificationEvents: input.notificationEvents,
         serverUrl: validation.normalizedUrl,
       }),
     });
@@ -142,6 +148,9 @@ export async function saveBarkPushConfig(input: {
       ok: true,
       config: {
         enabled: payload.enabled === true,
+        notificationEvents: isNotificationEvents(payload.notificationEvents)
+          ? payload.notificationEvents
+          : undefined,
         configured: savedUrl.length > 0,
         serverUrl: savedUrl,
         maskedUrl: maskBarkServerUrl(savedUrl),

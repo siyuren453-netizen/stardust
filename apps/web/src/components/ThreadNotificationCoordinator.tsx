@@ -43,6 +43,7 @@ import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
+  threadNotificationEvent,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
@@ -147,7 +148,13 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const {
+      notificationMode: mode,
+      inAppNotificationsEnabled,
+      notificationEvents,
+    } = getClientSettings();
+    const event = threadNotificationEvent(kind, status);
+    if (!notificationEvents[event]) return;
     const active = activeThread();
     const title =
       kind === "completion"
@@ -192,9 +199,12 @@ export function startThreadNotifications(
       return;
     }
     if (hasNotificationSound(mode)) {
-      void playNotificationSound(kind, () =>
-        hasNotificationSound(getClientSettings().notificationMode),
-      );
+      void playNotificationSound(kind, () => {
+        const settings = getClientSettings();
+        return (
+          settings.notificationEvents[event] && hasNotificationSound(settings.notificationMode)
+        );
+      });
     }
     if (
       inAppNotificationsEnabled &&

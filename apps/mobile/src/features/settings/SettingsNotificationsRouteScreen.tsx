@@ -1,8 +1,12 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
-import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
+  managedCapabilityDenial,
+  NOTIFICATION_EVENT_LABELS,
+} from "@t3tools/client-runtime/contract-labels";
+import {
+  DEFAULT_NOTIFICATION_EVENTS,
   AuthRelayConfigureScope,
   AuthRelayWriteScope,
   type EnvironmentId,
@@ -48,6 +52,7 @@ import {
   getAgentAwarenessRegistrationStatus,
   refreshAgentAwarenessRegistration,
   subscribeAgentAwarenessRegistrationStatus,
+  syncAgentNotificationEvents,
 } from "../agent-awareness/remoteRegistration";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import {
@@ -59,6 +64,7 @@ import { refreshManagedRelayEnvironments } from "../cloud/managedRelayState";
 import { hasCloudPublicConfig, resolveRelayClerkTokenOptions } from "../cloud/publicConfig";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import { runtime } from "../../lib/runtime";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { BarkPushSettingsCard } from "../../custom";
@@ -233,6 +239,10 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const events = AsyncResult.isSuccess(preferencesResult)
+    ? (preferencesResult.value.notificationEvents ?? DEFAULT_NOTIFICATION_EVENTS)
+    : DEFAULT_NOTIFICATION_EVENTS;
   const agentAwarenessPushAvailable = supportsAgentAwarenessPush();
   const agentAwarenessPlatform = resolveAgentAwarenessPlatformPresentation(Platform.OS, m);
   const agentAwarenessSubtitle =
@@ -614,6 +624,25 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             }
             onValueChange={handleDeviceNotificationsChange}
           />
+          {NOTIFICATION_EVENT_LABELS.map(([event, label]) => (
+            <SettingsSwitchRow
+              key={event}
+              label={m(label)}
+              value={events[event]}
+              disabled={!agentAwarenessPushAvailable || !AsyncResult.isSuccess(preferencesResult)}
+              onValueChange={async (enabled) => {
+                const result = await savePreferences({
+                  transform: (current) => ({
+                    notificationEvents: {
+                      ...(current.notificationEvents ?? DEFAULT_NOTIFICATION_EVENTS),
+                      [event]: enabled,
+                    },
+                  }),
+                });
+                if (result._tag === "Success") syncAgentNotificationEvents();
+              }}
+            />
+          ))}
           <SettingsSwitchRow
             disabled={
               !agentAwarenessPlatform.supported ||

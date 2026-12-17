@@ -1,7 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
-import { useGT } from "gt-react-native";
+import { NOTIFICATION_EVENT_LABELS } from "@t3tools/client-runtime/contract-labels";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -46,6 +47,7 @@ export interface BarkPushSettingsCardProps {
 
 export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
   const gt = useGT();
+  const m = useMessages();
   const preparedOption = usePreparedConnection(props.environmentId ?? null);
 
   const resolvedConnection = useMemo<CustomServerConnection | null>(() => {
@@ -61,9 +63,11 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const revealed = connectionKey !== null && revealedKey === connectionKey;
   const [enabled, setEnabled] = useState(false);
+  const [events, setEvents] = useState<BarkPushConfig["notificationEvents"]>();
   const [serverUrl, setServerUrl] = useState("");
   const [savedSnapshot, setSavedSnapshot] = useState<{
     readonly enabled: boolean;
+    readonly notificationEvents?: BarkPushConfig["notificationEvents"];
     readonly serverUrl: string;
   }>({ enabled: false, serverUrl: "" });
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
@@ -92,7 +96,9 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
         setFeedback(null);
         setEnabled(result.config.enabled);
         setServerUrl(result.config.serverUrl);
+        setEvents(result.config.notificationEvents);
         setSavedSnapshot({
+          notificationEvents: result.config.notificationEvents,
           enabled: result.config.enabled,
           serverUrl: result.config.serverUrl,
         });
@@ -111,6 +117,7 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
   const isConnected = resolvedConnection !== null;
   const isBusy = loading || saving || testing;
   const isDirty =
+    events !== savedSnapshot.notificationEvents ||
     enabled !== savedSnapshot.enabled ||
     serverUrl.trim().replace(/\/+$/u, "") !== savedSnapshot.serverUrl.trim().replace(/\/+$/u, "");
 
@@ -139,6 +146,7 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
     const result = await saveBarkPushConfig({
       connection: resolvedConnection,
       enabled,
+      notificationEvents: events === savedSnapshot.notificationEvents ? undefined : events,
       serverUrl,
       fetchImpl: props.fetchImpl,
     });
@@ -151,7 +159,9 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
 
     setEnabled(result.config.enabled);
     setServerUrl(result.config.serverUrl);
+    setEvents(result.config.notificationEvents);
     setSavedSnapshot({
+      notificationEvents: result.config.notificationEvents,
       enabled: result.config.enabled,
       serverUrl: result.config.serverUrl,
     });
@@ -192,9 +202,7 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
 
   const footerText = !isConnected
     ? gt("Connect to an environment to configure Bark lock-screen notifications.")
-    : gt(
-        "Copy your personal push URL from the Bark app on iPhone and paste it above. Notifications are sent when a task finishes, fails, or needs approval.",
-      );
+    : gt("Copy your personal push URL from the Bark app on iPhone and paste it above.");
 
   return (
     <View className="gap-3">
@@ -207,7 +215,6 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
       >
         <ListToggleRow
           label={gt("Enable Bark push")}
-          description={gt("Send lock-screen notifications when a task finishes or needs approval")}
           value={enabled}
           disabled={!isConnected || isBusy}
           onValueChange={(next) => {
@@ -216,6 +223,19 @@ export function BarkPushSettingsCard(props: BarkPushSettingsCardProps) {
           }}
         />
 
+        {events &&
+          NOTIFICATION_EVENT_LABELS.map(([event, label]) => (
+            <ListToggleRow
+              key={event}
+              label={m(label)}
+              value={events[event]}
+              disabled={!isConnected || isBusy}
+              onValueChange={(checked) => {
+                setEvents({ ...events, [event]: checked });
+                setFeedback(null);
+              }}
+            />
+          ))}
         <View className="gap-3 border-t border-border-subtle px-4 py-3.5">
           <View className="flex-row items-center justify-between gap-2">
             <AppText textRole="caption" className="font-t3-medium text-foreground-muted">

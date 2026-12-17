@@ -1,3 +1,4 @@
+import { DEFAULT_NOTIFICATION_EVENTS } from "@t3tools/contracts/settings";
 import type { RelayDeviceRegistrationRequest } from "@t3tools/contracts/relay";
 
 import type { Preferences } from "../../persistence/mobile-preferences";
@@ -29,6 +30,7 @@ export function makeRelayDeviceRegistrationRequest(
       }
   ),
 ): RelayDeviceRegistrationRequest {
+  const events = input.preferences.notificationEvents ?? DEFAULT_NOTIFICATION_EVENTS;
   const pushAvailable = supportsAgentAwarenessPush();
   const liveActivitiesEnabled =
     pushAvailable &&
@@ -51,10 +53,10 @@ export function makeRelayDeviceRegistrationRequest(
       locale: input.locale,
       liveActivitiesEnabled,
       notificationsEnabled: pushAvailable && input.notificationsEnabled,
-      notifyOnApproval: true,
-      notifyOnInput: true,
-      notifyOnCompletion: true,
-      notifyOnFailure: true,
+      notifyOnApproval: events.approval,
+      notifyOnInput: events.input,
+      notifyOnCompletion: events.completion,
+      notifyOnFailure: events.failure,
     },
   };
 }

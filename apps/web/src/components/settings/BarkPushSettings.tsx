@@ -1,4 +1,6 @@
-import { useGT } from "gt-react";
+import { NOTIFICATION_EVENT_LABELS } from "@t3tools/client-runtime/contract-labels";
+import type { NotificationEvents } from "@t3tools/contracts/settings";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import {
@@ -22,6 +24,7 @@ type FeedbackTone = "neutral" | "success" | "error";
 
 export function BarkPushSettings() {
   const gt = useGT();
+  const m = useMessages();
   const { t } = useBarkPushText();
   const { t: tWebPush } = useWebPushText();
   const scope = useOptionalSettingsScope();
@@ -34,6 +37,7 @@ export function BarkPushSettings() {
   const [draftState, setDraftState] = useState<{
     readonly envKey: string;
     readonly enabled: boolean | null;
+    readonly notificationEvents?: NotificationEvents | undefined;
     readonly serverUrl: string | null;
   } | null>(null);
   const [revealedEnvKey, setRevealedEnvKey] = useState<string | null>(null);
@@ -48,6 +52,8 @@ export function BarkPushSettings() {
     readonly tone: FeedbackTone;
   } | null>(null);
 
+  const draftEvents = draftState?.envKey === envKey ? draftState.notificationEvents : undefined;
+  const events = draftEvents ?? store.config.notificationEvents;
   const draftEnabled = draftState?.envKey === envKey ? draftState.enabled : null;
   const draftServerUrl = draftState?.envKey === envKey ? draftState.serverUrl : null;
   const feedback = feedbackState?.envKey === envKey ? feedbackState : null;
@@ -57,7 +63,9 @@ export function BarkPushSettings() {
   const enabled = draftEnabled ?? store.config.enabled;
   const serverUrl = draftServerUrl ?? store.config.serverUrl;
   const hasUnsavedChanges =
-    enabled !== store.config.enabled || serverUrl.trim() !== store.config.serverUrl.trim();
+    draftEvents !== undefined ||
+    enabled !== store.config.enabled ||
+    serverUrl.trim() !== store.config.serverUrl.trim();
   const busy = store.loading || saving || testing || retryingBark;
 
   const handleSave = async (): Promise<boolean> => {
@@ -74,7 +82,11 @@ export function BarkPushSettings() {
     setSaving(true);
     setFeedbackState(null);
     const result = await saveBarkPushConfig(
-      { enabled, serverUrl: serverUrl.trim() },
+      {
+        enabled,
+        serverUrl: serverUrl.trim(),
+        ...(draftEvents ? { notificationEvents: draftEvents } : {}),
+      },
       activeEnvironmentId,
     );
     setSaving(false);
@@ -239,6 +251,7 @@ export function BarkPushSettings() {
               setDraftState({
                 envKey,
                 enabled: Boolean(checked),
+                notificationEvents: draftEvents,
                 serverUrl: draftServerUrl,
               });
               setFeedbackState(null);
@@ -247,6 +260,26 @@ export function BarkPushSettings() {
         }
       >
         <div className="mt-3 flex flex-col gap-2 pb-2">
+          {events &&
+            NOTIFICATION_EVENT_LABELS.map(([event, label]) => (
+              <label key={event} className="flex items-center justify-between gap-2 text-sm">
+                {m(label)}
+                <Switch
+                  aria-label={gt("Bark · {event}", { event: m(label) })}
+                  checked={events[event]}
+                  disabled={busy}
+                  onCheckedChange={(checked) => {
+                    setDraftState({
+                      envKey,
+                      enabled: draftEnabled,
+                      serverUrl: draftServerUrl,
+                      notificationEvents: { ...events, [event]: checked },
+                    });
+                    setFeedbackState(null);
+                  }}
+                />
+              </label>
+            ))}
           <Input
             size="sm"
             font="mono"
@@ -263,6 +296,7 @@ export function BarkPushSettings() {
                 envKey,
                 enabled: draftEnabled,
                 serverUrl: event.currentTarget.value,
+                notificationEvents: draftEvents,
               });
               setFeedbackState(null);
             }}

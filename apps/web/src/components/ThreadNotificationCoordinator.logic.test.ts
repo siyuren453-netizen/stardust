@@ -3,9 +3,22 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
+  threadNotificationEvent,
   RELEASED_COMPLETION_GRACE_MS,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
+
+it.each([
+  ["input", "approval", "approval"],
+  ["input", "request", "approval"],
+  ["input", "input", "input"],
+  ["input", "failed", "failure"],
+  ["input", "limited", "failure"],
+  ["completion", "ready", "completion"],
+  ["waiting", "waiting", "completion"],
+] as const)("routes %s with status %s to the %s preference", (kind, status, event) => {
+  expect(threadNotificationEvent(kind, status)).toBe(event);
+});
 
 const working: ThreadNotificationObservation = {
   attention: null,

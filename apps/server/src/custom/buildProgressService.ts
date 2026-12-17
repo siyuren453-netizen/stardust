@@ -550,7 +550,12 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             if (job.status === "running") return;
             const barkConfig = yield* barkPushOption.value.getConfig;
-            if (!barkConfig.enabled || !barkConfig.configured) return;
+            if (
+              !barkConfig.enabled ||
+              !barkConfig.configured ||
+              !barkConfig.notificationEvents[job.status === "succeeded" ? "completion" : "failure"]
+            )
+              return;
             const durationMs = Math.max(0, (job.finishedAtMs ?? job.updatedAtMs) - job.startedAtMs);
             const notification = BarkPushService.formatBuildCompletionBarkNotification({
               project: job.project,

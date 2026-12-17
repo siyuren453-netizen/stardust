@@ -16,6 +16,30 @@ const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const CLIENT_SETTINGS_STORAGE_KEY = "t3code:client-settings:v1";
 
+const WEB_PUSH_OPT_IN_STORAGE_KEY = "stardust.custom.webPush.enabled.v1";
+
+export function readWebPushOptIn(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  try {
+    return localStorage.getItem(WEB_PUSH_OPT_IN_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeWebPushOptIn(enabled: boolean): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (enabled) {
+      localStorage.setItem(WEB_PUSH_OPT_IN_STORAGE_KEY, "1");
+    } else {
+      localStorage.removeItem(WEB_PUSH_OPT_IN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota or private browsing errors.
+  }
+}
+
 function hasWindow(): boolean {
   return typeof window !== "undefined";
 }
@@ -26,11 +50,14 @@ export function readBrowserClientSettings(): ClientSettings | null {
   }
 
   const stored = getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, Schema.Unknown);
-  if (stored === null) return null;
+  const hasWebPush = readWebPushOptIn();
+  if (stored === null && !hasWebPush) return null;
   const migrated = migrateMathRenderingDefault(stored);
   let settings;
   try {
-    settings = decodeClientSettings(migrateLegacyClientSettings(migrated ?? stored));
+    settings = decodeClientSettings(
+      migrateLegacyClientSettings(migrated ?? stored ?? {}, hasWebPush),
+    );
   } catch (cause) {
     throw new LocalStorageOperationError({
       operation: "decode",

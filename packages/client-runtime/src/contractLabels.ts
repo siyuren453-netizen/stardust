@@ -15,9 +15,16 @@ import {
   type WorktreeSetupStageId,
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
 } from "@t3tools/contracts";
-import type { IdleCompactionMode } from "@t3tools/contracts/settings";
+import type { IdleCompactionMode, NotificationEvents } from "@t3tools/contracts/settings";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
+
+export const NOTIFICATION_EVENT_LABELS = [
+  ["approval", msg("Approval needed")],
+  ["input", msg("Input needed")],
+  ["completion", msg("Task completed")],
+  ["failure", msg("Task failed")],
+] as const satisfies ReadonlyArray<readonly [keyof NotificationEvents, string]>;
 
 // Contracts decides each stage's English label; this table only makes that text translatable.
 const WORKTREE_SETUP_STAGE_LABELS: Readonly<Record<string, string>> = {

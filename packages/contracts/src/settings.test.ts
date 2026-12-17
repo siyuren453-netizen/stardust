@@ -349,7 +349,33 @@ describe("resolveIdleCompaction", () => {
 });
 
 describe("ClientSettings notifications", () => {
+  it.each(["approval", "input", "completion", "failure"] as const)(
+    "updates only the selected %s notification without changing delivery modes",
+    (event) => {
+      const initial = decodeClientSettings({
+        notificationMode: "sound",
+        inAppNotificationsEnabled: true,
+      });
+      const notificationEvents = {
+        ...initial.notificationEvents,
+        [event]: !initial.notificationEvents[event],
+      };
+      const patch = decodeClientSettingsPatch({ notificationEvents });
+      expect(patch).toEqual({ notificationEvents });
+      expect(decodeClientSettings({ ...initial, ...patch })).toEqual({
+        ...initial,
+        notificationEvents,
+      });
+    },
+  );
   it("requires opt-in when existing settings omit notification preferences", () => {
+    expect(decodeClientSettings({}).notificationEvents).toEqual({
+      approval: true,
+      input: true,
+      completion: false,
+      failure: false,
+    });
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("notificationEvents");
     expect(decodeClientSettings({}).notificationMode).toBe("off");
     expect(decodeClientSettings({}).inAppNotificationsEnabled).toBe(false);
     expect(decodeClientSettingsPatch({})).not.toHaveProperty("inAppNotificationsEnabled");
