@@ -2119,6 +2119,7 @@ export function PullRequestDetailPanel({
       >
         {detailQuery.error && !detail ? (
           <PullRequestsUnavailableState
+            request={{ environmentId, failure: detailQuery.failure }}
             {...(isPullRequestNotFound(detailQuery.failure)
               ? {
                   title: gt(

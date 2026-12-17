@@ -7186,6 +7186,7 @@
   "0e7bc29c7ba8e55d": "请先选择一个 pull request",
   "e853db3f751bf5e4": "正在加载 PR…",
   "a65ba6ab9bf814a1": "更新你的微光服务器以浏览 pull request。",
+  "d456f3713d7157b1": "项目所在的电脑尚未登录 GitHub。请在设置中登录后重试。",
   "97a0009c0d4302b2": "{error} 以下是上次加载的 pull request。",
   "2b6aa56786a0a574": "正在更新 PR",
   "133c6244ed1277f2": "正在加载更多",

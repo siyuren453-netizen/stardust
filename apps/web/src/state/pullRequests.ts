@@ -612,6 +612,7 @@ export interface EnvironmentQueryTarget<Input> {
 interface EnvironmentQueryError {
   readonly environmentId: EnvironmentId;
   readonly message: string;
+  readonly failure: unknown;
 }
 
 interface MergedEnvironmentQueryView<A> {
@@ -667,6 +668,7 @@ function createMergedEnvironmentQuery<Input, A>(
           error = {
             environmentId: target.environmentId,
             message: formatEnvironmentQueryError(result.cause),
+            failure: Option.getOrNull(Cause.findErrorOption(result.cause)),
           };
         }
         const value = AsyncResult.getOrElse(result, () => null);

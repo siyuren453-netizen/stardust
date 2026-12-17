@@ -1244,9 +1244,16 @@ export function PullRequestsPage() {
       {panelToggleControls}
     </div>
   );
-  const listError = listQuery.error
-    ? `${environmentLabels.get(listQuery.error.environmentId) || gt("Environment")}: ${listQuery.error.message}`
-    : null;
+  const listError = listQuery.error ? (
+    <PullRequestsUnavailableState
+      request={listQuery.error}
+      environmentLabel={environmentLabels.get(listQuery.error.environmentId) || gt("Environment")}
+      error={listQuery.error.message}
+      refreshing={listQuery.isPending}
+      onRetry={listQuery.retry}
+      showingCached={shownCount > 0}
+    />
+  ) : null;
   const carriedToNothing =
     shownCount === 0 &&
     typedQuery.length === 0 &&
@@ -1263,11 +1270,7 @@ export function PullRequestsPage() {
       ) : firstLoad ? (
         <PullRequestListGhost rows={7} caption={gt("Loading pull requests…")} />
       ) : listError && shownCount === 0 ? (
-        <PullRequestsUnavailableState
-          error={listError}
-          refreshing={listQuery.isPending}
-          onRetry={listQuery.retry}
-        />
+        listError
       ) : carriedToNothing ? (
         <PullRequestListGhost rows={7} />
       ) : shownCount === 0 ? (
@@ -1307,14 +1310,7 @@ export function PullRequestsPage() {
         />
       )}
 
-      {listError && shownCount > 0 ? (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
-          <span>{gt("{error} Showing the last pull requests loaded.", { error: listError })}</span>
-          <Button size="xs" variant="outline" onClick={listQuery.retry}>
-            <T>Retry</T>
-          </Button>
-        </div>
-      ) : null}
+      {shownCount > 0 ? listError : null}
       {listData?.truncated && entries.length > 0 ? (
         <div className="flex justify-center py-3 text-xs text-muted-foreground">
           {loadingMore ? (
