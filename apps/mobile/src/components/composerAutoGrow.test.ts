@@ -26,7 +26,7 @@ function collectSourceFiles(dir: string): string[] {
 }
 
 describe("resolveAutoGrowComposerEditorMetrics", () => {
-  const defaultBody = { fontSize: 16, lineHeight: 23 };
+  const defaultBody = { fontSize: 17, lineHeight: 23 };
 
   it("centers single-line text and grows up to 4 lines without clipping on iOS", () => {
     const empty = resolveAutoGrowComposerEditorMetrics({

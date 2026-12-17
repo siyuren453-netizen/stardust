@@ -161,7 +161,7 @@ export function RainySystemMetricsView({
               numberOfLines={1}
               ellipsizeMode="middle"
               style={{
-                fontSize: 14,
+                fontSize: 13,
                 fontWeight: selected ? "600" : "500",
                 color: selected ? rainyTokens.accentText : rainyTokens.t2,
               }}

@@ -360,7 +360,7 @@ export function TransferItemCard(props: {
               <AppText
                 numberOfLines={text ? 2 : 1}
                 ellipsizeMode={text ? "tail" : "middle"}
-                style={{ fontSize: 16, fontWeight: "500", color: tokens.t1, lineHeight: 22 }}
+                style={{ fontSize: 17, fontWeight: "500", color: tokens.t1, lineHeight: 22 }}
               >
                 {titleText}
               </AppText>
@@ -421,7 +421,7 @@ export function TransferItemCard(props: {
           })}
         >
           <AppText
-            style={{ fontSize: 14, fontWeight: "500", color: tokens.t1, textAlign: "center" }}
+            style={{ fontSize: 15, fontWeight: "500", color: tokens.t1, textAlign: "center" }}
           >
             {action}
           </AppText>

@@ -206,14 +206,14 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
             modifiers={[size(segmentWidth, barHeight), padding(6, 0, 6, 0)]}
           >
             {labels.name ? (
-              <Text color={colors.onSurface} maxLines={1} style={{ fontSize: 10 }}>
+              <Text color={colors.onSurface} maxLines={1} style={{ fontSize: 11 }}>
                 {`${account.name} `}
               </Text>
             ) : null}
             <Text
               color={low(account.remaining) ? colors.error : colors.onSurface}
               maxLines={1}
-              style={{ fontSize: 10, fontWeight: "bold" }}
+              style={{ fontSize: 11, fontWeight: "bold" }}
             >
               {`${account.remaining}%`}
             </Text>
@@ -225,7 +225,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
             modifiers={[size(segmentWidth, barHeight), padding(0, 0, 3, 0)]}
           >
             <Box modifiers={[background(colors.surface), cornerRadius(4), padding(4, 1, 4, 1)]}>
-              <Text color={colors.onSurface} maxLines={1} style={{ fontSize: 9 }}>
+              <Text color={colors.onSurface} maxLines={1} style={{ fontSize: 11 }}>
                 {`↻ ${account.reset}`}
               </Text>
             </Box>
@@ -290,7 +290,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           <Text
             color={colors.muted}
             maxLines={1}
-            style={{ fontSize: 10 }}
+            style={{ fontSize: 11 }}
             modifiers={[width(labelWidth)]}
           >
             {label}
@@ -304,7 +304,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     return (
       <Row key={label} verticalAlignment="center" modifiers={[fillMaxWidth(), height(rowHeight)]}>
         <Column modifiers={[width(labelWidth)]}>
-          <Text color={colors.muted} maxLines={1} style={{ fontSize: 10 }}>
+          <Text color={colors.muted} maxLines={1} style={{ fontSize: 11 }}>
             {label}
           </Text>
           <Row verticalAlignment="bottom">
@@ -312,7 +312,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
             <Text
               color={colors.muted}
               maxLines={1}
-              style={{ fontSize: 10 }}
+              style={{ fontSize: 11 }}
               modifiers={[padding(3, 0, 0, 3)]}
             >
               {`${text.left}${paceArrow(line.window.accounts ?? [])}`}
@@ -336,7 +336,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         <Column modifiers={[fillMaxWidth(), height(contentHeight)]}>
           {shown.map(row)}
           {hidden > 0 ? (
-            <Text color={colors.muted} maxLines={1} style={{ fontSize: 10 }}>
+            <Text color={colors.muted} maxLines={1} style={{ fontSize: 11 }}>
               {/* oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text */}
               {text.moreInApp[String(hidden)] ?? `微光中还有 ${hidden} 个`}
             </Text>
@@ -345,7 +345,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         <Text
           color={colors.muted}
           maxLines={1}
-          style={{ fontSize: 10 }}
+          style={{ fontSize: 11 }}
           modifiers={[height(footer)]}
         >
           {props.checkedAt

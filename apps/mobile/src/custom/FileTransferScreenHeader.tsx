@@ -155,7 +155,7 @@ export function useFileTransferScreenHeaderContent({
                 style={[
                   GLIMMER_TABULAR_NUM_STYLE,
                   {
-                    fontSize: 14,
+                    fontSize: 13,
                     textAlign: "center",
                     fontWeight: active ? "600" : "400",
                     color: active ? depthTokens.t1 : depthTokens.t2,
@@ -199,7 +199,7 @@ export function useFileTransferScreenHeaderContent({
                 flex: 1,
                 minHeight: 44,
                 maxHeight: 104,
-                fontSize: 14,
+                fontSize: 15,
                 lineHeight: 18,
                 textAlignVertical: "top",
                 color: depthTokens.t1,
@@ -231,7 +231,7 @@ export function useFileTransferScreenHeaderContent({
             >
               <AppText
                 style={{
-                  fontSize: 14,
+                  fontSize: 15,
                   fontWeight: "500",
                   color: canSendPaste ? depthTokens.accentFg : depthTokens.t1,
                 }}
@@ -271,7 +271,7 @@ export function useFileTransferScreenHeaderContent({
                 opacity: clearing ? 0.45 : pressed ? 0.65 : 1,
               })}
             >
-              <AppText style={{ fontSize: 14, color: depthTokens.t2 }}>
+              <AppText style={{ fontSize: 13, color: depthTokens.t2 }}>
                 {m(msg("Clear expired"))}
               </AppText>
             </Pressable>

@@ -710,7 +710,7 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   meta: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: "500",
   },
   summary: {
@@ -726,7 +726,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   brakeText: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: "600",
   },
 });

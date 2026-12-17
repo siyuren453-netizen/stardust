@@ -297,7 +297,7 @@ export function ProviderInstanceIcon(props: {
             <Text
               className={accentColor ? undefined : "text-foreground-muted"}
               style={{
-                fontSize: 7,
+                fontSize: 11,
                 fontWeight: "600",
                 lineHeight: 9,
                 ...(accentColor ? { color: providerAccentForegroundColor(accentColor) } : {}),

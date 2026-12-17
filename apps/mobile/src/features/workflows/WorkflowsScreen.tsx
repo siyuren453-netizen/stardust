@@ -212,7 +212,7 @@ function RunRow(props: {
         }
         className="min-h-11 gap-1.5 py-3 active:opacity-65"
       >
-        <Text numberOfLines={2} style={{ fontSize: 16, fontWeight: "500", color: tokens.t1 }}>
+        <Text numberOfLines={2} style={{ fontSize: 17, fontWeight: "500", color: tokens.t1 }}>
           {run.title}
         </Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -307,7 +307,7 @@ export function WorkflowsDisabledCard(props: {
           <Text
             style={{
               flex: 1,
-              fontSize: 16,
+              fontSize: 17,
               fontWeight: "600",
               color: tokens.t1,
             }}
@@ -316,7 +316,7 @@ export function WorkflowsDisabledCard(props: {
           </Text>
         </View>
 
-        <Text style={{ fontSize: 14, lineHeight: 21, color: tokens.t2 }}>
+        <Text style={{ fontSize: 13, lineHeight: 21, color: tokens.t2 }}>
           {props.enabled
             ? gt(
                 "No workflow runs yet on this computer. Start one from a thread or desktop Workflows view to chain agents across stages.",
@@ -585,7 +585,7 @@ export function WorkflowsScreen() {
                   ? [
                       <Text
                         key={`error:${environment.environmentId}`}
-                        style={{ fontSize: 14, color: tokens.paceOverText }}
+                        style={{ fontSize: 13, color: tokens.paceOverText }}
                       >
                         {environments.length > 1 ? `${environment.label}: ${error}` : error}
                       </Text>,
@@ -631,7 +631,7 @@ export function WorkflowsScreen() {
                         >
                           <Text
                             style={{
-                              fontSize: 14,
+                              fontSize: 13,
                               textAlign: "center",
                               fontWeight: active ? "500" : "400",
                               color: active ? tokens.t1 : tokens.t2,

@@ -38,7 +38,7 @@ export function GuardStatus({ c, state, data }: Controls) {
     data.gateway ? text("Gateway online") : text("Gateway offline"),
     online === 1 ? text("1 guard online") : text("{count} guards online", { count: online }),
   ].join(" · ");
-  const heading = { color: t.t1, fontSize: 19, fontWeight: "700" } as const;
+  const heading = { color: t.t1, fontSize: 20, fontWeight: "700" } as const;
   const divider = { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.hairlineStrong };
   function renderSlot(s: GuardSlot, index: number) {
     const open = state.expanded === String(s.id);
@@ -105,7 +105,7 @@ export function GuardStatus({ c, state, data }: Controls) {
                     numberOfLines={1}
                     adjustsFontSizeToFit
                     className="tabular-nums"
-                    style={{ fontSize: 18, fontWeight: "600", color: t.t1 }}
+                    style={{ fontSize: 20, fontWeight: "600", color: t.t1 }}
                   >
                     {stale ? "–" : value}
                   </Text>
@@ -181,7 +181,7 @@ export function GuardStatus({ c, state, data }: Controls) {
                   adjustsFontSizeToFit
                   style={{
                     color: selected ? t.t1 : t.t2,
-                    fontSize: 14,
+                    fontSize: 15,
                     fontWeight: selected ? "600" : "400",
                     flexShrink: 1,
                   }}
@@ -232,7 +232,7 @@ export function GuardStatus({ c, state, data }: Controls) {
           {text("Live logs")}
         </Text>
         {state.logsUpdatedAt ? (
-          <Text style={{ fontSize: 12.5, color: t.t2 }}>
+          <Text style={{ fontSize: 13, color: t.t2 }}>
             {text("Updated {time}", {
               time: new Date(state.logsUpdatedAt).toTimeString().slice(0, 5),
             })}
@@ -275,7 +275,7 @@ export function GuardStatus({ c, state, data }: Controls) {
               >
                 <View style={space}>
                   <Text
-                    style={{ flex: 1, fontSize: 14, color: t.t1, fontWeight: "500" }}
+                    style={{ flex: 1, fontSize: 15, color: t.t1, fontWeight: "500" }}
                     numberOfLines={open ? undefined : 1}
                     ellipsizeMode="middle"
                   >

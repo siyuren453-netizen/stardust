@@ -406,7 +406,7 @@ const SETTINGS_SCREENS = {
     linking: "settings/scheduled-tasks",
     options: {
       ...settingsPage(),
-      headerTitleStyle: { fontSize: 16, fontWeight: "800" },
+      headerTitleStyle: { fontSize: 17, fontWeight: "800" },
     },
   }),
   SettingsScheduledTaskNew: createNativeStackScreen({

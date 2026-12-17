@@ -175,7 +175,7 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                   GLIMMER_TABULAR_NUM_STYLE,
                   {
                     textAlign: "center",
-                    fontSize: 14,
+                    fontSize: 13,
                     fontWeight: active ? "500" : "400",
                     color: active ? tokens.accentText : tokens.t2,
                   },
@@ -194,15 +194,15 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
           accessibilityLabel={gt("Task list · {count}", { count: filteredTasks.length })}
         >
           {props.error ? (
-            <Text style={{ paddingVertical: 16, fontSize: 14, color: tokens.paceOverText }}>
+            <Text style={{ paddingVertical: 16, fontSize: 13, color: tokens.paceOverText }}>
               {props.error}
             </Text>
           ) : props.loading ? (
-            <Text style={{ paddingVertical: 16, fontSize: 14, color: tokens.t3 }}>
+            <Text style={{ paddingVertical: 16, fontSize: 13, color: tokens.t3 }}>
               {gt("Loading tasks…")}
             </Text>
           ) : filteredTasks.length === 0 ? (
-            <Text style={{ paddingVertical: 16, fontSize: 14, color: tokens.t3 }}>
+            <Text style={{ paddingVertical: 16, fontSize: 13, color: tokens.t3 }}>
               {props.tasks.length === 0
                 ? gt("No scheduled tasks yet.")
                 : gt("No tasks in this filter.")}
@@ -313,7 +313,7 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                               numberOfLines={2}
                               style={{
                                 flexShrink: 1,
-                                fontSize: 16,
+                                fontSize: 17,
                                 fontWeight: "500",
                                 color: tokens.t1,
                               }}
@@ -324,7 +324,7 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                               numberOfLines={2}
                               style={[
                                 GLIMMER_TABULAR_NUM_STYLE,
-                                { fontSize: 14, lineHeight: 19, color: tokens.t2 },
+                                { fontSize: 13, lineHeight: 19, color: tokens.t2 },
                               ]}
                             >
                               {metaText}
@@ -407,7 +407,7 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                           opacity: !props.canOperate ? 0.45 : pressed ? 0.72 : 1,
                         })}
                       >
-                        <Text style={{ fontSize: 14, fontWeight: "500", color: tokens.accentText }}>
+                        <Text style={{ fontSize: 13, fontWeight: "500", color: tokens.accentText }}>
                           {gt("Run now")}
                         </Text>
                       </Pressable>
@@ -467,7 +467,7 @@ export function ScheduledTasksV3Section(props: ScheduledTasksV3SectionProps) {
                   >
                     <NeutralStatusMark kind={statusKind} appearance={props.appearance} size={13} />
                     <View style={{ gap: 1, minWidth: 0, flex: 1 }}>
-                      <Text numberOfLines={1} style={{ fontSize: 14, color: tokens.t1 }}>
+                      <Text numberOfLines={1} style={{ fontSize: 15, color: tokens.t1 }}>
                         {task.title}
                       </Text>
                       <Text

@@ -8,7 +8,7 @@ it("preserves source whitespace and markup as literal selectable text", () => {
   const html = selectableSourceHtml(source.contents, {
     foreground: "#000000",
     selection: "#3366ff",
-    fontSize: 14,
+    fontSize: 13,
     rowHeight: 24,
     wordBreak: true,
   });

@@ -54,12 +54,12 @@ function InboxEmpty({ loading }: { loading: boolean }) {
           type="monochrome"
         />
       </View>
-      <AppText style={{ fontSize: 16, fontWeight: "600", color: tokens.t1, textAlign: "center" }}>
+      <AppText style={{ fontSize: 17, fontWeight: "600", color: tokens.t1, textAlign: "center" }}>
         {gt("No transfers yet")}
       </AppText>
       <AppText
         style={{
-          fontSize: 14,
+          fontSize: 13,
           lineHeight: 20,
           color: tokens.t2,
           textAlign: "center",

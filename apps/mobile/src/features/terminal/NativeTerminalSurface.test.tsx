@@ -53,7 +53,7 @@ vi.mock("expo", () => ({
 }));
 vi.mock("react-native", () => ({ View: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../../components/ui/AppText", () => ({ AppText: () => null }));
-vi.mock("../../lib/typography", () => ({ MOBILE_TYPOGRAPHY: { label: { fontSize: 10 } } }));
+vi.mock("../../lib/typography", () => ({ MOBILE_TYPOGRAPHY: { label: { fontSize: 11 } } }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark", themeId: "default" }),
 }));

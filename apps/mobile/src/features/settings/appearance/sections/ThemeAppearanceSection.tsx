@@ -143,7 +143,7 @@ export function ThemeAppearanceSection() {
                 style={{
                   flexShrink: 1,
                   textAlign: "center",
-                  fontSize: 14,
+                  fontSize: 13,
                   lineHeight: 18,
                   fontWeight: "500",
                   color: selected ? tokens.accentText : tokens.t2,

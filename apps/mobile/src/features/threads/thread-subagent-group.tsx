@@ -330,11 +330,11 @@ export function ThreadSubagentGroup(props: {
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                   <Text
                     numberOfLines={1}
-                    style={{ fontSize: 14, fontWeight: "600", color: tokens.t1 }}
+                    style={{ fontSize: 15, fontWeight: "600", color: tokens.t1 }}
                   >
                     {agent.title}
                   </Text>
-                  <Text numberOfLines={1} style={{ fontSize: 12.5, color: tokens.t2 }}>
+                  <Text numberOfLines={1} style={{ fontSize: 13, color: tokens.t2 }}>
                     {`${productName} · ${resultPreview}`}
                   </Text>
                 </View>

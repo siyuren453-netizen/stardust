@@ -449,7 +449,7 @@ export function fileTransferHostSectionContent({
         <AppText
           textRole="footnote"
           className={cn("font-t3-semibold", !tokens && "text-foreground")}
-          style={tokens ? { fontSize: 16, color: tokens.t1 } : undefined}
+          style={tokens ? { fontSize: 17, color: tokens.t1 } : undefined}
         >
           {hostSearchQuery ? "没有匹配的文件或文件夹" : "这个目录是空的"}
         </AppText>
