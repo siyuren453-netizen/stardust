@@ -8,7 +8,7 @@ export type CanonicalQuotaProviderKey = "claudeAgent" | "codex" | "antigravity";
 export interface QuotaPaceItem {
   readonly key: CanonicalQuotaProviderKey;
   readonly driver: CanonicalQuotaProviderKey;
-  readonly productName: "Claude" | "Codex" | "Gemini";
+  readonly productName: string;
   readonly remainingPercent: number | null;
   readonly usedPercent: number | null;
   readonly pacePercent: number | null;
@@ -67,7 +67,11 @@ export function buildQuotaPaceSummary(overview: ThreadQuotaOverview): QuotaPaceS
   for (const card of overview.cards) {
     if (!card.driver) continue;
     const existing = cardByDriver.get(card.driver);
-    if (!existing || (existing.headlinePercent === null && card.headlinePercent !== null)) {
+    if (
+      !existing ||
+      card.isActive ||
+      (!existing.isActive && existing.headlinePercent === null && card.headlinePercent !== null)
+    ) {
       cardByDriver.set(card.driver, card);
     }
   }
@@ -78,7 +82,6 @@ export function buildQuotaPaceSummary(overview: ThreadQuotaOverview): QuotaPaceS
 
   const items: QuotaPaceItem[] = CANONICAL_PROVIDERS.map(({ driver, productName }) => {
     const card = cardByDriver.get(driver) ?? null;
-    const primaryWindow = card?.primaryWindows[0] ?? null;
     const rawRemaining = card?.headlinePercent ?? null;
     const remainingPercent =
       rawRemaining !== null && Number.isFinite(rawRemaining) ? rawRemaining : null;
@@ -86,7 +89,10 @@ export function buildQuotaPaceSummary(overview: ThreadQuotaOverview): QuotaPaceS
       remainingPercent === null
         ? null
         : Math.max(0, Math.min(100, Math.round(100 - remainingPercent)));
-    const resetsInMs = primaryWindow?.resetsInMs ?? card?.soonestResetMs ?? null;
+    const primaryWindow = card?.primaryWindows.find(
+      (window) => window.percent !== null && window.percent === remainingPercent,
+    );
+    const resetsInMs = primaryWindow?.resetsInMs ?? null;
     const pacePercent = inferWindowPacePercent(resetsInMs, primaryWindow?.key);
 
     if (usedPercent !== null) hasAnyLiveData = true;
@@ -104,7 +110,7 @@ export function buildQuotaPaceSummary(overview: ThreadQuotaOverview): QuotaPaceS
     return {
       key: driver,
       driver,
-      productName,
+      productName: driver === "antigravity" && card?.isActive ? card.shortLabel : productName,
       remainingPercent,
       usedPercent,
       pacePercent,
@@ -114,21 +120,8 @@ export function buildQuotaPaceSummary(overview: ThreadQuotaOverview): QuotaPaceS
     };
   });
 
-  // Backfill shared pace marker across providers that report usage without an individual reset timestamp.
-  const normalizedItems = items.map((item) => {
-    const pace = item.pacePercent ?? referencePacePercent;
-    const overPace =
-      item.usedPercent !== null &&
-      ((pace !== null && item.usedPercent > pace) || item.usedPercent >= 85);
-    return {
-      ...item,
-      pacePercent: pace,
-      overPace,
-    };
-  });
-
   return {
-    items: normalizedItems,
+    items,
     referencePacePercent,
     soonestResetMs,
     hasAnyLiveData,

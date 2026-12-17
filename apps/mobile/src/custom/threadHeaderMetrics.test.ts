@@ -43,6 +43,7 @@ const base = {
   text: {
     contextPercent: (percent: number) => `Context ${percent}%`,
     contextLabel: (label: string) => `Context ${label}`,
+    remainingQuota: (percent: number) => `${percent}% left`,
     quotaPlaceholder: "Quota –",
   },
 };
@@ -59,9 +60,9 @@ function contextProjection(maxTokens: number | null): ThreadStructure {
 
 describe("thread header metrics", () => {
   it.each([
-    ["claude-opus-5-5", "Claude 0%"],
-    ["gpt-6.2-sol", "GPT 0%"],
-    ["gemini-4-neon", "Gemini 58%"],
+    ["claude-opus-5-5", "Claude 0% left"],
+    ["antigravity/gpt-6.2-sol", "GPT 0% left"],
+    ["gemini-4-neon", "Gemini 58% left"],
   ])("uses the active model’s quota for %s", (model, quota) => {
     const metrics = buildThreadHeaderMetrics({
       ...base,
@@ -81,7 +82,7 @@ describe("thread header metrics", () => {
       now,
       projection: contextProjection(100_000),
     });
-    expect(metrics.iosSubtitle).toBe("Codex 70% · Context 84% · Mac Studio");
+    expect(metrics.iosSubtitle).toBe("Codex 70% left · Context 84% · Mac Studio");
     expect(metrics.subtitle).toBe(metrics.iosSubtitle);
   });
 
@@ -94,6 +95,14 @@ describe("thread header metrics", () => {
     });
     expect(metrics.subtitle).toBe("Context 84.0K · Mac Studio");
     expect(metrics.iosSubtitle).toBe("Quota – · Context 84.0K · Mac Studio");
+    const unknown = buildThreadHeaderMetrics({
+      ...base,
+      activeSelection: { instanceId: ProviderInstanceId.make("other"), model: "local" },
+      projection: null,
+      iosHostLabel: "Mac Mini",
+    });
+    expect(unknown.iosSubtitle).toBe("Quota – · Mac Mini");
+    expect(unknown.quota).toBeNull();
     expect(
       buildThreadHeaderMetrics({
         ...base,

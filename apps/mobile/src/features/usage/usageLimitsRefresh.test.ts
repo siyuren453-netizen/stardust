@@ -138,6 +138,8 @@ it("tracks live refreshing state and records lastRefreshedAt on success", async 
 
   const run = refreshEnvironmentLimits(registry, a);
   expect(registry.get(refreshingAtom)).toBe(true);
+  await refreshEnvironmentLimits(registry, a, { automatic: true });
+  expect(registry.get(refreshingAtom)).toBe(true);
 
   pending.resolve(success);
   const ok = await run;

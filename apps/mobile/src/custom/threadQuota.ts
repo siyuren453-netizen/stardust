@@ -1,14 +1,17 @@
 import {
+  antigravityQuotaPool,
   collectLimitPools,
   magpieQuotaSummary,
   workBuddyQuotaAccount,
   quotaReadingStale,
   remainingPercent,
   type LimitAccount,
+  type LimitPool,
 } from "@t3tools/shared/usageLimits";
 import { isLocalUsageAddress } from "../features/usage/usageSourceLabels";
 import {
   DEFAULT_SERVER_SETTINGS,
+  isCodexQuotaPoolEligibleProvider,
   isCustomApiEndpointProvider,
   isProviderAvailable,
   type ModelSelection,
@@ -27,6 +30,7 @@ import {
   codexQuotaPoolText,
   formatCodexResetDuration,
   formatUnifiedQuotaWindowLabel,
+  isCodexQuotaPoolEnabled,
   orderProviderLimitWindows,
   quotaRemainingTone,
   readCodexQuotaWindow,
@@ -60,6 +64,11 @@ export interface ThreadQuotaProviderCard {
   readonly codexPoolSummary?: CodexQuotaPoolSummary | undefined;
 }
 
+export type ThreadQuotaConfig = Pick<
+  Parameters<typeof buildThreadQuotaOverview>[0],
+  "providers" | "settings" | "usageLimitSources"
+>;
+
 export interface ThreadQuotaOverview {
   readonly activeCard: ThreadQuotaProviderCard | null;
   readonly cards: ReadonlyArray<ThreadQuotaProviderCard>;
@@ -88,10 +97,34 @@ function isAntigravityGeminiWindow(
   return window.id.startsWith("gemini-") || /^gemini\b/i.test(window.label);
 }
 
-function modelUsesAntigravity3pBucket(modelSlug: string | null | undefined): boolean {
-  if (!modelSlug) return false;
-  const normalized = modelSlug.trim().toLowerCase();
-  return normalized.startsWith("claude-") || normalized.startsWith("gpt-");
+function antigravityProduct(model: string | null | undefined) {
+  const slug = model?.trim().split("/").at(-1) ?? "";
+  switch (antigravityQuotaPool(slug)) {
+    case "third-party":
+      return /^gpt/i.test(slug) ? "GPT" : "Claude";
+    case "gemini":
+      return "Gemini";
+    default:
+      return null;
+  }
+}
+
+function splitQuotaWindows<T extends Pick<ServerProviderUsageWindow, "id" | "label">>(
+  driver: string | null,
+  windows: readonly T[],
+  model?: string | null,
+) {
+  if (driver !== "antigravity") return { product: null, primary: windows, secondary: [] };
+  const product = antigravityProduct(model);
+  const gemini = windows.filter(isAntigravityGeminiWindow);
+  const shared = windows.filter(isAntigravity3pWindow);
+  if (!gemini.length && !shared.length) return { product, primary: windows, secondary: [] };
+  const useShared = product ? product !== "Gemini" : gemini.length === 0;
+  return {
+    product,
+    primary: useShared ? shared : gemini,
+    secondary: useShared ? gemini : shared,
+  };
 }
 
 /**
@@ -137,6 +170,18 @@ export function normalizeEffectiveQuotaWindows(
       resetsAt: blockingWeekly.resetsAt ?? reading.resetsAt,
     };
   });
+}
+
+function quotaCardTitle(
+  driver: string,
+  fallback: string,
+  product: string | null,
+  t: CodexQuotaPoolTranslator,
+  isCodexPooled = false,
+) {
+  return product && product !== "Gemini"
+    ? `Antigravity · ${product}`
+    : unifiedQuotaProviderTitle(driver, fallback, { isCodexPooled, t });
 }
 
 function shortProviderLabel(driver: string, fallbackTitle: string): string {
@@ -201,21 +246,11 @@ function buildSingleProviderCard(input: {
   const filtered = provider.driver === "cursor" ? filterCursorDisplayWindows(effective) : effective;
   const ordered = orderProviderLimitWindows(provider.driver, filtered);
 
-  let primaryReadings: ReadonlyArray<CodexQuotaWindowReading> = ordered;
-  let secondaryReadings: ReadonlyArray<CodexQuotaWindowReading> = [];
-
-  if (provider.driver === "antigravity") {
-    const use3pPrimary = isActive && modelUsesAntigravity3pBucket(activeModelSlug);
-    const geminiReadings = ordered.filter((window) => isAntigravityGeminiWindow(window));
-    const thirdPartyReadings = ordered.filter((window) => isAntigravity3pWindow(window));
-    if (use3pPrimary && thirdPartyReadings.length > 0) {
-      primaryReadings = thirdPartyReadings;
-      secondaryReadings = geminiReadings;
-    } else if (geminiReadings.length > 0) {
-      primaryReadings = geminiReadings;
-      secondaryReadings = thirdPartyReadings;
-    }
-  }
+  const { product, primary, secondary } = splitQuotaWindows(
+    provider.driver,
+    ordered,
+    isActive ? activeModelSlug : null,
+  );
 
   const toWindowItem = (reading: CodexQuotaWindowReading): UnifiedQuotaWindowItem => ({
     key: `${reading.kind}:${reading.id}`,
@@ -224,8 +259,8 @@ function buildSingleProviderCard(input: {
     resetsInMs: reading.resetsInMs,
   });
 
-  const primaryWindows = primaryReadings.map(toWindowItem);
-  const secondaryWindows = secondaryReadings.map(toWindowItem);
+  const primaryWindows = primary.map(toWindowItem);
+  const secondaryWindows = secondary.map(toWindowItem);
   const { headlinePercent: rawHeadline, soonestResetMs } = computeHeadlineAndReset(primaryWindows);
   const available = isProviderAvailable(provider) && !authIssue && !blocked;
   const headlinePercent = authIssue || blocked ? 0 : rawHeadline;
@@ -243,7 +278,7 @@ function buildSingleProviderCard(input: {
     authIssue || blocked || !available ? "critical" : quotaRemainingTone(headlinePercent);
 
   const fallbackTitle = provider.displayName?.trim() || provider.instanceId;
-  const title = unifiedQuotaProviderTitle(provider.driver, fallbackTitle, { t });
+  const title = quotaCardTitle(provider.driver, fallbackTitle, product, t);
 
   return {
     id: `provider:${provider.instanceId}`,
@@ -251,7 +286,7 @@ function buildSingleProviderCard(input: {
     driver: provider.driver,
     instanceIds: [provider.instanceId],
     title,
-    shortLabel: shortProviderLabel(provider.driver, fallbackTitle),
+    shortLabel: product ?? shortProviderLabel(provider.driver, fallbackTitle),
     accountCount: 1,
     usableCount: available && !exhausted ? 1 : 0,
     isPooled: false,
@@ -292,11 +327,7 @@ export function formatCompactProviderQuotaDetail(
   return card.statusText;
 }
 
-function buildCliProxyQuotaCards(
-  sources: UsageLimitSourceSnapshots,
-  now: number,
-  t: CodexQuotaPoolTranslator,
-): ThreadQuotaProviderCard[] {
+function collectCliProxyPools(sources: UsageLimitSourceSnapshots, now: number) {
   const accounts: LimitAccount[] = [];
   for (const source of sources) {
     if (source.kind !== "cliproxy" || source.error !== undefined) continue;
@@ -318,34 +349,64 @@ function buildCliProxyQuotaCards(
     }
   }
 
-  return collectLimitPools(accounts, now).map((pool) => {
-    const { driver } = pool;
-    const pooled = buildLimitPoolUnifiedQuotaCard({ pool, driverLabel: driver, now, t });
-    const { headlinePercent, soonestResetMs } = computeHeadlineAndReset(pooled.windows);
-    const usableCount = pooled.accounts.filter(
-      (account) => account.usable && account.windows.length > 0,
-    ).length;
-    const providerKey = driver === "codex" ? CODEX_QUOTA_POOL_GROUP_KEY : `cliproxy:${driver}`;
-    const isPooled = pooled.accounts.length >= 2;
-    return {
-      id: `cliproxy:${driver}`,
-      providerKey,
-      driver,
-      instanceIds: [],
-      title: unifiedQuotaProviderTitle(driver, pooled.title, { isCodexPooled: isPooled, t }),
-      shortLabel: shortProviderLabel(driver, pooled.title),
-      accountCount: pooled.accounts.length,
-      usableCount,
-      isPooled,
-      isActive: false,
-      headlinePercent,
-      tone: usableCount === 0 ? "critical" : quotaRemainingTone(headlinePercent),
-      soonestResetMs,
-      statusText: usableCount === 0 ? t(headlinePercent === 0 ? "Exhausted" : "Unavailable") : null,
-      primaryWindows: pooled.windows,
-      secondaryWindows: [],
-    };
+  return collectLimitPools(accounts, now);
+}
+
+function buildCliProxyQuotaCard(
+  pool: LimitPool,
+  model: string | null,
+  now: number,
+  t: CodexQuotaPoolTranslator,
+): ThreadQuotaProviderCard {
+  const { driver } = pool;
+  const { product, primary, secondary } = splitQuotaWindows(driver, pool.windows, model);
+  const accounts = product
+    ? pool.accounts.map((account) => ({
+        ...account,
+        limits: {
+          ...account.limits,
+          windows: splitQuotaWindows(driver, account.limits.windows, model).primary,
+        },
+      }))
+    : pool.accounts;
+  const pooled = buildLimitPoolUnifiedQuotaCard({
+    pool: { ...pool, accounts, windows: primary },
+    driverLabel: driver,
+    now,
+    t,
   });
+  const secondaryWindows = secondary.length
+    ? buildLimitPoolUnifiedQuotaCard({
+        pool: { ...pool, windows: secondary },
+        driverLabel: driver,
+        now,
+        t,
+      }).windows
+    : [];
+  const { headlinePercent, soonestResetMs } = computeHeadlineAndReset(pooled.windows);
+  const usableCount = pooled.accounts.filter(
+    (account) => account.usable && account.windows.length > 0,
+  ).length;
+  const providerKey = driver === "codex" ? CODEX_QUOTA_POOL_GROUP_KEY : `cliproxy:${driver}`;
+  const isPooled = pooled.accounts.length >= 2;
+  return {
+    id: `cliproxy:${driver}`,
+    providerKey,
+    driver,
+    instanceIds: [],
+    title: quotaCardTitle(driver, pooled.title, product, t, isPooled),
+    shortLabel: product ?? shortProviderLabel(driver, pooled.title),
+    accountCount: pooled.accounts.length,
+    usableCount,
+    isPooled,
+    isActive: false,
+    headlinePercent,
+    tone: usableCount === 0 ? "critical" : quotaRemainingTone(headlinePercent),
+    soonestResetMs,
+    statusText: usableCount === 0 ? t(headlinePercent === 0 ? "Exhausted" : "Unavailable") : null,
+    primaryWindows: pooled.windows,
+    secondaryWindows,
+  };
 }
 
 export function buildThreadQuotaOverview(input: {
@@ -379,16 +440,19 @@ export function buildThreadQuotaOverview(input: {
       ? input.providers.filter((provider) => !httpCoveredInstanceIds.has(provider.instanceId))
       : input.providers;
 
-  const codexSummary = buildCodexQuotaPoolSummary({
-    providers: nativeProviders,
-    settings: input.settings,
-    activeInstanceId,
-    now: input.now,
-    connected: input.connected ?? true,
-  });
-
   const handledCodexIds = new Set<ProviderInstanceId>(httpCoveredInstanceIds);
-  if (codexSummary && codexSummary.totalCount >= 1) {
+  const codexGroups = isCodexQuotaPoolEnabled(input.settings)
+    ? [nativeProviders]
+    : nativeProviders.filter(isCodexQuotaPoolEligibleProvider).map((provider) => [provider]);
+  for (const providers of codexGroups) {
+    const codexSummary = buildCodexQuotaPoolSummary({
+      providers,
+      settings: input.settings,
+      activeInstanceId,
+      now: input.now,
+      connected: input.connected ?? true,
+    });
+    if (!codexSummary) continue;
     const codexInstanceIds = codexSummary.accounts.map((account) => account.instanceId);
     for (const instanceId of codexInstanceIds) {
       handledCodexIds.add(instanceId);
@@ -444,7 +508,7 @@ export function buildThreadQuotaOverview(input: {
       : (codexInstanceIds[0] ?? CODEX_QUOTA_POOL_GROUP_KEY);
 
     const codexCard: ThreadQuotaProviderCard = {
-      id: "codex-pool",
+      id: codexSummary.isPooled ? "codex-pool" : `provider:${providerKey}`,
       providerKey,
       driver: "codex",
       instanceIds: codexInstanceIds,
@@ -482,11 +546,10 @@ export function buildThreadQuotaOverview(input: {
   }
 
   const providersById = new Map(nativeProviders.map((provider) => [provider.instanceId, provider]));
-  for (const proxyCard of buildCliProxyQuotaCards(input.usageLimitSources ?? [], input.now, t)) {
-    if (proxyCard.headlinePercent === null) continue;
+  for (const pool of collectCliProxyPools(input.usageLimitSources ?? [], input.now)) {
     const localCardsWithQuota = cards.filter(
       (card) =>
-        card.driver === proxyCard.driver &&
+        card.driver === pool.driver &&
         card.headlinePercent !== null &&
         card.primaryWindows.length > 0 &&
         card.instanceIds.some((instanceId) => {
@@ -501,20 +564,24 @@ export function buildThreadQuotaOverview(input: {
           );
         }),
     );
-    const card =
-      localCardsWithQuota.find((card) => card.isActive) ?? localCardsWithQuota[0] ?? proxyCard;
+    const measured = new Set(localCardsWithQuota.flatMap((card) => card.instanceIds));
     const instanceIds = nativeProviders
       .filter(
         (provider) =>
-          provider.driver === proxyCard.driver && provider.enabled && provider.installed,
+          provider.driver === pool.driver &&
+          provider.enabled &&
+          provider.installed &&
+          !isCustomApiEndpointProvider(provider) &&
+          (provider.driver !== "codex" || isCodexQuotaPoolEligibleProvider(provider)) &&
+          !measured.has(provider.instanceId),
       )
       .map((provider) => provider.instanceId);
-    cards = cards.filter((card) => card.driver !== proxyCard.driver);
-    cards.push({
-      ...card,
-      instanceIds,
-      isActive: activeInstanceId !== null && instanceIds.includes(activeInstanceId),
-    });
+    if (measured.size > 0 && instanceIds.length === 0) continue;
+    const isActive = activeInstanceId !== null && instanceIds.includes(activeInstanceId);
+    const proxyCard = buildCliProxyQuotaCard(pool, isActive ? activeModelSlug : null, input.now, t);
+    if (proxyCard.headlinePercent === null && !proxyCard.secondaryWindows.length) continue;
+    cards = cards.filter((card) => !card.instanceIds.some((id) => instanceIds.includes(id)));
+    cards.push({ ...proxyCard, instanceIds, isActive });
   }
 
   for (const source of input.usageLimitSources ?? []) {
@@ -538,10 +605,11 @@ export function buildThreadQuotaOverview(input: {
         )
         .find((driver): driver is NonNullable<typeof driver> => driver !== null) ?? null;
     const isActive = activeInstanceId !== null && coveredInstanceIds.includes(activeInstanceId);
-    const grouped = new Map<
-      string,
-      { label: string; percents: number[]; soonestResetMs: number | null }
-    >();
+    type WindowGroup = Pick<CodexQuotaWindowReading, "kind" | "id" | "label"> & {
+      percents: number[];
+      soonestResetMs: number | null;
+    };
+    const grouped = new Map<string, WindowGroup>();
     let resetPassed = false;
     for (const account of accounts) {
       for (const window of account.windows) {
@@ -561,21 +629,29 @@ export function buildThreadQuotaOverview(input: {
           }
         } else {
           grouped.set(key, {
-            label: formatUnifiedQuotaWindowLabel(reading, inferredDriver ?? "http", t),
+            id: reading.id,
+            kind: reading.kind,
+            label: reading.label,
             percents: [measured],
             soonestResetMs: reading.resetsInMs,
           });
         }
       }
     }
-    const primaryWindows: UnifiedQuotaWindowItem[] = [...grouped.entries()].map(([key, group]) => ({
-      key,
-      label: group.label,
+    const { product, primary, secondary } = splitQuotaWindows(
+      inferredDriver,
+      [...grouped.values()],
+      isActive ? activeModelSlug : null,
+    );
+    const toWindowItem = (group: WindowGroup): UnifiedQuotaWindowItem => ({
+      key: `${group.kind}:${group.id}`,
+      label: formatUnifiedQuotaWindowLabel(group, inferredDriver ?? "http", t),
       percent: Math.round(
         group.percents.reduce((sum, value) => sum + value, 0) / group.percents.length,
       ),
       resetsInMs: group.soonestResetMs,
-    }));
+    });
+    const primaryWindows = primary.map(toWindowItem);
     const { headlinePercent, soonestResetMs } = computeHeadlineAndReset(primaryWindows);
     const magpie = magpieQuotaSummary(source);
     const sourceName = magpie
@@ -601,8 +677,8 @@ export function buildThreadQuotaOverview(input: {
       providerKey: `http:${source.id}`,
       driver: inferredDriver,
       instanceIds: coveredInstanceIds,
-      title: sourceName,
-      shortLabel,
+      title: product ? quotaCardTitle("antigravity", sourceName, product, t) : sourceName,
+      shortLabel: product ?? shortLabel,
       magpieSummary: magpie?.summary,
       staleCheckedAt: stale ? source.checkedAt : undefined,
       accountCount: accounts.length,
@@ -614,7 +690,7 @@ export function buildThreadQuotaOverview(input: {
       soonestResetMs,
       statusText: headlinePercent !== null && headlinePercent <= 0 ? t("Exhausted") : null,
       primaryWindows,
-      secondaryWindows: [],
+      secondaryWindows: secondary.map(toWindowItem),
     };
     cards.push(httpCard);
   }
@@ -633,7 +709,8 @@ export function buildThreadQuotaOverview(input: {
   }
   const activeCard = orderedCards.find((card) => card.isActive) ?? null;
   const hasAnyQuotaData = orderedCards.some(
-    (card) => card.headlinePercent !== null || card.statusText !== null,
+    (card) =>
+      card.headlinePercent !== null || card.statusText !== null || card.secondaryWindows.length > 0,
   );
 
   // Never show an unrelated provider's quota when the active thread already selected a specific model.

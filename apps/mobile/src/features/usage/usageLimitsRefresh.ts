@@ -29,13 +29,15 @@ export async function refreshEnvironmentLimits(
   environmentId: EnvironmentId,
   options: { readonly automatic?: boolean } = {},
 ): Promise<boolean> {
-  // One refresh runs per environment at a time, so results land in the order
-  // they were started and the newest outcome always wins.
-  registry.set(limitsRefreshingAtom(environmentId), true);
-  const quotaOnly =
-    registry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .usageLimitsRefresh === true;
+  const refreshing = limitsRefreshingAtom(environmentId);
+  // Automatic calls skip pending work. Their finally block must not clear its indicator.
+  if (options.automatic && registry.get(refreshing)) return true;
+  const unmount = registry.mount(refreshing);
   try {
+    registry.set(refreshing, true);
+    const quotaOnly =
+      registry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+        .usageLimitsRefresh === true;
     const result = await refreshUsageLimits(
       environmentId,
       () =>
@@ -55,7 +57,8 @@ export async function refreshEnvironmentLimits(
     }
     return !failed;
   } finally {
-    registry.set(limitsRefreshingAtom(environmentId), false);
+    registry.set(refreshing, false);
+    unmount();
   }
 }
 
