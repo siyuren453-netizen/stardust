@@ -426,7 +426,10 @@ export function OverviewTaskList({
                 : section.id === view && section.rows.length > 0,
           )
           .map((section) => (
-            <WorkspaceList key={section.id} title={view === "all" ? section.title : null}>
+            <WorkspaceList
+              key={section.id}
+              title={view === "all" && section.id !== "done" ? section.title : null}
+            >
               {section.id === "done" ? (
                 <>
                   <button
@@ -475,7 +478,7 @@ export function OverviewTaskList({
                     <OverviewTaskRow
                       key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
                       thread={thread}
-                      project={projectNames.get(projectKey(thread)) ?? text("No project")}
+                      project={projectNames.get(projectKey(thread))}
                       hostLabel={
                         showHostTag
                           ? (labelById.get(thread.environmentId) ?? thread.environmentId)
