@@ -475,7 +475,7 @@ export function OverviewTaskList({
                     <OverviewTaskRow
                       key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
                       thread={thread}
-                      project={projectNames.get(projectKey(thread))}
+                      project={projectNames.get(projectKey(thread)) ?? text("No project")}
                       hostLabel={
                         showHostTag
                           ? (labelById.get(thread.environmentId) ?? thread.environmentId)
