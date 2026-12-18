@@ -34,7 +34,7 @@ export function getDisplayModelName(
   const name = options?.preferShortName && model.shortName ? model.shortName : model.name;
   const qualified = stripLeadingQualifier(name, model.subProvider);
   const label = formatModelChoiceLabel(qualified);
-  return /^\d+(?:\.\d+)*$/u.test(label) ? qualified : label;
+  return /^gpt-/iu.test(qualified) ? qualified : label;
 }
 
 export function getTriggerDisplayModelName(

@@ -2191,6 +2191,14 @@ export function UsageLimitsPooled({
       ),
     ),
   ].filter((driver) => !pools.some((pool) => pool.driver === driver));
+  const empty = pools.length === 0 && externalLinks.length === 0 && quotaSources.length === 0;
+  const missingNames = missing
+    .filter((driver) => driver !== "cursor")
+    .map((driver) => uiText(providerClients.get(driver)?.label ?? driver))
+    .join(copy(", "));
+  const missingLabel = missingNames
+    ? uiText("No quota reported by {names}. Usage is still available.", { names: missingNames })
+    : null;
 
   if (apple) {
     const trayOpen = Boolean(activeResetPool && activeResetAccount);
@@ -2252,14 +2260,14 @@ export function UsageLimitsPooled({
           </div>
         ) : null}
 
-        {pools.length === 0 && externalLinks.length === 0 && quotaSources.length === 0 ? (
+        {empty ? (
           <div
             data-usage-limits-empty
             className="flex min-h-56 flex-col items-center justify-center gap-2 text-center"
           >
             <h2 className="text-sm font-medium">{uiText("No quota data yet")}</h2>
             <p className="text-xs text-muted-foreground">
-              {uiText("Enable a provider and sign in to view its quota here.")}
+              {missingLabel ?? uiText("Enable a provider and sign in to view its quota here.")}
             </p>
           </div>
         ) : null}
@@ -2366,14 +2374,9 @@ export function UsageLimitsPooled({
               </Button>
             </section>
           ))}
-          {missing.filter((driver) => driver !== "cursor").length ? (
+          {!empty && missingLabel ? (
             <div data-usage-no-reading className="usage-limit-missing">
-              {uiText("No quota reported by {names}. Usage is still available.", {
-                names: missing
-                  .filter((driver) => driver !== "cursor")
-                  .map((driver) => uiText(providerClients.get(driver)?.label ?? driver))
-                  .join(copy(", ")),
-              })}
+              {missingLabel}
             </div>
           ) : null}
         </div>
@@ -2478,14 +2481,14 @@ export function UsageLimitsPooled({
         </div>
         {refreshControl}
       </div>
-      {pools.length === 0 && externalLinks.length === 0 && quotaSources.length === 0 ? (
+      {empty ? (
         <div
           data-usage-limits-empty
           className="flex min-h-56 flex-col items-center justify-center gap-2 text-center"
         >
           <h2 className="text-sm font-medium">{uiText("No quota data yet")}</h2>
           <p className="text-xs text-muted-foreground">
-            {uiText("Enable a provider and sign in to view its quota here.")}
+            {missingLabel ?? uiText("Enable a provider and sign in to view its quota here.")}
           </p>
         </div>
       ) : null}
@@ -2557,17 +2560,12 @@ export function UsageLimitsPooled({
             </Button>
           </section>
         ))}
-        {missing.filter((driver) => driver !== "cursor").length ? (
+        {!empty && missingLabel ? (
           <div
             data-usage-no-reading
             className="usage-limit-missing col-span-full rounded-lg border border-border/50 bg-card/50 px-3.5 py-2 text-xs text-muted-foreground"
           >
-            {uiText("No quota reported by {names}. Usage is still available.", {
-              names: missing
-                .filter((driver) => driver !== "cursor")
-                .map((driver) => uiText(providerClients.get(driver)?.label ?? driver))
-                .join(copy(", ")),
-            })}
+            {missingLabel}
           </div>
         ) : null}
         <UsageResetTimeline pools={pools} now={now} />

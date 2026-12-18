@@ -1,3 +1,5 @@
+import { diagnoseThreadFailure } from "@t3tools/shared/failureDiagnostics";
+import { getProjectDisplayTitle } from "../i18n/projectTitle";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { appendComposerSnippet } from "./activeComposerRegistry";
 import { buildAssistantGroups } from "./assistantHub.logic";
@@ -18,7 +20,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { BotIcon, LayoutGridIcon, PlusIcon } from "lucide-react";
+import { BotIcon, PlusIcon } from "lucide-react";
 import { use, useState } from "react";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
@@ -99,7 +101,7 @@ function OverviewTaskRow({
   readonly status: NonNullable<ReturnType<typeof classifyPanoramicThreadStatus>>;
 }) {
   const text = useUiText();
-  const { t } = useOverviewText();
+  const { t, locale } = useOverviewText();
   const navigate = useNavigate();
   const keepAliveHidden = use(KeepAliveHiddenContext);
   const ref = scopeThreadRef(thread.environmentId, thread.id);
@@ -115,8 +117,22 @@ function OverviewTaskRow({
   const [busy, setBusy] = useState(false);
   const open = () =>
     navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
-  const detail =
-    approval?.reason ?? approval?.detail ?? thread.runtime?.lastError ?? provider.modelDisplayName;
+  const failure =
+    status.column === "error"
+      ? diagnoseThreadFailure({
+          errorMessage: thread.runtime?.lastError,
+          errorClass: thread.runtime?.lastErrorClass,
+          errorCode: thread.runtime?.lastErrorCode,
+          locale,
+        })
+      : null;
+  const statusLabel =
+    status.labelKey === "Completed" || status.labelKey === "Running"
+      ? null
+      : failure?.category === "auth_expired"
+        ? failure.title
+        : t(status.labelKey);
+  const detail = approval?.reason ?? approval?.detail;
   const modelLabel =
     provider.modelDisplayName ??
     shortModelName(thread.modelSelection.model) ??
@@ -177,43 +193,47 @@ function OverviewTaskRow({
           }
         />
       }
-      tone={
-        status.column === "needs_you" ? "warning" : status.column === "error" ? "error" : undefined
-      }
       title={
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span className="line-clamp-1">{displayThreadTitle(thread.title)}</span>
-          {project ? <WorkspaceTag>{project}</WorkspaceTag> : null}
-          {hostLabel ? <WorkspaceTag>{hostLabel}</WorkspaceTag> : null}
-        </div>
+        <button
+          type="button"
+          onClick={() => void open()}
+          className={cn(
+            "block max-w-full cursor-pointer truncate text-start text-sm font-medium hover:underline focus-visible:outline-ring",
+            status.column === "done" && "after:absolute after:inset-0 hover:after:bg-foreground/3",
+          )}
+        >
+          {displayThreadTitle(thread.title)}
+        </button>
       }
       detail={
         <p className="line-clamp-2">
-          <span
-            className={cn(
-              status.column === "needs_you" && "text-warning-foreground",
-              status.column === "error" && "text-destructive",
-            )}
-          >
-            {t(status.labelKey)}
-          </span>
-          <span className="ms-1.5 text-muted-foreground" data-task-model="">
-            · {modelLabel}
-          </span>
-          {detail && detail !== modelLabel ? ` · ${detail}` : null}
+          {statusLabel ? (
+            <>
+              <span
+                className={cn(
+                  status.column === "needs_you" && "text-warning-foreground",
+                  status.column === "error" && "text-destructive",
+                )}
+              >
+                {statusLabel}
+              </span>
+              {" · "}
+            </>
+          ) : null}
+          {[project, hostLabel, modelLabel, detail].filter(Boolean).join(" · ")}
         </p>
       }
       actions={
         <>
-          <Button size="compact" variant="ghost-muted" onClick={() => void open()}>
-            {status.column === "error"
-              ? text("View logs")
-              : status.column === "needs_you"
-                ? text("Review")
-                : status.column === "running"
-                  ? text("Enter thread")
-                  : text("Open overview task")}
-          </Button>
+          {status.column !== "done" ? (
+            <Button size="compact" variant="ghost-muted" onClick={() => void open()}>
+              {status.column === "error"
+                ? text("View logs")
+                : status.column === "needs_you"
+                  ? text("Review")
+                  : text("Enter thread")}
+            </Button>
+          ) : null}
           {approval ? (
             <ComposerPendingApprovalActions
               requestId={approval.requestId}
@@ -288,7 +308,10 @@ export function OverviewTaskList({
     }
   };
   const projectNames = new Map(
-    projects.map((project) => [JSON.stringify([project.environmentId, project.id]), project.title]),
+    projects.map((project) => [
+      JSON.stringify([project.environmentId, project.id]),
+      getProjectDisplayTitle(project, text("No project")),
+    ]),
   );
   const projectKey = (thread: EnvironmentThreadShell) =>
     JSON.stringify([thread.environmentId, thread.projectId]);
@@ -386,18 +409,9 @@ export function OverviewTaskList({
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <PageTopBar
         title={text("Overview workspace")}
-        tags={<WorkspaceTag online={effectiveOnline}>{onlineHostLabel}</WorkspaceTag>}
+        tags={<WorkspaceTag>{onlineHostLabel}</WorkspaceTag>}
         actions={
           <>
-            <Button
-              size="compact"
-              variant="ghost-muted"
-              aria-label={overviewText("Panoramic board")}
-              onClick={() => void navigate({ to: "/board" })}
-            >
-              <LayoutGridIcon />
-              <span className="max-sm:sr-only">{overviewText("Panoramic board")}</span>
-            </Button>
             <Button
               size="compact"
               variant="ghost-muted"
@@ -443,11 +457,11 @@ export function OverviewTaskList({
           {text("{count} active projects", { count: groups.activeProjectCount })}
         </span>
       </WorkspaceSubbar>
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4.5 py-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4.5 py-4">
         {sections
           .filter((section) => view === section.id || (view === "all" && section.rows.length > 0))
           .map((section) => (
-            <WorkspaceList key={section.id} title={section.title}>
+            <WorkspaceList key={section.id} title={view === "all" ? section.title : null}>
               {section.rows.length ? (
                 <>
                   {section.rows.map(({ thread, status }) => (

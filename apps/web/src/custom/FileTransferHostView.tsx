@@ -36,7 +36,7 @@ import { Spinner } from "../components/ui/spinner";
 
 import { cn } from "../lib/utils";
 
-import { normalizePathForCompare, HOST_ENTRIES_LOAD_STEP } from "./fileTransferPagePresentation";
+import { HOST_ENTRIES_LOAD_STEP } from "./fileTransferPagePresentation";
 import { HostTransferActivitySection } from "./FileTransferActivity";
 import { HostFsEntriesTable, IncrementalLoadFooter } from "./FileTransferRows";
 
@@ -146,7 +146,6 @@ export type FileTransferHostViewProps = Pick<
     | "handleZoneDragLeave"
     | "handleZoneDrop"
     | "hostPaneVisible"
-    | "normalizedHostPath"
     | "visibleBreadcrumbs"
     | "visibleHostEntries"
     | "handleLoadMoreHostEntries"
@@ -199,7 +198,6 @@ export function FileTransferHostView({
   hostRoots,
   hostRootsError,
   loadHostRoots,
-  normalizedHostPath,
   navigateHostDirectory,
   visibleBreadcrumbs,
   hostParentPath,
@@ -446,7 +444,6 @@ export function FileTransferHostView({
                 ) : null}
               </div>
 
-              {/* Frameless root tabs */}
               {hostRootsLoading && hostRoots.length === 0 ? (
                 <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
                   <Spinner size="xs" tone="muted" />
@@ -459,40 +456,11 @@ export function FileTransferHostView({
                     {t("Retry")}
                   </Button>
                 </div>
-              ) : hostRoots.length > 0 ? (
-                <div
-                  role="tablist"
-                  aria-label={t("Tab host files")}
-                  className="-ml-2.5 hidden items-center gap-0.5 overflow-x-auto @min-[900px]/transfer:flex [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                >
-                  {hostRoots.map((root) => {
-                    const isSelected =
-                      normalizedHostPath.length > 0 &&
-                      normalizedHostPath === normalizePathForCompare(root.path);
-                    return (
-                      <button
-                        key={root.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isSelected}
-                        onClick={() => navigateHostDirectory(root.path)}
-                        className={cn(
-                          "inline-flex h-[26px] shrink-0 cursor-pointer items-center rounded-composer-control px-2.5 text-xs leading-6.5 font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                          isSelected
-                            ? "bg-(--glimmer-pick-desk) text-foreground"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {rootLabel(root)}
-                      </button>
-                    );
-                  })}
-                </div>
               ) : null}
 
               <div className="flex min-w-0 items-center gap-1.5">
                 {hostRoots.length > 0 ? (
-                  <div className="shrink-0 @min-[900px]/transfer:hidden">
+                  <div className="shrink-0">
                     <Select
                       value={null}
                       onValueChange={(path) => {
@@ -698,7 +666,7 @@ export function FileTransferHostView({
                   }
                 />
 
-                <div className="shrink-0 @min-[900px]/transfer:hidden">
+                <div className="shrink-0">
                   <Select
                     value={hostSort}
                     onValueChange={(sort) => {

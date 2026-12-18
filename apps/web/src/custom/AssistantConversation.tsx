@@ -20,7 +20,6 @@ import {
   ExternalLinkIcon,
   PanelRightIcon,
   HistoryIcon,
-  PencilIcon,
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -247,7 +246,7 @@ function ButlerWorkspace({
       ) : null}
       <Link
         to="/overview"
-        className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-foreground/5 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground"
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/8 hover:text-foreground"
       >
         {t("Overview")}
         <ChevronRightIcon className="size-3" aria-hidden />
@@ -458,7 +457,7 @@ export function AssistantConversation({
                 <button
                   type="button"
                   aria-label={t("Assistant options")}
-                  className="inline-flex min-h-7 min-w-0 cursor-pointer items-center gap-1 rounded-md text-stardust-card font-semibold outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
+                  className="inline-flex min-h-7 min-w-0 cursor-pointer items-center gap-1 rounded-md text-sm font-semibold outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
                 />
               }
             >
@@ -475,7 +474,7 @@ export function AssistantConversation({
                         {assistant.title}
                       </span>
                       {isDefault ? (
-                        <span className="shrink-0 rounded-full bg-(--glimmer-seg) px-1.5 py-0.5 text-3xs font-medium leading-none text-(--glimmer-t3)">
+                        <span className="shrink-0 text-xs text-muted-foreground">
                           {t("Primary")}
                         </span>
                       ) : null}
@@ -487,42 +486,6 @@ export function AssistantConversation({
                 </div>
 
                 <div className="flex flex-col gap-0.5 border-t border-(--glimmer-line) pt-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setMaterialsOpen(true);
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  >
-                    <BookOpenIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                    <span>{t("Materials and rules")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canOperate || !supported}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      void navigate({
-                        to: "/bots/$assistantId/settings",
-                        params: { assistantId: assistant.id },
-                        search: { host: assistant.environmentId },
-                      });
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                  >
-                    <PencilIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                    <span>{t("Edit settings")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={creating || !canOperate || !supported}
-                    onClick={() => void openNew()}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs text-(--glimmer-t1) outline-none transition-colors hover:bg-(--glimmer-hover) focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                  >
-                    <PlusIcon className="size-3.5 shrink-0 text-(--glimmer-t3)" aria-hidden />
-                    <span>{t("New conversation")}</span>
-                  </button>
                   {canOperate && active.id !== assistant.id ? (
                     <button
                       type="button"
@@ -713,7 +676,7 @@ export function AssistantConversation({
             }
           >
             <ExternalLinkIcon />
-            <span className="@max-[52rem]/assistant-bar:sr-only">{t("Full conversation")}</span>
+            <span className="sr-only">{t("Full conversation")}</span>
           </SharedTooltipTrigger>
           <SharedTooltipTrigger
             label={t("Bot Home")}
@@ -732,7 +695,7 @@ export function AssistantConversation({
             }
           >
             <PanelRightIcon />
-            <span className="@max-[52rem]/assistant-bar:sr-only">{t("Bot Home")}</span>
+            <span className="sr-only">{t("Bot Home")}</span>
           </SharedTooltipTrigger>
           <SharedTooltipTrigger
             label={t("Materials")}
@@ -741,7 +704,7 @@ export function AssistantConversation({
             }
           >
             <BookOpenIcon />
-            <span className="@max-[52rem]/assistant-bar:sr-only">{t("Materials")}</span>
+            <span className="sr-only">{t("Materials")}</span>
           </SharedTooltipTrigger>
           <SharedTooltipTrigger
             label={t("Settings")}
@@ -761,7 +724,7 @@ export function AssistantConversation({
             }
           >
             <Settings2Icon />
-            <span className="@max-[52rem]/assistant-bar:sr-only">{t("Settings")}</span>
+            <span className="sr-only">{t("Settings")}</span>
           </SharedTooltipTrigger>
           <SharedTooltipTrigger
             label={t("New chat")}

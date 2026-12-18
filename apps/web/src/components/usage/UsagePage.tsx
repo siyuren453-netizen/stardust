@@ -576,7 +576,6 @@ export function UsagePage() {
       >
         <PageTopBar
           title={gt("Quota")}
-          titleClassName="usage-page-title font-medium"
           tags={
             isRefreshing || (!showingLimits && (showingKept || (shown !== null && isPartial))) ? (
               <span className="usage-updating" role="status">

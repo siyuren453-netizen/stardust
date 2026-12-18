@@ -150,7 +150,6 @@ function TallyFilterButton({
   readonly onClick: () => void;
   readonly filterKey?: PanoramicBucketFilter;
 }) {
-  const isZero = count === 0;
   return (
     <button
       type="button"
@@ -158,47 +157,18 @@ function TallyFilterButton({
       data-kpi-filter={filterKey}
       data-kpi-tone={tone}
       onClick={onClick}
-      className={cn(
-        "inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-2xs leading-none font-medium whitespace-nowrap transition-[border-color,background-color,color,box-shadow] duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-        selected
-          ? tone === "needs_you"
-            ? "border-warning/55 bg-warning/12 text-warning-foreground shadow-xs"
-            : tone === "error"
-              ? "border-destructive/55 bg-destructive/12 text-destructive shadow-xs"
-              : "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) text-foreground shadow-xs"
-          : "border-(--glimmer-line) bg-(--glimmer-desk)/70 text-muted-foreground hover:border-(--glimmer-line-strong) hover:bg-(--glimmer-hover) hover:text-foreground",
-      )}
+      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-stardust-body whitespace-nowrap text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-ring aria-pressed:bg-foreground/8 aria-pressed:font-medium aria-pressed:text-foreground"
     >
-      {tone === "running" && !isZero ? <span aria-hidden className="glimmer-lamp-sm" /> : null}
-      {tone === "needs_you" && !isZero ? (
-        <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-warning" />
-      ) : null}
-      {tone === "error" && !isZero ? (
-        <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-destructive" />
-      ) : null}
-      <span>{label}</span>
-      {tone === "needs_you" && !isZero ? (
-        <span className="glimmer-num inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-warning/35 bg-warning/18 px-1 text-3xs leading-none font-semibold text-warning-foreground">
-          {count}
-        </span>
-      ) : tone === "error" && !isZero ? (
-        <span className="glimmer-num inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-destructive/35 bg-destructive/15 px-1 text-3xs leading-none font-semibold text-destructive">
-          {count}
-        </span>
-      ) : (
-        <span
-          className={cn(
-            "glimmer-num inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-(--glimmer-seg) px-1 text-3xs leading-none font-semibold",
-            isZero
-              ? "text-muted-foreground/60"
-              : selected
-                ? "text-foreground"
-                : "text-foreground/85",
-          )}
-        >
-          {count}
-        </span>
-      )}
+      {label}
+      <span
+        className={cn(
+          "text-xs tabular-nums",
+          count > 0 && tone === "error" && "text-destructive",
+          count > 0 && tone === "needs_you" && "text-warning-foreground",
+        )}
+      >
+        {count}
+      </span>
     </button>
   );
 }
@@ -773,7 +743,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
         <PageTopBar
           className="relative z-20 border-(--glimmer-line) bg-transparent"
           title={t("Panoramic board")}
-          titleClassName="min-w-0 flex-none text-xs leading-4 tracking-tight @max-[36rem]/panoramic:sr-only"
+          titleClassName="flex-none text-xs leading-4 tracking-tight @max-[36rem]/panoramic:sr-only"
           tagsClassName="h-full"
           tags={
             <div

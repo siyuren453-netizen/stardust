@@ -5,14 +5,16 @@ import {
   ArchiveIcon,
   ChartNoAxesColumnIcon,
   CompassIcon,
-  EllipsisIcon,
+  WrenchIcon,
   HistoryIcon,
   MessagesSquareIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useGT } from "gt-react";
-import { memo, useState } from "react";
+import { memo, use, useState } from "react";
+import { createPortal } from "react-dom";
+import { SidebarToolsHostContext } from "./glimmer/sidebarContexts";
 import { useNavigate } from "@tanstack/react-router";
 
 import { cn } from "../../lib/utils";
@@ -111,6 +113,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const pullRequestsSupported = pullRequestsCapability && pullRequestsEnabled;
   const { compactSidebar, showSidebarQuickBar } = usePersonalPreferences();
   const petPreferences = usePetPreferences();
+  const toolsHost = use(SidebarToolsHostContext);
   const [moreOpen, setMoreOpen] = useState(false);
   useMemoryProposalNotification();
   const issuesCapability = useIssuesSupported();
@@ -132,8 +135,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
       ? "waiting"
       : "unread";
   const moreButtonLabel = showCompactNoticeDot
-    ? customT("More actions (updates available)")
-    : uiText("More actions");
+    ? customT("Tools (updates available)")
+    : uiText("Tools");
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -170,6 +173,214 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     closeMobileSidebar();
     void navigate({ to: "/settings/archived" });
   };
+  const tools = (
+    <SidebarMenuItem className="ml-auto shrink-0">
+      <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+        <PopoverTrigger
+          render={
+            <SidebarMenuButton aria-label={moreButtonLabel} title={moreButtonLabel} size="icon" />
+          }
+        >
+          <WrenchIcon />
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="start" width="sm" padding="compact">
+          <PopoverTitle>{uiText("Tools")}</PopoverTitle>
+          {showCompactNoticeDot ? (
+            <>
+              <div className="mt-2 flex flex-col gap-1.5">
+                <span className="px-1 text-xs font-medium text-muted-foreground">
+                  {customT("Updates & notices")}
+                </span>
+                {hasUpdateNotice ? (
+                  <SidebarUpdateCompactNotice
+                    control={updateControl}
+                    onBeforeOpenModal={() => setMoreOpen(false)}
+                  />
+                ) : null}
+                {hasProviderNotice ? (
+                  <SidebarProviderUpdatePillView
+                    pill={providerUpdatePill}
+                    onOpenSettings={() => {
+                      setMoreOpen(false);
+                      closeMobileSidebar();
+                    }}
+                  />
+                ) : null}
+                {hasArchWarning ? <SidebarUpdateArchitectureWarning /> : null}
+              </div>
+              <Separator className="my-2" />
+            </>
+          ) : null}
+          <div className="mt-2 flex flex-col gap-0.5">
+            {moreOpen ? <BuildProgressCard historyOnly /> : null}
+            {isMobile && compactSidebar ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
+                  handleUsageClick();
+                }}
+              >
+                <ChartNoAxesColumnIcon />
+                <span>{gt("Usage")}</span>
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="w-full justify-start"
+              onClick={() => {
+                setMoreOpen(false);
+                handleOrchestratorClick();
+              }}
+            >
+              <CompassIcon />
+              <span>{orchT("Master orchestrator")}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="w-full justify-start"
+              onClick={() => {
+                setMoreOpen(false);
+                handleRoomsClick();
+              }}
+            >
+              <MessagesSquareIcon />
+              <span>{orchT("Group chat rooms")}</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="w-full justify-start"
+              onClick={() => {
+                setMoreOpen(false);
+                openRecentWork();
+              }}
+            >
+              <HistoryIcon />
+              <span>{uiText("Recent and saved for later")}</span>
+            </Button>
+            {pullRequestsSupported ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
+                  handlePullRequestsClick();
+                }}
+              >
+                <PullRequestGlyph.pullRequest />
+                <span>{gt("Pull requests")}</span>
+              </Button>
+            ) : null}
+            {compactSidebar && issuesSupported ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
+                  handleIssuesClick();
+                }}
+              >
+                <IssueGlyph.issue />
+                <span>{gt("Issues", { $context: "sidebar link to the list of issues" })}</span>
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="w-full justify-start"
+              onClick={() => {
+                setMoreOpen(false);
+                handleArchivedClick();
+              }}
+            >
+              <ArchiveIcon />
+              <span>{customT("Archived threads")}</span>
+            </Button>
+            {isMobile && compactSidebar ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-start"
+                onClick={() => {
+                  setMoreOpen(false);
+                  handleSettingsClick();
+                }}
+              >
+                <SettingsIcon />
+                <span>{gt("Settings")}</span>
+              </Button>
+            ) : null}
+            <div className="flex items-center">
+              <HistorySyncButton />
+            </div>
+            {compactSidebar && stickyProjectsSlot ? (
+              <div className="flex items-center px-1 pt-0.5">{stickyProjectsSlot}</div>
+            ) : null}
+          </div>
+          <Separator className="my-2" />
+          <div className="flex flex-col gap-2 px-1">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="sidebar-compact-mode-toggle"
+                className="cursor-pointer select-none text-xs text-foreground"
+              >
+                {customT("Compact footer")}
+              </label>
+              <Switch
+                id="sidebar-compact-mode-toggle"
+                size="sm"
+                checked={compactSidebar}
+                onCheckedChange={setCompactSidebar}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="sidebar-quick-bar-toggle"
+                className="cursor-pointer select-none text-xs text-foreground"
+              >
+                {customT("Top quick bar")}
+              </label>
+              <Switch
+                id="sidebar-quick-bar-toggle"
+                size="sm"
+                checked={showSidebarQuickBar}
+                onCheckedChange={setShowSidebarQuickBar}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="sidebar-pixel-pets-toggle"
+                className="cursor-pointer select-none text-xs text-foreground"
+              >
+                {customT("Pixel pets")}
+              </label>
+              <Switch
+                id="sidebar-pixel-pets-toggle"
+                size="sm"
+                checked={petPreferences.mode !== "off"}
+                onCheckedChange={setPixelPetEnabled}
+              />
+            </div>
+          </div>
+        </PopoverPopup>
+      </Popover>
+      {showCompactNoticeDot ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0.5 right-0.5 inline-flex items-center justify-center rounded-full bg-sidebar p-px"
+        >
+          <SidebarStatusGlyph status={compactNoticeGlyphStatus} />
+        </span>
+      ) : null}
+    </SidebarMenuItem>
+  );
   return (
     <SidebarMenu className="flex-row items-center">
       {!compactSidebar && issuesSupported ? (
@@ -181,213 +392,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
       ) : null}
       {!compactSidebar ? archiveSlot : null}
       <SidebarThreadUndoNotice />
-      <SidebarMenuItem className="ml-auto shrink-0">
-        <Popover open={moreOpen} onOpenChange={setMoreOpen}>
-          <PopoverTrigger
-            render={
-              <SidebarMenuButton aria-label={moreButtonLabel} title={moreButtonLabel} size="icon" />
-            }
-          >
-            <EllipsisIcon />
-          </PopoverTrigger>
-          <PopoverPopup side="top" align="start" width="sm" padding="compact">
-            <PopoverTitle>{customT("More tools")}</PopoverTitle>
-            {showCompactNoticeDot ? (
-              <>
-                <div className="mt-2 flex flex-col gap-1.5">
-                  <span className="px-1 text-xs font-medium text-muted-foreground">
-                    {customT("Updates & notices")}
-                  </span>
-                  {hasUpdateNotice ? (
-                    <SidebarUpdateCompactNotice
-                      control={updateControl}
-                      onBeforeOpenModal={() => setMoreOpen(false)}
-                    />
-                  ) : null}
-                  {hasProviderNotice ? (
-                    <SidebarProviderUpdatePillView
-                      pill={providerUpdatePill}
-                      onOpenSettings={() => {
-                        setMoreOpen(false);
-                        closeMobileSidebar();
-                      }}
-                    />
-                  ) : null}
-                  {hasArchWarning ? <SidebarUpdateArchitectureWarning /> : null}
-                </div>
-                <Separator className="my-2" />
-              </>
-            ) : null}
-            <div className="mt-2 flex flex-col gap-0.5">
-              {moreOpen ? <BuildProgressCard historyOnly /> : null}
-              {isMobile && compactSidebar ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    handleUsageClick();
-                  }}
-                >
-                  <ChartNoAxesColumnIcon />
-                  <span>{gt("Usage")}</span>
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="ghost"
-                className="w-full justify-start"
-                onClick={() => {
-                  setMoreOpen(false);
-                  handleOrchestratorClick();
-                }}
-              >
-                <CompassIcon />
-                <span>{orchT("Master orchestrator")}</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="w-full justify-start"
-                onClick={() => {
-                  setMoreOpen(false);
-                  handleRoomsClick();
-                }}
-              >
-                <MessagesSquareIcon />
-                <span>{orchT("Group chat rooms")}</span>
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="w-full justify-start"
-                onClick={() => {
-                  setMoreOpen(false);
-                  openRecentWork();
-                }}
-              >
-                <HistoryIcon />
-                <span>{uiText("Recent and saved for later")}</span>
-              </Button>
-              {pullRequestsSupported ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    handlePullRequestsClick();
-                  }}
-                >
-                  <PullRequestGlyph.pullRequest />
-                  <span>{gt("Pull requests")}</span>
-                </Button>
-              ) : null}
-              {compactSidebar && issuesSupported ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    handleIssuesClick();
-                  }}
-                >
-                  <IssueGlyph.issue />
-                  <span>{gt("Issues", { $context: "sidebar link to the list of issues" })}</span>
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="ghost"
-                className="w-full justify-start"
-                onClick={() => {
-                  setMoreOpen(false);
-                  handleArchivedClick();
-                }}
-              >
-                <ArchiveIcon />
-                <span>{customT("Archived threads")}</span>
-              </Button>
-              {isMobile && compactSidebar ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    handleSettingsClick();
-                  }}
-                >
-                  <SettingsIcon />
-                  <span>{gt("Settings")}</span>
-                </Button>
-              ) : null}
-              <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-muted-foreground">
-                <span>{customT("History sync")}</span>
-                <HistorySyncButton />
-              </div>
-              {compactSidebar && stickyProjectsSlot ? (
-                <div className="flex items-center px-1 pt-0.5">{stickyProjectsSlot}</div>
-              ) : null}
-            </div>
-            <Separator className="my-2" />
-            <div className="flex flex-col gap-2 px-1">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="sidebar-compact-mode-toggle"
-                  className="cursor-pointer select-none text-xs text-foreground"
-                >
-                  {customT("Compact footer")}
-                </label>
-                <Switch
-                  id="sidebar-compact-mode-toggle"
-                  size="sm"
-                  checked={compactSidebar}
-                  onCheckedChange={setCompactSidebar}
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="sidebar-quick-bar-toggle"
-                  className="cursor-pointer select-none text-xs text-foreground"
-                >
-                  {customT("Top quick bar")}
-                </label>
-                <Switch
-                  id="sidebar-quick-bar-toggle"
-                  size="sm"
-                  checked={showSidebarQuickBar}
-                  onCheckedChange={setShowSidebarQuickBar}
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="sidebar-pixel-pets-toggle"
-                  className="cursor-pointer select-none text-xs text-foreground"
-                >
-                  {customT("Pixel pets")}
-                </label>
-                <Switch
-                  id="sidebar-pixel-pets-toggle"
-                  size="sm"
-                  checked={petPreferences.mode !== "off"}
-                  onCheckedChange={setPixelPetEnabled}
-                />
-              </div>
-            </div>
-          </PopoverPopup>
-        </Popover>
-        {showCompactNoticeDot ? (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0.5 right-0.5 inline-flex items-center justify-center rounded-full bg-sidebar p-px"
-          >
-            <SidebarStatusGlyph status={compactNoticeGlyphStatus} />
-          </span>
-        ) : null}
-      </SidebarMenuItem>
+      {compactSidebar && toolsHost ? createPortal(tools, toolsHost) : tools}
       {!compactSidebar ? <SidebarUpdatePillItem control={updateControl} /> : null}
     </SidebarMenu>
   );
@@ -405,7 +410,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   const providerUpdatePill = useSidebarProviderUpdatePill();
   const updateControl = useSidebarUpdateControl();
   return (
-    <SidebarFooter>
+    <SidebarFooter className="has-[>ul:only-child:empty]:hidden">
       {!compactSidebar ? (
         <>
           <SidebarProviderUpdatePillView pill={providerUpdatePill} />

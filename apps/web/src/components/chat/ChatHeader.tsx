@@ -542,7 +542,7 @@ export const ChatHeader = memo(function ChatHeader({
             {botHeader?.actions}
             {actions}
             {isServerThread && (
-              <div className="hidden shrink-0 items-center rounded-full border border-border bg-card px-1 shadow-xs @min-[32rem]/quota-header:flex">
+              <div className="hidden shrink-0 items-center gap-0.5 @min-[32rem]/quota-header:flex">
                 {activeProject && onOpenFiles && (
                   <Button
                     variant="ghost"

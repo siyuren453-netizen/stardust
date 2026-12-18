@@ -784,7 +784,6 @@ export function useFileTransferHostActions({
     : activeTab === "host-fs"
       ? hostListLoading || hostRootsLoading
       : refreshing;
-  const normalizedHostPath = hostPath ? normalizePathForCompare(hostPath) : "";
   const activeFolderDisplayName = currentFolderLabel(hostPath, hostBreadcrumbs);
   const hostListKey = `${hostPath}\u0000${hostSearchQuery}\u0000${hostSort}`;
   const effectiveVisibleHostLimit =
@@ -839,7 +838,6 @@ export function useFileTransferHostActions({
     handleZoneDragLeave,
     handleZoneDrop,
     hostPaneVisible,
-    normalizedHostPath,
     visibleBreadcrumbs,
     visibleHostEntries,
     handleLoadMoreHostEntries,

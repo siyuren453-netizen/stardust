@@ -109,17 +109,15 @@ const CUSTOM_ZH_CN = {
   "Add a project or open a thread first.": "请先添加项目或打开会话后再写入模板。",
 
   // Sidebar footer more menu
-  "More tools": "更多工具",
   Guard: "守卫",
   "AI Guard": "AI 守卫",
   "Connecting to AI Guard…": "正在连接守卫…",
   "Open Magpie on this computer and enable AI Guard.": "请在这台电脑上打开 Magpie 并启用 AI 守卫。",
   "Reconnect guard": "重新连接",
   "Open AI Guard in the Glimmer desktop or mobile app.": "请在微光桌面端或手机端打开守卫。",
-  "More actions (updates available)": "更多操作（有更新提醒）",
+  "Tools (updates available)": "工具（有更新提醒）",
   "Updates & notices": "更新与提醒",
   "Archived threads": "归档会话",
-  "History sync": "历史同步",
   "Compact footer": "底栏精简模式",
   "Top quick bar": "顶部快捷条",
   "Pixel pets": "像素小宠物",
