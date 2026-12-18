@@ -583,8 +583,8 @@ function UsageLimitAccountDetail({
         }
       >
         {!account || !window ? (
-          <Text className="px-5 text-base text-foreground-muted">
-            <T>This account is no longer reporting limits on the selected environments.</T>
+          <Text textRole="body" className="py-8 text-center text-foreground-muted">
+            {gt("No limits available")}
           </Text>
         ) : (
           <>

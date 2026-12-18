@@ -1383,13 +1383,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     : rowAppearance.mutedForegroundClassName;
   const statusColor = selected
     ? undefined
-    : completed
-      ? glimmerTokens.ok
-      : status === "failed"
-        ? glimmerTokens.bad
-        : isWorking
-          ? glimmerTokens.accentText
-          : glimmerTokens.warn;
+    : status === "failed"
+      ? glimmerTokens.bad
+      : isWorking
+        ? glimmerTokens.accentText
+        : glimmerTokens.warn;
   const workingStatusText = statusLabel?.label ?? gt("Working", { $context: "thread status" });
   const showDuration = !completed && (isWorking || status === "waiting");
   const metaLabel = snoozedRow ? (snoozeWakeLabelText ?? timeLabel) : timeLabel;
@@ -1469,7 +1467,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         <Text className={cn("min-w-0 flex-1 text-sm", muted)} numberOfLines={1}>
           {formatHomeProjectMachineLabel(projectLabel, props.environmentLabel)}
         </Text>
-        {statusLabel?.label && !snoozedRow ? (
+        {statusLabel?.label && !completed && !snoozedRow ? (
           <View className="max-w-[45%] flex-row items-center gap-1">
             <SymbolView
               name={statusLabel.icon}
@@ -1485,7 +1483,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </Text>
           </View>
         ) : null}
-        <Text className={cn("max-w-[45%] text-right text-xs tabular-nums", muted)}>
+        <Text className={cn("max-w-[45%] text-right text-sm tabular-nums", muted)}>
           {pendingSync ? (
             timeLabel
           ) : showDuration && !snoozedRow ? (

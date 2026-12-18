@@ -158,20 +158,21 @@ function RequestCard(
       ? gt("{model} wants to run", { model })
       : (approval.appName ?? gt("{model} needs your approval", { model }))
     : asking
-      ? (input?.questions[0]?.question ?? gt("Needs your input"))
+      ? input?.questions[0]?.question
       : thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval"
         ? gt("Waiting for approval")
         : thread.hasActionableProposedPlan
           ? gt("Review plan")
           : gt("Review guest messages");
-  return (
-    <View className="gap-3 rounded-[22px] bg-card p-4">
+  const openQuestion = asking && !summary && !canAnswerDirectly;
+  const header = (
+    <View className="gap-1">
       <View className="flex-row items-start gap-2">
         <AppText className="flex-1 text-base font-t3-medium">
           {displayThreadTitle(thread.title, m)}
         </AppText>
         <AppText
-          className="max-w-[40%] text-xs text-foreground-secondary"
+          className="max-w-[40%] text-sm text-foreground-secondary"
           style={GLIMMER_TABULAR_NUM_STYLE}
         >
           {relativeTime(
@@ -181,22 +182,47 @@ function RequestCard(
           )}
         </AppText>
       </View>
-      {props.project ? (
-        <AppText className="text-sm text-foreground-secondary" numberOfLines={1}>
-          {formatHomeProjectMachineLabel(props.project, props.machineLabel)}
-        </AppText>
-      ) : null}
-      <View className="flex-row flex-wrap items-center gap-1">
-        <AppText className="max-w-full text-base">{summary}</AppText>
-        {detail ? (
-          <View className="max-w-full rounded-lg bg-subtle px-2 py-1">
-            <AppText className={command ? "font-mono text-sm" : "text-sm"}>
-              {detail.parts.map((part) => part.text).join("")}
-              {detail.hiddenLength ? "…" + detail.tail.map((part) => part.text).join("") : null}
-            </AppText>
-          </View>
+      <View className="flex-row items-center justify-between gap-2">
+        {props.project ? (
+          <AppText className="min-w-0 shrink text-sm text-foreground-secondary" numberOfLines={1}>
+            {formatHomeProjectMachineLabel(props.project, props.machineLabel)}
+          </AppText>
+        ) : null}
+        {openQuestion ? (
+          <AppText className="text-sm font-t3-medium text-primary-text">
+            {gt("Answer", { $context: "answer a question" })}
+          </AppText>
         ) : null}
       </View>
+    </View>
+  );
+  if (openQuestion) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        onPress={onOpen}
+        className="gap-1 rounded-[22px] bg-card p-4 active:opacity-70"
+      >
+        {header}
+      </Pressable>
+    );
+  }
+  return (
+    <View className="gap-3 rounded-[22px] bg-card p-4">
+      {header}
+      {summary ? (
+        <View className="flex-row flex-wrap items-center gap-1">
+          <AppText className="max-w-full text-base">{summary}</AppText>
+          {detail ? (
+            <View className="max-w-full rounded-lg bg-subtle px-2 py-1">
+              <AppText className={command ? "font-mono text-sm" : "text-sm"}>
+                {detail.parts.map((part) => part.text).join("")}
+                {detail.hiddenLength ? "…" + detail.tail.map((part) => part.text).join("") : null}
+              </AppText>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       {approval?.reason ? (
         <AppText className="text-sm text-foreground-secondary">{approval.reason}</AppText>
       ) : null}
@@ -231,7 +257,7 @@ function RequestCard(
             disabled={busy}
             accessibilityState={{ busy }}
             onPress={asking ? onOpen : approve}
-            className="min-h-[48px] flex-1 items-center justify-center rounded-full bg-primary px-3 py-2 active:opacity-70 disabled:opacity-50"
+            className="min-h-[48px] flex-1 items-center justify-center rounded-2xl bg-primary px-3 py-2 active:opacity-70 disabled:opacity-50"
           >
             <AppText
               className="text-center text-base font-t3-medium"
@@ -246,7 +272,7 @@ function RequestCard(
         <Pressable
           accessibilityRole="button"
           onPress={onOpen}
-          className="min-h-[48px] flex-1 items-center justify-center rounded-full bg-subtle px-3 py-2 active:opacity-70"
+          className="min-h-[48px] flex-1 items-center justify-center rounded-2xl bg-subtle px-3 py-2 active:opacity-70"
         >
           <AppText className="text-center text-base font-t3-medium">
             {gt("View", { $context: "open conversation to review a request" })}

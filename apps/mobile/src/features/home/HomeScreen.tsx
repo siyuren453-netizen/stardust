@@ -326,7 +326,7 @@ function HomeGlimmerThreadsSectionHeader(
       {!props.searching ? (
         <AppText
           accessibilityRole="header"
-          className="max-w-full py-2 text-xl font-t3-bold text-foreground"
+          className="max-w-full py-2 text-lg font-t3-medium text-foreground"
         >
           {props.startsWithPending
             ? gt("Unsent", { $context: "section of tasks not yet sent" })
@@ -352,7 +352,7 @@ function HomeGlimmerThreadsSectionHeader(
             {triggerLabel ? (
               <AppText
                 numberOfLines={1}
-                className="max-w-40 shrink text-sm font-t3-medium text-primary-text"
+                className="max-w-48 shrink text-sm text-foreground-secondary"
               >
                 {triggerLabel}
               </AppText>
@@ -360,7 +360,7 @@ function HomeGlimmerThreadsSectionHeader(
             <SymbolView
               name={triggerLabel ? "chevron.down" : "line.3.horizontal.decrease"}
               size={triggerLabel ? 11 : 18}
-              tintColorClassName={triggerLabel ? "accent-primary" : "accent-icon-muted"}
+              tintColorClassName="accent-icon-muted"
               weight="semibold"
             />
           </Pressable>
@@ -605,7 +605,6 @@ export function HomeScreen(props: HomeScreenProps) {
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
   const showGlimmerHero = !sidebarSurface && !hasSearchQuery;
-  const showNewTaskBar = showGlimmerHero && !props.searchActive;
   const heroPartition = useMemo(
     () =>
       showGlimmerHero
@@ -740,16 +739,18 @@ export function HomeScreen(props: HomeScreenProps) {
     [props.environments, props.pairedEnvironments, sessionThreads, props.pendingTasks],
   );
   const listMachineLabel = (environmentId: EnvironmentId) =>
-    resolveSingleMachineLabel(
-      {
-        environmentId,
-        environmentLabel:
-          machineContext.environmentLabelById.get(environmentId) ??
-          props.savedConnectionsById[environmentId]?.environmentLabel,
-        context: machineContext,
-      },
-      m,
-    );
+    environmentId === selectedEnvironmentId
+      ? null
+      : resolveSingleMachineLabel(
+          {
+            environmentId,
+            environmentLabel:
+              machineContext.environmentLabelById.get(environmentId) ??
+              props.savedConnectionsById[environmentId]?.environmentLabel,
+            context: machineContext,
+          },
+          m,
+        );
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
     if (item.type === "v2-pending") {
       const pendingScopeKey = scopedProjectKey(
@@ -914,6 +915,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListV2Layout.settledCount > 0;
+  const showNewTaskBar = showGlimmerHero && !props.searchActive && !hasAnyThreads;
   // A hidden list gets no layout, so it never reports its rows as laid out.
   const hasRowsToLayOut = props.visible && hasAnyThreads && displayListItems.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit

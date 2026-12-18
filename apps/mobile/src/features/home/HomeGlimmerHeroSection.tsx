@@ -119,22 +119,17 @@ function ActivityRow(props: {
         className="min-h-[60px] flex-row items-center gap-3 py-3 active:opacity-70"
       >
         <View
-          className="size-9 items-center justify-center rounded-full"
+          className="size-7 items-center justify-center rounded-full"
           style={{ backgroundColor: tokens.lampGlow }}
         >
-          <View
-            className="size-7 items-center justify-center rounded-full"
-            style={{ borderWidth: 1, borderColor: tokens.accent }}
-          >
-            <IconActivity size={20} color={tokens.accentText} strokeWidth={2} />
-          </View>
+          <IconActivity size={18} color={tokens.accentText} strokeWidth={2} />
         </View>
         <View className="min-w-0 flex-1 gap-1">
           <AppText numberOfLines={2} className="text-base font-t3-medium">
             {title}
           </AppText>
           <View className="flex-row items-center gap-2">
-            <AppText numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-secondary">
+            <AppText numberOfLines={1} className="min-w-0 shrink text-sm text-foreground-secondary">
               {formatHomeProjectMachineLabel(props.project, props.machineLabel)}
             </AppText>
             {props.model ? (
@@ -142,7 +137,7 @@ function ActivityRow(props: {
                 <View className="h-3 w-px bg-border" />
                 <AppText
                   numberOfLines={1}
-                  className="max-w-[35%] shrink text-sm text-foreground-secondary"
+                  className="min-w-0 shrink text-sm text-foreground-secondary"
                 >
                   {props.model}
                 </AppText>
@@ -203,8 +198,8 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
   return (
     <View className="mx-4">
       {props.attentionThreads.length ? (
-        <View className="mt-4 gap-3">
-          <AppText accessibilityRole="header" className="text-xl font-t3-bold">
+        <View className="mt-4 gap-2">
+          <AppText accessibilityRole="header" className="text-lg font-t3-medium">
             {gt("Needs attention", { $context: "conversations waiting for you" })}
           </AppText>
           {props.attentionThreads.map((thread) => {
@@ -234,8 +229,8 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
         </View>
       ) : null}
       {props.runningThreads.length ? (
-        <View className="mt-5 gap-2">
-          <AppText accessibilityRole="header" className="text-xl font-t3-bold">
+        <View className="mt-4 gap-2">
+          <AppText accessibilityRole="header" className="text-lg font-t3-medium">
             {gt("In progress")}
           </AppText>
           <View className="rounded-[22px] bg-card">

@@ -199,7 +199,7 @@ function AccountRow(props: {
   readonly icon: ReactNode;
   readonly title: string;
   readonly subtitle: string | null;
-  readonly value: string;
+  readonly value: string | null;
   readonly valueColor: string;
   readonly action: string;
   readonly kind?: "switch" | "backup" | "details";
@@ -213,11 +213,11 @@ function AccountRow(props: {
         .filter(Boolean)
         .join(", ")}
       onPress={props.onPress}
-      className="flex-row items-center gap-3 px-3.5 active:opacity-70"
+      className="flex-row items-center gap-3 px-4 active:opacity-70"
     >
       <View className="size-5 items-center justify-center">{props.icon}</View>
       <View
-        className="min-h-[52px] min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 gap-y-1 border-b-border py-2.5"
+        className="min-h-[44px] min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2 gap-y-1 border-b-border py-2"
         style={props.divider ? { borderBottomWidth: StyleSheet.hairlineWidth } : undefined}
       >
         <View className="min-w-0 grow shrink basis-28 gap-0.5">
@@ -231,12 +231,14 @@ function AccountRow(props: {
           ) : null}
         </View>
         <View className="max-w-full flex-row flex-wrap items-center gap-x-1.5 gap-y-1">
-          <RNText
-            className="max-w-full text-sm font-t3-medium"
-            style={[GLIMMER_TABULAR_NUM_STYLE, { color: props.valueColor }]}
-          >
-            {props.value}
-          </RNText>
+          {props.value ? (
+            <RNText
+              className="max-w-full text-sm"
+              style={[GLIMMER_TABULAR_NUM_STYLE, { color: props.valueColor }]}
+            >
+              {props.value}
+            </RNText>
+          ) : null}
           {props.kind === "backup" ? (
             <RNText className="max-w-full text-sm font-t3-medium text-primary-text">
               {props.action}
@@ -358,7 +360,10 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
           const quick = low && backup;
           const hasNextRow = index < primaryCardByDriver.length - 1 || extraCount > 0;
           const rowTitle = card?.magpieSummary ? card.shortLabel : primaryDisplayNames[index]!;
-          const unavailableLabel = gt("Unavailable");
+          const value =
+            percent != null
+              ? `${percent}%`
+              : (card?.statusText ?? (card ? gt("Unavailable") : null));
           const subtitle =
             card?.magpieSummary ??
             resolveAccountRowSubtitle({
@@ -368,9 +373,8 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
               plan: selected?.auth.label ?? account?.identity.plan,
               email: selected?.auth.email,
               statusText: card?.statusText,
-              redundantLabels: percent == null ? [unavailableLabel] : undefined,
+              redundantLabels: [value],
             });
-          const value = percent == null ? unavailableLabel : `${percent}%`;
           const action = quick
             ? gt("Switch to backup")
             : choices.length > 1

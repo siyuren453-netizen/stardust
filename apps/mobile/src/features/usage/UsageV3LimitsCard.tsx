@@ -123,14 +123,6 @@ function usageWindowTitle(window: UnifiedQuotaWindowItem, gt: ReturnType<typeof 
   return label;
 }
 
-function usageCardTitle(card: UnifiedQuotaCardModel, gt: ReturnType<typeof useGT>) {
-  const product = card.driver ? resolveAgentProductName({ provider: card.driver }) : card.title;
-  return card.magpie ||
-    (card.driver === "codex" && (card.accounts.length > 1 || card.id.startsWith("codex-pool:")))
-    ? gt("Codex account pool")
-    : product;
-}
-
 function useOpenUsageAccount(
   environmentIds: ReadonlyArray<EnvironmentId> | null,
   fallback: (target: UnifiedQuotaDetailTarget) => void,
@@ -219,7 +211,12 @@ export function UsageV3LimitsCard(props: {
   const { workBuddy, magpie, accounts } = card;
   const single = accounts.length === 1 ? accounts[0] : undefined;
   const target = card.singleAccountDetailTarget ?? single?.detailTarget;
-  const title = usageCardTitle(card, gt);
+  const product = card.driver ? resolveAgentProductName({ provider: card.driver }) : card.title;
+  const title =
+    card.magpie ||
+    (card.driver === "codex" && (card.accounts.length > 1 || card.id.startsWith("codex-pool:")))
+      ? gt("Codex account pool")
+      : product;
   const available = magpie?.available ?? accounts.filter((account) => account.usable).length;
   const total = magpie?.total ?? accounts.length;
   const subtitle = workBuddy
@@ -229,7 +226,9 @@ export function UsageV3LimitsCard(props: {
     : magpie || total > 1
       ? gt("{total} accounts, {available} available", { total, available })
       : single
-        ? [accountName(single), single.plan].filter((item) => item && item !== title).join(" · ")
+        ? [accountName(single), single.plan]
+            .filter((item) => item && item !== title && item !== product)
+            .join(" · ")
         : null;
   const pending = workBuddy?.pendingCount ?? magpie?.pending ?? 0;
   const alerts = [
@@ -254,8 +253,11 @@ export function UsageV3LimitsCard(props: {
             <ProviderIcon provider={card.driver} size={28} />
           )}
           <View className="min-w-0 flex-1">
-            <Text className="text-xl font-t3-bold">{title}</Text>
+            <Text className="text-lg font-t3-medium">{title}</Text>
             {subtitle ? <Text className="text-sm text-foreground-muted">{subtitle}</Text> : null}
+            {!workBuddy && !card.windows.length && !alerts.length && !canExpand ? (
+              <Text className="text-sm text-foreground-muted">{gt("No limits available")}</Text>
+            ) : null}
             {card.environmentLabel ? (
               <Text className="text-xs text-foreground-muted">{card.environmentLabel}</Text>
             ) : null}

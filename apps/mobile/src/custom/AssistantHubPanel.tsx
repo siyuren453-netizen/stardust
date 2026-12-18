@@ -201,40 +201,28 @@ function renderAssistantInlineStatus(input: {
   readonly resolve: ReturnType<typeof useMessages>;
 }) {
   const { mood, appearance, tokens, resolve } = input;
+  if (mood === "unread") {
+    return <View className="size-2 rounded-full bg-primary" />;
+  }
   const waiting = mood === "waiting" || mood === "error";
-  if (!waiting && mood !== "working" && mood !== "unread") return null;
+  if (!waiting && mood !== "working") return null;
   return (
     <View className="max-w-[48%] flex-row items-center gap-1">
-      {mood === "unread" ? (
-        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tokens.accent }} />
-      ) : (
-        <NeutralStatusMark
-          kind={waiting ? "approval" : "running"}
-          appearance={appearance}
-          size={12}
-        />
-      )}
+      <NeutralStatusMark
+        kind={waiting ? "approval" : "running"}
+        appearance={appearance}
+        size={12}
+      />
       <AppText
         className="shrink font-t3-medium text-xs"
-        style={{
-          color:
-            mood === "unread"
-              ? tokens.accentText
-              : mood === "error"
-                ? tokens.bad
-                : waiting
-                  ? tokens.warn
-                  : tokens.t2,
-        }}
+        style={{ color: mood === "error" ? tokens.bad : waiting ? tokens.warn : tokens.t2 }}
       >
         {resolve(
-          mood === "unread"
-            ? ASSISTANT_STATUS_UNREAD
-            : mood === "error"
-              ? msg("Failed")
-              : waiting
-                ? ASSISTANT_STATUS_WAITING
-                : ASSISTANT_STATUS_WORKING,
+          mood === "error"
+            ? msg("Failed")
+            : waiting
+              ? ASSISTANT_STATUS_WAITING
+              : ASSISTANT_STATUS_WORKING,
         )}
       </AppText>
     </View>
@@ -399,7 +387,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         key={card.key}
         testID={card.isButler ? "assistant-butler-card" : undefined}
         accessibilityRole="button"
-        accessibilityLabel={host ? `${card.name} · ${host}` : card.name}
+        accessibilityLabel={[card.name, host, card.mood === "unread" && m(ASSISTANT_STATUS_UNREAD)]
+          .filter(Boolean)
+          .join(" · ")}
         accessibilityHint={
           existing
             ? existing.isButler && !showSummary
@@ -462,9 +452,9 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               {card.name}
             </AppText>
             {status}
-            {!status && !host && time ? (
+            {!host && time ? (
               <AppText
-                className="max-w-[40%] text-xs text-foreground-secondary"
+                className="max-w-[35%] text-sm text-foreground-secondary"
                 style={GLIMMER_TABULAR_NUM_STYLE}
               >
                 {time}
@@ -476,17 +466,15 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               {card.subtitle || card.role}
             </AppText>
           ) : null}
-          {host || (status && time) ? (
+          {host ? (
             <View className="flex-row items-center gap-2">
-              {host ? (
-                <AppText
-                  numberOfLines={1}
-                  ellipsizeMode="middle"
-                  className="min-w-0 flex-1 text-xs text-foreground-secondary"
-                >
-                  {host}
-                </AppText>
-              ) : null}
+              <AppText
+                numberOfLines={1}
+                ellipsizeMode="middle"
+                className="min-w-0 flex-1 text-xs text-foreground-secondary"
+              >
+                {host}
+              </AppText>
               {time ? (
                 <AppText
                   className="max-w-[48%] text-xs text-foreground-secondary"
@@ -516,7 +504,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
     <NativeScrollView
       className={props.isRainyWindow ? "flex-1 bg-transparent" : "flex-1 bg-screen"}
       keyboardShouldPersistTaps="handled"
-      contentInsetAdjustmentBehavior="never"
+      contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ paddingBottom: 12 }}
     >
       {props.titleHeader}
@@ -561,20 +549,8 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         />
       ) : null}
       <View className="gap-4 px-4">
-        {butlers.length > 0 ? (
-          <ListSection title={gt("Butler")}>{butlers.map(renderRow)}</ListSection>
-        ) : null}
-        {specialists.length > 0 ? (
-          <ListSection
-            title={
-              filter === "all"
-                ? gt("Specialists · {count}", { count: specialists.length })
-                : undefined
-            }
-          >
-            {specialists.map(renderRow)}
-          </ListSection>
-        ) : null}
+        {butlers.length > 0 ? <ListSection>{butlers.map(renderRow)}</ListSection> : null}
+        {specialists.length > 0 ? <ListSection>{specialists.map(renderRow)}</ListSection> : null}
         {showDelegatedSection ? (
           <AssistantHubDelegatedSection
             showTitle={filter !== "delegated"}
