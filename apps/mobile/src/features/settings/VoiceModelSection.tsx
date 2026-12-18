@@ -244,7 +244,6 @@ export function VoiceModelRow(props: {
       <ListChoiceRow
         leading={<DownloadedGlyph />}
         label={model.name}
-        description={model.description}
         meta={meta}
         selected={model.active}
         separated={separated}
@@ -281,7 +280,6 @@ export function VoiceModelRow(props: {
       <ListActionRow
         icon="tray.and.arrow.down"
         label={model.name}
-        description={model.description}
         meta={meta}
         disabled={!voice.canManage || voice.busy || voice.downloading}
         onPress={() => voice.download(model)}

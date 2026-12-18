@@ -69,19 +69,15 @@ export function SettingsNavigationRouteScreen() {
                   />
                   <View className="min-w-0 flex-1 gap-0.5">
                     <Text>{label}</Text>
-                    <Text
-                      className={
-                        pinned ? "text-xs text-primary-text" : "text-xs text-foreground-muted"
-                      }
-                    >
-                      {isHidden
-                        ? gt("Hidden", { $context: "navigation tab visibility status" })
-                        : position < 0
-                          ? gt("Shared tab")
-                          : pinned
-                            ? gt("Tab {position}", { position: position + 1 })
+                    {isHidden || position < 0 || !pinned ? (
+                      <Text className="text-xs text-foreground-muted">
+                        {isHidden
+                          ? gt("Hidden", { $context: "navigation tab visibility status" })
+                          : position < 0
+                            ? gt("Shared tab")
                             : gt("Me", { $context: "personal settings tab" })}
-                    </Text>
+                      </Text>
+                    ) : null}
                   </View>
                 </View>
                 <View className="ml-auto flex-row items-center">

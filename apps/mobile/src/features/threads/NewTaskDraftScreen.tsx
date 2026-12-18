@@ -824,11 +824,8 @@ export function NewTaskDraftScreen(props: {
   const headingParts = gt("What should we build in {project}?", {
     project: HEADING_PROJECT_SLOT,
   }).split(HEADING_PROJECT_SLOT);
-  const headingBefore = headingParts[0] ?? "";
-  const headingAfter = headingParts[1] ?? "";
-  const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
-  const headingFirstLine = headingBreak < 0 ? "" : headingBefore.slice(0, headingBreak);
-  const headingLead = headingBreak < 0 ? headingBefore : headingBefore.slice(headingBreak + 1);
+  const headingBefore = headingParts[0]?.trim() ?? "";
+  const headingAfter = headingParts[1]?.trim() ?? "";
   const hero = flow.isScratchDraft ? (
     <View className="items-center gap-2 px-6" testID="new-task-hero">
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
@@ -851,38 +848,27 @@ export function NewTaskDraftScreen(props: {
   ) : (
     <View className="items-center gap-6 px-6" testID="new-task-hero">
       <View className="w-full items-center gap-1.5">
-        {headingFirstLine.trim().length > 0 ? (
-          <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
-            {headingFirstLine}
-          </Text>
-        ) : null}
-        <View className="max-w-full flex-row flex-wrap items-center justify-center">
-          {headingLead.length > 0 ? (
-            <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
-              {headingLead}
-            </Text>
-          ) : null}
-          <Pressable
-            accessibilityHint={gt("Opens the project picker")}
-            accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
-            accessibilityRole="button"
-            disabled={isComposerInteractionLocked}
-            onPress={chooseProject}
-            className="min-w-0 max-w-[240px] border-b border-foreground-muted active:opacity-65"
+        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+          {headingBefore}
+        </Text>
+        <Pressable
+          accessibilityHint={gt("Opens the project picker")}
+          accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
+          accessibilityRole="button"
+          disabled={isComposerInteractionLocked}
+          onPress={chooseProject}
+          className="w-full border-b border-foreground-muted px-1 active:opacity-65"
+        >
+          <Text
+            className="text-center text-xl font-t3-medium tracking-tight text-foreground"
+            numberOfLines={2}
           >
-            <Text
-              className="text-2xl font-t3-medium tracking-tight text-foreground"
-              numberOfLines={1}
-            >
-              {selectedProjectLabel ?? selectedProject.title}
-            </Text>
-          </Pressable>
-          {headingAfter.length > 0 ? (
-            <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
-              {headingAfter}
-            </Text>
-          ) : null}
-        </View>
+            {selectedProjectLabel ?? selectedProject.title}
+          </Text>
+        </Pressable>
+        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+          {headingAfter}
+        </Text>
       </View>
 
       {environmentControl}
