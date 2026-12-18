@@ -173,6 +173,5 @@ describe("buildOverviewTaskGroups", () => {
     expect(result.needs_you).toHaveLength(1);
     expect(result.error).toHaveLength(1);
     expect(result.done).toHaveLength(2);
-    expect(result.activeProjectCount).toBe(1);
   });
 });

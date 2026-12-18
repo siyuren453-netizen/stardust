@@ -14,7 +14,6 @@ export interface OverviewTaskGroups {
   readonly running: OverviewTaskRowData[];
   readonly done: OverviewTaskRowData[];
   readonly error: OverviewTaskRowData[];
-  readonly activeProjectCount: number;
 }
 
 function assistantFamilyKey(thread: EnvironmentThreadShell): string | null {
@@ -40,15 +39,10 @@ export function buildOverviewTaskGroups(
     done: [],
     error: [],
   };
-  const activeProjects = new Set<string>();
-
   for (const thread of threads) {
     const status = classifyPanoramicThreadStatus(thread);
-    if (!status) continue;
+    if (!status || (status.column === "done" && thread.latestRun?.status !== "completed")) continue;
     groups[status.column].push({ thread, status });
-    if (status.column !== "done") {
-      activeProjects.add(JSON.stringify([thread.environmentId, thread.projectId]));
-    }
   }
 
   for (const key of ["needs_you", "running", "error"] as const) {
@@ -76,6 +70,5 @@ export function buildOverviewTaskGroups(
 
   return {
     ...groups,
-    activeProjectCount: activeProjects.size,
   };
 }

@@ -12,7 +12,6 @@ export const zhCN: Record<string, string> = {
   "Recently completed": "最近完成",
   "Local machine online": "本机在线",
   "Ask the butler for a summary": "交给管家汇总",
-  "{count} active projects": "{count} 个活跃项目",
   "View logs": "看日志",
   "Enter thread": "进入",
   "Retry task": "让它重试",
