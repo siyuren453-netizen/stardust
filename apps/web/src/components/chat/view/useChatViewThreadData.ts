@@ -253,29 +253,21 @@ export function useChatViewThreadData(input: {
       })
     : null;
   const draftFallback = draftModelResolution?.fallback ? draftModelResolution : null;
-  const localDraftSelection = input.draftThread
-    ? (composerSelectedModelSelection ??
-      (draftFallback ? draftFallback.selection : draftDefaultModelSelection) ??
-      NO_PROVIDER_MODEL_SELECTION)
-    : null;
-  const balancedLocalDraftSelection =
-    localDraftSelection && !composerModelSelectionExplicit
-      ? balanceSiblingInstanceSelection({
-          selection: localDraftSelection,
-          providers:
-            input.draftThread === null
-              ? []
-              : (providersByEnvironment.get(input.draftThread.environmentId) ?? []),
-          settings,
-          projectId: input.draftThread?.projectId ?? null,
-          now: Date.parse(`${nowMinute}:00Z`),
-        })
-      : localDraftSelection;
+  // The composer store already holds the balanced pick; only balance the bare default so both agree.
+  const draftBaseSelection = draftFallback ? draftFallback.selection : draftDefaultModelSelection;
   const localDraftThread = input.draftThread
     ? buildLocalDraftThread(
         input.threadId,
         input.draftThread,
-        balancedLocalDraftSelection ?? NO_PROVIDER_MODEL_SELECTION,
+        (draftBaseSelection && composerSelectedModelSelection === null
+          ? balanceSiblingInstanceSelection({
+              selection: draftBaseSelection,
+              providers: providersByEnvironment.get(input.draftThread.environmentId) ?? [],
+              settings,
+              projectId: input.draftThread.projectId,
+              now: Date.parse(`${nowMinute}:00Z`),
+            })
+          : draftBaseSelection) ?? NO_PROVIDER_MODEL_SELECTION,
         messages,
       )
     : undefined;
