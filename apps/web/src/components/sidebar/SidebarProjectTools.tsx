@@ -1,6 +1,6 @@
 import { uiText } from "../../i18n";
 import { useState, type ReactNode } from "react";
-import { useProjectToolsInline } from "../../sidebarProjectFirst";
+import { setProjectToolsInline, useProjectToolsInline } from "../../sidebarProjectFirst";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { HistorySyncButton } from "./HistorySyncButton";
@@ -46,7 +46,17 @@ export function SidebarProjectTools({ openArchivedHistory, stickyProjects }: Pro
           {uiText("History and archives")}
         </PopoverTrigger>
         <PopoverPopup side="right" align="start" width="sm" padding="compact">
-          <PopoverTitle>{uiText("History and archives")}</PopoverTitle>
+          <div className="flex items-center justify-between gap-2">
+            <PopoverTitle>{uiText("History and archives")}</PopoverTitle>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              aria-pressed={inline}
+              onClick={() => setProjectToolsInline(!inline)}
+            >
+              {inline ? uiText("Unpin") : uiText("Pin")}
+            </Button>
+          </div>
           <div className="mt-2">
             <ArchivedHistoryActions
               openArchivedHistory={openArchivedHistory}
