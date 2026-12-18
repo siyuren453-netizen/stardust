@@ -18,6 +18,7 @@ import {
   ShieldCheckIcon,
   ArchiveIcon,
   PaletteIcon,
+  PinIcon,
 } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
 import { Button } from "../components/ui/button";
@@ -38,6 +39,7 @@ import { isGuardHost } from "./AiGuardPage";
 import { useCustomText } from "./i18n/customText";
 import { useOptionalFeatureEnabled } from "../components/optionalFeatures";
 import { HistorySyncButton } from "../components/sidebar/HistorySyncButton";
+import { setProjectToolsInline } from "../sidebarProjectFirst";
 import { openRecentWork } from "../workbenchNavigation";
 
 function assistantGlyphStatus(
@@ -468,6 +470,17 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
                 <div className="px-2 py-1 text-xs text-muted-foreground">
                   <HistorySyncButton />
                 </div>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-sidebar-row-hover"
+                  onClick={() => {
+                    setProjectToolsInline(true);
+                    closeDrawer();
+                  }}
+                >
+                  <PinIcon className="size-3.5" aria-hidden="true" />
+                  <span>{customT("Persistent projects")}</span>
+                </button>
               </nav>
             </PopoverPopup>
           </Popover>
