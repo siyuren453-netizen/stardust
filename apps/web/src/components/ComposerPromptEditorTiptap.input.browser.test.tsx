@@ -21,7 +21,7 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 import type { Editor } from "@tiptap/core";
 import { redoDepth, undoDepth } from "@tiptap/pm/history";
 import { NodeSelection } from "@tiptap/pm/state";
-import { createElement, createRef, useEffect, useState } from "react";
+import { Activity, createElement, createRef, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 
@@ -311,6 +311,16 @@ it.each([
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(value));
   },
 );
+
+it("restores a hidden composer after Tiptap releases its view", async () => {
+  const content = composer("hello");
+  await using screen = await render(<Activity mode="visible">{content}</Activity>);
+  const initial = editorIn(screen.container);
+  await screen.rerender(<Activity mode="hidden">{content}</Activity>);
+  await vi.waitFor(() => expect(initial.isDestroyed).toBe(true));
+  await screen.rerender(<Activity mode="visible">{content}</Activity>);
+  await vi.waitFor(() => expect(editorIn(screen.container).getText()).toBe("hello"));
+});
 
 it("distinguishes text edits from caret moves in change notifications", async () => {
   const onChange = vi.fn<ComposerPromptEditorProps["onChange"]>();

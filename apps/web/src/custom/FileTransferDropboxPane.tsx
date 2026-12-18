@@ -134,9 +134,6 @@ export function FileTransferDropboxPane({
           <h2 className="text-stardust-card leading-5.5 font-semibold text-foreground">
             {t("Tab dropbox")}
           </h2>
-          <span className="text-xs text-muted-foreground">
-            {text("Available on this computer and paired phones")}
-          </span>
         </div>
 
         <input
@@ -268,7 +265,6 @@ export function FileTransferDropboxPane({
           ) : items.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-1.5 py-12 text-center">
               <p className="text-sm font-medium text-foreground">{t("Empty title")}</p>
-              <p className="max-w-xs text-xs text-muted-foreground">{t("Empty hint")}</p>
             </div>
           ) : (
             <div>

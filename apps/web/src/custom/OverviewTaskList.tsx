@@ -1,3 +1,5 @@
+import { diagnoseThreadFailure } from "@t3tools/shared/failureDiagnostics";
+import { getProjectDisplayTitle } from "../i18n/projectTitle";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { appendComposerSnippet } from "./activeComposerRegistry";
 import { buildAssistantGroups } from "./assistantHub.logic";
@@ -18,19 +20,13 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { BotIcon, LayoutGridIcon, PlusIcon } from "lucide-react";
+import { BotIcon, PlusIcon } from "lucide-react";
 import { use, useState } from "react";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
 import { AgentStatusMark } from "../components/shell/AgentStatusMark";
 import { PageTopBar } from "../components/shell/PageTopBar";
-import {
-  WorkspaceList,
-  WorkspaceRow,
-  WorkspaceSubbar,
-  WorkspaceTab,
-  WorkspaceTag,
-} from "../components/shell/WorkspaceList";
+import { WorkspaceList, WorkspaceRow, WorkspaceTag } from "../components/shell/WorkspaceList";
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -57,7 +53,6 @@ import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 import { useOverviewText } from "./i18n/overviewText";
 import { shortModelName } from "./panoramicDashboard.logic";
 
-const ALL_VIEW_DONE_LIMIT = 8;
 const DONE_PAGE_SIZE = 20;
 const RETRY_PROJECTION_LOAD_TIMEOUT_MS = 5_000;
 
@@ -99,7 +94,7 @@ function OverviewTaskRow({
   readonly status: NonNullable<ReturnType<typeof classifyPanoramicThreadStatus>>;
 }) {
   const text = useUiText();
-  const { t } = useOverviewText();
+  const { t, locale } = useOverviewText();
   const navigate = useNavigate();
   const keepAliveHidden = use(KeepAliveHiddenContext);
   const ref = scopeThreadRef(thread.environmentId, thread.id);
@@ -115,8 +110,22 @@ function OverviewTaskRow({
   const [busy, setBusy] = useState(false);
   const open = () =>
     navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
-  const detail =
-    approval?.reason ?? approval?.detail ?? thread.runtime?.lastError ?? provider.modelDisplayName;
+  const failure =
+    status.column === "error"
+      ? diagnoseThreadFailure({
+          errorMessage: thread.runtime?.lastError,
+          errorClass: thread.runtime?.lastErrorClass,
+          errorCode: thread.runtime?.lastErrorCode,
+          locale,
+        })
+      : null;
+  const statusLabel =
+    status.labelKey === "Completed" || status.labelKey === "Running"
+      ? null
+      : failure?.category === "auth_expired"
+        ? failure.title
+        : t(status.labelKey);
+  const detail = approval?.reason ?? approval?.detail;
   const modelLabel =
     provider.modelDisplayName ??
     shortModelName(thread.modelSelection.model) ??
@@ -177,43 +186,47 @@ function OverviewTaskRow({
           }
         />
       }
-      tone={
-        status.column === "needs_you" ? "warning" : status.column === "error" ? "error" : undefined
-      }
       title={
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span className="line-clamp-1">{displayThreadTitle(thread.title)}</span>
-          {project ? <WorkspaceTag>{project}</WorkspaceTag> : null}
-          {hostLabel ? <WorkspaceTag>{hostLabel}</WorkspaceTag> : null}
-        </div>
+        <button
+          type="button"
+          onClick={() => void open()}
+          className={cn(
+            "block max-w-full cursor-pointer truncate text-start text-sm font-medium hover:underline focus-visible:outline-ring",
+            status.column === "done" && "after:absolute after:inset-0 hover:after:bg-foreground/3",
+          )}
+        >
+          {displayThreadTitle(thread.title)}
+        </button>
       }
       detail={
         <p className="line-clamp-2">
-          <span
-            className={cn(
-              status.column === "needs_you" && "text-warning-foreground",
-              status.column === "error" && "text-destructive",
-            )}
-          >
-            {t(status.labelKey)}
-          </span>
-          <span className="ms-1.5 text-muted-foreground" data-task-model="">
-            · {modelLabel}
-          </span>
-          {detail && detail !== modelLabel ? ` · ${detail}` : null}
+          {statusLabel ? (
+            <>
+              <span
+                className={cn(
+                  status.column === "needs_you" && "text-warning-foreground",
+                  status.column === "error" && "text-destructive",
+                )}
+              >
+                {statusLabel}
+              </span>
+              {" · "}
+            </>
+          ) : null}
+          {[project, hostLabel, modelLabel, detail].filter(Boolean).join(" · ")}
         </p>
       }
       actions={
         <>
-          <Button size="compact" variant="ghost-muted" onClick={() => void open()}>
-            {status.column === "error"
-              ? text("View logs")
-              : status.column === "needs_you"
-                ? text("Review")
-                : status.column === "running"
-                  ? text("Enter thread")
-                  : text("Open overview task")}
-          </Button>
+          {status.column !== "done" ? (
+            <Button size="compact" variant="ghost-muted" onClick={() => void open()}>
+              {status.column === "error"
+                ? text("View logs")
+                : status.column === "needs_you"
+                  ? text("Review")
+                  : text("Enter thread")}
+            </Button>
+          ) : null}
           {approval ? (
             <ComposerPendingApprovalActions
               requestId={approval.requestId}
@@ -288,7 +301,10 @@ export function OverviewTaskList({
     }
   };
   const projectNames = new Map(
-    projects.map((project) => [JSON.stringify([project.environmentId, project.id]), project.title]),
+    projects.map((project) => [
+      JSON.stringify([project.environmentId, project.id]),
+      getProjectDisplayTitle(project, text("No project")),
+    ]),
   );
   const projectKey = (thread: EnvironmentThreadShell) =>
     JSON.stringify([thread.environmentId, thread.projectId]);
@@ -347,25 +363,16 @@ export function OverviewTaskList({
     });
   }
 
-  const totalCount =
-    groups.needs_you.length + groups.error.length + groups.running.length + groups.done.length;
-  const tabs: ReadonlyArray<readonly ["all" | OverviewGroup, string, number]> = [
-    ["all", text("All tasks"), totalCount],
-    ["needs_you", text("Needs your attention"), groups.needs_you.length],
-    ["running", text("In progress"), groups.running.length],
-    ["done", text("Recently completed"), groups.done.length],
-    ["error", text("Needs a fix"), groups.error.length],
-  ];
   const sections = [
-    {
-      id: "needs_you" as const,
-      title: text("Needs your attention"),
-      rows: groups.needs_you,
-    },
     {
       id: "error" as const,
       title: text("Needs a fix"),
       rows: groups.error,
+    },
+    {
+      id: "needs_you" as const,
+      title: text("Needs your attention"),
+      rows: groups.needs_you,
     },
     {
       id: "running" as const,
@@ -375,10 +382,7 @@ export function OverviewTaskList({
     {
       id: "done" as const,
       title: text("Recently completed"),
-      rows:
-        view === "done"
-          ? groups.done.slice(0, doneVisibleCount)
-          : groups.done.slice(0, ALL_VIEW_DONE_LIMIT),
+      rows: view === "done" ? groups.done.slice(0, doneVisibleCount) : [],
       totalCount: groups.done.length,
     },
   ];
@@ -386,18 +390,9 @@ export function OverviewTaskList({
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <PageTopBar
         title={text("Overview workspace")}
-        tags={<WorkspaceTag online={effectiveOnline}>{onlineHostLabel}</WorkspaceTag>}
+        tags={<WorkspaceTag>{onlineHostLabel}</WorkspaceTag>}
         actions={
           <>
-            <Button
-              size="compact"
-              variant="ghost-muted"
-              aria-label={overviewText("Panoramic board")}
-              onClick={() => void navigate({ to: "/board" })}
-            >
-              <LayoutGridIcon />
-              <span className="max-sm:sr-only">{overviewText("Panoramic board")}</span>
-            </Button>
             <Button
               size="compact"
               variant="ghost-muted"
@@ -421,34 +416,63 @@ export function OverviewTaskList({
           </>
         }
       />
-      <WorkspaceSubbar>
-        <div
-          role="tablist"
-          aria-label={text("Overview workspace")}
-          className="flex flex-wrap gap-1.5"
-        >
-          {tabs.map(([id, label, count]) => (
-            <WorkspaceTab
-              key={id}
-              role="tab"
-              aria-selected={view === id}
-              count={count}
-              onClick={() => selectView(id)}
-            >
-              {label}
-            </WorkspaceTab>
-          ))}
-        </div>
-        <span className="text-xs text-muted-foreground">
-          {text("{count} active projects", { count: groups.activeProjectCount })}
-        </span>
-      </WorkspaceSubbar>
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-4.5 py-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4.5 py-4">
         {sections
-          .filter((section) => view === section.id || (view === "all" && section.rows.length > 0))
+          .filter((section) =>
+            section.id === "done"
+              ? section.totalCount > 0
+              : view === "all"
+                ? section.rows.length > 0
+                : section.id === view && section.rows.length > 0,
+          )
           .map((section) => (
-            <WorkspaceList key={section.id} title={section.title}>
-              {section.rows.length ? (
+            <WorkspaceList
+              key={section.id}
+              title={view === "all" && section.id !== "done" ? section.title : null}
+            >
+              {section.id === "done" ? (
+                <>
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-muted-foreground hover:bg-muted/50"
+                    onClick={() => selectView(view === "done" ? "all" : "done")}
+                  >
+                    <span>{text("Recently completed {count}", { count: section.totalCount })}</span>
+                    <span aria-hidden>{view === "done" ? "⌄" : "›"}</span>
+                  </button>
+                  {view === "done" && section.rows.length ? (
+                    <>
+                      {section.rows.map(({ thread, status }) => (
+                        <OverviewTaskRow
+                          key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
+                          thread={thread}
+                          project={projectNames.get(projectKey(thread))}
+                          hostLabel={
+                            showHostTag
+                              ? (labelById.get(thread.environmentId) ?? thread.environmentId)
+                              : undefined
+                          }
+                          provider={providerFor(thread)}
+                          status={status}
+                        />
+                      ))}
+                      {section.totalCount > section.rows.length ? (
+                        <div className="flex justify-end px-3.5 py-2">
+                          <Button
+                            size="compact"
+                            variant="ghost-muted"
+                            onClick={() => setDoneVisibleCount((count) => count + DONE_PAGE_SIZE)}
+                          >
+                            {overviewText("Show {count} more", {
+                              count: section.totalCount - section.rows.length,
+                            })}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+                </>
+              ) : section.rows.length ? (
                 <>
                   {section.rows.map(({ thread, status }) => (
                     <OverviewTaskRow
@@ -464,25 +488,6 @@ export function OverviewTaskList({
                       status={status}
                     />
                   ))}
-                  {section.id === "done" && section.totalCount > section.rows.length ? (
-                    <div className="flex justify-end px-3.5 py-2">
-                      <Button
-                        size="compact"
-                        variant="ghost-muted"
-                        onClick={() => {
-                          if (view === "all") {
-                            selectView("done");
-                          } else {
-                            setDoneVisibleCount((count) => count + DONE_PAGE_SIZE);
-                          }
-                        }}
-                      >
-                        {overviewText("Show {count} more", {
-                          count: section.totalCount - section.rows.length,
-                        })}
-                      </Button>
-                    </div>
-                  ) : null}
                 </>
               ) : (
                 <p className="px-3.5 py-2.5 text-xs text-muted-foreground">

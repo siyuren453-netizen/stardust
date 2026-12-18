@@ -6,13 +6,14 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { GitCompareArrowsIcon } from "lucide-react";
+import { EllipsisIcon, GitCompareArrowsIcon } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ThreadSwarmBoardDrawer } from "../../../custom/ThreadSwarmBoardDrawer";
 import { cn } from "~/lib/utils";
 import { Button } from "../../ui/button";
 import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
+import { Popover, PopoverPopup, PopoverTrigger } from "../../ui/popover";
 import { ChatHeader } from "../ChatHeader";
 import {
   PanelLayoutControls,
@@ -288,6 +289,7 @@ export function ChatViewColumnHeader({
   threadFindEnabled,
   onFindInThread,
 }: ChatViewHeaderControlsProps) {
+  const gt = useGT();
   if (hasAssistantConversation) {
     return <>{assistantHeader}</>;
   }
@@ -334,6 +336,32 @@ export function ChatViewColumnHeader({
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
+  const overflowControls = (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button size="icon-sm" variant="ghost-muted" aria-label={gt("More thread tools")} />
+        }
+      >
+        <EllipsisIcon />
+      </PopoverTrigger>
+      <PopoverPopup side="bottom" align="end" width="sm" padding="compact">
+        <div className="flex flex-col gap-1">
+          <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
+            {gt("Thread tools")}
+          </p>
+          <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground">
+            <span>{gt("Code changes")}</span>
+            {topbarDiffControl}
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground">
+            <span>{gt("Panels and layout")}</span>
+            {panelToggleControls}
+          </div>
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
 
   return (
     <div ref={threadPanelPopoverAnchorRef} className="relative @container/quota-header">
@@ -351,13 +379,12 @@ export function ChatViewColumnHeader({
         waiting={waiting}
         actions={
           paneToolbarTarget === null && !rightPanelControlsAtRoot && !rightPanelControlsInPanel ? (
-            <>
-              {topbarDiffControl}
-              {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
-              {panelToggleControls}
-            </>
+            <>{overflowControls}</>
           ) : inlineRightPanelOwnsTitleBar ? (
-            threadPanelHeaderControl
+            <>
+              {threadPanelHeaderControl}
+              {overflowControls}
+            </>
           ) : null
         }
         parentThreadLink={headerParentThreadLink}

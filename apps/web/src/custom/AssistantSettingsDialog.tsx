@@ -285,7 +285,7 @@ export function AssistantProfileForm({
             </span>
           }
           tags={
-            <span className="whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+            <span className="whitespace-nowrap text-xs text-muted-foreground">
               {t(kind === "butler" ? "Coordinator" : "Specialist")}
             </span>
           }

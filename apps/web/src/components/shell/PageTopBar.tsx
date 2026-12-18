@@ -37,7 +37,7 @@ export function PageTopBar(props: {
       ) : (
         <Heading
           className={cn(
-            "min-w-[12.5rem] flex-1 basis-0 truncate text-sm font-semibold text-foreground max-[24rem]:min-w-0",
+            "min-w-0 truncate text-sm font-semibold text-foreground",
             props.titleClassName,
           )}
         >
@@ -47,7 +47,7 @@ export function PageTopBar(props: {
       {props.tags ? (
         <div
           className={cn(
-            "flex min-w-0 shrink items-center gap-2 overflow-hidden @max-[48rem]/quota-header:max-w-32 @max-[32rem]/quota-header:max-w-24",
+            "flex min-w-0 shrink-[2] items-center gap-2 overflow-hidden @max-[48rem]/quota-header:max-w-32 @max-[32rem]/quota-header:max-w-24",
             props.tagsClassName,
           )}
         >

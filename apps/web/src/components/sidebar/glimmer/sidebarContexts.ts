@@ -4,6 +4,8 @@ import { createContext } from "react";
 import type { ThreadListProviderEntry } from "../../shell/ThreadListPresentation";
 import type { ThreadSubagentSummary } from "../../shell/threadSubagentCounts";
 
+export const SidebarToolsHostContext = createContext<HTMLUListElement | null>(null);
+
 // The active row reports itself, so a route change scrolls to it once it mounts.
 export const RevealActiveRowContext = createContext<
   (row: HTMLElement | null, threadKey: string) => void

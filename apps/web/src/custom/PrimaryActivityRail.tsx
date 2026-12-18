@@ -9,11 +9,16 @@ import {
   ChartNoAxesColumnIcon,
   ClockIcon,
   Columns3Icon,
+  CompassIcon,
+  HistoryIcon,
   LayoutGridIcon,
   MessagesSquareIcon,
   EllipsisIcon,
   CircleUserRoundIcon,
   ShieldCheckIcon,
+  ArchiveIcon,
+  PaletteIcon,
+  PinIcon,
 } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
 import { Button } from "../components/ui/button";
@@ -33,6 +38,9 @@ import { usePrimaryNavigationState } from "./AssistantSidebarEntry";
 import { isGuardHost } from "./AiGuardPage";
 import { useCustomText } from "./i18n/customText";
 import { useOptionalFeatureEnabled } from "../components/optionalFeatures";
+import { HistorySyncButton } from "../components/sidebar/HistorySyncButton";
+import { setProjectToolsInline } from "../sidebarProjectFirst";
+import { openRecentWork } from "../workbenchNavigation";
 
 function assistantGlyphStatus(
   kind: "waiting" | "error" | "working" | "unread",
@@ -77,7 +85,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
       <div className="flex shrink-0 items-center gap-1 px-3 pb-1">
         <button
           type="button"
-          className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl bg-sidebar-row-hover px-3 text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-selected"
+          className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg bg-sidebar-row-hover px-3 text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-selected"
           data-testid="command-palette-trigger"
           onClick={() => openCommandPalette()}
         >
@@ -237,159 +245,246 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         ) : null}
       </nav>
       {children}
-      <div
-        data-primary-nav-section="footer"
-        className="mx-3 mb-1 flex shrink-0 items-center gap-1 shell-primary-nav"
-      >
-        <Link
-          to="/settings"
-          draggable={false}
-          onClick={closeDrawer}
-          aria-current={nav.isSettings ? "page" : undefined}
-          data-activity-rail-item="settings"
-          className="min-w-0 flex-1"
-          aria-label={
-            hasPendingMemoryProposal
-              ? account + " · " + uiText("Pending memory proposals")
-              : account
-          }
+      <div className="mx-3 mb-1 flex shrink-0 items-center gap-1">
+        <div
+          data-primary-nav-section="footer"
+          className="flex min-w-0 flex-1 items-center gap-1 shell-primary-nav"
         >
-          <CircleUserRoundIcon aria-hidden />
-          <span className="truncate">{account}</span>
-          {hasPendingMemoryProposal ? (
-            <span data-memory-proposal-dot="" className="shell-rail-status-mark">
-              <SidebarStatusGlyph status="unread" />
-            </span>
-          ) : null}
-        </Link>
-        <Popover open={moreOpen} onOpenChange={setMoreOpen}>
-          <PopoverTrigger
+          <Link
+            to="/settings"
+            draggable={false}
+            onClick={closeDrawer}
+            aria-current={nav.isSettings ? "page" : undefined}
+            data-activity-rail-item="settings"
             className="min-w-0 flex-1"
-            data-activity-rail-item="more"
-            aria-current={
-              nav.isOverview ||
-              nav.isBoard ||
-              nav.isMetrics ||
-              (scheduledTasksEnabled && nav.isSchedule)
-                ? "page"
-                : undefined
+            aria-label={
+              hasPendingMemoryProposal
+                ? account + " · " + uiText("Pending memory proposals")
+                : account
             }
           >
-            <EllipsisIcon />
-            <span>{gt("More")}</span>
-            {attention > 0 ? (
-              <span className="shell-rail-badge shell-attention-count">{attention}</span>
+            <CircleUserRoundIcon aria-hidden />
+            <span className="truncate">{account}</span>
+            {hasPendingMemoryProposal ? (
+              <span data-memory-proposal-dot="" className="shell-rail-status-mark">
+                <SidebarStatusGlyph status="unread" />
+              </span>
             ) : null}
-          </PopoverTrigger>
-          <PopoverPopup side="top" align="start" width="sm" padding="compact">
-            <nav
-              data-primary-nav-section="more"
-              className="shell-primary-nav"
-              aria-label={gt("More")}
+          </Link>
+          <Popover open={moreOpen} onOpenChange={setMoreOpen}>
+            <PopoverTrigger
+              className="min-w-0 flex-1"
+              data-activity-rail-item="more"
+              aria-current={
+                nav.isOverview ||
+                nav.isBoard ||
+                nav.isMetrics ||
+                (scheduledTasksEnabled && nav.isSchedule)
+                  ? "page"
+                  : undefined
+              }
             >
-              <SharedTooltipTrigger
-                side="right"
-                label={nav.overviewTooltip}
-                render={
-                  <Link
-                    to="/overview"
-                    draggable={false}
-                    onClick={closeDrawer}
-                    aria-label={nav.overviewTooltip}
-                    aria-current={nav.isOverview ? "page" : undefined}
-                    data-activity-rail-item="overview"
-                    data-mode-dock-item="overview"
-                  />
-                }
+              <EllipsisIcon />
+              <span>{gt("More")}</span>
+              {attention > 0 && !moreOpen && !nav.isOverview && !nav.isBoard ? (
+                <span className="shell-rail-badge">{attention}</span>
+              ) : null}
+            </PopoverTrigger>
+            <PopoverPopup side="top" align="start" width="sm" padding="compact">
+              <nav
+                data-primary-nav-section="more"
+                className="shell-primary-nav"
+                aria-label={gt("More")}
               >
-                <LayoutGridIcon aria-hidden="true" />
-                <span className="truncate">{nav.overviewLabel}</span>
-                {attention > 0 ? (
-                  <span aria-hidden="true" className="shell-rail-badge shell-attention-count">
-                    {attention}
-                  </span>
-                ) : nav.overviewIndicator ? (
-                  <span
-                    aria-hidden="true"
-                    data-overview-status={nav.overviewIndicator.kind}
-                    className="shell-rail-status-mark"
-                  >
-                    <SidebarStatusGlyph
-                      status={nav.overviewIndicator.kind === "attention" ? "waiting" : "running"}
-                    />
-                  </span>
-                ) : null}
-              </SharedTooltipTrigger>
-              <SharedTooltipTrigger
-                side="right"
-                label={nav.boardTooltip}
-                render={
-                  <Link
-                    to="/board"
-                    draggable={false}
-                    onClick={closeDrawer}
-                    aria-label={nav.boardTooltip}
-                    aria-current={nav.isBoard ? "page" : undefined}
-                    data-activity-rail-item="board"
-                    data-mode-dock-item="board"
-                  />
-                }
-              >
-                <Columns3Icon aria-hidden="true" />
-                <span className="truncate">{nav.boardLabel}</span>
-                {nav.overviewIndicator ? (
-                  <span
-                    aria-hidden="true"
-                    data-board-status={nav.overviewIndicator.kind}
-                    className="shell-rail-status-mark"
-                  >
-                    <SidebarStatusGlyph
-                      status={nav.overviewIndicator.kind === "attention" ? "waiting" : "running"}
-                    />
-                  </span>
-                ) : null}
-              </SharedTooltipTrigger>
-              {scheduledTasksEnabled ? (
+                <p className="px-2 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground">
+                  {gt("Workspace")}
+                </p>
                 <SharedTooltipTrigger
                   side="right"
-                  label={nav.scheduleLabel}
+                  label={nav.overviewTooltip}
                   render={
                     <Link
-                      to="/schedule"
+                      to="/overview"
                       draggable={false}
                       onClick={closeDrawer}
-                      aria-label={nav.scheduleLabel}
-                      aria-current={nav.isSchedule ? "page" : undefined}
-                      data-activity-rail-item="schedule"
-                      data-mode-dock-item="schedule"
+                      aria-label={nav.overviewTooltip}
+                      aria-current={nav.isOverview ? "page" : undefined}
+                      data-activity-rail-item="overview"
+                      data-mode-dock-item="overview"
                     />
                   }
                 >
-                  <ClockIcon aria-hidden="true" />
-                  <span className="truncate">{nav.scheduleLabel}</span>
+                  <LayoutGridIcon aria-hidden="true" />
+                  <span className="truncate">{nav.overviewLabel}</span>
+                  {attention > 0 ? (
+                    <span aria-hidden="true" className="shell-rail-badge">
+                      {attention}
+                    </span>
+                  ) : nav.overviewIndicator ? (
+                    <span
+                      aria-hidden="true"
+                      data-overview-status={nav.overviewIndicator.kind}
+                      className="shell-rail-status-mark"
+                    >
+                      <SidebarStatusGlyph
+                        status={nav.overviewIndicator.kind === "attention" ? "waiting" : "running"}
+                      />
+                    </span>
+                  ) : null}
                 </SharedTooltipTrigger>
-              ) : null}
-              <SharedTooltipTrigger
-                side="right"
-                label={nav.metricsLabel}
-                render={
-                  <Link
-                    to="/metrics"
-                    draggable={false}
-                    onClick={closeDrawer}
-                    aria-label={nav.metricsLabel}
-                    aria-current={nav.isMetrics ? "page" : undefined}
-                    data-activity-rail-item="metrics"
-                    data-mode-dock-item="metrics"
-                  />
-                }
-              >
-                <ActivityIcon aria-hidden="true" />
-                <span className="truncate">{nav.metricsShortLabel}</span>
-              </SharedTooltipTrigger>
-            </nav>
-          </PopoverPopup>
-        </Popover>
+                <SharedTooltipTrigger
+                  side="right"
+                  label={customT("Archived threads")}
+                  render={
+                    <Link
+                      to="/settings/archived"
+                      draggable={false}
+                      onClick={closeDrawer}
+                      aria-label={customT("Archived threads")}
+                      data-activity-rail-item="archived"
+                    />
+                  }
+                >
+                  <ArchiveIcon aria-hidden="true" />
+                  <span className="truncate">{customT("Archived threads")}</span>
+                </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  side="right"
+                  label={uiText("Recent and saved for later")}
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeDrawer();
+                        openRecentWork();
+                      }}
+                      aria-label={uiText("Recent and saved for later")}
+                      data-activity-rail-item="recent"
+                    />
+                  }
+                >
+                  <HistoryIcon aria-hidden="true" />
+                  <span className="truncate">{uiText("Recent and saved for later")}</span>
+                </SharedTooltipTrigger>
+                <div className="my-1 border-t border-sidebar-border" />
+                <p className="px-2 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground">
+                  {gt("Automation")}
+                </p>
+                <SharedTooltipTrigger
+                  side="right"
+                  label={nav.boardTooltip}
+                  render={
+                    <Link
+                      to="/board"
+                      draggable={false}
+                      onClick={closeDrawer}
+                      aria-label={nav.boardTooltip}
+                      aria-current={nav.isBoard ? "page" : undefined}
+                      data-activity-rail-item="board"
+                      data-mode-dock-item="board"
+                    />
+                  }
+                >
+                  <Columns3Icon aria-hidden="true" />
+                  <span className="truncate">{nav.boardLabel}</span>
+                </SharedTooltipTrigger>
+                {scheduledTasksEnabled ? (
+                  <SharedTooltipTrigger
+                    side="right"
+                    label={nav.scheduleLabel}
+                    render={
+                      <Link
+                        to="/schedule"
+                        draggable={false}
+                        onClick={closeDrawer}
+                        aria-label={nav.scheduleLabel}
+                        aria-current={nav.isSchedule ? "page" : undefined}
+                        data-activity-rail-item="schedule"
+                        data-mode-dock-item="schedule"
+                      />
+                    }
+                  >
+                    <ClockIcon aria-hidden="true" />
+                    <span className="truncate">{nav.scheduleLabel}</span>
+                  </SharedTooltipTrigger>
+                ) : null}
+                <SharedTooltipTrigger
+                  side="right"
+                  label={nav.metricsLabel}
+                  render={
+                    <Link
+                      to="/metrics"
+                      draggable={false}
+                      onClick={closeDrawer}
+                      aria-label={nav.metricsLabel}
+                      aria-current={nav.isMetrics ? "page" : undefined}
+                      data-activity-rail-item="metrics"
+                      data-mode-dock-item="metrics"
+                    />
+                  }
+                >
+                  <ActivityIcon aria-hidden="true" />
+                  <span className="truncate">{nav.metricsShortLabel}</span>
+                </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  side="right"
+                  label={customT("Master orchestrator")}
+                  render={
+                    <Link
+                      to="/orchestrator"
+                      onClick={closeDrawer}
+                      aria-label={customT("Master orchestrator")}
+                    />
+                  }
+                >
+                  <CompassIcon aria-hidden="true" />
+                  <span className="truncate">{customT("Master orchestrator")}</span>
+                </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  side="right"
+                  label={customT("Group chat rooms")}
+                  render={
+                    <Link
+                      to="/rooms"
+                      onClick={closeDrawer}
+                      aria-label={customT("Group chat rooms")}
+                    />
+                  }
+                >
+                  <MessagesSquareIcon aria-hidden="true" />
+                  <span className="truncate">{customT("Group chat rooms")}</span>
+                </SharedTooltipTrigger>
+                <div className="my-1 border-t border-sidebar-border" />
+                <p className="px-2 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground">
+                  {gt("Appearance")}
+                </p>
+                <Link
+                  to="/settings/appearance"
+                  onClick={closeDrawer}
+                  aria-label={gt("Appearance")}
+                  data-activity-rail-item="appearance"
+                >
+                  <PaletteIcon aria-hidden="true" />
+                  <span className="truncate">{gt("Appearance")}</span>
+                </Link>
+                <div className="px-2 py-1 text-xs text-muted-foreground">
+                  <HistorySyncButton />
+                </div>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-sidebar-row-hover"
+                  onClick={() => {
+                    setProjectToolsInline(true);
+                    closeDrawer();
+                  }}
+                >
+                  <PinIcon className="size-3.5" aria-hidden="true" />
+                  <span>{uiText("Persistent projects")}</span>
+                </button>
+              </nav>
+            </PopoverPopup>
+          </Popover>
+        </div>
       </div>
     </>
   );

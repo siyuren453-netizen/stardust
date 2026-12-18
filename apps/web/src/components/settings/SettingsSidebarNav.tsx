@@ -313,10 +313,8 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       aria-label={gt("Settings sections")}
       className="flex min-h-0 flex-1 flex-col text-foreground"
     >
-      <div className="flex shrink-0 flex-col gap-1 px-2 pb-3">
-        <div className="flex items-center">
-          <h2 className="shell-secondary-heading mx-0! flex-1">{uiText("Settings")}</h2>
-        </div>
+      <div className="shrink-0 px-3 py-3">
+        <h2 className="sr-only">{uiText("Settings")}</h2>
         <div className="flex h-8 shrink-0 items-center gap-2 rounded-lg bg-card px-2 ring-1 ring-inset ring-border focus-within:ring-2 focus-within:ring-ring">
           <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" />
           {/* Native search inputs clear on Escape even during IME composition. */}
@@ -362,7 +360,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
           )}
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-2 pb-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-2 pb-3">
         {isSearching && results.length === 0 ? (
           <p role="status" className="px-2 py-6 text-center text-xs text-muted-foreground">
             <T>No settings found</T>

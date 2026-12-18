@@ -25,7 +25,8 @@ import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsL
 import { useSearchableSetting } from "./settingsSearch";
 import { ProjectFavicon } from "../ProjectFavicon";
 
-import { msg, T, useGT, useMessages } from "gt-react";
+import { useUiText } from "~/i18n/useUiText";
+import { msg, useGT, useMessages } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -88,6 +89,7 @@ function ArchivedThreadChunk(props: {
 export function ArchivedThreadsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
+  const uiText = useUiText();
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
@@ -280,11 +282,9 @@ export function ArchivedThreadsPanel() {
         description={
           <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
             {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
-            <T>
-              Archived <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
-              {" \u00b7 Created "}
-              <RelativeTime timestamp={thread.createdAt} />
-            </T>
+            {uiText("Archived")} <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+            {" · "}
+            {uiText("Created at")} <RelativeTime timestamp={thread.createdAt} />
           </span>
         }
         control={

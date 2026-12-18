@@ -13,7 +13,6 @@ import { useBarkPushText } from "../../custom/i18n/barkPushText";
 import { useWebPushText } from "../../custom/i18n/webPushText";
 import { refreshWebPushState, useWebPushState } from "../../custom/webPushClient";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
@@ -200,14 +199,7 @@ export function BarkPushSettings() {
 
       <SettingsRow
         id="bark-push"
-        title={
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <span>{t("Bark lock-screen push")}</span>
-            <Badge size="sm" variant={store.config.enabled ? "success" : "secondary"}>
-              {store.config.enabled ? t("Status enabled") : t("Status disabled")}
-            </Badge>
-          </span>
-        }
+        title={t("Bark lock-screen push")}
         description={t(
           "Send task completed, failed, approval, and reply-needed alerts to your phone lock screen via Bark. Tap a notification to open Glimmer.",
         )}
@@ -259,86 +251,88 @@ export function BarkPushSettings() {
           />
         }
       >
-        <div className="mt-3 flex flex-col gap-2 pb-2">
-          {events &&
-            NOTIFICATION_EVENT_LABELS.map(([event, label]) => (
-              <label key={event} className="flex items-center justify-between gap-2 text-sm">
-                {m(label)}
-                <Switch
-                  aria-label={gt("Bark · {event}", { event: m(label) })}
-                  checked={events[event]}
-                  disabled={busy}
-                  onCheckedChange={(checked) => {
-                    setDraftState({
-                      envKey,
-                      enabled: draftEnabled,
-                      serverUrl: draftServerUrl,
-                      notificationEvents: { ...events, [event]: checked },
-                    });
-                    setFeedbackState(null);
-                  }}
-                />
-              </label>
-            ))}
-          <Input
-            size="sm"
-            font="mono"
-            type={revealed ? "text" : "password"}
-            inputMode="url"
-            spellCheck={false}
-            autoComplete="off"
-            disabled={busy}
-            aria-label={t("Bark push URL")}
-            placeholder={t("Bark URL placeholder")}
-            value={serverUrl}
-            onChange={(event) => {
-              setDraftState({
-                envKey,
-                enabled: draftEnabled,
-                serverUrl: event.currentTarget.value,
-                notificationEvents: draftEvents,
-              });
-              setFeedbackState(null);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !busy) {
-                event.preventDefault();
-                void handleSave();
-              }
-            }}
-            className="w-full"
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
+        {enabled || store.config.configured || hasUnsavedChanges ? (
+          <div className="mt-3 flex flex-col gap-2 pb-2">
+            {events &&
+              NOTIFICATION_EVENT_LABELS.map(([event, label]) => (
+                <label key={event} className="flex items-center justify-between gap-2 text-sm">
+                  {m(label)}
+                  <Switch
+                    aria-label={gt("Bark · {event}", { event: m(label) })}
+                    checked={events[event]}
+                    disabled={busy}
+                    onCheckedChange={(checked) => {
+                      setDraftState({
+                        envKey,
+                        enabled: draftEnabled,
+                        serverUrl: draftServerUrl,
+                        notificationEvents: { ...events, [event]: checked },
+                      });
+                      setFeedbackState(null);
+                    }}
+                  />
+                </label>
+              ))}
+            <Input
               size="sm"
-              variant="outline"
-              onClick={() => setRevealedEnvKey(revealed ? null : envKey)}
-            >
-              {revealed ? t("Hide Bark push URL") : t("Show Bark push URL")}
-            </Button>
-            <Button
-              size="sm"
-              variant={hasUnsavedChanges ? "default" : "outline"}
+              font="mono"
+              type={revealed ? "text" : "password"}
+              inputMode="url"
+              spellCheck={false}
+              autoComplete="off"
               disabled={busy}
-              onClick={() => {
-                void handleSave();
+              aria-label={t("Bark push URL")}
+              placeholder={t("Bark URL placeholder")}
+              value={serverUrl}
+              onChange={(event) => {
+                setDraftState({
+                  envKey,
+                  enabled: draftEnabled,
+                  serverUrl: event.currentTarget.value,
+                  notificationEvents: draftEvents,
+                });
+                setFeedbackState(null);
               }}
-            >
-              {saving ? t("Saving...") : t("Save")}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => {
-                void handleTest();
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !busy) {
+                  event.preventDefault();
+                  void handleSave();
+                }
               }}
-            >
-              {testing ? t("Sending...") : t("Send test notification")}
-            </Button>
+              className="w-full"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setRevealedEnvKey(revealed ? null : envKey)}
+              >
+                {revealed ? t("Hide Bark push URL") : t("Show Bark push URL")}
+              </Button>
+              <Button
+                size="sm"
+                variant={hasUnsavedChanges ? "default" : "outline"}
+                disabled={busy}
+                onClick={() => {
+                  void handleSave();
+                }}
+              >
+                {saving ? t("Saving...") : t("Save")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  void handleTest();
+                }}
+              >
+                {testing ? t("Sending...") : t("Send test notification")}
+              </Button>
+            </div>
           </div>
-        </div>
+        ) : null}
       </SettingsRow>
     </>
   );

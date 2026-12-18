@@ -39,6 +39,13 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
+import {
+  setCompactSidebar,
+  setShowSidebarQuickBar,
+  usePersonalPreferences,
+} from "../../custom/personalPreferences";
+import { setPixelPetEnabled, usePetPreferences } from "../../custom/pet/petPreferences";
+import { useCustomText } from "../../custom/i18n/customText";
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   get artwork() {
@@ -113,6 +120,9 @@ export function AppearanceSettingsPanel() {
   } = useTheme();
   const gt = useGT();
   const m = useMessages();
+  const customT = useCustomText();
+  const { compactSidebar, showSidebarQuickBar } = usePersonalPreferences();
+  const petPreferences = usePetPreferences();
   const customThemes = useCustomThemes();
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
@@ -181,6 +191,39 @@ export function AppearanceSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="appearance-interface" title={gt("Interface")}>
+        <SettingsRow
+          title={customT("Compact footer")}
+          description={gt("Show fewer controls in the sidebar footer.")}
+          control={
+            <Switch
+              checked={compactSidebar}
+              onCheckedChange={setCompactSidebar}
+              aria-label={customT("Compact footer")}
+            />
+          }
+        />
+        <SettingsRow
+          title={customT("Top quick bar")}
+          description={gt("Show the search and new-thread bar above the sidebar.")}
+          control={
+            <Switch
+              checked={showSidebarQuickBar}
+              onCheckedChange={setShowSidebarQuickBar}
+              aria-label={customT("Top quick bar")}
+            />
+          }
+        />
+        <SettingsRow
+          title={customT("Pixel pets")}
+          description={gt("Show the pixel pet in the workspace.")}
+          control={
+            <Switch
+              checked={petPreferences.mode !== "off"}
+              onCheckedChange={setPixelPetEnabled}
+              aria-label={customT("Pixel pets")}
+            />
+          }
+        />
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={gt("Adjust the contrast of colors and borders across the interface.")}

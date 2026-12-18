@@ -261,7 +261,7 @@ export const SidebarProjectsContent = memo(function SidebarProjectsContent(
         <>
           <SidebarGroup>
             <div
-              className="mx-1 grid grid-cols-2 rounded-full bg-(--glimmer-seg,var(--muted)) p-1"
+              className="mx-1 grid grid-cols-2 rounded-lg bg-sidebar-row-hover p-0.5"
               data-sidebar-views=""
             >
               {[false, true].map((projects) => (
@@ -269,7 +269,7 @@ export const SidebarProjectsContent = memo(function SidebarProjectsContent(
                   type="button"
                   key={String(projects)}
                   aria-pressed={projects === byProject}
-                  className="min-h-8 min-w-0 cursor-pointer truncate rounded-full px-2 text-sm text-sidebar-muted-foreground outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-sidebar aria-pressed:font-semibold aria-pressed:text-sidebar-foreground"
+                  className="min-h-8 min-w-0 cursor-pointer truncate rounded-md px-2 text-stardust-body text-sidebar-muted-foreground outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-background aria-pressed:font-medium aria-pressed:shadow-xs aria-pressed:text-sidebar-foreground"
                   onClick={() => {
                     if (projects === byProject) return;
                     if (projects) onSidebarGroupingChange("project");

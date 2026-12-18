@@ -147,7 +147,7 @@ export function StatusThreadRow({
     >
       <div
         className={cn(
-          "flex min-h-[3.75rem] min-w-0 flex-col justify-center rounded-lg py-2 pe-2 ps-8 hover:bg-sidebar-row-hover focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring",
+          "flex min-h-13 min-w-0 flex-col justify-center rounded-lg py-1.5 pe-2 ps-8 hover:bg-sidebar-row-hover focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring",
           (active || selected) && "bg-(--shell-selected-row) hover:bg-(--shell-selected-row)",
         )}
         onContextMenu={contextMenu}
@@ -273,8 +273,8 @@ export function StatusThreadRow({
             <span
               aria-hidden
               className={cn(
-                "min-w-0 max-w-[55%] truncate text-(--glimmer-warn,var(--warning))",
-                status === "failed" && "text-destructive",
+                "min-w-0 max-w-[55%] truncate",
+                status === "needs-you" && "text-warning-foreground",
               )}
             >
               {request}

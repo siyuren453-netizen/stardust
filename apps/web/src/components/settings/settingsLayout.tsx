@@ -532,7 +532,7 @@ export function SettingsRow({
       data-slot="settings-row"
       className={cn(
         "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
-        children ? "pt-3.5 pb-1" : "py-3.5",
+        children ? "pt-3 pb-1" : "py-3",
         className,
       )}
     >
@@ -562,7 +562,7 @@ export function SettingsRow({
             ) : null}
           </div>
           {description ? (
-            <p className="max-w-[64ch] wrap-anywhere text-pretty text-stardust-body leading-relaxed text-muted-foreground">
+            <p className="max-w-[64ch] wrap-anywhere text-pretty text-stardust-body leading-5 text-muted-foreground">
               {description}
             </p>
           ) : null}
@@ -669,7 +669,7 @@ export function SettingsPageContainer({
         <WorkspacePageContainer
           width={width}
           className={cn(
-            "gap-8 @max-[36rem]/settings-page:gap-6 @max-[36rem]/settings-page:px-3 @max-[36rem]/settings-page:pt-4 @max-[36rem]/settings-page:pb-8",
+            "gap-6 @max-[36rem]/settings-page:px-3 @max-[36rem]/settings-page:pt-4 @max-[36rem]/settings-page:pb-8",
             className,
           )}
         >

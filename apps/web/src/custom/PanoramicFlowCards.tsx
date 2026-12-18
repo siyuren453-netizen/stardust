@@ -48,8 +48,8 @@ export interface PanoramicElapsedTextProps {
 
 const GLIMMER_WARN_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-warn)";
 
-const GLIMMER_WARN_PILL_CLASS =
-  "inline-flex h-4.5 shrink-0 items-center rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-1.5 text-2xs leading-4.5 font-semibold whitespace-nowrap text-(--glimmer-warn)";
+const WARNING_LABEL_CLASS =
+  "inline-flex h-4.5 shrink-0 items-center text-xs leading-4.5 font-medium whitespace-nowrap text-warning-foreground";
 
 function toAgentStatus(column: PanoramicColumnId): AgentStatus {
   if (column === "running") return "running";
@@ -149,8 +149,8 @@ export function cardSurfaceClassName(
   if (column === "needs_you" || column === "error") {
     return cn(
       column === "needs_you"
-        ? "border-(--glimmer-warn)/45 bg-(--glimmer-warn-soft)/55"
-        : "border-(--glimmer-bad)/50 bg-(--glimmer-bad)/8",
+        ? "border-(--glimmer-warn)/35 bg-(--glimmer-raise)/84"
+        : "border-(--glimmer-bad)/30 bg-(--glimmer-raise)/84",
       dimmed && "opacity-35",
       highlighted && "ring-1 ring-current/20",
     );
@@ -235,7 +235,7 @@ export function SessionFlowCard({
   const renderStatusEnd = () => {
     if (status.column === "running") {
       return (
-        <span className="inline-flex h-4.5 items-center rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/35 px-1.5 text-2xs leading-none">
+        <span className="inline-flex h-4.5 items-center text-xs leading-none">
           <ElapsedText
             startedAt={
               startedAt ?? thread.latestRun?.startedAt ?? thread.runtime?.updatedAt ?? null
@@ -248,18 +248,18 @@ export function SessionFlowCard({
       );
     }
     if (status.column === "needs_you") {
-      return <span className={GLIMMER_WARN_PILL_CLASS}>{statusLabel}</span>;
+      return <span className={WARNING_LABEL_CLASS}>{statusLabel}</span>;
     }
     if (status.column === "error") {
       return (
-        <span className="inline-flex h-4.5 items-center rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 text-2xs leading-none font-medium whitespace-nowrap text-(--glimmer-bad)">
+        <span className="inline-flex h-4.5 items-center text-xs leading-none font-medium whitespace-nowrap text-(--glimmer-bad)">
           {statusLabel}
         </span>
       );
     }
     if (status.labelKey === "Phase WAITING" || isArchived) {
       return (
-        <span className="inline-flex h-4.5 items-center rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 text-2xs leading-none whitespace-nowrap text-muted-foreground">
+        <span className="inline-flex h-4.5 items-center text-xs leading-none whitespace-nowrap text-muted-foreground">
           {statusLabel}
         </span>
       );
@@ -370,7 +370,7 @@ export function SessionFlowCard({
       </div>
 
       <div className="pointer-events-none mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 pl-5 text-2xs leading-4 text-muted-foreground">
-        <span className="inline-flex max-w-60 shrink-0 items-center gap-1 rounded-md border border-(--glimmer-line) bg-(--glimmer-seg)/80 px-1.5 py-0.5 text-2xs leading-none font-medium text-foreground/85">
+        <span className="inline-flex min-w-0 max-w-60 items-center gap-1 truncate text-xs leading-4 text-muted-foreground">
           <ProviderInstanceIcon
             driverKind={providerDisplay.driverKind}
             displayName={providerDisplay.displayName}
@@ -411,7 +411,7 @@ export function SessionFlowCard({
             {t("Subagents badge {count}", { count: subagentSummary.total })}
           </span>
           {subagentSummary.running > 0 ? (
-            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 rounded-full border border-(--glimmer-lamp-ring) bg-(--glimmer-lamp-ring)/30 px-1.5 py-0.5 font-medium text-(--glimmer-lamp-text)">
+            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 font-medium text-(--glimmer-lamp-text)">
               <span aria-hidden className="relative inline-block size-3 shrink-0">
                 <AgentStatusRing status="running" />
               </span>
@@ -419,22 +419,22 @@ export function SessionFlowCard({
             </span>
           ) : null}
           {subagentSummary.needsYou > 0 ? (
-            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 rounded-full border border-(--glimmer-warn)/30 bg-(--glimmer-warn-soft) px-1.5 py-0.5 font-semibold text-(--glimmer-warn)">
+            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 font-semibold text-(--glimmer-warn)">
               {t("Subagent summary attention", { count: subagentSummary.needsYou })}
             </span>
           ) : null}
           {subagentSummary.error > 0 ? (
-            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 py-0.5 font-medium text-(--glimmer-bad)">
+            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 font-medium text-(--glimmer-bad)">
               {t("Subagent summary failed", { count: subagentSummary.error })}
             </span>
           ) : null}
           {subagentSummary.waiting > 0 ? (
-            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 py-0.5 font-medium text-muted-foreground">
+            <span className="glimmer-num tabular-nums inline-flex items-center gap-1 font-medium text-muted-foreground">
               {t("Subagent summary waiting", { count: subagentSummary.waiting })}
             </span>
           ) : null}
           {subagentSummary.done > 0 ? (
-            <span className="glimmer-num tabular-nums inline-flex items-center rounded-full border border-(--glimmer-line) bg-(--glimmer-seg)/60 px-1.5 py-0.5 text-muted-foreground">
+            <span className="glimmer-num tabular-nums inline-flex items-center text-muted-foreground">
               {t("Subagent summary done", { count: subagentSummary.done })}
             </span>
           ) : null}
@@ -539,16 +539,16 @@ export function SubagentCapsuleCard({
             className="text-2xs"
           />
         ) : child.status.column === "needs_you" ? (
-          <span className={GLIMMER_WARN_PILL_CLASS}>{statusLabel}</span>
+          <span className={WARNING_LABEL_CLASS}>{statusLabel}</span>
         ) : child.status.column === "error" ? (
-          <span className="inline-flex rounded-full border border-(--glimmer-bad)/35 bg-(--glimmer-bad)/12 px-1.5 py-0.5 text-2xs leading-none font-medium text-(--glimmer-bad)">
+          <span className="inline-flex text-xs leading-none font-medium text-(--glimmer-bad)">
             {statusLabel}
           </span>
         ) : (
           <SharedTooltipTrigger
             label={modelTag}
             render={
-              <span className="pointer-events-auto relative z-10 block truncate rounded-full border border-(--glimmer-line) bg-(--glimmer-seg) px-1.5 py-0.5 text-2xs leading-4 font-medium text-muted-foreground">
+              <span className="pointer-events-auto relative z-10 block truncate text-2xs leading-4 font-medium text-muted-foreground">
                 {modelTag}
               </span>
             }
@@ -592,7 +592,9 @@ export function SessionGroupCard({
   const label =
     group.kind === "standalone"
       ? t("Not in conversation")
-      : (group.title ?? project?.title ?? t("No project"));
+      : group.title === "No project"
+        ? t("No project")
+        : (group.title ?? project?.title ?? t("No project"));
 
   return (
     <div
@@ -653,7 +655,11 @@ export function InitiatorCard({
   const { t } = useOverviewText();
   const project = initiator.projectKey ? (projectsByKey.get(initiator.projectKey) ?? null) : null;
   const label =
-    initiator.kind === "user" ? t("Me") : (initiator.title ?? project?.title ?? t("No project"));
+    initiator.kind === "user"
+      ? t("Me")
+      : initiator.title === "No project"
+        ? t("No project")
+        : (initiator.title ?? project?.title ?? t("No project"));
 
   return (
     <div
