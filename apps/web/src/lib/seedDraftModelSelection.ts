@@ -1,6 +1,9 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  balanceSiblingInstanceSelection,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
@@ -33,5 +36,24 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
     now: Date.now(),
   });
   const selection = resolution.fallback ? resolution.selection : defaultSelection;
-  if (selection) store.setModelSelection(draftId, selection, { replaceOptions: true });
+  if (selection) {
+    store.setModelSelection(draftId, selection, { replaceOptions: true });
+  }
+  const draft = store.getComposerDraft(draftId);
+  const activeProvider = draft?.activeProvider;
+  const currentSelection = activeProvider
+    ? (draft.modelSelectionByProvider[activeProvider] ?? null)
+    : null;
+  if (currentSelection) {
+    const balanced = balanceSiblingInstanceSelection({
+      selection: currentSelection,
+      providers,
+      ...(settings ? { settings } : {}),
+      projectId: projectRef.projectId,
+      now: Date.now(),
+    });
+    if (balanced.instanceId !== currentSelection.instanceId) {
+      store.setModelSelection(draftId, balanced, { replaceOptions: true });
+    }
+  }
 }

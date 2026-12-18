@@ -31,7 +31,10 @@ import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-ru
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  balanceSiblingInstanceSelection,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -250,12 +253,29 @@ export function useChatViewThreadData(input: {
       })
     : null;
   const draftFallback = draftModelResolution?.fallback ? draftModelResolution : null;
+  const localDraftSelection = input.draftThread
+    ? (composerSelectedModelSelection ??
+      (draftFallback ? draftFallback.selection : draftDefaultModelSelection) ??
+      NO_PROVIDER_MODEL_SELECTION)
+    : null;
+  const balancedLocalDraftSelection =
+    localDraftSelection && !composerModelSelectionExplicit
+      ? balanceSiblingInstanceSelection({
+          selection: localDraftSelection,
+          providers:
+            input.draftThread === null
+              ? []
+              : (providersByEnvironment.get(input.draftThread.environmentId) ?? []),
+          settings,
+          projectId: input.draftThread?.projectId ?? null,
+          now: Date.parse(`${nowMinute}:00Z`),
+        })
+      : localDraftSelection;
   const localDraftThread = input.draftThread
     ? buildLocalDraftThread(
         input.threadId,
         input.draftThread,
-        (draftFallback ? draftFallback.selection : draftDefaultModelSelection) ??
-          NO_PROVIDER_MODEL_SELECTION,
+        balancedLocalDraftSelection ?? NO_PROVIDER_MODEL_SELECTION,
         messages,
       )
     : undefined;

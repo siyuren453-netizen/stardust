@@ -66,7 +66,10 @@ import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  balanceSiblingInstanceSelection,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);
@@ -219,6 +222,24 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
+    const balanceDraftModelSelection = (draftId: DraftId) => {
+      const draft = getComposerDraft(draftId);
+      if (hasExplicitComposerModelSelection(draft)) return;
+      const selection = draft?.activeProvider
+        ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
+        : null;
+      if (!selection) return;
+      const balanced = balanceSiblingInstanceSelection({
+        selection,
+        providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+        settings: targetServerSettings,
+        projectId: projectRef.projectId,
+        now: Date.now(),
+      });
+      if (balanced.instanceId !== selection.instanceId) {
+        setModelSelection(draftId, balanced, { replaceOptions: true });
+      }
+    };
     const envModeFor = (projectFile: T3ProjectFile | null): DraftThreadEnvMode =>
       resolveNewThreadEnvMode({
         projectSettings: resolveProjectSettings(
@@ -348,6 +369,7 @@ export function createNewThreadHandler(router: AnyRouter) {
               replaceOptions: true,
             });
           }
+          balanceDraftModelSelection(emptyStoredDraftThread.draftId);
         }
         // Remapping physical projects clears workspace context; preserve the branch and worktree.
         setLogicalProjectDraftThreadId(
@@ -407,6 +429,16 @@ export function createNewThreadHandler(router: AnyRouter) {
         interactionMode: latestActiveDraftThread.interactionMode,
         ...pickExplicitWorkspaceOptions(options),
       });
+      if (!hasExplicitComposerModelSelection(getComposerDraft(currentRouteTarget.draftId))) {
+        applyStickyState(currentRouteTarget.draftId);
+        const modelSelectionOverride = resolveModelSelectionOverride(currentRouteTarget.draftId);
+        if (modelSelectionOverride) {
+          setModelSelection(currentRouteTarget.draftId, modelSelectionOverride, {
+            replaceOptions: true,
+          });
+        }
+        balanceDraftModelSelection(currentRouteTarget.draftId);
+      }
       seedPrompt(currentRouteTarget.draftId);
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
@@ -468,6 +500,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         if (modelSelectionOverride) {
           setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
         }
+        balanceDraftModelSelection(draftId);
       }
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);

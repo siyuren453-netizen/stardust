@@ -24,8 +24,9 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
+import { quotaReadingStale as isQuotaReadingStale } from "./quotaFreshness.ts";
 
-export { quotaReadingStale } from "./quotaFreshness.ts";
+export { isQuotaReadingStale as quotaReadingStale };
 
 const MINUTE = 60_000;
 
@@ -143,6 +144,143 @@ export function resolveNewThreadModelSelection(input: {
     selection: input.fallbackSelection,
     fallback: { provider, resetsAt: window.resetsAt ?? null },
   };
+}
+
+function usageWindowApplies(window: ServerProviderUsageWindow, model: string): boolean {
+  return (
+    (window.modelIds === undefined || window.modelIds.includes(model)) &&
+    (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? ""))
+  );
+}
+
+function matchingUsageWindow(
+  provider: ServerProvider,
+  model: string,
+  kind: ServerProviderUsageWindow["kind"],
+): ServerProviderUsageWindow | undefined {
+  return provider.usageLimits?.windows.find(
+    (window) => window.kind === kind && usageWindowApplies(window, model),
+  );
+}
+
+type BalancedInstanceScore = {
+  readonly sessionRemaining: number;
+  readonly accountRemaining: number;
+  readonly weeklyUrgency: number | null;
+};
+
+function balancedInstanceScore(
+  provider: ServerProvider,
+  model: string,
+  now: number,
+): BalancedInstanceScore {
+  const windows = provider.usageLimits?.windows ?? [];
+  const session = matchingUsageWindow(provider, model, "session");
+  const weekly = matchingUsageWindow(provider, model, "weekly");
+  const resetAt = weekly?.resetsAt === undefined ? NaN : Date.parse(weekly.resetsAt);
+  const hoursUntilReset = Number.isFinite(resetAt)
+    ? Math.max(1, (resetAt - now) / 3_600_000)
+    : null;
+  return {
+    sessionRemaining: session ? remainingPercent(session) : 100,
+    accountRemaining: accountRemainingPercent(provider.driver, windows) ?? 0,
+    weeklyUrgency:
+      weekly && hoursUntilReset !== null ? remainingPercent(weekly) / hoursUntilReset : null,
+  };
+}
+
+function compareBalancedInstanceScores(
+  left: BalancedInstanceScore,
+  right: BalancedInstanceScore,
+): number {
+  const leftTight = left.sessionRemaining < 15;
+  const rightTight = right.sessionRemaining < 15;
+  if (leftTight !== rightTight) return leftTight ? 1 : -1;
+
+  if (left.weeklyUrgency !== null && right.weeklyUrgency !== null) {
+    const relativeDifference =
+      Math.abs(left.weeklyUrgency - right.weeklyUrgency) /
+      Math.max(left.weeklyUrgency, right.weeklyUrgency, Number.EPSILON);
+    if (relativeDifference > 0.15 && left.weeklyUrgency !== right.weeklyUrgency) {
+      return left.weeklyUrgency > right.weeklyUrgency ? -1 : 1;
+    }
+  } else if (left.weeklyUrgency === null && right.weeklyUrgency === null) {
+    if (left.accountRemaining !== right.accountRemaining) {
+      return left.accountRemaining > right.accountRemaining ? -1 : 1;
+    }
+  } else if (left.accountRemaining !== right.accountRemaining) {
+    return left.accountRemaining > right.accountRemaining ? -1 : 1;
+  }
+
+  if (left.sessionRemaining !== right.sessionRemaining) {
+    return left.sessionRemaining > right.sessionRemaining ? -1 : 1;
+  }
+  if (left.accountRemaining !== right.accountRemaining) {
+    return left.accountRemaining > right.accountRemaining ? -1 : 1;
+  }
+  return 0;
+}
+
+/** Chooses a better sibling instance for a new conversation without changing the model or options. */
+export function balanceSiblingInstanceSelection(input: {
+  readonly selection: ModelSelection;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings?: ServerSettings;
+  readonly projectId?: ProjectId | null;
+}): ModelSelection {
+  const current = input.providers.find(
+    (provider) => provider.instanceId === input.selection.instanceId,
+  );
+  if (
+    !current ||
+    current.usageLimits?.windows.length === 0 ||
+    isQuotaReadingStale(current.usageLimits, input.now)
+  ) {
+    return input.selection;
+  }
+
+  const candidates = input.providers.filter((provider) => {
+    if (
+      provider.driver !== current.driver ||
+      !provider.enabled ||
+      !provider.installed ||
+      provider.auth.status === "unauthenticated" ||
+      !isProviderAvailable(provider) ||
+      !provider.models.some((model) => model.slug === input.selection.model) ||
+      provider.usageLimits?.windows.length === 0 ||
+      provider.usageLimits === undefined ||
+      isQuotaReadingStale(provider.usageLimits, input.now) ||
+      exhaustedUsageWindow(provider, input.now, input.selection.model)
+    ) {
+      return false;
+    }
+    return (
+      input.settings === undefined ||
+      resolveProjectProviderInstanceEnabled(
+        input.settings,
+        input.projectId ?? null,
+        provider.instanceId,
+      )
+    );
+  });
+  if (candidates.length === 0 || (candidates.length === 1 && candidates[0] === current)) {
+    return input.selection;
+  }
+
+  const currentScore = balancedInstanceScore(current, input.selection.model, input.now);
+  let best = current;
+  let bestScore = currentScore;
+  for (const candidate of candidates) {
+    const score = balancedInstanceScore(candidate, input.selection.model, input.now);
+    if (compareBalancedInstanceScores(score, bestScore) < 0) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best.instanceId === current.instanceId
+    ? input.selection
+    : { ...input.selection, instanceId: best.instanceId };
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";

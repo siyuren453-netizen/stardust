@@ -19,7 +19,14 @@ const testState = vi.hoisted(() => {
     newWorktreesStartFromOrigin: false,
     defaultModelSelection: null,
     defaultRuntimeMode: "full-access" as RuntimeMode,
+    providerInstances: {
+      claudeAgent: { driver: "claudeAgent", enabled: true, config: {} },
+      "claudeAgent-2": { driver: "claudeAgent", enabled: true, config: {} },
+    },
+    projectSettingsOverrides: {},
   };
+  let stickySelection: { instanceId: string; model: string; options?: unknown[] } | null = null;
+  let explicitSelection = false;
   let storedDraft: {
     readonly draftId: string;
     readonly environmentId: string;
@@ -41,7 +48,16 @@ const testState = vi.hoisted(() => {
     }),
   };
   const draftStore = {
-    getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
+    getComposerDraft: vi.fn((draftId: string) => ({
+      draftId,
+      ...(stickySelection
+        ? {
+            activeProvider: stickySelection.instanceId,
+            modelSelectionByProvider: { [stickySelection.instanceId]: stickySelection },
+            ...(explicitSelection ? { modelSelectionExplicit: true } : {}),
+          }
+        : {}),
+    })),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
     getDraftSession: vi.fn(() =>
       openDraftRoute === null
@@ -56,7 +72,7 @@ const testState = vi.hoisted(() => {
           },
     ),
     getDraftThread: vi.fn(() => null),
-    applyStickyState: vi.fn(),
+    applyStickyState: vi.fn(() => undefined),
     setDraftThreadContext: vi.fn(),
     setLogicalProjectDraftThreadId: vi.fn(),
     setModelSelection: vi.fn(),
@@ -102,6 +118,14 @@ const testState = vi.hoisted(() => {
     get targetSettings() {
       return targetSettings;
     },
+    setStickySelection(
+      selection: { instanceId: string; model: string; options?: unknown[] } | null,
+    ) {
+      stickySelection = selection;
+    },
+    setExplicitSelection(value: boolean) {
+      explicitSelection = value;
+    },
     reset(
       nextStoredDraft: typeof storedDraft,
       workspaceDefaults = {
@@ -126,11 +150,19 @@ const testState = vi.hoisted(() => {
         newWorktreesStartFromOrigin: workspaceDefaults.startFromOrigin,
         defaultModelSelection: null,
         defaultRuntimeMode: "full-access",
+        providerInstances: {
+          claudeAgent: { driver: "claudeAgent", enabled: true, config: {} },
+          "claudeAgent-2": { driver: "claudeAgent", enabled: true, config: {} },
+        },
+        projectSettingsOverrides: {},
       };
+      stickySelection = null;
+      explicitSelection = false;
       router.state.location.href = "/";
       router.navigate.mockClear();
       draftStore.setDraftThreadContext.mockClear();
       draftStore.setLogicalProjectDraftThreadId.mockClear();
+      draftStore.setModelSelection.mockClear();
       draftStore.setPrompt.mockClear();
       projectFileRead = new Promise<ProjectFile>((resolve) => {
         completeProjectFileRead = resolve;
@@ -140,8 +172,12 @@ const testState = vi.hoisted(() => {
   };
 });
 
-const testServerConfigs = () =>
-  new Map([
+const testServerConfigs = () => {
+  const checkedAt = "2026-09-03T11:55:00.000Z";
+  const sessionReset = "2026-09-03T14:00:00.000Z";
+  const weeklyReset = "2026-09-04T12:00:00.000Z";
+  const laterWeeklyReset = "2026-09-04T14:00:00.000Z";
+  return new Map([
     [
       "environment-primary",
       {
@@ -151,8 +187,78 @@ const testServerConfigs = () =>
         },
       },
     ],
-    ["environment-ssh", { settings: testState.targetSettings }],
+    [
+      "environment-ssh",
+      {
+        settings: testState.targetSettings,
+        providers: [
+          {
+            instanceId: "claudeAgent",
+            driver: "claudeAgent",
+            enabled: true,
+            installed: true,
+            availability: "available",
+            auth: { status: "authenticated" },
+            checkedAt,
+            models: [{ slug: "claude-sonnet" }],
+            usageLimits: {
+              checkedAt,
+              windows: [
+                {
+                  id: "five-hour",
+                  kind: "session",
+                  label: "Session",
+                  usedPercent: 40,
+                  windowDurationMins: 300,
+                  resetsAt: sessionReset,
+                },
+                {
+                  id: "weekly",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: 80,
+                  windowDurationMins: 10080,
+                  resetsAt: weeklyReset,
+                },
+              ],
+            },
+          },
+          {
+            instanceId: "claudeAgent-2",
+            driver: "claudeAgent",
+            enabled: true,
+            installed: true,
+            availability: "available",
+            auth: { status: "authenticated" },
+            checkedAt,
+            models: [{ slug: "claude-sonnet" }],
+            usageLimits: {
+              checkedAt,
+              windows: [
+                {
+                  id: "five-hour",
+                  kind: "session",
+                  label: "Session",
+                  usedPercent: 10,
+                  windowDurationMins: 300,
+                  resetsAt: sessionReset,
+                },
+                {
+                  id: "weekly",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: 0,
+                  windowDurationMins: 10080,
+                  resetsAt: laterWeeklyReset,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
   ]);
+};
 
 vi.mock("../rpc/atomRegistry", () => ({
   appAtomRegistry: {
@@ -226,7 +332,8 @@ vi.mock("../composerDraftStore", () => {
 });
 vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/chatThreadActions")>()),
-  hasExplicitComposerModelSelection: () => false,
+  hasExplicitComposerModelSelection: (draft: { modelSelectionExplicit?: boolean } | null) =>
+    draft?.modelSelectionExplicit === true,
   resolveNewThreadModelSelectionOverride: () => null,
 }));
 vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
@@ -394,6 +501,40 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it("balances a sticky selection for a new draft and keeps an explicit pick", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-09-03T12:00:00.000Z") });
+    testState.reset(null);
+    testState.setStickySelection({
+      instanceId: "claudeAgent",
+      model: "claude-sonnet",
+      options: [{ id: "effort", value: "high" }],
+    });
+
+    const opened = await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+    expect(testState.draftStore.setModelSelection).toHaveBeenCalledWith(
+      opened?.draftId,
+      {
+        instanceId: "claudeAgent-2",
+        model: "claude-sonnet",
+        options: [{ id: "effort", value: "high" }],
+      },
+      { replaceOptions: true },
+    );
+
+    testState.reset(null);
+    testState.setStickySelection({ instanceId: "claudeAgent", model: "claude-sonnet" });
+    testState.setExplicitSelection(true);
+    await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+    expect(testState.draftStore.setModelSelection).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");

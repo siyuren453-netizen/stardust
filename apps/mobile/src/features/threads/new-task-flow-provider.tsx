@@ -2,7 +2,10 @@ import { preferredMac } from "@t3tools/contracts";
 import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react-native";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import {
+  balanceSiblingInstanceSelection,
+  resolveNewThreadModelSelection,
+} from "@t3tools/shared/usageLimits";
 import { useNowMinuteMs } from "../../lib/clock";
 import { m, type MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
@@ -497,7 +500,7 @@ export function NewTaskFlowProvider(
     stickySelection: stickyModelSelection,
     modelOptions,
   });
-  const selectedModel = resolveNewThreadModelSelection({
+  const selectedModelResolution = resolveNewThreadModelSelection({
     defaultSelection: selectedDefaultModel,
     explicitSelection:
       draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
@@ -508,7 +511,19 @@ export function NewTaskFlowProvider(
       : {}),
     projectId: selectedProject?.id ?? null,
     now: modelSelectionNow,
-  }).selection;
+  });
+  const selectedModel =
+    selectedModelResolution.selection && draftModelSelection === null
+      ? balanceSiblingInstanceSelection({
+          selection: selectedModelResolution.selection,
+          providers: selectedEnvironmentServerConfig?.providers ?? [],
+          ...(selectedEnvironmentServerConfig
+            ? { settings: selectedEnvironmentServerConfig.settings }
+            : {}),
+          projectId: selectedProject?.id ?? null,
+          now: modelSelectionNow,
+        })
+      : selectedModelResolution.selection;
   const selectedModelKey = selectedModel
     ? `${selectedModel.instanceId}:${selectedModel.model}`
     : null;

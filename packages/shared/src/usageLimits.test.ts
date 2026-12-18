@@ -30,6 +30,7 @@ import {
   paceRemainingPercent,
   quotaEarlyRunout,
   usesChatGptSharing,
+  balanceSiblingInstanceSelection,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
 import { collectLimitNotices } from "./usageLimitsCopy.ts";
@@ -217,6 +218,144 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+});
+
+describe("sibling instance balance", () => {
+  const model = "claude-sonnet";
+  const checkedAt = "2026-09-03T11:55:00.000Z";
+  const session = (usedPercent: number) => ({
+    id: "five-hour",
+    kind: "session" as const,
+    label: "Session",
+    usedPercent,
+    windowDurationMins: 300,
+    resetsAt: "2026-09-03T14:00:00.000Z",
+  });
+  const weekly = (usedPercent: number, resetsAt: string) => ({
+    id: "weekly",
+    kind: "weekly" as const,
+    label: "Weekly",
+    usedPercent,
+    windowDurationMins: 7 * 24 * 60,
+    resetsAt,
+  });
+  const account = (
+    id: string,
+    windows: ReadonlyArray<ReturnType<typeof session> | ReturnType<typeof weekly>>,
+    overrides: Partial<ServerProvider> = {},
+  ) =>
+    provider({
+      instanceId: ProviderInstanceId.make(id),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      checkedAt,
+      models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+      usageLimits: { checkedAt, windows },
+      ...overrides,
+    });
+  const selection = {
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    model,
+    options: [{ id: "effort", value: "high" }],
+  } as const;
+
+  it("prefers weekly quota that expires sooner", () => {
+    const result = balanceSiblingInstanceSelection({
+      selection,
+      providers: [
+        account("claudeAgent", [session(50), weekly(53, "2026-09-07T19:00:00.000Z")]),
+        account("claudeAgent-2", [session(4), weekly(0, "2026-09-03T20:00:00.000Z")]),
+      ],
+      now,
+    });
+    expect(result.instanceId).toBe("claudeAgent-2");
+  });
+
+  it("avoids a session window below fifteen percent", () => {
+    const result = balanceSiblingInstanceSelection({
+      selection,
+      providers: [
+        account("claudeAgent", [session(10), weekly(20, "2026-09-07T12:00:00.000Z")]),
+        account("claudeAgent-2", [session(91), weekly(0, "2026-09-07T12:00:00.000Z")]),
+      ],
+      now,
+    });
+    expect(result.instanceId).toBe("claudeAgent");
+  });
+
+  it("uses session remaining when weekly urgency is close", () => {
+    const result = balanceSiblingInstanceSelection({
+      selection,
+      providers: [
+        account("claudeAgent", [session(70), weekly(20, "2026-09-04T12:00:00.000Z")]),
+        account("claudeAgent-2", [session(30), weekly(25, "2026-09-04T14:00:00.000Z")]),
+      ],
+      now,
+    });
+    expect(result.instanceId).toBe("claudeAgent-2");
+  });
+
+  it("keeps the current instance on a tie and preserves options", () => {
+    const result = balanceSiblingInstanceSelection({
+      selection,
+      providers: [
+        account("claudeAgent", [session(40), weekly(40, "2026-09-07T12:00:00.000Z")]),
+        account("claudeAgent-2", [session(40), weekly(40, "2026-09-07T12:00:00.000Z")]),
+      ],
+      now,
+    });
+    expect(result).toEqual(selection);
+  });
+
+  it.each([
+    ["unauthenticated", { auth: { status: "unauthenticated" as const } }],
+    ["disabled", { enabled: false }],
+    ["not installed", { installed: false }],
+    ["unavailable", { availability: "unavailable" as const }],
+    ["missing model", { models: [] }],
+    ["exhausted", { usageLimits: { checkedAt, windows: [session(100)] } }],
+    ["stale", { usageLimits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: [session(0)] } }],
+  ] as const)("rejects a %s candidate", (_name, overrides) => {
+    const result = balanceSiblingInstanceSelection({
+      selection,
+      providers: [
+        account("claudeAgent", [session(40), weekly(40, "2026-09-07T12:00:00.000Z")]),
+        account("claudeAgent-2", [session(20), weekly(0, "2026-09-07T12:00:00.000Z")], overrides),
+      ],
+      now,
+    });
+    expect(result).toEqual(selection);
+  });
+
+  it("keeps the selection when there is only one usable instance", () => {
+    expect(
+      balanceSiblingInstanceSelection({
+        selection,
+        providers: [account("claudeAgent", [session(40), weekly(40, "2026-09-07T12:00:00.000Z")])],
+        now,
+      }),
+    ).toEqual(selection);
+  });
+
+  it("honors a project-disabled provider instance", () => {
+    const projectId = "project" as never;
+    expect(
+      balanceSiblingInstanceSelection({
+        selection,
+        providers: [
+          account("claudeAgent", [session(40), weekly(40, "2026-09-07T12:00:00.000Z")]),
+          account("claudeAgent-2", [session(20), weekly(0, "2026-09-07T12:00:00.000Z")]),
+        ],
+        settings: {
+          providerInstances: {},
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { "claudeAgent-2": { enabled: false } } },
+          },
+        } as never,
+        projectId,
+        now,
+      }),
+    ).toEqual(selection);
+  });
 });
 
 describe("pace", () => {
