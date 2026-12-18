@@ -451,7 +451,7 @@ function UsageScreen(props: {
       {headerOnly ? null : (
         <ScrollView
           style={scrollInsets}
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           maxContentWidth={null}
           showsVerticalScrollIndicator={false}
           className="flex-1"

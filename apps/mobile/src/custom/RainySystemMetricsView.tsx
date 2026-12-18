@@ -199,7 +199,7 @@ export function RainySystemMetricsView({
 
       <ScreenScrollView
         style={scrollInsets}
-        contentInsetAdjustmentBehavior="never"
+        contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         refreshControl={

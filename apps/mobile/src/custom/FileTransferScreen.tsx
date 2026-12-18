@@ -197,7 +197,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
           style={scrollInsets}
           contentInset={horizontalInsets}
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -245,7 +245,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
       ) : !isConnected ? (
         <ScreenScrollView
           style={scrollInsets}
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -326,7 +326,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
           style={scrollInsets}
           contentInset={horizontalInsets}
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
@@ -377,7 +377,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           className={cn("flex-1", isRainyWindow ? "bg-transparent" : "bg-screen")}
           style={scrollInsets}
           contentInset={horizontalInsets}
-          contentInsetAdjustmentBehavior="never"
+          contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}

@@ -1,5 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react-native";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 
 import { createShortFeedHistoryLoader } from "../threads/thread-feed-scroll-position";
@@ -62,15 +62,6 @@ export function useAssistantConversationScroll(
       history.load();
     }
   };
-  const checkCurrentPage = useEffectEvent(() => {
-    const list = scrollRef.current;
-    if (list && contentHeight.current > 0) checkHistory(list.getState().contentLength);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A new history page can leave the native list height unchanged.
-  useEffect(() => {
-    if (cursor !== null) checkCurrentPage();
-  }, [cursor]);
-
   const scheduleScrollToBottom = (animated: boolean) => {
     if (!enabled || pendingScrollFrameRef.current !== null) return;
     pendingScrollFrameRef.current = requestAnimationFrame(() => {
@@ -109,6 +100,11 @@ export function useAssistantConversationScroll(
 
   return {
     scrollRef,
+    historyCursor: cursor,
+    handleHistoryLayout() {
+      const list = scrollRef.current;
+      if (list && contentHeight.current > 0) checkHistory(list.getState().contentLength);
+    },
     pendingScrollFrameRef,
     handleLayout(event: LayoutChangeEvent) {
       viewportHeight.current = event.nativeEvent.layout.height;

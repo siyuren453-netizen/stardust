@@ -512,7 +512,9 @@ export function WorkflowsScreen() {
       ) : (
         <SectionList
           sections={runSections}
-          renderScrollComponent={(scrollProps) => <ScreenScrollView {...scrollProps} />}
+          renderScrollComponent={(scrollProps) => (
+            <ScreenScrollView {...scrollProps} contentInsetAdjustmentBehavior="automatic" />
+          )}
           stickySectionHeadersEnabled={false}
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{

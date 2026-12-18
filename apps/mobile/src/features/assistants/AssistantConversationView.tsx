@@ -124,6 +124,8 @@ export function AssistantConversationView({
   } = conversation;
   const {
     scrollRef,
+    historyCursor,
+    handleHistoryLayout,
     handleScroll,
     handleScrollBeginDrag,
     handleScrollEndDrag,
@@ -296,7 +298,10 @@ export function AssistantConversationView({
           }}
           ListHeaderComponent={
             historyControls ? (
-              <ThreadFeedLoadEarlierControl {...historyControls} mutedColor={iconColor} />
+              // A new page can leave the list height unchanged. Measure its header as it lands.
+              <View key={historyCursor} onLayout={handleHistoryLayout}>
+                <ThreadFeedLoadEarlierControl {...historyControls} mutedColor={iconColor} />
+              </View>
             ) : null
           }
           ListEmptyComponent={
