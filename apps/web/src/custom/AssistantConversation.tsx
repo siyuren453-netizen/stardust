@@ -254,31 +254,30 @@ function ButlerWorkspace({
     </div>
   );
   const commands = (
-    <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1">
-      {(
-        [
-          "Split up and delegate in parallel",
-          "Check project blockers",
-          "Start a group discussion",
-        ] as const
-      ).map((key) => (
-        <Button
-          key={key}
-          size="xs"
-          variant="ghost-muted"
-          disabled={!canOperate}
-          onClick={() => insert(t(key))}
-        >
-          {t(key)}
-        </Button>
-      ))}
+    <div className="mb-2 flex min-w-0 items-center">
       <Popover>
         <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
-          <PlusIcon />
-          {t("Templates")}
+          <ZapIcon />
+          {t("Quick instructions")}
         </PopoverTrigger>
         <PopoverPopup align="start" width="sm" padding="compact">
           <div className="grid gap-1">
+            {(
+              [
+                "Split up and delegate in parallel",
+                "Check project blockers",
+                "Start a group discussion",
+              ] as const
+            ).map((key) => (
+              <Button
+                key={key}
+                variant="ghost"
+                disabled={!canOperate}
+                onClick={() => insert(t(key))}
+              >
+                {t(key)}
+              </Button>
+            ))}
             {templates.map((template) => (
               <Button
                 key={template.id}

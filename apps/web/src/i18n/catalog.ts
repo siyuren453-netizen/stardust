@@ -1,5 +1,10 @@
 // Adapted from ZhiweiXiao98/t3code b604575 (MIT). Application UI copy only.
 export const zhCN: Record<string, string> = {
+  "More thread tools": "更多会话工具",
+  "Thread tools": "会话工具",
+  "Code changes": "代码改动",
+  "Panels and layout": "面板与布局",
+  "Recently completed {count}": "最近完成 {count} 个",
   "Needs your attention": "等你处理",
   "Running now": "正在运行",
   "Needs a fix": "报错待修",

@@ -118,6 +118,8 @@ const CUSTOM_ZH_CN = {
   "Tools (updates available)": "工具（有更新提醒）",
   "Updates & notices": "更新与提醒",
   "Archived threads": "归档会话",
+  "Master orchestrator": "总控管家",
+  "Group chat rooms": "助手群聊",
   "Compact footer": "底栏精简模式",
   "Top quick bar": "顶部快捷条",
   "Pixel pets": "像素小宠物",

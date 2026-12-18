@@ -217,6 +217,3 @@ export function useProjectToolsInline(): boolean {
     () => false,
   );
 }
-export function setProjectToolsInline(inline: boolean) {
-  writeItem(PROJECT_TOOLS_INLINE_STORAGE_KEY, inline ? "1" : "0");
-}

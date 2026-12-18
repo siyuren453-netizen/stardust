@@ -328,7 +328,6 @@ function avatarStatus(mood: AssistantGroupStatusSummary["mood"]) {
 function AssistantRow({
   group,
   pinned = false,
-  machineName,
   statusSummary,
   selected,
   canOperate,
@@ -338,7 +337,6 @@ function AssistantRow({
 }: {
   group: AssistantGroup;
   pinned?: boolean;
-  machineName: string | null;
   statusSummary: AssistantGroupStatusSummary;
   selected: boolean;
   canOperate: boolean;
@@ -354,9 +352,7 @@ function AssistantRow({
     assistant.environmentId,
     (settings) => settings.timestampFormat,
   );
-  const subtitle = pinned
-    ? t("Butler purpose")
-    : (latestAssistantReplyPreview(history) ?? assistant.assistantProfile?.role);
+  const subtitle = latestAssistantReplyPreview(history);
   const dateLabel = formatCompactContactDate(latestActivityAt, locale, timestampFormat);
 
   return (
@@ -391,16 +387,6 @@ function AssistantRow({
             >
               {assistant.title}
             </span>
-            {machineName ? (
-              <SharedTooltipTrigger
-                label={machineName}
-                render={
-                  <span className="max-w-[42%] shrink-0 truncate text-2xs text-muted-foreground" />
-                }
-              >
-                {machineName}
-              </SharedTooltipTrigger>
-            ) : null}
           </span>
           <span className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground">
             <span className="min-w-0 flex-1 truncate">
@@ -999,7 +985,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
             <AssistantRow
               pinned
               group={pinned}
-              machineName={machineName}
               bot={botHomesByThread.get(pinned.assistant.id)}
               statusSummary={
                 hubStatus.byAssistantKey.get(assistantThreadKey(pinned.assistant)) ??
@@ -1030,7 +1015,6 @@ const AssistantHubContent = memo(function AssistantHubContent({
                   <AssistantRow
                     key={group.assistant.id}
                     group={group}
-                    machineName={machineName}
                     bot={botHomesByThread.get(group.assistant.id)}
                     statusSummary={
                       hubStatus.byAssistantKey.get(assistantThreadKey(group.assistant)) ??

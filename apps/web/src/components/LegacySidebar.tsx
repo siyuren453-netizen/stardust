@@ -125,8 +125,6 @@ import {
 } from "./sidebar/routeReveal";
 import { SidebarChromeFooter } from "./sidebar/SidebarChrome";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
-import { SidebarArchiveMenuItem } from "./sidebar/SidebarProjectTools";
-import { StickyProjectsTrigger } from "./sidebar/StickyProjectsPanel";
 import { ThreadCategoryPickerDialog } from "./sidebar/ThreadCategoryPicker";
 import { ThreadCategorySuggestions } from "./sidebar/ThreadCategorySuggestions";
 import { ThreadMoveProvider } from "./sidebar/ThreadMoveProvider";
@@ -994,33 +992,7 @@ export default function LegacySidebar(props: { routeReveal: SidebarRouteReveal }
           </ThreadMoveProvider>
         </SidebarSubtasksContext.Provider>
         <ThreadCategoryPickerDialog />
-        <SidebarChromeFooter
-          archiveSlot={
-            <SidebarArchiveMenuItem
-              openArchivedHistory={openArchivedHistory}
-              stickyProjects={
-                <StickyProjectsTrigger
-                  sidebarProjects={sidebarProjects}
-                  threadsByProjectKey={threadsByProjectKey}
-                  activeProjectKey={activeProjectKey}
-                  onSelectThread={navigateToThread}
-                  onLocateProject={handleLocateProject}
-                  isMobile={isMobile}
-                />
-              }
-            />
-          }
-          stickyProjectsSlot={
-            <StickyProjectsTrigger
-              sidebarProjects={sidebarProjects}
-              threadsByProjectKey={threadsByProjectKey}
-              activeProjectKey={activeProjectKey}
-              onSelectThread={navigateToThread}
-              onLocateProject={handleLocateProject}
-              isMobile={isMobile}
-            />
-          }
-        />
+        <SidebarChromeFooter />
       </RevealActiveRowContext>
     </SidebarFolderDrop>
   );

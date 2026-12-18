@@ -813,21 +813,34 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
               ) : null}
               {activeTab !== "swarm" ? (
                 <>
-                  <div className="@min-[48rem]/panoramic:hidden">
-                    <Button
-                      size="icon-sm"
-                      variant={
-                        (activeTab === "sessions" ? hasSessionFilter : hasAssistantFilter)
-                          ? "secondary"
-                          : "ghost-muted"
+                  <div className="hidden w-44 items-center gap-1.5 @min-[48rem]/panoramic:flex">
+                    <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    <Input
+                      size="compact"
+                      type="search"
+                      value={activeTab === "sessions" ? sessionQuery : assistantQuery}
+                      onChange={(event) =>
+                        activeTab === "sessions"
+                          ? setSessionQuery(event.target.value)
+                          : setAssistantQuery(event.target.value)
                       }
-                      aria-label={t("Filters")}
-                      aria-expanded={compactFiltersOpen}
-                      onClick={() => setCompactFiltersOpen((open) => !open)}
-                    >
-                      <SlidersHorizontalIcon aria-hidden />
-                    </Button>
+                      placeholder={t("Search sessions placeholder")}
+                      aria-label={t("Search sessions placeholder")}
+                    />
                   </div>
+                  <Button
+                    size="icon-sm"
+                    variant={
+                      (activeTab === "sessions" ? hasSessionFilter : hasAssistantFilter)
+                        ? "secondary"
+                        : "ghost-muted"
+                    }
+                    aria-label={t("Filters")}
+                    aria-expanded={compactFiltersOpen}
+                    onClick={() => setCompactFiltersOpen((open) => !open)}
+                  >
+                    <SlidersHorizontalIcon aria-hidden />
+                  </Button>
                   <Button
                     size="icon-sm"
                     variant="ghost-muted"
@@ -855,7 +868,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
             <div
               className={cn(
                 "flex shrink-0 flex-col gap-1.5 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-3 py-1.5 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32",
-                !compactFiltersOpen && "@max-[48rem]/panoramic:hidden",
+                !compactFiltersOpen && "hidden",
               )}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1130,7 +1143,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
             <div
               className={cn(
                 "flex shrink-0 flex-col gap-1.5 border-b border-(--glimmer-line) bg-(--glimmer-raise)/42 px-3 py-1.5 sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/32",
-                !compactFiltersOpen && "@max-[48rem]/panoramic:hidden",
+                !compactFiltersOpen && "hidden",
               )}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">

@@ -30,7 +30,6 @@ import {
   WorkspaceList,
   WorkspaceRow,
   WorkspaceSubbar,
-  WorkspaceTab,
   WorkspaceTag,
 } from "../components/shell/WorkspaceList";
 import { Button } from "../components/ui/button";
@@ -59,7 +58,6 @@ import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 import { useOverviewText } from "./i18n/overviewText";
 import { shortModelName } from "./panoramicDashboard.logic";
 
-const ALL_VIEW_DONE_LIMIT = 8;
 const DONE_PAGE_SIZE = 20;
 const RETRY_PROJECTION_LOAD_TIMEOUT_MS = 5_000;
 
@@ -370,15 +368,6 @@ export function OverviewTaskList({
     });
   }
 
-  const totalCount =
-    groups.needs_you.length + groups.error.length + groups.running.length + groups.done.length;
-  const tabs: ReadonlyArray<readonly ["all" | OverviewGroup, string, number]> = [
-    ["all", text("All tasks"), totalCount],
-    ["needs_you", text("Needs your attention"), groups.needs_you.length],
-    ["running", text("In progress"), groups.running.length],
-    ["done", text("Recently completed"), groups.done.length],
-    ["error", text("Needs a fix"), groups.error.length],
-  ];
   const sections = [
     {
       id: "needs_you" as const,
@@ -398,10 +387,7 @@ export function OverviewTaskList({
     {
       id: "done" as const,
       title: text("Recently completed"),
-      rows:
-        view === "done"
-          ? groups.done.slice(0, doneVisibleCount)
-          : groups.done.slice(0, ALL_VIEW_DONE_LIMIT),
+      rows: view === "done" ? groups.done.slice(0, doneVisibleCount) : [],
       totalCount: groups.done.length,
     },
   ];
@@ -436,33 +422,31 @@ export function OverviewTaskList({
         }
       />
       <WorkspaceSubbar>
-        <div
-          role="tablist"
-          aria-label={text("Overview workspace")}
-          className="flex flex-wrap gap-1.5"
-        >
-          {tabs.map(([id, label, count]) => (
-            <WorkspaceTab
-              key={id}
-              role="tab"
-              aria-selected={view === id}
-              count={count}
-              onClick={() => selectView(id)}
-            >
-              {label}
-            </WorkspaceTab>
-          ))}
-        </div>
         <span className="text-xs text-muted-foreground">
           {text("{count} active projects", { count: groups.activeProjectCount })}
         </span>
       </WorkspaceSubbar>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4.5 py-4">
         {sections
-          .filter((section) => view === section.id || (view === "all" && section.rows.length > 0))
+          .filter((section) =>
+            section.id === "done"
+              ? section.totalCount > 0
+              : view === "all"
+                ? section.rows.length > 0
+                : section.id === view && section.rows.length > 0,
+          )
           .map((section) => (
             <WorkspaceList key={section.id} title={view === "all" ? section.title : null}>
-              {section.rows.length ? (
+              {section.id === "done" && view !== "done" ? (
+                <button
+                  type="button"
+                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-muted-foreground hover:bg-muted/50"
+                  onClick={() => selectView("done")}
+                >
+                  <span>{text("Recently completed {count}", { count: section.totalCount })}</span>
+                  <span aria-hidden>›</span>
+                </button>
+              ) : section.rows.length ? (
                 <>
                   {section.rows.map(({ thread, status }) => (
                     <OverviewTaskRow

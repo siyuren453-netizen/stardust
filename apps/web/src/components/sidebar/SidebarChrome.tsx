@@ -31,7 +31,6 @@ import {
 } from "../ui/sidebar";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { Separator } from "../ui/separator";
-import { Switch } from "../ui/switch";
 import { openRecentWork } from "../../workbenchNavigation";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
@@ -58,12 +57,7 @@ import { ActiveWaitsBar } from "../../custom/ActiveWaitsBar";
 import { BuildProgressCard } from "../../custom/BuildProgressCard";
 import { useCustomText } from "../../custom/i18n/customText";
 import { useOrchestratorRoomsText } from "../../custom/i18n/orchestratorRoomsText";
-import {
-  setCompactSidebar,
-  setShowSidebarQuickBar,
-  usePersonalPreferences,
-} from "../../custom/personalPreferences";
-import { setPixelPetEnabled, usePetPreferences } from "../../custom/pet/petPreferences";
+import { usePersonalPreferences } from "../../custom/personalPreferences";
 import { useOptionalFeatureEnabled } from "../optionalFeatures";
 
 export { SidebarChromeHeader } from "./SidebarChromeHeader";
@@ -91,7 +85,7 @@ function SidebarUtilityItem({
     </SidebarMenuItem>
   );
 }
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
+const _SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   archiveSlot,
   stickyProjectsSlot,
   providerUpdatePill,
@@ -111,8 +105,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const pullRequestsCapability = usePullRequestsSupported();
   const pullRequestsEnabled = useOptionalFeatureEnabled("pullRequests");
   const pullRequestsSupported = pullRequestsCapability && pullRequestsEnabled;
-  const { compactSidebar, showSidebarQuickBar } = usePersonalPreferences();
-  const petPreferences = usePetPreferences();
+  const { compactSidebar } = usePersonalPreferences();
   const toolsHost = use(SidebarToolsHostContext);
   const [moreOpen, setMoreOpen] = useState(false);
   useMemoryProposalNotification();
@@ -324,51 +317,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               <div className="flex items-center px-1 pt-0.5">{stickyProjectsSlot}</div>
             ) : null}
           </div>
-          <Separator className="my-2" />
-          <div className="flex flex-col gap-2 px-1">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="sidebar-compact-mode-toggle"
-                className="cursor-pointer select-none text-xs text-foreground"
-              >
-                {customT("Compact footer")}
-              </label>
-              <Switch
-                id="sidebar-compact-mode-toggle"
-                size="sm"
-                checked={compactSidebar}
-                onCheckedChange={setCompactSidebar}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="sidebar-quick-bar-toggle"
-                className="cursor-pointer select-none text-xs text-foreground"
-              >
-                {customT("Top quick bar")}
-              </label>
-              <Switch
-                id="sidebar-quick-bar-toggle"
-                size="sm"
-                checked={showSidebarQuickBar}
-                onCheckedChange={setShowSidebarQuickBar}
-              />
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="sidebar-pixel-pets-toggle"
-                className="cursor-pointer select-none text-xs text-foreground"
-              >
-                {customT("Pixel pets")}
-              </label>
-              <Switch
-                id="sidebar-pixel-pets-toggle"
-                size="sm"
-                checked={petPreferences.mode !== "off"}
-                onCheckedChange={setPixelPetEnabled}
-              />
-            </div>
-          </div>
         </PopoverPopup>
       </Popover>
       {showCompactNoticeDot ? (
@@ -382,7 +330,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     </SidebarMenuItem>
   );
   return (
-    <SidebarMenu className="flex-row items-center">
+    <SidebarMenu className="hidden">
       {!compactSidebar && issuesSupported ? (
         <SidebarUtilityItem
           icon={<IssueGlyph.issue />}
@@ -398,13 +346,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter({
-  archiveSlot,
-  stickyProjectsSlot,
-}: {
-  archiveSlot?: ReactNode;
-  stickyProjectsSlot?: ReactNode;
-}) {
+export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   const sidebarVisible = useSidebarVisibility();
   const { compactSidebar } = usePersonalPreferences();
   const providerUpdatePill = useSidebarProviderUpdatePill();
@@ -423,12 +365,6 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
           <BuildProgressCard />
         </>
       ) : null}
-      <SidebarUtilityMenu
-        archiveSlot={archiveSlot}
-        stickyProjectsSlot={stickyProjectsSlot}
-        providerUpdatePill={providerUpdatePill}
-        updateControl={updateControl}
-      />
       <SidebarUpdateEverythingDialog control={updateControl} />
     </SidebarFooter>
   );

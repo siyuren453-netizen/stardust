@@ -1,4 +1,3 @@
-import { SidebarToolsHostContext } from "../components/sidebar/glimmer/sidebarContexts";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
@@ -10,11 +9,15 @@ import {
   ChartNoAxesColumnIcon,
   ClockIcon,
   Columns3Icon,
+  CompassIcon,
+  HistoryIcon,
   LayoutGridIcon,
   MessagesSquareIcon,
   EllipsisIcon,
   CircleUserRoundIcon,
   ShieldCheckIcon,
+  ArchiveIcon,
+  PaletteIcon,
 } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
 import { Button } from "../components/ui/button";
@@ -34,6 +37,8 @@ import { usePrimaryNavigationState } from "./AssistantSidebarEntry";
 import { isGuardHost } from "./AiGuardPage";
 import { useCustomText } from "./i18n/customText";
 import { useOptionalFeatureEnabled } from "../components/optionalFeatures";
+import { HistorySyncButton } from "../components/sidebar/HistorySyncButton";
+import { openRecentWork } from "../workbenchNavigation";
 
 function assistantGlyphStatus(
   kind: "waiting" | "error" | "working" | "unread",
@@ -54,7 +59,6 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
   const customT = useCustomText();
   const navigateToMainApp = useNavigateToMainApp();
   const { isMobile, setOpenMobile } = useSidebar();
-  const [toolsHost, setToolsHost] = useState<HTMLUListElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const { environments } = useEnvironments();
   const nav = usePrimaryNavigationState();
@@ -238,7 +242,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
           </SharedTooltipTrigger>
         ) : null}
       </nav>
-      <SidebarToolsHostContext value={toolsHost}>{children}</SidebarToolsHostContext>
+      {children}
       <div className="mx-3 mb-1 flex shrink-0 items-center gap-1">
         <div
           data-primary-nav-section="footer"
@@ -290,6 +294,9 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
                 className="shell-primary-nav"
                 aria-label={gt("More")}
               >
+                <p className="px-2 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground">
+                  {gt("Workspace")}
+                </p>
                 <SharedTooltipTrigger
                   side="right"
                   label={nav.overviewTooltip}
@@ -323,6 +330,44 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
                     </span>
                   ) : null}
                 </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  side="right"
+                  label={customT("Archived threads")}
+                  render={
+                    <Link
+                      to="/settings/archived"
+                      draggable={false}
+                      onClick={closeDrawer}
+                      aria-label={customT("Archived threads")}
+                      data-activity-rail-item="archived"
+                    />
+                  }
+                >
+                  <ArchiveIcon aria-hidden="true" />
+                  <span className="truncate">{customT("Archived threads")}</span>
+                </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  side="right"
+                  label={uiText("Recent and saved for later")}
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeDrawer();
+                        openRecentWork();
+                      }}
+                      aria-label={uiText("Recent and saved for later")}
+                      data-activity-rail-item="recent"
+                    />
+                  }
+                >
+                  <HistoryIcon aria-hidden="true" />
+                  <span className="truncate">{uiText("Recent and saved for later")}</span>
+                </SharedTooltipTrigger>
+                <div className="my-1 border-t border-sidebar-border" />
+                <p className="px-2 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground">
+                  {gt("Automation")}
+                </p>
                 <SharedTooltipTrigger
                   side="right"
                   label={nav.boardTooltip}
@@ -379,11 +424,54 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
                   <ActivityIcon aria-hidden="true" />
                   <span className="truncate">{nav.metricsShortLabel}</span>
                 </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  side="right"
+                  label={customT("Master orchestrator")}
+                  render={
+                    <Link
+                      to="/orchestrator"
+                      onClick={closeDrawer}
+                      aria-label={customT("Master orchestrator")}
+                    />
+                  }
+                >
+                  <CompassIcon aria-hidden="true" />
+                  <span className="truncate">{customT("Master orchestrator")}</span>
+                </SharedTooltipTrigger>
+                <SharedTooltipTrigger
+                  side="right"
+                  label={customT("Group chat rooms")}
+                  render={
+                    <Link
+                      to="/rooms"
+                      onClick={closeDrawer}
+                      aria-label={customT("Group chat rooms")}
+                    />
+                  }
+                >
+                  <MessagesSquareIcon aria-hidden="true" />
+                  <span className="truncate">{customT("Group chat rooms")}</span>
+                </SharedTooltipTrigger>
+                <div className="my-1 border-t border-sidebar-border" />
+                <p className="px-2 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground">
+                  {gt("Appearance")}
+                </p>
+                <Link
+                  to="/settings/appearance"
+                  onClick={closeDrawer}
+                  aria-label={gt("Appearance")}
+                  data-activity-rail-item="appearance"
+                >
+                  <PaletteIcon aria-hidden="true" />
+                  <span className="truncate">{gt("Appearance")}</span>
+                </Link>
+                <div className="px-2 py-1 text-xs text-muted-foreground">
+                  <HistorySyncButton />
+                </div>
               </nav>
             </PopoverPopup>
           </Popover>
         </div>
-        <ul ref={setToolsHost} className="shrink-0 empty:hidden" />
       </div>
     </>
   );

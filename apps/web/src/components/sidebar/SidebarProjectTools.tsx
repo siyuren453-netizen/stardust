@@ -1,10 +1,8 @@
 import { uiText } from "../../i18n";
 import { useState, type ReactNode } from "react";
-import { ArchiveIcon, PinIcon, PinOffIcon } from "lucide-react";
-import { setProjectToolsInline, useProjectToolsInline } from "../../sidebarProjectFirst";
+import { useProjectToolsInline } from "../../sidebarProjectFirst";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
-import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { HistorySyncButton } from "./HistorySyncButton";
 
 interface ProjectToolsProps {
@@ -67,46 +65,5 @@ export function SidebarProjectTools({ openArchivedHistory, stickyProjects }: Pro
         </PopoverPopup>
       </Popover>
     </div>
-  );
-}
-
-/** Footer icon that always reaches 历史与归档 and 项目工具, and can pin them above the projects. */
-export function SidebarArchiveMenuItem({ openArchivedHistory, stickyProjects }: ProjectToolsProps) {
-  const inline = useProjectToolsInline();
-  const [open, setOpen] = useState(false);
-  return (
-    <SidebarMenuItem className="shrink-0">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={<SidebarMenuButton aria-label={uiText("History and archives")} size="icon" />}
-        >
-          <ArchiveIcon />
-        </PopoverTrigger>
-        <PopoverPopup side="top" align="start" width="sm" padding="compact">
-          <div className="flex items-center justify-between gap-2">
-            <PopoverTitle>{uiText("History and archives")}</PopoverTitle>
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              aria-pressed={inline}
-              onClick={() => setProjectToolsInline(!inline)}
-            >
-              {inline ? <PinOffIcon /> : <PinIcon />}
-              {inline ? uiText("Unpin") : uiText("Pin")}
-            </Button>
-          </div>
-          <div className="mt-2">
-            <ArchivedHistoryActions
-              openArchivedHistory={openArchivedHistory}
-              onDone={() => setOpen(false)}
-            />
-          </div>
-          <div className="mt-3 border-t pt-2">
-            <PopoverTitle>{uiText("Project tools")}</PopoverTitle>
-            <div className="mt-2">{stickyProjects}</div>
-          </div>
-        </PopoverPopup>
-      </Popover>
-    </SidebarMenuItem>
   );
 }
