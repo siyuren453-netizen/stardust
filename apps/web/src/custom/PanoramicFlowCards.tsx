@@ -592,7 +592,9 @@ export function SessionGroupCard({
   const label =
     group.kind === "standalone"
       ? t("Not in conversation")
-      : (group.title ?? project?.title ?? t("No project"));
+      : group.title === "No project"
+        ? t("No project")
+        : (group.title ?? project?.title ?? t("No project"));
 
   return (
     <div
@@ -653,7 +655,11 @@ export function InitiatorCard({
   const { t } = useOverviewText();
   const project = initiator.projectKey ? (projectsByKey.get(initiator.projectKey) ?? null) : null;
   const label =
-    initiator.kind === "user" ? t("Me") : (initiator.title ?? project?.title ?? t("No project"));
+    initiator.kind === "user"
+      ? t("Me")
+      : initiator.title === "No project"
+        ? t("No project")
+        : (initiator.title ?? project?.title ?? t("No project"));
 
   return (
     <div
