@@ -62,6 +62,7 @@ import { summarizePersonalActiveThreads } from "./activeThreadStatus";
 import { useOrchestratorRoomsText } from "./i18n/orchestratorRoomsText";
 import { buildOrchestratorDispatchPrompt, useMasterOrchestratorState } from "./orchestratorRooms";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
+import { getProjectDisplayTitle } from "../i18n/projectTitle";
 
 const idleFamilyAtom = Atom.make(AsyncResult.initial<never, never>());
 const HISTORY_PAGE_SIZE = 20;
@@ -181,7 +182,10 @@ function ButlerWorkspace({
   const { templates } = useMasterOrchestratorState();
   const [includeLive, setIncludeLive] = useState(true);
   const projectsByKey = new Map(
-    projects.map((project) => [scopeProjectKey(project.environmentId, project.id), project]),
+    projects.map((project) => [
+      scopeProjectKey(project.environmentId, project.id),
+      { ...project, title: getProjectDisplayTitle(project, roomText("No project")) },
+    ]),
   );
   const active = summarizePersonalActiveThreads(
     threads.filter((thread) =>

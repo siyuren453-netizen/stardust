@@ -98,6 +98,7 @@ import {
 } from "./orchestratorRooms";
 import { dispatchOpenInSplitEvent } from "./panoramicDashboard.logic";
 import { appendPromptText } from "./personalPreferences";
+import { getProjectDisplayTitle } from "../i18n/projectTitle";
 
 const MAX_SITUATION_PREVIEW_ITEMS = 8;
 
@@ -233,7 +234,7 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
   for (const project of projects) {
     const key = `${project.environmentId}:${project.id}`;
     projectByKey.set(key, project);
-    projectTitleByKey.set(key, project.title);
+    projectTitleByKey.set(key, getProjectDisplayTitle(project, t("No project")));
   }
 
   const defaultProject =
