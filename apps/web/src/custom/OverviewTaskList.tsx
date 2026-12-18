@@ -26,12 +26,7 @@ import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
 import { AgentStatusMark } from "../components/shell/AgentStatusMark";
 import { PageTopBar } from "../components/shell/PageTopBar";
-import {
-  WorkspaceList,
-  WorkspaceRow,
-  WorkspaceSubbar,
-  WorkspaceTag,
-} from "../components/shell/WorkspaceList";
+import { WorkspaceList, WorkspaceRow, WorkspaceTag } from "../components/shell/WorkspaceList";
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -370,14 +365,14 @@ export function OverviewTaskList({
 
   const sections = [
     {
-      id: "needs_you" as const,
-      title: text("Needs your attention"),
-      rows: groups.needs_you,
-    },
-    {
       id: "error" as const,
       title: text("Needs a fix"),
       rows: groups.error,
+    },
+    {
+      id: "needs_you" as const,
+      title: text("Needs your attention"),
+      rows: groups.needs_you,
     },
     {
       id: "running" as const,
@@ -421,11 +416,6 @@ export function OverviewTaskList({
           </>
         }
       />
-      <WorkspaceSubbar>
-        <span className="text-xs text-muted-foreground">
-          {text("{count} active projects", { count: groups.activeProjectCount })}
-        </span>
-      </WorkspaceSubbar>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4.5 py-4">
         {sections
           .filter((section) =>
@@ -441,10 +431,10 @@ export function OverviewTaskList({
                 <button
                   type="button"
                   className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-muted-foreground hover:bg-muted/50"
-                  onClick={() => selectView("done")}
+                  onClick={() => selectView(view === "done" ? "all" : "done")}
                 >
                   <span>{text("Recently completed {count}", { count: section.totalCount })}</span>
-                  <span aria-hidden>›</span>
+                  <span aria-hidden>{view === "done" ? "⌄" : "›"}</span>
                 </button>
               ) : section.rows.length ? (
                 <>

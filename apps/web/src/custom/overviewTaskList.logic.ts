@@ -44,7 +44,7 @@ export function buildOverviewTaskGroups(
 
   for (const thread of threads) {
     const status = classifyPanoramicThreadStatus(thread);
-    if (!status || (status.column === "done" && thread.latestRun?.status !== "completed")) continue;
+    if (!status) continue;
     groups[status.column].push({ thread, status });
     if (status.column !== "done") {
       activeProjects.add(JSON.stringify([thread.environmentId, thread.projectId]));
