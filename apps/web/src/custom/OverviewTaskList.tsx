@@ -427,15 +427,48 @@ export function OverviewTaskList({
           )
           .map((section) => (
             <WorkspaceList key={section.id} title={view === "all" ? section.title : null}>
-              {section.id === "done" && view !== "done" ? (
-                <button
-                  type="button"
-                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-muted-foreground hover:bg-muted/50"
-                  onClick={() => selectView(view === "done" ? "all" : "done")}
-                >
-                  <span>{text("Recently completed {count}", { count: section.totalCount })}</span>
-                  <span aria-hidden>{view === "done" ? "⌄" : "›"}</span>
-                </button>
+              {section.id === "done" ? (
+                <>
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-xs text-muted-foreground hover:bg-muted/50"
+                    onClick={() => selectView(view === "done" ? "all" : "done")}
+                  >
+                    <span>{text("Recently completed {count}", { count: section.totalCount })}</span>
+                    <span aria-hidden>{view === "done" ? "⌄" : "›"}</span>
+                  </button>
+                  {view === "done" && section.rows.length ? (
+                    <>
+                      {section.rows.map(({ thread, status }) => (
+                        <OverviewTaskRow
+                          key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
+                          thread={thread}
+                          project={projectNames.get(projectKey(thread))}
+                          hostLabel={
+                            showHostTag
+                              ? (labelById.get(thread.environmentId) ?? thread.environmentId)
+                              : undefined
+                          }
+                          provider={providerFor(thread)}
+                          status={status}
+                        />
+                      ))}
+                      {section.totalCount > section.rows.length ? (
+                        <div className="flex justify-end px-3.5 py-2">
+                          <Button
+                            size="compact"
+                            variant="ghost-muted"
+                            onClick={() => setDoneVisibleCount((count) => count + DONE_PAGE_SIZE)}
+                          >
+                            {overviewText("Show {count} more", {
+                              count: section.totalCount - section.rows.length,
+                            })}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+                </>
               ) : section.rows.length ? (
                 <>
                   {section.rows.map(({ thread, status }) => (
@@ -452,25 +485,6 @@ export function OverviewTaskList({
                       status={status}
                     />
                   ))}
-                  {section.id === "done" && section.totalCount > section.rows.length ? (
-                    <div className="flex justify-end px-3.5 py-2">
-                      <Button
-                        size="compact"
-                        variant="ghost-muted"
-                        onClick={() => {
-                          if (view === "all") {
-                            selectView("done");
-                          } else {
-                            setDoneVisibleCount((count) => count + DONE_PAGE_SIZE);
-                          }
-                        }}
-                      >
-                        {overviewText("Show {count} more", {
-                          count: section.totalCount - section.rows.length,
-                        })}
-                      </Button>
-                    </div>
-                  ) : null}
                 </>
               ) : (
                 <p className="px-3.5 py-2.5 text-xs text-muted-foreground">

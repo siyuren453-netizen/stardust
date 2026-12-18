@@ -479,7 +479,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
                   }}
                 >
                   <PinIcon className="size-3.5" aria-hidden="true" />
-                  <span>{customT("Persistent projects")}</span>
+                  <span>{uiText("Persistent projects")}</span>
                 </button>
               </nav>
             </PopoverPopup>
