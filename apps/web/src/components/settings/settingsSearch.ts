@@ -584,12 +584,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
-    id: "sidebar-project-sort",
-    title: msg("Project order"),
-    to: "/settings/labs",
-    searchTerms: [msg("sidebar project sort order manual created recent")],
-  },
-  {
     id: "sidebar-thread-sort",
     title: msg("Conversation order"),
     to: "/settings/labs",

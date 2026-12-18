@@ -7583,20 +7583,6 @@
   "ad25ae072f65b934": "Keine archivierten Threads",
   "4e690f420bcbdb5d": "Verbundene Umgebungen werden geprüft.",
   "89d08a5be3347890": "Archivierte Threads erscheinen hier.",
-  "5d3ed45f43611ff4": [
-    "Archiviert ",
-    {
-      "i": 1,
-      "k": "_gt_time_1",
-      "v": "rt"
-    },
-    " · Erstellt ",
-    {
-      "i": 2,
-      "k": "_gt_time_2",
-      "v": "rt"
-    }
-  ],
   "ae85d885630b0e51": "{count, plural, one {{count} Berechtigung} other {{count} Berechtigungen}}",
   "129431563dc043bc": "{label}: {scopes} anzeigen",
   "02df8efa1f3f4ba1": "Link zur gehosteten App konnte nicht kopiert werden",
@@ -8914,16 +8900,12 @@
   "aee0fa9d6542a0e7": "Show issue lists and links from your issue trackers. While off, this computer also stops syncing issues.",
   "2ab325baee3ec9a3": "Geplante Aufgaben",
   "9bbb2fdeaffe1090": "Show scheduled tasks. While off, existing tasks are paused and kept.",
-  "0c7d3b3f4edd3ac2": "Switch the sidebar between status and project views.",
   "395d2551e33d310b": "Sidebar view: by project",
-  "ca5f3afad59a930a": "Choose the order of projects in the sidebar.",
   "6147d6fc04079525": "Projektreihenfolge",
   "c0b0406e0cafa1d1": "Letzte eigene Nachricht",
   "cb0775162a9b6419": "Erstellungsdatum",
   "62570d4bfe4ab517": "Manuell",
-  "f9e17893751ff13b": "Choose the order of conversations inside projects.",
   "63b00224a38d5f80": "Conversation order",
-  "179ecf0650df32fc": "Choose how many threads each project shows before expanding the list.",
   "8abc2c9bb334dfe8": "Visible thread count",
   "f079556d67367fe7": "Ordner-Threads zweizeilig anzeigen: den Titel, darunter Branch, Pull Request und Agent.",
   "ac1e5c94d1ad3c6a": "Zweizeilige Ordnerzeilen",
@@ -11890,7 +11872,6 @@
   "6751449c6188912d": "nutzung kontingent rate limit zurücksetzen aufwecken wiederherstellen fortsetzen",
   "0aedae6a82c09429": "nutzung kontingent rate limit zurücksetzen wiederherstellen fortsetzen",
   "85dbcfec2d41f534": "ausblenden einklappen laufende überwachende threads posteingang seitenleiste in arbeit ablage",
-  "7bae7f292ba031b5": "sidebar project sort order manual created recent",
   "031d27b2971618cb": "sidebar conversation thread sort order created recent",
   "7a075664aec261bd": "sidebar project folder preview rows visible threads count",
   "06e8b9e5545c4180": "sidebar status project view group conversations",

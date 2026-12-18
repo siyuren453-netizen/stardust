@@ -7551,20 +7551,6 @@
   "ad25ae072f65b934": "보관된 스레드 없음",
   "4e690f420bcbdb5d": "연결된 환경을 확인하는 중입니다.",
   "89d08a5be3347890": "보관된 스레드가 여기에 표시됩니다.",
-  "5d3ed45f43611ff4": [
-    {
-      "i": 1,
-      "k": "_gt_time_1",
-      "v": "rt"
-    },
-    " 보관됨 · ",
-    {
-      "i": 2,
-      "k": "_gt_time_2",
-      "v": "rt"
-    },
-    " 생성됨"
-  ],
   "ae85d885630b0e51": "{count, plural, other {범위 {count}개}}",
   "129431563dc043bc": "{label}: {scopes} 표시",
   "02df8efa1f3f4ba1": "호스팅된 앱 링크를 복사할 수 없습니다",
@@ -8873,16 +8859,12 @@
   "aee0fa9d6542a0e7": "Show issue lists and links from your issue trackers. While off, this computer also stops syncing issues.",
   "2ab325baee3ec9a3": "예약된 작업",
   "9bbb2fdeaffe1090": "Show scheduled tasks. While off, existing tasks are paused and kept.",
-  "0c7d3b3f4edd3ac2": "Switch the sidebar between status and project views.",
   "395d2551e33d310b": "Sidebar view: by project",
-  "ca5f3afad59a930a": "Choose the order of projects in the sidebar.",
   "6147d6fc04079525": "프로젝트 순서",
   "c0b0406e0cafa1d1": "마지막 사용자 메시지",
   "cb0775162a9b6419": "생성일",
   "62570d4bfe4ab517": "수동",
-  "f9e17893751ff13b": "Choose the order of conversations inside projects.",
   "63b00224a38d5f80": "Conversation order",
-  "179ecf0650df32fc": "Choose how many threads each project shows before expanding the list.",
   "8abc2c9bb334dfe8": "Visible thread count",
   "f079556d67367fe7": "폴더 스레드를 두 줄로 표시합니다. 첫 줄은 제목, 둘째 줄은 브랜치, 풀 리퀘스트, 에이전트입니다.",
   "ac1e5c94d1ad3c6a": "두 줄 폴더 행",
@@ -11836,7 +11818,6 @@
   "6751449c6188912d": "사용량 할당량 속도 제한 초기화 깨우기 복구 계속",
   "0aedae6a82c09429": "사용량 할당량 속도 제한 초기화 복구 계속",
   "85dbcfec2d41f534": "숨기기 접기 실행 중 모니터링 스레드 인박스 사이드바 선반 작업 중",
-  "7bae7f292ba031b5": "sidebar project sort order manual created recent",
   "031d27b2971618cb": "sidebar conversation thread sort order created recent",
   "7a075664aec261bd": "sidebar project folder preview rows visible threads count",
   "06e8b9e5545c4180": "sidebar status project view group conversations",

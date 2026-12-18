@@ -18,7 +18,6 @@ import {
   unlockNotificationAudio,
 } from "../../threadNotifications";
 import { Switch } from "../ui/switch";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { BarkPushSettings } from "./BarkPushSettings";
@@ -38,15 +37,6 @@ export function NotificationSettings() {
   const webPush = useWebPushState();
   const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
   const [requesting, setRequesting] = useState(false);
-
-  const pushBadge =
-    webPush.supportState === "supported"
-      ? webPush.subscribed
-        ? { variant: "success" as const, label: t("Status enabled") }
-        : { variant: "secondary" as const, label: t("Status disabled") }
-      : webPush.supportState === "ios-needs-home-screen"
-        ? { variant: "warning" as const, label: t("Status add to home screen") }
-        : { variant: "secondary" as const, label: t("Status unsupported") };
 
   const pushDescription =
     webPush.supportState === "ios-needs-home-screen"
@@ -181,14 +171,7 @@ export function NotificationSettings() {
         <SettingsRow
           id="mobile-web-push"
           devicePreference
-          title={
-            <span className="inline-flex flex-wrap items-center gap-2">
-              <span>{t("Mobile background push")}</span>
-              <Badge size="sm" variant={pushBadge.variant}>
-                {pushBadge.label}
-              </Badge>
-            </span>
-          }
+          title={t("Mobile background push")}
           description={pushDescription}
           status={
             pushStatusMessage ? (

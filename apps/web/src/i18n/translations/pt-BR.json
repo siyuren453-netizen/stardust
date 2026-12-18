@@ -7584,20 +7584,6 @@
   "ad25ae072f65b934": "Nenhuma thread arquivada",
   "4e690f420bcbdb5d": "Verificando os ambientes conectados.",
   "89d08a5be3347890": "As threads arquivadas aparecerão aqui.",
-  "5d3ed45f43611ff4": [
-    "Arquivada ",
-    {
-      "i": 1,
-      "k": "_gt_time_1",
-      "v": "rt"
-    },
-    " · Criada ",
-    {
-      "i": 2,
-      "k": "_gt_time_2",
-      "v": "rt"
-    }
-  ],
   "ae85d885630b0e51": "{count, plural, one {{count} escopo} other {{count} escopos}}",
   "129431563dc043bc": "{label}: mostrar {scopes}",
   "02df8efa1f3f4ba1": "Não foi possível copiar o link do app hospedado",
@@ -8912,16 +8898,12 @@
   "aee0fa9d6542a0e7": "Show issue lists and links from your issue trackers. While off, this computer also stops syncing issues.",
   "2ab325baee3ec9a3": "Tarefas agendadas",
   "9bbb2fdeaffe1090": "Show scheduled tasks. While off, existing tasks are paused and kept.",
-  "0c7d3b3f4edd3ac2": "Switch the sidebar between status and project views.",
   "395d2551e33d310b": "Sidebar view: by project",
-  "ca5f3afad59a930a": "Choose the order of projects in the sidebar.",
   "6147d6fc04079525": "Ordem dos projetos",
   "c0b0406e0cafa1d1": "Última mensagem do usuário",
   "cb0775162a9b6419": "Data de criação",
   "62570d4bfe4ab517": "Manual",
-  "f9e17893751ff13b": "Choose the order of conversations inside projects.",
   "63b00224a38d5f80": "Conversation order",
-  "179ecf0650df32fc": "Choose how many threads each project shows before expanding the list.",
   "8abc2c9bb334dfe8": "Visible thread count",
   "f079556d67367fe7": "Mostra as threads das pastas em duas linhas: o título e, abaixo, o branch, o pull request e o agente.",
   "ac1e5c94d1ad3c6a": "Linhas de pasta em duas linhas",
@@ -11889,7 +11871,6 @@
   "6751449c6188912d": "uso cota limite de taxa redefinir despertar recuperar continuar",
   "0aedae6a82c09429": "uso cota limite de taxa redefinir recuperar continuar",
   "85dbcfec2d41f534": "ocultar agrupar em execução monitoramento threads caixa de entrada barra lateral prateleira",
-  "7bae7f292ba031b5": "sidebar project sort order manual created recent",
   "031d27b2971618cb": "sidebar conversation thread sort order created recent",
   "7a075664aec261bd": "sidebar project folder preview rows visible threads count",
   "06e8b9e5545c4180": "sidebar status project view group conversations",

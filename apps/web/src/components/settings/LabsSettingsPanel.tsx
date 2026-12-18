@@ -6,7 +6,6 @@ import {
   AgentFeedbackMode,
   MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
   MIN_SIDEBAR_THREAD_PREVIEW_COUNT,
-  SidebarProjectSortOrder,
   SidebarThreadSortOrder,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
@@ -44,7 +43,6 @@ export function LabsSettingsPanel() {
       <SettingsSection id="beta" title={gt("Beta")}>
         <BoringSidebarRow />
         <BoringSidebarMultilineRow />
-        <SidebarProjectSortRow />
         <SidebarThreadSortRow />
         <SidebarVisibleThreadsRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
@@ -52,7 +50,7 @@ export function LabsSettingsPanel() {
         <LinkedEnvironmentsRow />
       </SettingsSection>
       <SettingsSection id="optional-features" title={gt("Optional features")}>
-        <p className="px-1 pb-2 text-sm text-muted-foreground">
+        <p className="px-3 py-3 text-stardust-body text-muted-foreground sm:px-4">
           {gt(
             "Off by default. Turning one on brings its entries back; turning it off only hides them and keeps your data.",
           )}
@@ -101,7 +99,6 @@ function BoringSidebarRow() {
     <SettingsRow
       {...searchableSetting("boring-sidebar")}
       devicePreference
-      description={gt("Switch the sidebar between status and project views.")}
       control={
         <Switch
           checked={settings.boringSidebarEnabled}
@@ -113,54 +110,17 @@ function BoringSidebarRow() {
   );
 }
 
-function SidebarProjectSortRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      {...searchableSetting("sidebar-project-sort")}
-      devicePreference
-      description={gt("Choose the order of projects in the sidebar.")}
-      control={
-        <Select
-          value={settings.sidebarProjectSortOrder}
-          onValueChange={(value) => {
-            if (SidebarProjectSortOrder.literals.includes(value as never))
-              updateSettings({ sidebarProjectSortOrder: value as never });
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={gt("Project order")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup align="end">
-            {SidebarProjectSortOrder.literals.map((value) => (
-              <SelectItem key={value} value={value}>
-                {value === "updated_at"
-                  ? gt("Last user message")
-                  : value === "created_at"
-                    ? gt("Created at")
-                    : gt("Manual")}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-      }
-    />
-  );
-}
-
 function SidebarThreadSortRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+  const sortLabel = (value: SidebarThreadSortOrder) =>
+    value === "updated_at" ? gt("Last user message") : gt("Created at");
   return (
     <SettingsRow
       {...searchableSetting("sidebar-thread-sort")}
       devicePreference
-      description={gt("Choose the order of conversations inside projects.")}
       control={
         <Select
           value={settings.sidebarThreadSortOrder}
@@ -170,12 +130,12 @@ function SidebarThreadSortRow() {
           }}
         >
           <SelectTrigger size="sm" aria-label={gt("Conversation order")}>
-            <SelectValue />
+            <SelectValue>{sortLabel(settings.sidebarThreadSortOrder)}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end">
             {SidebarThreadSortOrder.literals.map((value) => (
               <SelectItem key={value} value={value}>
-                {value === "updated_at" ? gt("Last user message") : gt("Created at")}
+                {sortLabel(value)}
               </SelectItem>
             ))}
           </SelectPopup>
@@ -194,7 +154,6 @@ function SidebarVisibleThreadsRow() {
     <SettingsRow
       {...searchableSetting("sidebar-visible-threads")}
       devicePreference
-      description={gt("Choose how many threads each project shows before expanding the list.")}
       control={
         <NumberField
           aria-label={gt("Visible thread count")}
@@ -371,9 +330,7 @@ function OptionalFeatureRow({
           aria-label={label}
         />
       }
-    >
-      {label}
-    </SettingsRow>
+    />
   );
 }
 

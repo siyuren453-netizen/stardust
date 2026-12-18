@@ -5,6 +5,7 @@ import { useUiText } from "../../i18n/useUiText";
 import { humanizeModelSlug } from "~/lib/humanizeModelSlug";
 import { AgentStatusMark, AgentStatusRing } from "../shell/AgentStatusMark";
 import { PageTopBar } from "../shell/PageTopBar";
+import { getProjectDisplayTitle } from "../../i18n/projectTitle";
 import { WorkspaceList, WorkspaceRow, WorkspaceTag } from "../shell/WorkspaceList";
 import { uiText } from "~/i18n";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -947,7 +948,9 @@ function ScheduledTaskRow({
       title={
         <span className="flex flex-wrap items-center gap-2">
           <span>{task.title}</span>
-          {project ? <WorkspaceTag>{project.title}</WorkspaceTag> : null}
+          {project ? (
+            <WorkspaceTag>{getProjectDisplayTitle(project, uiText("No project"))}</WorkspaceTag>
+          ) : null}
         </span>
       }
       detail={
@@ -2009,8 +2012,14 @@ function ScheduledTaskEditorForm({
                 </SelectTrigger>
                 <SelectPopup>
                   {projects.map((project) => (
-                    <SelectItem key={project.id} value={project.id} label={project.title}>
-                      <span className="block truncate">{project.title}</span>
+                    <SelectItem
+                      key={project.id}
+                      value={project.id}
+                      label={getProjectDisplayTitle(project, uiText("No project"))}
+                    >
+                      <span className="block truncate">
+                        {getProjectDisplayTitle(project, uiText("No project"))}
+                      </span>
                       {allProjects.some(
                         (other) =>
                           other.title === project.title &&

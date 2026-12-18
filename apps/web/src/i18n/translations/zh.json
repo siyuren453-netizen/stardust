@@ -7599,20 +7599,6 @@
   "ad25ae072f65b934": "没有已归档会话",
   "4e690f420bcbdb5d": "正在检查已连接的环境。",
   "89d08a5be3347890": "已归档会话将显示在这里。",
-  "5d3ed45f43611ff4": [
-    "归档于 ",
-    {
-      "i": 1,
-      "k": "_gt_time_1",
-      "v": "rt"
-    },
-    " · 创建于 ",
-    {
-      "i": 2,
-      "k": "_gt_time_2",
-      "v": "rt"
-    }
-  ],
   "ae85d885630b0e51": "{count, plural, other {{count} 个范围}}",
   "129431563dc043bc": "{label}：显示 {scopes}",
   "02df8efa1f3f4ba1": "无法复制托管版应用链接",
@@ -8930,16 +8916,12 @@
   "aee0fa9d6542a0e7": "显示议题列表和关联。关闭后，这台电脑也不再同步议题。",
   "2ab325baee3ec9a3": "定时任务",
   "9bbb2fdeaffe1090": "显示定时任务。关闭后，已有的定时任务会暂停，不会删除。",
-  "0c7d3b3f4edd3ac2": "Switch the sidebar between status and project views.",
   "395d2551e33d310b": "Sidebar view: by project",
-  "ca5f3afad59a930a": "Choose the order of projects in the sidebar.",
   "6147d6fc04079525": "项目排序",
   "c0b0406e0cafa1d1": "最后一条用户消息",
   "cb0775162a9b6419": "创建时间",
   "62570d4bfe4ab517": "手动",
-  "f9e17893751ff13b": "Choose the order of conversations inside projects.",
   "63b00224a38d5f80": "Conversation order",
-  "179ecf0650df32fc": "Choose how many threads each project shows before expanding the list.",
   "8abc2c9bb334dfe8": "Visible thread count",
   "f079556d67367fe7": "分两行显示文件夹内的会话：第一行显示标题，第二行显示分支、pull request 和智能体。",
   "ac1e5c94d1ad3c6a": "双行文件夹列表",
@@ -11914,7 +11896,6 @@
   "6751449c6188912d": "用量 配额 速率限制 重置 唤醒 恢复 继续",
   "0aedae6a82c09429": "用量 配额 速率限制 重置 恢复 继续",
   "85dbcfec2d41f534": "隐藏 收起 运行中 监控中 会话 收件箱 侧边栏 分组",
-  "7bae7f292ba031b5": "sidebar project sort order manual created recent",
   "031d27b2971618cb": "sidebar conversation thread sort order created recent",
   "7a075664aec261bd": "sidebar project folder preview rows visible threads count",
   "06e8b9e5545c4180": "sidebar status project view group conversations",
