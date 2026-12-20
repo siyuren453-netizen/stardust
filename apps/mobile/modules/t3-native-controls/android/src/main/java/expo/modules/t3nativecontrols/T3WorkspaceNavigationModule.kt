@@ -70,6 +70,7 @@ class T3WorkspaceNavigationModule : Module() {
     Name("T3WorkspaceNavigation")
     View(T3WorkspaceNavigationView::class) {
       Prop("transferUnread") { view: T3WorkspaceNavigationView, value: Int -> view.transferUnread = value }
+      Prop("mailUnread") { view: T3WorkspaceNavigationView, value: Int -> view.mailUnread = value }
       Prop("attentionCount") { view: T3WorkspaceNavigationView, value: Int -> view.attentionCount = value }
       Prop("tabs") { view: T3WorkspaceNavigationView, value: List<String> -> view.tabs = value }
       Prop("tabTitles") { view: T3WorkspaceNavigationView, value: Map<String, String> ->
@@ -146,6 +147,7 @@ class T3WorkspaceNavigationView(
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
   var transferUnread by mutableStateOf(0)
+  var mailUnread by mutableStateOf(0)
   var attentionCount by mutableStateOf(0)
   var selectedTab by mutableStateOf("threads")
   var rail by mutableStateOf(false)
@@ -437,6 +439,7 @@ class T3WorkspaceNavigationView(
     "assistants" -> "助手"
     "aiGuard" -> "守卫"
     "fileTransfer" -> "Transfer"
+    "mail" -> "邮箱"
     "pullRequests" -> "Pulls"
     "issues" -> "Issues"
     "workflows" -> "Workflows"
@@ -454,6 +457,8 @@ class T3WorkspaceNavigationView(
         androidx.compose.material3.Badge { Text(attentionCount.toString()) }
       } else if (tab == "fileTransfer" && transferUnread > 0) {
         androidx.compose.material3.Badge { Text(transferUnread.toString()) }
+      } else if (tab == "mail" && mailUnread > 0) {
+        androidx.compose.material3.Badge { Text(mailUnread.toString()) }
       }
     }) { Icon(tabIconPainter(tab), contentDescription = null, modifier = modifier, tint = tint) }
   }
@@ -465,6 +470,7 @@ class T3WorkspaceNavigationView(
       "assistants" -> R.drawable.t3_assistants
       "aiGuard" -> R.drawable.t3_ai_guard
       "fileTransfer" -> R.drawable.t3_file_transfer
+      "mail" -> android.R.drawable.ic_dialog_email
       "pullRequests" -> R.drawable.t3_pull_requests
       "issues" -> R.drawable.t3_issues
       "workflows" -> R.drawable.t3_workflows

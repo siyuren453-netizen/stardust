@@ -49,6 +49,7 @@ const SETTINGS_SEARCH_TERMS = {
     "tailscale",
   ],
   FileTransfer: ["文件互传", "互传", "传文件", "电脑文件", "下载", "transfer", "file", "clipboard"],
+  Mail: ["邮箱", "邮件", "mail", "email"],
   SystemMetrics: [
     "电脑性能",
     "性能",
@@ -273,6 +274,7 @@ const SETTINGS_SEARCH_TERMS = {
     | "aiGuard"
     | "account"
     | "FileTransfer"
+    | "Mail"
     | "SystemMetrics",
     readonly string[]
   >

@@ -1,4 +1,5 @@
 import { maskAccountEmail } from "../../custom/guardAccountStatus";
+import { useMailButlerUnreadCount } from "../../custom/useMailButlerBadge";
 import Constants from "expo-constants";
 import { openMobileReleaseNotes } from "../updates/mobileReleaseNotes";
 import { HomeGlimmerQuotaSummary } from "../home/HomeGlimmerQuotaCard";
@@ -26,7 +27,7 @@ import {
 } from "../../components/ui/ScreenScrollView";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
-import { useNavigation, useNavigationState } from "@react-navigation/native";
+import { StackActions, useNavigation, useNavigationState } from "@react-navigation/native";
 import { use, useSyncExternalStore, type ComponentProps } from "react";
 import { View } from "react-native";
 
@@ -272,6 +273,7 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   const primaryTabs = enabled.slice(0, PRIMARY_TAB_COUNT);
   const selectTab = useSelectWorkspaceTab();
   const usageInBar = primaryTabs.includes("usage");
+  const mailUnread = useMailButlerUnreadCount(screenActive);
   const openUsage = () =>
     usageInBar ? selectTab("usage") : pushSettings(navigation, "SettingsUsage");
   const usageLabel = gt("Quota", { $context: "navigation tab, provider usage limits" });
@@ -304,6 +306,17 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
             primaryTabs.includes("fileTransfer")
               ? selectTab("fileTransfer")
               : navigation.navigate("FileTransfer"),
+        },
+        {
+          id: "Mail",
+          icon: NAVIGATION_TAB_ICONS.mail,
+          label: gt("Mail", { $context: "navigation tab, mail client" }),
+          value: mailUnread > 0 ? gt("{count} unread", { count: mailUnread }) : undefined,
+          valuePosition: "below",
+          onPress: () =>
+            primaryTabs.includes("mail")
+              ? selectTab("mail")
+              : navigation.dispatch(StackActions.push("Mail")),
         },
         {
           id: "SystemMetrics",
@@ -489,7 +502,11 @@ function useOverflowRows(
   const m = useMessages();
   const tabs = [...new Set([...enabled.slice(PRIMARY_TAB_COUNT), ...searchableTabs])].filter(
     (tab) =>
-      tab !== "aiGuard" && tab !== "fileTransfer" && tab !== "systemMetrics" && tab !== "usage",
+      tab !== "aiGuard" &&
+      tab !== "fileTransfer" &&
+      tab !== "mail" &&
+      tab !== "systemMetrics" &&
+      tab !== "usage",
   );
   const selectTab = useSelectWorkspaceTab();
   return tabs.map((tab) => ({

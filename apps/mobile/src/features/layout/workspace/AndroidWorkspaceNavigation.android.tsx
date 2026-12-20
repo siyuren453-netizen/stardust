@@ -1,4 +1,3 @@
-import { useWorkspaceTabBadges } from "./useWorkspaceTabBadges";
 import { NAVIGATION_TAB_LABELS, primaryNavigation } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -27,7 +26,7 @@ import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
-import { useWorkspaceTabs } from "./WorkspaceTabsContext";
+import { useWorkspaceTabBadges, useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
 
 // Matches RAIL_WIDTH in the native rail.
@@ -39,6 +38,7 @@ interface NativeNavigationProps extends ViewProps {
   readonly tabs: readonly string[];
   readonly attentionCount: number;
   readonly transferUnread: number;
+  readonly mailUnread: number;
   readonly tabTitles: Readonly<Record<string, string>>;
   readonly expandedTabTitles: Readonly<Record<string, string>>;
   readonly newThreadTitle: string;
@@ -109,7 +109,11 @@ export function AndroidWorkspaceNavigation(props: {
     rail ? 5 : undefined,
   );
   const tabs = [...primary.tabs, "settings" as const];
-  const { threads: attentionCount, fileTransfer: transferUnread } = useWorkspaceTabBadges(tabs);
+  const {
+    threads: attentionCount,
+    fileTransfer: transferUnread,
+    mail: mailUnread,
+  } = useWorkspaceTabBadges(tabs);
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating, themeId);
   const actionBgColor = colors["--color-primary"];
@@ -141,6 +145,7 @@ export function AndroidWorkspaceNavigation(props: {
         tabs={tabs}
         attentionCount={attentionCount}
         transferUnread={transferUnread}
+        mailUnread={mailUnread}
         tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
         expandedTabTitles={{ pullRequests: gt("Pull requests") }}
         newThreadTitle={gt("New thread")}

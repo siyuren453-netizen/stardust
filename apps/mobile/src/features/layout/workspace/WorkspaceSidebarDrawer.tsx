@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRenderItemProps } from "@legendapp/list/react-native";
-import { CommonActions, useNavigation } from "@react-navigation/native";
+import { CommonActions, StackActions, useNavigation } from "@react-navigation/native";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { scopeProject, scopeThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as Haptics from "expo-haptics";
@@ -38,6 +38,7 @@ import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { GlimmerBrandStar, NeutralStatusMark } from "../../../components/ui/NeutralStatusMark";
 import { useUnreadFileTransferCount } from "../../../custom/useFileTransferBadge";
+import { useMailButlerUnreadCount } from "../../../custom/useMailButlerBadge";
 import { useReduceMotionEnabled } from "../../../lib/appState";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { useHardwareBack } from "../../../lib/backHandler";
@@ -74,6 +75,13 @@ import {
   type DrawerThreadItem,
 } from "./workspace-drawer-model";
 import { useWorkspaceDrawer } from "./WorkspaceDrawerContext";
+
+const PRIMARY_ENTRIES = [
+  DRAWER_PRIMARY_ENTRIES[0],
+  { id: "mail", icon: "envelope.badge" },
+  ...DRAWER_PRIMARY_ENTRIES.slice(1),
+] as const;
+type SidebarEntryId = DrawerEntryId | (typeof PRIMARY_ENTRIES)[number]["id"];
 
 const DRAWER_MAX_WIDTH = 324;
 const DRAWER_EASE = Easing.bezier(0.22, 1, 0.36, 1);
@@ -292,6 +300,7 @@ export function WorkspaceSidebarContent(props: {
   const { environments } = useEnvironments();
   const moreEntries = drawerMoreEntries(connectedFeatures(environments));
   const hasUnreadTransfer = useUnreadFileTransferCount(true);
+  const mailUnread = useMailButlerUnreadCount(true);
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
@@ -385,7 +394,7 @@ export function WorkspaceSidebarContent(props: {
     });
   };
 
-  const handleOpenEntry = (entryId: DrawerEntryId) => {
+  const handleOpenEntry = (entryId: SidebarEntryId) => {
     navigateAndClose(() => {
       switch (entryId) {
         case "discussionRoom":
@@ -411,6 +420,13 @@ export function WorkspaceSidebarContent(props: {
             "FileTransfer",
             primaryEnvironmentId ? { environmentId: String(primaryEnvironmentId) } : undefined,
           );
+          return;
+        case "mail":
+          if (primaryTabs.includes("mail")) {
+            selectTab("mail");
+            return;
+          }
+          navigation.dispatch(StackActions.push("Mail"));
           return;
         case "scheduledTasks":
           openSettings(navigation, "SettingsScheduledTasks");
@@ -450,7 +466,7 @@ export function WorkspaceSidebarContent(props: {
     });
   };
 
-  const entryLabelOf = (entryId: DrawerEntryId): string => {
+  const entryLabelOf = (entryId: SidebarEntryId): string => {
     switch (entryId) {
       case "discussionRoom":
         return gt("Group chat", { $context: "mobile drawer more tile" });
@@ -460,6 +476,8 @@ export function WorkspaceSidebarContent(props: {
         return gt("Guard", { $context: "AI account guard navigation tab" });
       case "fileTransfer":
         return gt("Transfer", { $context: "mobile drawer more tile" });
+      case "mail":
+        return gt("Mail", { $context: "navigation tab, mail client" });
       case "scheduledTasks":
         return gt("Schedule", { $context: "mobile drawer more tile" });
       case "workflows":
@@ -832,12 +850,16 @@ export function WorkspaceSidebarContent(props: {
           </View>
         </Pressable>
 
-        {DRAWER_PRIMARY_ENTRIES.map(({ id: entryId, icon }) => (
+        {PRIMARY_ENTRIES.map(({ id: entryId, icon }) => (
           <Pressable
             key={entryId}
             testID={`drawer-nav-${entryId}`}
             accessibilityRole="button"
-            accessibilityLabel={entryLabelOf(entryId)}
+            accessibilityLabel={
+              entryId === "mail" && mailUnread > 0
+                ? `${entryLabelOf(entryId)}, ${gt("{count} unread", { count: mailUnread })}`
+                : entryLabelOf(entryId)
+            }
             onPress={() => handleOpenEntry(entryId)}
             style={({ pressed }) => ({
               minHeight: 44,
@@ -855,6 +877,30 @@ export function WorkspaceSidebarContent(props: {
             </Text>
             {entryId === "fileTransfer" && hasUnreadTransfer ? (
               <NeutralStatusMark kind="unread" appearance={themeAppearance} size={10} />
+            ) : null}
+            {entryId === "mail" && mailUnread > 0 ? (
+              <View
+                style={{
+                  marginLeft: "auto",
+                  minWidth: 22,
+                  minHeight: 22,
+                  paddingHorizontal: 7,
+                  borderRadius: 9999,
+                  backgroundColor: tokens.inv,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text
+                  maxFontSizeMultiplier={1.25}
+                  style={[
+                    GLIMMER_TABULAR_NUM_STYLE,
+                    { fontSize: 12, fontWeight: "600", color: tokens.invInk },
+                  ]}
+                >
+                  {mailUnread}
+                </Text>
+              </View>
             ) : null}
           </Pressable>
         ))}

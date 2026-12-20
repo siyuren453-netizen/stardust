@@ -35,6 +35,7 @@ export function buildSettingsListSections<TRow extends { readonly id: string }>(
     });
   const computers = take("SettingsEnvironments", "SettingsPhoneLocalControl");
   const tools = take(
+    "Mail",
     "FileTransfer",
     "SystemMetrics",
     "SettingsScheduledTasks",

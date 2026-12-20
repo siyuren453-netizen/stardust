@@ -56,6 +56,7 @@ import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRo
 import { AssistantChatRouteScreen } from "./features/assistants/AssistantChatRouteScreen";
 import { AssistantHubRouteScreen } from "./features/assistants/AssistantHubRouteScreen";
 import { FileTransferRouteScreen } from "./features/transfer/FileTransferRouteScreen";
+import { MailRouteScreen } from "./features/mail/MailRouteScreen";
 import { SystemMetricsRouteScreen } from "./features/metrics/SystemMetricsRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
@@ -225,6 +226,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   AssistantHub: msg("Assistants", { $context: "navigation tab, AI assistants" }),
   AssistantChat: msg("Assistants", { $context: "navigation tab, AI assistants" }),
   FileTransfer: msg("File Transfer"),
+  Mail: msg("Mail", { $context: "navigation tab, mail client" }),
   SystemMetrics: msg("System Metrics"),
   SettingsQuotaPool: msg("Smart Quota Pool & Fallback"),
   SettingsPhoneLocalControl: msg("On-Device & Phone Control"),
@@ -728,6 +730,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     FileTransfer: createNativeStackScreen({
       screen: FileTransferRouteScreen,
       linking: "file-transfer",
+      options: pageRoute(),
+    }),
+    Mail: createNativeStackScreen({
+      screen: MailRouteScreen,
+      linking: "mail",
       options: pageRoute(),
     }),
     SystemMetrics: createNativeStackScreen({

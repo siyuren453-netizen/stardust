@@ -13,12 +13,13 @@ const TITLES = {
 };
 
 describe("buildSettingsListSections", () => {
-  it("places SystemMetrics right after FileTransfer in tools and omits it from connections", () => {
+  it("places Mail alongside File Transfer and System Metrics in tools", () => {
     const sections = buildSettingsListSections({
       query: "",
       primaryTabs: [],
       connections: [
         { id: "FileTransfer" },
+        { id: "Mail" },
         { id: "account" },
         { id: "SettingsEnvironments" },
         { id: "SystemMetrics" },
@@ -48,6 +49,7 @@ describe("buildSettingsListSections", () => {
     const connections = sections.find((section) => section.title === TITLES.computers);
 
     expect(tools?.rows.map((row) => row.id)).toEqual([
+      "Mail",
       "FileTransfer",
       "SystemMetrics",
       "SettingsScheduledTasks",
@@ -59,6 +61,20 @@ describe("buildSettingsListSections", () => {
         .filter((section) => section.title !== TITLES.tools)
         .flatMap((section) => section.rows.map((row) => row.id)),
     ).not.toContain("SystemMetrics");
+  });
+
+  it.each(["邮箱", "邮件", "mail", "email"])("finds the pinned Mail tool via %s", (query) => {
+    const sections = buildSettingsListSections({
+      query,
+      primaryTabs: ["mail"],
+      connections: [{ id: "Mail", label: "Mail" }],
+      overflowRows: [],
+      indexSections: [],
+      titles: TITLES,
+    });
+    expect(filterSettingsSections(sections, query, connectedFeatures([]))).toEqual([
+      { title: TITLES.tools, rows: [{ id: "Mail", label: "Mail" }] },
+    ]);
   });
 
   it("keeps quota visible without a cloud account and finds pinned guard and quota", () => {

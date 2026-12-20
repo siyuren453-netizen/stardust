@@ -35,6 +35,7 @@ export const NAVIGATION_TAB_ICONS = {
   usage: "chart.bar.xaxis",
   aiGuard: "checkmark.shield",
   fileTransfer: "arrow.left.arrow.right",
+  mail: "envelope.badge",
   systemMetrics: "desktopcomputer",
 } as const satisfies Readonly<Record<NavigationTab, AppSymbolName>>;
 

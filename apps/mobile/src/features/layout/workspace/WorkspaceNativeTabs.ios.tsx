@@ -1,4 +1,3 @@
-import { useWorkspaceTabBadges } from "./useWorkspaceTabBadges";
 import { useGT, useMessages } from "gt-react-native";
 import {
   WORKSPACE_TAB_LABELS,
@@ -17,7 +16,11 @@ import {
 import { View, type NativeSyntheticEvent } from "react-native";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
-import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
+import {
+  WorkspaceTabsContext,
+  useWorkspaceTabBadges,
+  useWorkspaceTabs,
+} from "./WorkspaceTabsContext";
 import { PRIMARY_TAB_COUNT, type NavigationTab } from "./navigation-tab-order";
 import {
   NATIVE_WORKSPACE_TAB_SLOTS,
@@ -149,8 +152,11 @@ export function WorkspaceNativeTabs(props: {
   const workspace = useWorkspaceTabs()!;
   const order = useEnabledNavigationTabs();
   const primaryTabs = order.slice(0, PRIMARY_TAB_COUNT);
-  const { threads: pendingCount, fileTransfer: transferUnread } =
-    useWorkspaceTabBadges(primaryTabs);
+  const {
+    threads: pendingCount,
+    fileTransfer: transferUnread,
+    mail: mailUnread,
+  } = useWorkspaceTabBadges(primaryTabs);
   const overflow = order[PRIMARY_TAB_COUNT];
   const selectTab = useSelectWorkspaceTab();
   const [provenance, setProvenance] = useState(0);
@@ -243,7 +249,9 @@ export function WorkspaceNativeTabs(props: {
                     ? String(pendingCount)
                     : !settings && tab === "fileTransfer" && transferUnread > 0
                       ? String(transferUnread)
-                      : undefined
+                      : !settings && tab === "mail" && mailUnread > 0
+                        ? String(mailUnread)
+                        : undefined
                 }
                 tabBarItemAccessibilityLabel={
                   settings
@@ -284,14 +292,16 @@ export function WorkspaceNativeTabs(props: {
                                   type: "sfSymbol",
                                   name: "arrow.left.arrow.right.circle.fill",
                                 }
-                              : tab === "systemMetrics"
-                                ? { type: "sfSymbol", name: "cpu.fill" }
-                                : tab === "workflows"
-                                  ? {
-                                      type: "sfSymbol",
-                                      name: "point.3.filled.connected.trianglepath.dotted",
-                                    }
-                                  : undefined,
+                              : tab === "mail"
+                                ? { type: "sfSymbol", name: "envelope.badge.fill" }
+                                : tab === "systemMetrics"
+                                  ? { type: "sfSymbol", name: "cpu.fill" }
+                                  : tab === "workflows"
+                                    ? {
+                                        type: "sfSymbol",
+                                        name: "point.3.filled.connected.trianglepath.dotted",
+                                      }
+                                    : undefined,
                   overrideScrollViewContentInsetAdjustmentBehavior: false,
                 }}
               >

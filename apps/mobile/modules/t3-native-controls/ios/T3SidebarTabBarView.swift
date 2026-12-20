@@ -170,13 +170,13 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     let iconBundle = Bundle(for: Self.self).url(forResource: "T3NativeControlIcons", withExtension: "bundle").flatMap(Bundle.init(url:))
     let pullRequestIcon = UIImage(named: "pull-request", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let labels = [
-      "threads": "Chats", "assistants": "助手", "aiGuard": "守卫", "fileTransfer": "Transfer", "pullRequests": "PRs",
+      "threads": "Chats", "assistants": "助手", "aiGuard": "守卫", "fileTransfer": "Transfer", "mail": "邮箱", "pullRequests": "PRs",
       "issues": "Issues", "workflows": "Workflows", "usage": "Usage", "settings": "Settings",
     ]
     let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let symbols = [
       "threads": "text.bubble", "assistants": "sparkles", "aiGuard": "checkmark.shield", "fileTransfer": "arrow.left.arrow.right",
-      "workflows": "point.3.connected.trianglepath.dotted", "usage": "chart.bar.xaxis",
+      "workflows": "point.3.connected.trianglepath.dotted", "usage": "chart.bar.xaxis", "mail": "envelope",
       "settings": "gearshape",
     ]
     for (tab, label) in labels {
@@ -187,6 +187,7 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
       if tab == "threads" { item.selectedImage = tabIcon(UIImage(systemName: "text.bubble.fill")) }
       if tab == "aiGuard" { item.selectedImage = tabIcon(UIImage(systemName: "checkmark.shield.fill")) }
       if tab == "fileTransfer" { item.selectedImage = tabIcon(UIImage(systemName: "arrow.left.arrow.right.circle.fill")) }
+      if tab == "mail" { item.selectedImage = tabIcon(UIImage(systemName: "envelope.fill")) }
       if tab == "settings" { item.selectedImage = tabIcon(UIImage(systemName: "gearshape.fill")) }
       itemsByTab[tab] = item
     }

@@ -8,6 +8,7 @@ export const NAVIGATION_TAB_ORDER = [
   "usage",
   "aiGuard",
   "fileTransfer",
+  "mail",
   "pullRequests",
   "issues",
   "systemMetrics",
@@ -24,6 +25,7 @@ export const DEFAULT_HIDDEN_NAVIGATION_TABS = [
 const JS_ONLY_NATIVE_DOCK_TABS = new Set<NavigationTab>([
   "aiGuard",
   "fileTransfer",
+  "mail",
   "systemMetrics",
 ]);
 
@@ -68,6 +70,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string>> = {
   fileTransfer: msg("Transfer", {
     $context: "navigation tab, phone and computer file transfer",
   }),
+  mail: msg("Mail", { $context: "navigation tab, mail client" }),
   systemMetrics: msg("System Metrics"),
 };
 

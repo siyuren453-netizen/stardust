@@ -10,9 +10,11 @@ const mockSelectTab = vi.fn();
 const mockSelectDetail = vi.fn();
 const mockStartNewTask = vi.fn();
 const mockOpenSettings = vi.fn();
+const mailBadge = vi.hoisted(() => ({ count: 0, pinned: false }));
 
 vi.mock("@react-navigation/native", () => ({
   CommonActions: { navigate: (payload: unknown) => ({ type: "NAV", payload }) },
+  StackActions: { push: (name: string) => ({ type: "PUSH", payload: { name } }) },
   useRoute: () => ({ key: "tool" }),
   useNavigationState: (selector: (state: object) => unknown) =>
     selector({
@@ -162,6 +164,9 @@ vi.mock("../../../components/ui/NeutralStatusMark", () => ({
 vi.mock("../../../custom/useFileTransferBadge", () => ({
   useUnreadFileTransferCount: () => false,
 }));
+vi.mock("../../../custom/useMailButlerBadge", () => ({
+  useMailButlerUnreadCount: () => mailBadge.count,
+}));
 vi.mock("../../../lib/appState", () => ({ useReduceMotionEnabled: () => true }));
 vi.mock("../../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../../lib/clock", () => ({
@@ -304,7 +309,12 @@ vi.mock("./navigation-tabs", async () => {
   const { NAVIGATION_TAB_LABELS } = await import("./navigation-tab-order");
   return {
     WORKSPACE_TAB_LABELS: NAVIGATION_TAB_LABELS,
-    usePrimaryWorkspaceTabs: () => ["fileTransfer", "usage", "aiGuard"],
+    usePrimaryWorkspaceTabs: () => [
+      "fileTransfer",
+      "usage",
+      "aiGuard",
+      ...(mailBadge.pinned ? ["mail"] : []),
+    ],
   };
 });
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
@@ -370,6 +380,7 @@ function expectPrimaryNavigation(container: HTMLElement) {
     "drawer-nav-overview",
     "drawer-nav-assistants",
     "drawer-nav-fileTransfer",
+    "drawer-nav-mail",
     "drawer-nav-usage",
     "drawer-nav-aiGuard",
     "drawer-nav-more-toggle",
@@ -377,6 +388,29 @@ function expectPrimaryNavigation(container: HTMLElement) {
 }
 
 describe("WorkspaceSidebarDrawer", () => {
+  it.each([false, true])("shows unread mail and routes to it when pinned is %s", (pinned) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    mailBadge.count = 3;
+    mailBadge.pinned = pinned;
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      act(() => root.render(<WorkspaceSidebarContent mode="pinned" />));
+      const mail = container.querySelector<HTMLButtonElement>('[data-testid="drawer-nav-mail"]')!;
+      expect(mail.textContent).toBe("Mail3");
+      expect(mail.getAttribute("aria-label")).toBe("Mail, 3 unread");
+      act(() => mail.click());
+      if (pinned) expect(mockSelectTab).toHaveBeenLastCalledWith("mail");
+      else
+        expect(mockDispatch).toHaveBeenLastCalledWith({ type: "PUSH", payload: { name: "Mail" } });
+    } finally {
+      act(() => root.unmount());
+      mailBadge.count = 0;
+      mailBadge.pinned = false;
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps primary navigation visible in the drawer and pinned sidebar and supports archived sessions", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");

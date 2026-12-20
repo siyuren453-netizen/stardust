@@ -1,6 +1,7 @@
 import { Activity, use } from "react";
 import { AiGuardTool } from "../../../custom/AiGuardTool";
 import { FileTransferTool } from "../../transfer/FileTransferRouteScreen";
+import { MailTool } from "../../mail/MailRouteScreen";
 import { SystemMetricsTool } from "../../metrics/SystemMetricsRouteScreen";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
@@ -23,6 +24,10 @@ export function WorkspaceExtraTab(props: { tab: SinglePageWorkspaceTab }) {
       ) : props.tab === "fileTransfer" ? (
         <Activity mode={active ? "visible" : "hidden"}>
           <FileTransferTool />
+        </Activity>
+      ) : props.tab === "mail" ? (
+        <Activity mode={active ? "visible" : "hidden"}>
+          <MailTool active={active} />
         </Activity>
       ) : props.tab === "systemMetrics" ? (
         <Activity mode={active ? "visible" : "hidden"}>

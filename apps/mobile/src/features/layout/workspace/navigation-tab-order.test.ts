@@ -74,6 +74,7 @@ describe("navigation tab order", () => {
       "assistants",
       "aiGuard",
       "fileTransfer",
+      "mail",
       "pullRequests",
       "issues",
       "systemMetrics",
@@ -106,11 +107,20 @@ describe("navigation tab order", () => {
   it("selects Me for settings and overflow destinations", () => {
     const { enabled } = workspaceNavigationTabs(undefined, "threads", off);
     expect(DEFAULT_HIDDEN_NAVIGATION_TABS).toEqual(["systemMetrics"]);
-    expect(enabled.slice(PRIMARY_TAB_COUNT), guard).toEqual(["fileTransfer"]);
+    expect(enabled.slice(PRIMARY_TAB_COUNT), guard).toEqual(["fileTransfer", "mail"]);
     expect(primaryNavigation(enabled, "threads", true).selected).toBe("settings");
     expect(primaryNavigation(enabled, "fileTransfer", false).selected).toBe("settings");
     expect(primaryNavigation(enabled, "aiGuard", false).selected).toBe("aiGuard");
     expect(primaryNavigation(enabled, "usage", false, 2).selected).toBe("settings");
+  });
+
+  it("lets users pin Mail and uses the native tab host for its icon", () => {
+    const workspaceTabOrder = moveNavigationTab(undefined, "mail", 2);
+    const { enabled } = workspaceNavigationTabs({ workspaceTabOrder }, "mail", off);
+    const primary = primaryNavigation(enabled, "mail", false);
+    expect(primary.tabs).toEqual(["threads", "assistants", "mail", "usage"]);
+    expect(primary.selected).toBe("mail");
+    expect(usesJsOnlyNativeDockTab(["threads", "assistants", "mail", "usage"])).toBe(true);
   });
 
   it("lets users enable systemMetrics from default hidden state and pin it to the primary bar", () => {

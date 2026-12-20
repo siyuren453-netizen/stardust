@@ -60,10 +60,12 @@ describe("workspace root navigation", () => {
     expect(workspaceUsesColumns("usage")).toBe(false);
     expect(workspaceUsesColumns("workflows")).toBe(false);
     expect(workspaceUsesColumns("fileTransfer")).toBe(false);
+    expect(workspaceUsesColumns("mail")).toBe(false);
     expect(workspaceUsesColumns("systemMetrics")).toBe(false);
     expect(workspaceUsesColumns("assistants", true)).toBe(true);
     expect(workspaceUsesColumns("usage", true)).toBe(true);
     expect(workspaceUsesColumns("fileTransfer", true)).toBe(true);
+    expect(workspaceUsesColumns("mail", true)).toBe(true);
     expect(workspaceUsesColumns("systemMetrics", true)).toBe(true);
     expect(workspaceUsesColumns("threads")).toBe(true);
     expect(workspaceUsesColumns("pullRequests")).toBe(true);
@@ -76,6 +78,7 @@ describe("workspace root navigation", () => {
       "usage",
       "aiGuard",
       "fileTransfer",
+      "mail",
       "pullRequests",
       "issues",
       "systemMetrics",
@@ -87,6 +90,7 @@ describe("workspace root navigation", () => {
       "assistants",
       "aiGuard",
       "fileTransfer",
+      "mail",
       "pullRequests",
       "systemMetrics",
     ]);

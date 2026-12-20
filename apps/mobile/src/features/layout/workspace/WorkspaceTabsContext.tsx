@@ -3,10 +3,16 @@ import { Platform } from "react-native";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, use, useState, type Dispatch, type ReactNode } from "react";
 
+import { useMailButlerUnreadCount } from "../../../custom/useMailButlerBadge";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import { isSharedSlotTab, workspaceNavigationTabs } from "./navigation-tab-order";
+import {
+  isSharedSlotTab,
+  workspaceNavigationTabs,
+  type NavigationTab,
+} from "./navigation-tab-order";
 import { optionalFeaturesAtom } from "./optional-features-atom";
+import { useWorkspaceTabBadges as useExistingTabBadges } from "./useWorkspaceTabBadges";
 import type { ConnectedFeatures } from "./optional-features";
 import {
   initialWorkspaceTabsState,
@@ -31,6 +37,12 @@ export const WorkspaceTabsContext = createContext<{
 
 export function useWorkspaceTabs() {
   return use(WorkspaceTabsContext);
+}
+
+export function useWorkspaceTabBadges(tabs: readonly (NavigationTab | "settings")[]) {
+  const badges = useExistingTabBadges(tabs);
+  const mail = useMailButlerUnreadCount(tabs.includes("mail"));
+  return { ...badges, mail };
 }
 
 type MobilePreferencesResult = Atom.Type<typeof mobilePreferencesAtom>;
@@ -63,6 +75,7 @@ function createWorkspaceTabsModel(selectedTab?: WorkspaceTab) {
     usage: 0,
     aiGuard: 0,
     fileTransfer: 0,
+    mail: 0,
     systemMetrics: 0,
     settings: 0,
   };
