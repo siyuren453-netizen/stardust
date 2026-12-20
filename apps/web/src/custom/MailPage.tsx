@@ -90,9 +90,12 @@ function containsClaude(detail: MailDetail): boolean {
 
 function safeHtmlDocument(html: string, isDark: boolean): string {
   const colors = isDark
-    ? { background: "#1C1C1E", foreground: "#FAFAFC", link: "#FFC454" }
-    : { background: "#FFFFFF", foreground: "#19191C", link: "#925100" };
-  return `<!doctype html><html><head><meta name="color-scheme" content="${isDark ? "dark" : "light"}"><style>body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:${colors.foreground};background:${colors.background};line-height:1.55;margin:16px}a{color:${colors.link}}</style></head><body>${html}</body></html>`;
+    ? { background: "#1C1C1E", foreground: "#FAFAFC", link: "#FFC454", border: "#3D3D40" }
+    : { background: "#FFFFFF", foreground: "#19191C", link: "#925100", border: "#DCDCE0" };
+  const darkOverride = isDark
+    ? `html,body{background:${colors.background}!important;color:${colors.foreground}!important}table,tbody,tr,td,th,div,section,article,header,footer,p,span,li,h1,h2,h3,h4,h5,h6{background-color:transparent!important;color:inherit!important;border-color:${colors.border}!important}`
+    : "";
+  return `<!doctype html><html><head><meta name="color-scheme" content="${isDark ? "dark" : "light"}"><style>html,body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:${colors.foreground};background:${colors.background};line-height:1.6;margin:16px;word-break:break-word}img{max-width:100%;height:auto}img[src=""],img:not([src]){display:none!important}a{color:${colors.link}!important}${darkOverride}</style></head><body>${html}</body></html>`;
 }
 
 function messageKey(message: Pick<MailMessage, "accountId" | "uid" | "folder">): string {
@@ -454,6 +457,26 @@ export function MailPage() {
                 folderKey={key}
               />
             ))}
+            <FilterButton
+              active={unreadOnly}
+              onClick={() => {
+                const next = !unreadOnly;
+                setUnreadOnly(next);
+                void refreshMessages({ unreadOnly: next });
+              }}
+            >
+              {text("Unread")}
+            </FilterButton>
+            <FilterButton
+              active={flaggedOnly}
+              onClick={() => {
+                const next = !flaggedOnly;
+                setFlaggedOnly(next);
+                void refreshMessages({ flaggedOnly: next });
+              }}
+            >
+              {text("Starred")}
+            </FilterButton>
           </div>
         </div>
       </WorkspacePageHeader>
@@ -642,6 +665,7 @@ function MailShell({ children }: { children: ReactNode }) {
   return (
     <SidebarInset
       style={style}
+      data-testid="mail-page"
       className="h-dvh min-h-0 overflow-hidden bg-background dark:bg-black"
     >
       {children}
@@ -663,7 +687,7 @@ function FilterButton({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`rounded-full px-3 py-1.5 text-sm ${active ? "bg-(--shell-selected-row) font-semibold text-(--mail-gold) dark:text-(--mail-gold-dark)" : "bg-secondary text-muted-foreground"}`}
+      className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${active ? "bg-(--shell-selected-row) font-semibold text-(--mail-gold) dark:text-(--mail-gold-dark)" : "bg-secondary text-muted-foreground"}`}
     >
       {children}
     </button>
@@ -772,8 +796,10 @@ function MailDetailView(props: {
   } = props;
   const warning = containsClaude(detail);
   return (
-    <article className="min-w-0" data-testid="mail-detail-content">
-      <div className="sticky top-0 z-1 border-b border-border bg-card/95 px-4 py-3 backdrop-blur">
+    <article className="flex min-h-full min-w-0 flex-col" data-testid="mail-detail-content">
+      <div
+        className={`sticky top-0 z-1 border-b border-border bg-card/95 px-4 py-3 backdrop-blur ${warning ? "" : "lg:hidden"}`}
+      >
         <Button
           variant="ghost"
           size="sm"
@@ -786,7 +812,7 @@ function MailDetailView(props: {
         </Button>
         {warning ? (
           <div
-            className="mt-2 flex items-start gap-2 rounded-xl border border-(--glimmer-warn)/25 bg-(--glimmer-warn-soft) px-3 py-2 text-sm text-(--glimmer-warn)"
+            className="flex items-start gap-2 rounded-xl border border-(--glimmer-warn)/25 bg-(--glimmer-warn-soft) px-3 py-2 text-sm text-(--glimmer-warn) max-lg:mt-2"
             role="note"
             data-testid="claude-warning"
           >
@@ -924,7 +950,7 @@ function MailDetailView(props: {
               title={text("Message body")}
               sandbox=""
               srcDoc={safeHtmlDocument(detail.htmlBody, isDark)}
-              className="min-h-[320px] w-full rounded-lg border border-border bg-white dark:bg-(--mail-card-background-dark)"
+              className="min-h-[460px] w-full rounded-lg border border-border bg-white dark:bg-(--mail-card-background-dark)"
             />
           ) : (
             <pre className="whitespace-pre-wrap break-words rounded-lg bg-secondary p-4 font-sans text-sm leading-6">
