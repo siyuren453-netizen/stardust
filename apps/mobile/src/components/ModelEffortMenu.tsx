@@ -10,7 +10,6 @@ import { Pressable, View, type ViewInstance } from "react-native";
 import { providerCatalogRefreshError } from "../features/threads/provider-catalog-refresh";
 import type { modelEffortMenu } from "../lib/providerOptions";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
-import { themeColorWithAlpha } from "../lib/mobileTheme";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { SymbolView } from "./ui/AppSymbol";
@@ -97,10 +96,9 @@ export function ModelEffortMenu(props: {
         onPress={() => setOpen(true)}
       >
         <View
-          className="min-h-[34px] flex-row items-center justify-center gap-1 rounded-full border px-2.5"
+          className="min-h-[34px] flex-row items-center justify-center gap-1 rounded-full px-2.5"
           style={{
             backgroundColor: tokens.accentSoft,
-            borderColor: themeColorWithAlpha(tokens.accentText, 0.22),
           }}
         >
           <AppText

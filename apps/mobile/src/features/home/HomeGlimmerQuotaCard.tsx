@@ -127,6 +127,7 @@ export interface HomeGlimmerQuotaSummaryProps {
   readonly expanded?: boolean;
   readonly accounts?: boolean;
   readonly compactAlert?: boolean;
+  readonly fallbackLabel?: string | undefined;
   readonly visible: boolean;
   readonly appearance: MobileThemeAppearance;
   readonly isRainyWindow?: boolean | undefined;
@@ -659,11 +660,11 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
               style={[
                 GLIMMER_TABULAR_NUM_STYLE,
                 {
-                  fontSize: 12,
-                  fontWeight: compactChoice.isAlert ? "600" : "500",
+                  fontSize: 13,
+                  fontWeight: "600",
                   color: compactChoice.isAlert
                     ? resolveRingValueColor(compactChoice.ring, tokens)
-                    : tokens.t2,
+                    : tokens.accent,
                 },
               ]}
             >
@@ -672,10 +673,10 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
           </View>
         ) : (
           <RNText numberOfLines={1} style={{ fontSize: 12, color: tokens.t2 }}>
-            {balanceSummary.displayLabel ?? label}
+            {balanceSummary.displayLabel ?? props.fallbackLabel ?? label}
           </RNText>
         )}
-        <SymbolView name="chevron.right" size={9} tintColorClassName="accent-icon-muted" />
+        <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
       </Pressable>
     );
   }

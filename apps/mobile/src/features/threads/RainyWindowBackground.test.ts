@@ -63,23 +63,23 @@ describe("RainyWindowBackground", () => {
   it("uses the native palette for dark and light modes with no panel shadow or radial glow SVG", () => {
     const darkTokens = getGlimmerDepthTokens("dark");
     const lightTokens = getGlimmerDepthTokens("light");
-    expect(darkTokens.bg).toBe("#000000");
-    expect(darkTokens.sheet).toBe("#1C1C1E");
-    expect(darkTokens.accent).toBe("#FFB629");
-    expect(darkTokens.ok).toBe("#30D158");
+    expect(darkTokens.bg).toBe("#0B0E14");
+    expect(darkTokens.sheet).toBe("#161B24");
+    expect(darkTokens.accent).toBe("#3B82F6");
+    expect(darkTokens.ok).toBe("#34D399");
     expect(darkTokens.cardShadow).toEqual({
-      shadowColor: "#000000",
+      shadowColor: "#0B0E14",
       shadowOpacity: 0,
       shadowRadius: 8,
       shadowOffset: { width: 0, height: 2 },
       elevation: 0,
     });
-    expect(lightTokens.bg).toBe("#F2F2F7");
+    expect(lightTokens.bg).toBe("#F2F4F7");
     expect(lightTokens.sheet).toBe("#FFFFFF");
-    expect(lightTokens.sheet2).toBe("#F1F1F4");
-    expect(lightTokens.line).toBe("#DCDCE0");
-    expect(lightTokens.accent).toBe("#FFB629");
-    expect(lightTokens.ok).toBe("#248A3D");
+    expect(lightTokens.sheet2).toBe("#E9EDF2");
+    expect(lightTokens.line).toBe("#E2E8F0");
+    expect(lightTokens.accent).toBe("#007AFF");
+    expect(lightTokens.ok).toBe("#10B981");
     expect(lightTokens.cardShadow).toEqual({
       shadowColor: "#0F1724",
       shadowOpacity: 0,
@@ -89,7 +89,7 @@ describe("RainyWindowBackground", () => {
     });
     expect(getGlimmerDepthCardStyle("light", "group", 24)).toMatchObject({
       backgroundColor: "#FFFFFF",
-      borderColor: "#DCDCE0",
+      borderColor: "#E2E8F0",
       shadowColor: "#0F1724",
       elevation: 0,
     });
@@ -98,7 +98,7 @@ describe("RainyWindowBackground", () => {
     const darkMarkup = renderToStaticMarkup(
       createElement(RainyWindowBackground, { appearance: "dark", intensity: 1 }),
     );
-    expect(darkMarkup).toContain("#000000");
+    expect(darkMarkup).toContain("#0B0E14");
     expect(darkMarkup).not.toContain("<svg");
     expect(darkMarkup).not.toContain("#6366F1");
     expect(darkMarkup).not.toContain("#080E1A");
@@ -106,7 +106,7 @@ describe("RainyWindowBackground", () => {
     const lightMarkup = renderToStaticMarkup(
       createElement(RainyWindowBackground, { appearance: "light", intensity: 0.3 }),
     );
-    expect(lightMarkup).toContain("#F2F2F7");
+    expect(lightMarkup).toContain("#F2F4F7");
     expect(lightMarkup).not.toContain("<svg");
   });
 

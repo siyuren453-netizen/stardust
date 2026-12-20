@@ -16,6 +16,7 @@ import {
 } from "../../custom/codexQuotaPool";
 
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
+import type { GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 
 const FIVE_HOURS_MS = 5 * 3_600_000;
 const ONE_DAY_MS = 24 * 3_600_000;
@@ -116,14 +117,48 @@ export const UsageAccountNavigationContext = createContext<
   | null
 >(null);
 
-function usageWindowTitle(window: UnifiedQuotaWindowItem, gt: ReturnType<typeof useGT>): string {
+export function usageWindowTitle(
+  window: UnifiedQuotaWindowItem,
+  gt: ReturnType<typeof useGT>,
+): string {
   const label = window.label.trim().replace(/^Gemini\s*·\s*/i, "");
   if (/^(5h|5[- ]hours?|5\s*小时|session)$/i.test(label)) return gt("5 hours");
   if (/^(weekly|7d|每周|本周)$/i.test(label)) return gt("This week");
   return label;
 }
 
-function useOpenUsageAccount(
+export function primaryUsageWindow(windows: readonly UnifiedQuotaWindowItem[]) {
+  return windows.find(({ key }) => /^(session|5h)(:|$)/i.test(key)) ?? windows[0];
+}
+
+export function isWeeklyUsageWindow(window: UnifiedQuotaWindowItem) {
+  return /^(weekly|7d)(:|$)/i.test(window.key);
+}
+
+export function usageCardTitle(card: UnifiedQuotaCardModel, gt: ReturnType<typeof useGT>) {
+  const product = card.driver ? resolveAgentProductName({ provider: card.driver }) : card.title;
+  return card.driver === "codex" && (card.accounts.length > 1 || card.id.startsWith("codex-pool:"))
+    ? gt("{provider} pool", { provider: product })
+    : product;
+}
+
+type UsageTone = "neutral" | "warning" | "critical";
+export function usageQuotaTone(
+  metrics: ReturnType<typeof computeUsageWindowMetrics>,
+  hasError = false,
+): UsageTone {
+  if (hasError || (metrics.remainingPercent !== null && metrics.remainingPercent <= 5))
+    return "critical";
+  return metrics.overPace ? "warning" : "neutral";
+}
+
+export function usageToneColor(tone: UsageTone, tokens: GlimmerDepthTokens, neutralColor: string) {
+  if (tone === "critical") return tokens.paceOverText;
+  if (tone === "warning") return tokens.warn;
+  return neutralColor;
+}
+
+export function useOpenUsageAccount(
   environmentIds: ReadonlyArray<EnvironmentId> | null,
   fallback: (target: UnifiedQuotaDetailTarget) => void,
 ) {
@@ -140,27 +175,31 @@ function WindowColumns({ windows }: { windows: readonly UnifiedQuotaWindowItem[]
   const tokens = useGlimmerDepthTokens();
   if (!windows.length) return null;
   return (
-    <View className="flex-row flex-wrap gap-2.5">
+    <View className="gap-3">
       {windows.map((window) => {
         const { remainingPercent, overPace } = computeUsageWindowMetrics(window);
         const reset = formatDetailedResetCopy(window.resetsInMs, gt);
         const title = usageWindowTitle(window, gt);
         const exhausted = remainingPercent === 0;
+        const valueColor = exhausted ? tokens.bad : overPace ? tokens.warn : tokens.accent;
         return (
-          <View key={window.key} className="min-w-0 grow basis-[44%] gap-0.5">
-            <Text className="text-sm text-foreground-muted">
-              {window.balanceLabel ? title : gt("{window} left", { window: title })}
-            </Text>
-            <Text
-              className={
-                window.balanceLabel
-                  ? "text-base font-t3-medium tabular-nums"
-                  : "text-2xl font-t3-bold tabular-nums"
-              }
-              style={{ color: exhausted ? tokens.bad : tokens.t1 }}
-            >
-              {window.balanceLabel ?? (remainingPercent === null ? "–" : `${remainingPercent}%`)}
-            </Text>
+          <View key={window.key} className="gap-1">
+            <View className="flex-row items-center gap-2">
+              <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2">
+                <Text className="text-sm font-t3-medium">
+                  {window.balanceLabel ? title : gt("{window} left", { window: title })}
+                </Text>
+                {reset ? (
+                  <Text className="text-xs tabular-nums text-foreground-muted">{reset}</Text>
+                ) : null}
+              </View>
+              <Text
+                className="text-base font-t3-semibold tabular-nums"
+                style={{ color: valueColor }}
+              >
+                {window.balanceLabel ?? (remainingPercent === null ? "–" : `${remainingPercent}%`)}
+              </Text>
+            </View>
             <View
               className="h-1.5 overflow-hidden rounded-full"
               style={{ backgroundColor: tokens.trackBg }}
@@ -168,20 +207,12 @@ function WindowColumns({ windows }: { windows: readonly UnifiedQuotaWindowItem[]
               {remainingPercent !== null && remainingPercent > 0 ? (
                 <View
                   className="h-full rounded-full"
-                  style={{ width: `${remainingPercent}%`, backgroundColor: tokens.accent }}
+                  style={{ width: `${remainingPercent}%`, backgroundColor: valueColor }}
                 />
               ) : null}
             </View>
-            {reset ? (
-              <Text className="text-xs tabular-nums text-foreground-muted">{reset}</Text>
-            ) : null}
             {window.description ? (
               <Text className="text-xs text-foreground-muted">{window.description}</Text>
-            ) : null}
-            {exhausted || (remainingPercent !== null && remainingPercent <= 5 && overPace) ? (
-              <Text className="text-xs" style={{ color: exhausted ? tokens.bad : tokens.warn }}>
-                {exhausted ? gt("Used up") : gt("Almost out")}
-              </Text>
             ) : null}
           </View>
         );
@@ -272,7 +303,7 @@ export function UsageV3LimitsCard(props: {
         </View>
         {workBuddy ? (
           <View className="gap-1">
-            <Text className="text-2xl font-t3-bold tabular-nums">
+            <Text className="text-sm font-t3-medium tabular-nums text-foreground-secondary">
               {gt("{amount} credits left", { amount: workBuddy.remaining })}
             </Text>
             <View className="flex-row flex-wrap gap-x-4">

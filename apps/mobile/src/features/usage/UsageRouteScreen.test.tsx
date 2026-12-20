@@ -286,9 +286,9 @@ it.each(["workspace", "linked"])(
     });
     state.refresh.mockClear();
     const html = renderToStaticMarkup(<UsageRouteScreen workspace />);
-    expect(html).not.toContain("usage-dual-ring-summary");
-    expect(html).toContain("Usage statistics");
-    expect(html).not.toContain("window-selector");
+    expect(html).toContain("usage-dual-ring-summary");
+    expect(html).toContain("usage-manage-accounts-button");
+    expect(html).toContain("window-selector");
     expect(html).toContain("96%");
     expect(html).not.toContain("Business");
     expect(state.load).toHaveBeenLastCalledWith(expect.anything(), new Set([selected]), false);

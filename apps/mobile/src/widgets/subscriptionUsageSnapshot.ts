@@ -237,7 +237,7 @@ function widgetDriverColors(driver: string | null): { light: string; dark: strin
     const kind = WIDGET_DRIVER_META[driver].colorKind;
     return { light: providerColors("light")[kind], dark: providerColors("dark")[kind] };
   }
-  return { light: "#FFB629", dark: "#FFB629" };
+  return { light: "#007AFF", dark: "#3B82F6" };
 }
 
 function subscriptionUsageText(

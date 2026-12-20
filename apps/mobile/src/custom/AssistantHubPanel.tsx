@@ -24,7 +24,6 @@ import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
-import { themeColorWithAlpha } from "../lib/mobileTheme";
 import { MobileBotAvatar, type AssistantAvatarSvgProps } from "./AssistantAvatar";
 import {
   AssistantHubDelegatedSection,
@@ -60,36 +59,7 @@ export const assistantSymbols = {
 } as const satisfies Record<AssistantPreset, AppSymbolName>;
 
 export function AssistantAvatarSvg(props: AssistantAvatarSvgProps) {
-  const tokens = useGlimmerDepthTokens(props.appearance);
-  if (props.avatar || (props.bot?.avatar === "custom" && props.botClient)) {
-    return <MobileBotAvatar {...props} />;
-  }
-  const palette =
-    (props.preset
-      ? {
-          butler: tokens.avatarPalette.olive,
-          development: tokens.avatarPalette.teal,
-          slides: tokens.avatarPalette.violet,
-          writing: tokens.avatarPalette.rose,
-          intelligence: tokens.avatarPalette.sky,
-          research: tokens.avatarPalette.green,
-          design: tokens.avatarPalette.coral,
-        }[props.preset]
-      : tokens.avatarPalette.sky) ?? tokens.avatarPalette.sky;
-  const size = props.size ?? 24;
-  return (
-    <View
-      className="items-center justify-center rounded-full"
-      style={{ width: size, height: size, backgroundColor: themeColorWithAlpha(palette, 0.14) }}
-    >
-      <SymbolView
-        name={props.preset ? assistantSymbols[props.preset] : "bubble.left"}
-        tintColor={palette}
-        type="monochrome"
-        size={Math.max(12, Math.round(size * 0.56))}
-      />
-    </View>
-  );
+  return <MobileBotAvatar {...props} />;
 }
 
 type ThreadTimingFields = {
@@ -568,8 +538,22 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         />
       ) : null}
       <View className="gap-4 px-4">
-        {butlers.length > 0 ? <ListSection>{butlers.map(renderRow)}</ListSection> : null}
-        {specialists.length > 0 ? <ListSection>{specialists.map(renderRow)}</ListSection> : null}
+        {butlers.length > 0 ? (
+          <View className="gap-1.5">
+            <AppText className="px-1 text-xs font-t3-medium uppercase tracking-wide text-foreground-muted">
+              {gt("Built-in")}
+            </AppText>
+            <ListSection>{butlers.map(renderRow)}</ListSection>
+          </View>
+        ) : null}
+        {specialists.length > 0 ? (
+          <View className="gap-1.5">
+            <AppText className="px-1 text-xs font-t3-medium uppercase tracking-wide text-foreground-muted">
+              {gt("Specialists")} · {specialists.length}
+            </AppText>
+            <ListSection>{specialists.map(renderRow)}</ListSection>
+          </View>
+        ) : null}
         {showDelegatedSection ? (
           <AssistantHubDelegatedSection
             showTitle={filter !== "delegated"}

@@ -56,6 +56,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
 import { ResetCredits, useRefreshLimits } from "./UsageLimitsSection";
 import { UsageV3LimitsCard } from "./UsageV3LimitsCard";
+import { UsageDualRingSummaryCard } from "./UsageDualRingSummaryCard";
 import { UsageStatusCard } from "./UsageStatusCard";
 import { describeAccount, maskAccountEmail } from "../../custom/guardAccountStatus";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
@@ -398,21 +399,29 @@ export function UsageLimitsSection({
       ) : null}
 
       {orderedCards.length > 0 ? (
-        <View className="overflow-hidden rounded-[16px] bg-grouped-card">
-          {orderedCards.map((card, index) => {
-            const host = magpieHosts.get(card.id);
-            const props = { card, environmentIds: environmentIdsParam, onOpenDetail: openDetail };
-            return (
-              <View key={card.id}>
-                {index ? <View className="mx-4 h-[0.5px] bg-border-subtle" /> : null}
-                {host ? (
-                  <MagpieSection {...props} host={host} now={now} />
-                ) : (
-                  <UsageV3LimitsCard {...props} />
-                )}
-              </View>
-            );
-          })}
+        <View style={{ gap: 12 }}>
+          <UsageDualRingSummaryCard
+            cards={orderedCards}
+            environmentIds={environmentIdsParam}
+            onOpenDetail={openDetail}
+            onRevealCard={() => undefined}
+          />
+          <View className="overflow-hidden rounded-[16px] bg-grouped-card">
+            {orderedCards.map((card, index) => {
+              const host = magpieHosts.get(card.id);
+              const props = { card, environmentIds: environmentIdsParam, onOpenDetail: openDetail };
+              return (
+                <View key={card.id}>
+                  {index ? <View className="mx-4 h-[0.5px] bg-border-subtle" /> : null}
+                  {host ? (
+                    <MagpieSection {...props} host={host} now={now} />
+                  ) : (
+                    <UsageV3LimitsCard {...props} />
+                  )}
+                </View>
+              );
+            })}
+          </View>
         </View>
       ) : null}
 

@@ -98,6 +98,50 @@ import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
+const PROJECT_BADGE_LIGHT_COLORS = [
+  "#E6F2FF",
+  "#DCFCE7",
+  "#EDE9FE",
+  "#E0F2FE",
+  "#FFF1E6",
+  "#FCE7F3",
+] as const;
+const PROJECT_BADGE_LIGHT_TEXT = [
+  "#0066D6",
+  "#15803D",
+  "#6D28D9",
+  "#0369A1",
+  "#C2410C",
+  "#BE185D",
+] as const;
+const PROJECT_BADGE_DARK_COLORS = [
+  "rgba(59, 130, 246, 0.20)",
+  "rgba(52, 211, 153, 0.18)",
+  "rgba(167, 139, 250, 0.20)",
+  "rgba(56, 189, 248, 0.18)",
+  "rgba(251, 146, 60, 0.18)",
+  "rgba(244, 114, 182, 0.18)",
+] as const;
+const PROJECT_BADGE_DARK_TEXT = [
+  "#93C5FD",
+  "#6EE7B7",
+  "#C4B5FD",
+  "#7DD3FC",
+  "#FDBA74",
+  "#F9A8D4",
+] as const;
+
+function projectBadgeLabel(title: string): string {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  if (words.length > 1)
+    return words
+      .slice(0, 2)
+      .map((word) => word[0])
+      .join("")
+      .toUpperCase();
+  return Array.from(title.trim()).slice(0, 2).join("").toUpperCase() || "·";
+}
+
 function isScratchOrNoProject(project: EnvironmentProject | null): boolean {
   return project === null || project.isScratch === true || project.title === "No project";
 }
@@ -1396,17 +1440,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : isWorking
         ? glimmerTokens.accentText
         : glimmerTokens.warn;
-  const projectAnchorColor = (() => {
-    if (selected) return glimmerTokens.accent;
-    if (rawStatus === "failed" || rawStatus === "limited") return glimmerTokens.bad;
-    if (isWorking) return glimmerTokens.accent;
-    if (status === "approval" || status === "input" || status === "request") {
-      return glimmerTokens.warn;
-    }
-    if (isUnread) return glimmerTokens.accent;
-    const palette = Object.values(glimmerTokens.avatarPalette);
-    return palette[projectAnchorIndex(projectLabel, palette.length)]!;
-  })();
   const workingStatusText = statusLabel?.label ?? gt("Working", { $context: "thread status" });
   const showDuration = !completed && (isWorking || status === "waiting");
   const metaLabel = snoozedRow ? (snoozeWakeLabelText ?? timeLabel) : timeLabel;
@@ -1427,216 +1460,239 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   ) : (
     metaLabel
   );
+  const projectBadgeIdx = projectAnchorIndex(projectLabel, PROJECT_BADGE_LIGHT_COLORS.length);
+  const projectBadgeBg =
+    themeAppearance === "dark"
+      ? PROJECT_BADGE_DARK_COLORS[projectBadgeIdx]
+      : PROJECT_BADGE_LIGHT_COLORS[projectBadgeIdx];
+  const projectBadgeFg =
+    themeAppearance === "dark"
+      ? PROJECT_BADGE_DARK_TEXT[projectBadgeIdx]
+      : PROJECT_BADGE_LIGHT_TEXT[projectBadgeIdx];
   const cardContent = (
-    <View className="min-w-0">
-      <View className="flex-row items-center gap-2">
-        {!sidebarPane ? (
-          <View
-            className="size-2 shrink-0 rounded-full"
-            style={{ backgroundColor: projectAnchorColor }}
-          />
-        ) : null}
-        <Text
-          className={cn(
-            "flex-1 text-base font-t3-medium",
-            selected
-              ? selectedThreadRowColors.foregroundClassName
-              : rowAppearance.foregroundClassName,
-            isRegeneratingTitle && "opacity-55",
-          )}
-          numberOfLines={1}
+    <View className={cn("min-w-0", !sidebarPane && "flex-row items-center gap-3")}>
+      {!sidebarPane ? (
+        <View
+          className="size-9 shrink-0 items-center justify-center rounded-full"
+          style={{ backgroundColor: projectBadgeBg }}
         >
-          {displayTitle}
-        </Text>
-        <View className="max-w-[45%] flex-row items-center gap-1">
-          {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          {pinnedRow ? (
-            <SymbolView
-              name="pin"
-              size={11}
-              tintColorClassName={
-                selected
-                  ? selectedThreadRowColors.iconTintClassName
-                  : rowAppearance.mutedIconTintClassName
-              }
-              type="monochrome"
-            />
-          ) : null}
-          {showsWoke ? (
-            <Pressable
-              className="-m-2 flex-row items-center gap-1 p-2"
-              accessibilityRole="button"
-              accessibilityLabel={gt("Dismiss Woke notification")}
-              onPress={handleAcknowledgeWoke}
-              onLongPress={() => undefined}
-              style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
-            >
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.72}
+            className="font-t3-semibold text-xs"
+            style={{ color: projectBadgeFg }}
+          >
+            {projectBadgeLabel(projectLabel)}
+          </Text>
+        </View>
+      ) : null}
+      <View className="min-w-0 flex-1">
+        <View className="flex-row items-center gap-2">
+          <Text
+            className={cn(
+              "flex-1 text-base font-t3-medium",
+              selected
+                ? selectedThreadRowColors.foregroundClassName
+                : rowAppearance.foregroundClassName,
+              isRegeneratingTitle && "opacity-55",
+            )}
+            numberOfLines={1}
+          >
+            {displayTitle}
+          </Text>
+          <View className="max-w-[45%] flex-row items-center gap-1">
+            {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+            {pinnedRow ? (
               <SymbolView
-                name="bell.badge"
+                name="pin"
                 size={11}
-                tintColor={selected ? undefined : glimmerTokens.statusWarnColor}
+                tintColorClassName={
+                  selected
+                    ? selectedThreadRowColors.iconTintClassName
+                    : rowAppearance.mutedIconTintClassName
+                }
+                type="monochrome"
+              />
+            ) : null}
+            {showsWoke ? (
+              <Pressable
+                className="-m-2 flex-row items-center gap-1 p-2"
+                accessibilityRole="button"
+                accessibilityLabel={gt("Dismiss Woke notification")}
+                onPress={handleAcknowledgeWoke}
+                onLongPress={() => undefined}
+                style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+              >
+                <SymbolView
+                  name="bell.badge"
+                  size={11}
+                  tintColor={selected ? undefined : glimmerTokens.statusWarnColor}
+                  tintColorClassName={
+                    selected ? selectedThreadRowColors.iconTintClassName : undefined
+                  }
+                  type="monochrome"
+                  weight="semibold"
+                />
+                <Text
+                  className={cn(
+                    "text-xs font-t3-medium",
+                    selected && selectedThreadRowColors.foregroundClassName,
+                  )}
+                  style={selected ? undefined : { color: glimmerTokens.statusWarnColor }}
+                >
+                  {gt("Woke", { $context: "thread came back from snooze" })}
+                </Text>
+              </Pressable>
+            ) : null}
+            {isUnread ? <View className="size-2 rounded-full bg-primary" /> : null}
+            <Text className={cn("max-w-full shrink text-xs tabular-nums", muted)} numberOfLines={1}>
+              {metaContent}
+            </Text>
+          </View>
+        </View>
+        {props.searchMatch ? (
+          <View className="mt-1">
+            <ThreadSearchMatchExcerpt
+              sidebar={sidebarPane}
+              match={props.searchMatch}
+              query={props.searchQuery ?? ""}
+              selected={selected}
+            />
+          </View>
+        ) : null}
+        <View className="mt-1 flex-row flex-wrap items-center gap-2">
+          <Text className={cn("min-w-0 flex-1 text-sm", muted)} numberOfLines={1}>
+            {formatHomeProjectMachineLabel(projectLabel, props.environmentLabel)}
+          </Text>
+          {statusLabel?.label && !completed && !snoozedRow ? (
+            <View className="max-w-[45%] flex-row items-center gap-1">
+              <SymbolView
+                name={statusLabel.icon}
+                size={15}
+                tintColor={statusColor}
                 tintColorClassName={
                   selected ? selectedThreadRowColors.iconTintClassName : undefined
                 }
-                type="monochrome"
-                weight="semibold"
               />
               <Text
-                className={cn(
-                  "text-xs font-t3-medium",
-                  selected && selectedThreadRowColors.foregroundClassName,
-                )}
-                style={selected ? undefined : { color: glimmerTokens.statusWarnColor }}
+                className={cn("shrink text-sm", selected && muted)}
+                style={{ color: statusColor }}
               >
-                {gt("Woke", { $context: "thread came back from snooze" })}
-              </Text>
-            </Pressable>
-          ) : null}
-          {isUnread ? <View className="size-2 rounded-full bg-primary" /> : null}
-          <Text className={cn("max-w-full shrink text-xs tabular-nums", muted)} numberOfLines={1}>
-            {metaContent}
-          </Text>
-        </View>
-      </View>
-      {props.searchMatch ? (
-        <View className="mt-1">
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
-        </View>
-      ) : null}
-      <View className={cn("mt-1 flex-row flex-wrap items-center gap-2", !sidebarPane && "pl-4")}>
-        <Text className={cn("min-w-0 flex-1 text-sm", muted)} numberOfLines={1}>
-          {formatHomeProjectMachineLabel(projectLabel, props.environmentLabel)}
-        </Text>
-        {statusLabel?.label && !completed && !snoozedRow ? (
-          <View className="max-w-[45%] flex-row items-center gap-1">
-            <SymbolView
-              name={statusLabel.icon}
-              size={15}
-              tintColor={statusColor}
-              tintColorClassName={selected ? selectedThreadRowColors.iconTintClassName : undefined}
-            />
-            <Text
-              className={cn("shrink text-sm", selected && muted)}
-              style={{ color: statusColor }}
-            >
-              {statusLabel.label}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-      {props.subagentSummary?.total || pr ? (
-        <View className={cn("mt-1 flex-row flex-wrap items-center gap-2", !sidebarPane && "pl-4")}>
-          {props.subagentSummary && props.subagentSummary.total > 0 ? (
-            <View className="max-w-full flex-row items-center gap-1">
-              {props.subagentSummary.running > 0 ? (
-                <RunningStatusRing
-                  appearance={themeAppearance}
-                  size={10}
-                  strokeWidth={1.6}
-                  color={selected ? glimmerTokens.t1 : undefined}
-                />
-              ) : null}
-              <Text
-                className={cn(
-                  "text-xs tabular-nums",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : rowAppearance.mutedForegroundClassName,
-                )}
-                style={
-                  !selected && props.subagentSummary.running > 0
-                    ? { color: glimmerTokens.statusLiveColor }
-                    : undefined
-                }
-              >
-                {props.subagentSummary.failed > 0
-                  ? gt(
-                      "{count, plural, one {{count} subagent failed} other {{count} subagents failed}}",
-                      { count: props.subagentSummary.failed },
-                    )
-                  : props.subagentSummary.running > 0
-                    ? gt("Subagents {total} · {running} running", {
-                        total: props.subagentSummary.total,
-                        running: props.subagentSummary.running,
-                      })
-                    : gt("Subagents {total}", { total: props.subagentSummary.total })}
+                {statusLabel.label}
               </Text>
             </View>
           ) : null}
-          {pr ? (
-            <Pressable
-              // Padding cancelled by negative margin grows the touch target into
-              // the row padding without moving the badge.
-              className="-m-2 shrink-0 flex-row items-center gap-1 p-2"
-              accessibilityRole="button"
-              accessibilityLabel={prBadgeLabel ?? undefined}
-              onPress={handleOpenPullRequests}
-              // Handle long-press so opening the iOS row menu cannot also open the PR on release.
-              onLongPress={() => undefined}
-              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-            >
-              <SymbolView
-                name={
-                  pr.kind === "stack"
-                    ? PullRequestGlyph.stack
-                    : pr.state === null
-                      ? PullRequestGlyph.pullRequest
-                      : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
-                }
-                size={11}
-                tintColorClassName={
-                  pr.state === null || pr.isDraft
-                    ? rowAppearance.mutedIconTintClassName
-                    : pr.state === "open"
-                      ? "accent-adaptive-emerald-600-400"
-                      : pr.state === "closed"
-                        ? "accent-adaptive-rose-600-400"
-                        : "accent-adaptive-violet-600-400"
-                }
-              />
-              <Text
-                accessibilityLabel={pr.accessibilityLabel}
-                className={cn("text-xs", pr.textClassName)}
-                style={{ fontFamily: MONO_FONT }}
-              >
-                {pr.label}
-              </Text>
-            </Pressable>
-          ) : null}
         </View>
-      ) : null}
-      {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
-        <Text
-          className={cn(
-            "mt-0.5 text-xs",
-            selected
-              ? selectedThreadRowColors.mutedForegroundClassName
-              : themeId !== "rainy-window"
-                ? rawStatus === "limited"
-                  ? "text-warning-foreground"
-                  : "text-danger-foreground"
-                : undefined,
-          )}
-          style={
-            selected || themeId !== "rainy-window"
-              ? undefined
-              : {
-                  color:
-                    rawStatus === "limited"
-                      ? glimmerTokens.statusWarnColor
-                      : glimmerTokens.statusErrorColor,
-                }
-          }
-          numberOfLines={1}
-        >
-          {thread.runtime.lastError}
-        </Text>
-      ) : null}
+        {props.subagentSummary?.total || pr ? (
+          <View className="mt-1 flex-row flex-wrap items-center gap-2">
+            {props.subagentSummary && props.subagentSummary.total > 0 ? (
+              <View className="max-w-full flex-row items-center gap-1">
+                {props.subagentSummary.running > 0 ? (
+                  <RunningStatusRing
+                    appearance={themeAppearance}
+                    size={10}
+                    strokeWidth={1.6}
+                    color={selected ? glimmerTokens.t1 : undefined}
+                  />
+                ) : null}
+                <Text
+                  className={cn(
+                    "text-xs tabular-nums",
+                    selected
+                      ? selectedThreadRowColors.mutedForegroundClassName
+                      : rowAppearance.mutedForegroundClassName,
+                  )}
+                  style={
+                    !selected && props.subagentSummary.running > 0
+                      ? { color: glimmerTokens.statusLiveColor }
+                      : undefined
+                  }
+                >
+                  {props.subagentSummary.failed > 0
+                    ? gt(
+                        "{count, plural, one {{count} subagent failed} other {{count} subagents failed}}",
+                        { count: props.subagentSummary.failed },
+                      )
+                    : props.subagentSummary.running > 0
+                      ? gt("Subagents {total} · {running} running", {
+                          total: props.subagentSummary.total,
+                          running: props.subagentSummary.running,
+                        })
+                      : gt("Subagents {total}", { total: props.subagentSummary.total })}
+                </Text>
+              </View>
+            ) : null}
+            {pr ? (
+              <Pressable
+                // Padding cancelled by negative margin grows the touch target into
+                // the row padding without moving the badge.
+                className="-m-2 shrink-0 flex-row items-center gap-1 p-2"
+                accessibilityRole="button"
+                accessibilityLabel={prBadgeLabel ?? undefined}
+                onPress={handleOpenPullRequests}
+                // Handle long-press so opening the iOS row menu cannot also open the PR on release.
+                onLongPress={() => undefined}
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+              >
+                <SymbolView
+                  name={
+                    pr.kind === "stack"
+                      ? PullRequestGlyph.stack
+                      : pr.state === null
+                        ? PullRequestGlyph.pullRequest
+                        : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
+                  }
+                  size={11}
+                  tintColorClassName={
+                    pr.state === null || pr.isDraft
+                      ? rowAppearance.mutedIconTintClassName
+                      : pr.state === "open"
+                        ? "accent-adaptive-emerald-600-400"
+                        : pr.state === "closed"
+                          ? "accent-adaptive-rose-600-400"
+                          : "accent-adaptive-violet-600-400"
+                  }
+                />
+                <Text
+                  accessibilityLabel={pr.accessibilityLabel}
+                  className={cn("text-xs", pr.textClassName)}
+                  style={{ fontFamily: MONO_FONT }}
+                >
+                  {pr.label}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+        {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
+          <Text
+            className={cn(
+              "mt-0.5 text-xs",
+              selected
+                ? selectedThreadRowColors.mutedForegroundClassName
+                : themeId !== "rainy-window"
+                  ? rawStatus === "limited"
+                    ? "text-warning-foreground"
+                    : "text-danger-foreground"
+                  : undefined,
+            )}
+            style={
+              selected || themeId !== "rainy-window"
+                ? undefined
+                : {
+                    color:
+                      rawStatus === "limited"
+                        ? glimmerTokens.statusWarnColor
+                        : glimmerTokens.statusErrorColor,
+                  }
+            }
+            numberOfLines={1}
+          >
+            {thread.runtime.lastError}
+          </Text>
+        ) : null}
+      </View>
     </View>
   );
 

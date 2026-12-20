@@ -1,4 +1,3 @@
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -80,6 +79,7 @@ import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usagePro
 
 type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [
+  { value: "limits", label: msg("Limits", { $context: "usage view tab, subscription limits" }) },
   { value: "tokens", label: msg("Text usage", { $context: "usage view tab, tokens" }) },
   { value: "cost", label: msg("Cost", { $context: "usage view tab" }) },
 ] as const satisfies readonly { value: UsageView; label: string }[];
@@ -487,18 +487,8 @@ function UsageScreen(props: {
             className="w-full self-center"
             style={{ maxWidth: MAX_CONTENT_WIDTH, gap: 8 }}
           >
-            {!showingLimits ? (
-              <>
-                <SegmentedControl
-                  options={viewOptions}
-                  role="tab"
-                  selected={view}
-                  onSelect={setView}
-                />
-                {usageControls}
-              </>
-            ) : null}
-            {showingLimits ? usageControls : null}
+            <SegmentedControl options={viewOptions} role="tab" selected={view} onSelect={setView} />
+            {usageControls}
             {!showingLimits ? (
               <View style={{ width: "100%", maxWidth: 460, alignSelf: "center" }}>
                 <SegmentedControl
@@ -663,27 +653,6 @@ function UsageScreen(props: {
                 </>
               )}
             </Animated.View>
-            {showingLimits ? (
-              <>
-                <View className="overflow-hidden rounded-[16px] bg-grouped-card">
-                  <Pressable
-                    accessibilityRole="button"
-                    className="min-h-11 android:min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70"
-                    onPress={() =>
-                      pushSettings(navigation, "SettingsUsage", {
-                        tab: "tokens",
-                        environmentIds:
-                          selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds],
-                      })
-                    }
-                  >
-                    <SymbolView name="chart.bar.xaxis" size={22} tintColor={tokens.t1} />
-                    <Text className="flex-1 text-base font-t3-medium">{statsTitle}</Text>
-                    <SymbolView name="chevron.right" size={16} tintColor={tokens.t2} />
-                  </Pressable>
-                </View>
-              </>
-            ) : null}
             {view === "cost" ? (
               <UsageCustomApiBalancesSection
                 selectedEnvironmentIds={effectiveEnvironmentIds}

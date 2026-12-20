@@ -108,9 +108,7 @@ export function ComposerModelControl(props: {
         collapsable={false}
         className="min-w-[44px] shrink justify-center android:min-w-[48px]"
       >
-        <View className="overflow-hidden rounded-full border border-border-subtle bg-subtle">
-          <View className="-my-1">{model}</View>
-        </View>
+        {model}
       </View>
       {open && !props.disabled ? (
         <ComposerModelChoices

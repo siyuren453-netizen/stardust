@@ -29,38 +29,52 @@ export function HomeGlimmerStatusBar(props: {
   const isConnected = activeEnvironment?.connectionState === "connected";
 
   return (
-    <View className="mx-4 mt-2 flex-row items-center gap-2 rounded-[16px] bg-card px-3 py-1">
+    <View className="mx-4 mt-2 overflow-hidden rounded-[16px] bg-card">
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${host}, ${isConnected ? gt("Connected") : gt("Offline")}`}
         onPress={props.onOpenEnvironments}
-        className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2 active:opacity-70"
+        className="min-h-11 flex-row items-center gap-2 px-3 active:opacity-70"
       >
         <View
           className="size-2 rounded-full"
           style={{ backgroundColor: isConnected ? tokens.ok : tokens.bad }}
         />
-        <View className="min-w-0 flex-1">
-          <AppText numberOfLines={1} className="text-sm font-t3-medium text-foreground">
-            {host}
-          </AppText>
-          <AppText numberOfLines={1} className="text-2xs text-foreground-muted">
-            {isConnected ? gt("Connected") : gt("Offline")}
-          </AppText>
-        </View>
+        <AppText
+          numberOfLines={1}
+          className="min-w-0 flex-1 text-sm font-t3-medium text-foreground"
+        >
+          {host}
+        </AppText>
+        <AppText
+          className="text-xs font-t3-medium"
+          style={{ color: isConnected ? tokens.ok : tokens.t2 }}
+        >
+          {isConnected ? gt("Connected") : gt("Offline")}
+        </AppText>
         <SymbolView name="chevron.right" size={13} tintColor={tokens.t3} />
       </Pressable>
-      <View className="h-8 w-px" style={{ backgroundColor: tokens.line }} />
-      <View className="max-w-[52%] min-w-0 flex-1">
-        <HomeGlimmerQuotaSummary
-          compactAlert
-          visible
-          appearance={props.appearance}
-          isRainyWindow={props.isRainyWindow}
-          selectedEnvironmentId={props.selectedEnvironmentId}
-          onOpenUsage={props.onOpenUsage}
-        />
-      </View>
+      <View className="mx-3 h-[0.5px]" style={{ backgroundColor: tokens.line }} />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("Usage")}
+        onPress={() => activeEnvironment && props.onOpenUsage?.(activeEnvironment.environmentId)}
+        disabled={!activeEnvironment || !props.onOpenUsage}
+        className="min-h-11 flex-row items-center gap-2 px-3 active:opacity-70"
+      >
+        <AppText className="text-sm text-foreground-secondary">{gt("Remaining quota")}</AppText>
+        <View className="min-w-0 flex-1 items-end">
+          <HomeGlimmerQuotaSummary
+            compactAlert
+            fallbackLabel={gt("Details")}
+            visible
+            appearance={props.appearance}
+            isRainyWindow={props.isRainyWindow}
+            selectedEnvironmentId={props.selectedEnvironmentId}
+            onOpenUsage={undefined}
+          />
+        </View>
+      </Pressable>
     </View>
   );
 }
