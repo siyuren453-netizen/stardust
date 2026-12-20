@@ -15,6 +15,7 @@ const SIDEBAR_UTILITY_PREFIXES = [
   "/overview",
   "/board",
   "/transfer",
+  "/mail",
   "/guard",
   "/metrics",
   "/orchestrator",

@@ -25,6 +25,7 @@ const ROUTE_CLASSIFICATION: Record<FileRouteTypes["fullPaths"], "chat" | "utilit
     "/schedule": "utility",
     "/settings": "utility",
     "/transfer": "utility",
+    "/mail": "utility",
     "/guard": "utility",
     "/usage": "utility",
     "/workflows": "utility",

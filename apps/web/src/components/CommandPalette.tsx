@@ -119,6 +119,7 @@ import {
   Maximize2Icon,
   MessageSquareDashedIcon,
   LinkIcon,
+  MailIcon,
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
@@ -2048,6 +2049,17 @@ function OpenCommandPaletteDialog(props: {
     icon: <ArrowUpDownIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/transfer" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:mail",
+    searchTerms: ["mail", "/mail", "email", guardText("Mail")],
+    title: guardText("Mail"),
+    icon: <MailIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/mail" });
     },
   });
 

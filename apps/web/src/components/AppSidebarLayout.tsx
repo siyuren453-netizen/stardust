@@ -570,6 +570,7 @@ export function AppSidebarLayout({
     pathname === "/board" ||
     pathname === "/bots" ||
     pathname === "/transfer" ||
+    pathname === "/mail" ||
     pathname === "/metrics"
       ? null
       : pathname;

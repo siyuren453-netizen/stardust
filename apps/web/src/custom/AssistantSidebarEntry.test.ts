@@ -320,6 +320,7 @@ describe("AssistantSidebarEntry incremental active-family mounting", () => {
     expect(isDedicatedDockPath("/bots/detail")).toBe(true);
     expect(isDedicatedDockPath("/transfer")).toBe(true);
     expect(isDedicatedDockPath("/metrics")).toBe(true);
+    expect(isDedicatedDockPath("/mail")).toBe(true);
     expect(isDedicatedDockPath("/settings/general")).toBe(true);
     expect(isDedicatedDockPath("/usage")).toBe(true);
     expect(isDedicatedDockPath("/")).toBe(false);

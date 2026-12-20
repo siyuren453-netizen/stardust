@@ -45,6 +45,9 @@ const PanoramicFlowView = lazy(() =>
 const SystemMetricsPage = lazy(() =>
   import("../custom/SystemMetricsPage").then((mod) => ({ default: mod.SystemMetricsPage })),
 );
+const MailPage = lazy(() =>
+  import("../custom/MailPage").then((mod) => ({ default: mod.MailPage })),
+);
 const KeepAliveWorkbench = lazy(() =>
   import("../components/chat/KeepAliveWorkbench").then((mod) => ({
     default: mod.KeepAliveWorkbench,
@@ -59,7 +62,7 @@ const HIDDEN_KEEP_ALIVE_STYLE: CSSProperties = {
   contain: "layout style paint",
 };
 
-type KeepAliveUtilityPage = "overview" | "board" | "bots" | "transfer" | "metrics";
+type KeepAliveUtilityPage = "overview" | "board" | "bots" | "transfer" | "metrics" | "mail";
 
 const KEEP_ALIVE_UTILITY_PAGES: readonly KeepAliveUtilityPage[] = [
   "overview",
@@ -67,6 +70,7 @@ const KEEP_ALIVE_UTILITY_PAGES: readonly KeepAliveUtilityPage[] = [
   "bots",
   "transfer",
   "metrics",
+  "mail",
 ];
 const MAX_KEEP_ALIVE_UTILITY_PAGES = 2;
 
@@ -95,6 +99,8 @@ function resolveKeepAliveUtilityPage(pathname: string): KeepAliveUtilityPage | n
       return "transfer";
     case "/metrics":
       return "metrics";
+    case "/mail":
+      return "mail";
     default:
       return null;
   }
@@ -136,6 +142,8 @@ const KeepAliveUtilitySlot = memo(function KeepAliveUtilitySlot({
                 <AssistantHubPage />
               ) : pageKey === "transfer" ? (
                 <FileTransferPage />
+              ) : pageKey === "mail" ? (
+                <MailPage />
               ) : (
                 <SystemMetricsPage />
               )}

@@ -249,11 +249,11 @@ describe("shared desktop shell", () => {
     await act(() => router.navigate({ to: "/" }));
     expect(sidebar.getBoundingClientRect().left).toBe(0);
     expect(sidebar.getBoundingClientRect().width).toBe(300);
-    expect(sidebar.querySelectorAll("nav [data-activity-rail-item]")).toHaveLength(5);
+    expect(sidebar.querySelectorAll("nav [data-activity-rail-item]")).toHaveLength(6);
     expect(footer.getBoundingClientRect().width).toBe(906);
     expect(footer.getBoundingClientRect().top).toBe(782);
 
-    for (const path of ["/overview", "/transfer", "/metrics", "/usage", "/guard"]) {
+    for (const path of ["/overview", "/transfer", "/mail", "/metrics", "/usage", "/guard"]) {
       await act(() => router.navigate({ to: path as never }));
       expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
       expect(footer.getBoundingClientRect().width).toBe(906);

@@ -57,6 +57,7 @@ export function resolvePrimaryNavigationActiveFlags(pathname: string) {
   const isBoard = pathname === "/board";
   const isBots = isBotsPath(pathname) || pathname === "/rooms";
   const isTransfer = pathname === "/transfer";
+  const isMail = pathname === "/mail";
   const isSchedule = pathname === "/schedule" || pathname === "/settings/scheduled-tasks";
   const isMetrics = pathname === "/metrics";
   const isUsage = pathname === "/usage";
@@ -72,6 +73,7 @@ export function resolvePrimaryNavigationActiveFlags(pathname: string) {
     isOverview,
     isBots,
     isTransfer,
+    isMail,
     isSchedule,
     isMetrics,
     isUsage,
@@ -391,6 +393,7 @@ export interface PrimaryNavigationState {
   readonly isOverview: boolean;
   readonly isBots: boolean;
   readonly isTransfer: boolean;
+  readonly isMail: boolean;
   readonly isSchedule: boolean;
   readonly isMetrics: boolean;
   readonly isUsage: boolean;
@@ -448,6 +451,7 @@ export function usePrimaryNavigationState(options?: {
     isOverview,
     isBots,
     isTransfer,
+    isMail,
     isSchedule,
     isMetrics,
     isUsage,
@@ -538,6 +542,7 @@ export function usePrimaryNavigationState(options?: {
     isOverview,
     isBots,
     isTransfer,
+    isMail,
     isSchedule,
     isMetrics,
     isUsage,

@@ -19,6 +19,7 @@ import {
   ArchiveIcon,
   PaletteIcon,
   PinIcon,
+  MailIcon,
 } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
 import { Button } from "../components/ui/button";
@@ -41,6 +42,7 @@ import { useOptionalFeatureEnabled } from "../components/optionalFeatures";
 import { HistorySyncButton } from "../components/sidebar/HistorySyncButton";
 import { setProjectToolsInline } from "../sidebarProjectFirst";
 import { openRecentWork } from "../workbenchNavigation";
+import { useMailButlerBadge } from "./mailButlerBadgeStore";
 
 function assistantGlyphStatus(
   kind: "waiting" | "error" | "working" | "unread",
@@ -64,6 +66,7 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
   const [moreOpen, setMoreOpen] = useState(false);
   const { environments } = useEnvironments();
   const nav = usePrimaryNavigationState();
+  const mailBadge = useMailButlerBadge();
   const hasPendingMemoryProposal = environments.some(
     (environment) => (environment.serverConfig?.settings.memory?.pending?.length ?? 0) > 0,
   );
@@ -223,6 +226,29 @@ export const PrimaryActivityRail = memo(function PrimaryActivityRail({
         >
           <ChartNoAxesColumnIcon aria-hidden="true" />
           <span className="truncate">{quota}</span>
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
+          side="right"
+          label={customT("Mail")}
+          render={
+            <Link
+              to="/mail"
+              draggable={false}
+              onClick={closeDrawer}
+              aria-label={customT("Mail")}
+              aria-current={nav.isMail ? "page" : undefined}
+              data-activity-rail-item="mail"
+              data-mode-dock-item="mail"
+            />
+          }
+        >
+          <MailIcon aria-hidden="true" />
+          <span className="truncate">{customT("Mail")}</span>
+          {mailBadge.unreadCount > 0 ? (
+            <span className="shell-rail-badge tabular-nums">
+              {mailBadge.unreadCount > 99 ? "99+" : mailBadge.unreadCount}
+            </span>
+          ) : null}
         </SharedTooltipTrigger>
         {isGuardHost() ? (
           <SharedTooltipTrigger

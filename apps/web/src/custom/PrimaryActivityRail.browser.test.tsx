@@ -22,7 +22,8 @@ describe("primary activity rail", () => {
 
     const main = screen.container.querySelector('[data-primary-nav-section="main"]')!;
     const labels = Array.from(main.querySelectorAll("a, button"), (item) => item.textContent);
-    expect(labels).toEqual(["会话", "助手", "互传", "额度", "守卫"]);
+    expect(labels).toEqual(["会话", "助手", "互传", "额度", "邮箱", "守卫"]);
+    expect(main.querySelector('[data-activity-rail-item="mail"]')).not.toBeNull();
     expect(main.querySelector('[data-activity-rail-item="guard"]')).not.toBeNull();
     await screen.getByRole("button", { name: "更多" }).click();
     expect(

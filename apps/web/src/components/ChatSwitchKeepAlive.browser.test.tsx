@@ -14,11 +14,13 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import { use } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
+import { KeepAliveHiddenContext } from "~/components/chat/backgroundThread";
 import { readTimelinePosition } from "~/components/chat/timelineScrollAnchoring";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import stylesheet from "~/index.css?inline";
@@ -50,6 +52,19 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
+}));
+
+vi.mock("~/custom/MailPage", () => ({
+  MailPage: () => {
+    const hidden = use(KeepAliveHiddenContext);
+    return (
+      <header
+        data-liquid-workspace-header=""
+        className={hidden ? undefined : "drag-region"}
+        data-testid="mock-mail-page"
+      />
+    );
+  },
 }));
 
 const AT = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
@@ -245,7 +260,7 @@ describe("ChatSwitchKeepAlive", () => {
       initialScrollA!.scrollHeight - initialScrollA!.clientHeight - 100,
     );
 
-    // 1. Utility pages (/overview, /bots, /transfer, /metrics): lazily mount in the keep-alive
+    // 1. Utility pages (/overview, /bots, /transfer, /metrics, /mail): lazily mount in the keep-alive
     // pool, park inactive layers without content-visibility: hidden (so Electron's compositor
     // clears -webkit-app-region: drag immediately instead of freezing stale caption rects), defer
     // ChatView quiescing, and preserve both utility & chat DOM nodes across round-trips.
@@ -275,6 +290,7 @@ describe("ChatSwitchKeepAlive", () => {
       { path: "/bots", key: "bots" },
       { path: "/transfer", key: "transfer" },
       { path: "/metrics", key: "metrics" },
+      { path: "/mail", key: "mail" },
     ] as const) {
       await act(() => router.navigate({ href: path }));
 
@@ -369,12 +385,12 @@ describe("ChatSwitchKeepAlive", () => {
       expect(Math.abs((restoredScrollA?.scrollTop ?? 0) - settledScrollTop)).toBeLessThanOrEqual(2);
     }
 
-    // With the 2-page LRU cap, /transfer & /metrics remain retained while older utility pages are evicted.
+    // With the 2-page LRU cap, /metrics & /mail remain retained while older utility pages are evicted.
     // Re-visiting /transfer reuses its retained DOM; re-visiting /overview remounts cleanly and parks across Settings.
     const retainedAfterSweep = Array.from(
       document.querySelectorAll<HTMLElement>("[data-keep-alive-utility]"),
     ).map((node) => node.dataset.keepAliveUtility);
-    expect(retainedAfterSweep).toEqual(["transfer", "metrics"]);
+    expect(retainedAfterSweep).toEqual(["metrics", "mail"]);
     expect(document.querySelector('[data-keep-alive-utility="overview"]')).toBeNull();
     expect(document.querySelector('[data-keep-alive-utility="board"]')).toBeNull();
     expect(document.querySelector('[data-keep-alive-utility="bots"]')).toBeNull();
@@ -385,7 +401,7 @@ describe("ChatSwitchKeepAlive", () => {
           '[data-keep-alive-utility="transfer"][data-keep-alive-utility-state="visible"]',
         ),
       )
-      .toBe(utilityDomByKey.get("transfer"));
+      .not.toBe(utilityDomByKey.get("transfer"));
 
     await act(() => router.navigate({ href: "/overview" }));
     let remountedOverview: HTMLElement | null = null;
@@ -408,6 +424,7 @@ describe("ChatSwitchKeepAlive", () => {
     ).map((node) => node.dataset.keepAliveUtility);
     expect(retainedAfterOverview).toEqual(["overview", "transfer"]);
     expect(document.querySelector('[data-keep-alive-utility="metrics"]')).toBeNull();
+    expect(document.querySelector('[data-keep-alive-utility="mail"]')).toBeNull();
     assertNoHeaderLockedByContentVisibility();
     for (const parkedSlot of document.querySelectorAll<HTMLElement>(
       '[data-keep-alive-hidden="true"]',

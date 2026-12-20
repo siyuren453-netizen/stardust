@@ -1,0 +1,964 @@
+import { useNavigate } from "@tanstack/react-router";
+import {
+  ArchiveIcon,
+  ArrowLeftIcon,
+  CheckIcon,
+  CopyIcon,
+  InboxIcon,
+  LoaderCircleIcon,
+  MailIcon,
+  MailOpenIcon,
+  PaperclipIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  ShieldAlertIcon,
+  StarIcon,
+  UserRoundIcon,
+} from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+
+import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { Button } from "../components/ui/button";
+import { SidebarInset } from "../components/ui/sidebar";
+import { isElectron } from "../env";
+import { useStableCallback } from "../hooks/useStableCallback";
+import { readPrimaryEnvironmentId } from "../state/environments";
+import { useCustomText } from "./i18n/customText";
+import {
+  applyMailButlerAction,
+  getMailButlerDetail,
+  getMailButlerMessages,
+  getMailButlerStatus,
+  syncMailButler,
+  type MailDetail,
+  type MailFolderKey,
+  type MailMessage,
+  type MailStatus,
+} from "./mailButlerClient";
+import { publishMailButlerBadge } from "./mailButlerBadgeStore";
+
+/* oxlint-disable t3code/no-untranslated-copy -- Mail Butler API errors and sandbox document markup stay in the feature boundary */
+/* oxlint-disable shadcn/no-restyle -- the mail shell and action colors follow the native mail design surface */
+
+const FOLDER_KEYS: readonly MailFolderKey[] = [
+  "inbox",
+  "todo",
+  "bills",
+  "security",
+  "builds",
+  "promo",
+  "all",
+];
+const BUTLER_THREAD_ID = "91b7c4d5-eee3-4249-a45a-0110849bcdcb";
+
+function maskEmail(email: string): string {
+  const [local, domain] = email.split("@", 2);
+  if (!local || !domain) return email;
+  if (local.length <= 3) return `${local[0] ?? ""}•••@${domain}`;
+  return `${local.slice(0, 2)}•••${local.slice(-2)}@${domain}`;
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+function formatSize(size: number): string {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function containsClaude(detail: MailDetail): boolean {
+  const content = [
+    detail.fromName,
+    detail.fromEmail,
+    detail.subject,
+    detail.textBody,
+    detail.htmlBody ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  return content.includes("anthropic") || content.includes("claude");
+}
+
+function safeHtmlDocument(html: string, isDark: boolean): string {
+  const colors = isDark
+    ? { background: "#1C1C1E", foreground: "#FAFAFC", link: "#FFC454" }
+    : { background: "#FFFFFF", foreground: "#19191C", link: "#925100" };
+  return `<!doctype html><html><head><meta name="color-scheme" content="${isDark ? "dark" : "light"}"><style>body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:${colors.foreground};background:${colors.background};line-height:1.55;margin:16px}a{color:${colors.link}}</style></head><body>${html}</body></html>`;
+}
+
+function messageKey(message: Pick<MailMessage, "accountId" | "uid" | "folder">): string {
+  return `${message.accountId}:${message.folder}:${message.uid}`;
+}
+
+export function MailPage() {
+  const text = useCustomText();
+  const navigate = useNavigate();
+  const [status, setStatus] = useState<MailStatus | null>(null);
+  const [messages, setMessages] = useState<readonly MailMessage[]>([]);
+  const [messagesTotal, setMessagesTotal] = useState(0);
+  const [selected, setSelected] = useState<MailDetail | null>(null);
+  const [selectedMessageKey, setSelectedMessageKey] = useState<string | null>(null);
+  const [folder, setFolder] = useState<MailFolderKey>("inbox");
+  const [accountId, setAccountId] = useState("");
+  const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [archiveFolder, setArchiveFolder] = useState<MailFolderKey>("todo");
+  const [plainText, setPlainText] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [isDark, setIsDark] = useState(
+    () => typeof document !== "undefined" && document.documentElement.classList.contains("dark"),
+  );
+  const detailRequestRef = useRef(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the document theme class used by the embedded HTML message
+  useEffect(() => {
+    const root = document.documentElement;
+    const updateTheme = () => setIsDark(root.classList.contains("dark"));
+    const observer = new MutationObserver(updateTheme);
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
+
+  const refreshStatus = useStableCallback(async () => {
+    const next = await getMailButlerStatus();
+    setStatus(next);
+    publishMailButlerBadge(next.totalUnread);
+    return next;
+  });
+
+  const refreshMessages = useStableCallback(
+    async (
+      overrides: {
+        readonly folder?: MailFolderKey;
+        readonly accountId?: string;
+        readonly query?: string;
+        readonly unreadOnly?: boolean;
+        readonly flaggedOnly?: boolean;
+      } = {},
+    ) => {
+      setLoadingMessages(true);
+      try {
+        const result = await getMailButlerMessages({
+          ...((overrides.accountId ?? accountId)
+            ? { accountId: overrides.accountId ?? accountId }
+            : {}),
+          folder: overrides.folder ?? folder,
+          ...((overrides.query ?? debouncedQuery)
+            ? { query: overrides.query ?? debouncedQuery }
+            : {}),
+          ...((overrides.unreadOnly ?? unreadOnly) ? { unreadOnly: true } : {}),
+          ...((overrides.flaggedOnly ?? flaggedOnly) ? { flaggedOnly: true } : {}),
+          limit: 50,
+          offset: 0,
+        });
+        setMessages(result.items);
+        setMessagesTotal(result.total);
+        setHasMore(result.hasMore);
+      } finally {
+        setLoadingMessages(false);
+      }
+    },
+  );
+
+  /* oxlint-disable t3code/no-unreasoned-state-sync -- loads Mail Butler data and keeps the external API query in sync */
+  useEffect(() => {
+    let active = true;
+    void refreshStatus()
+      .then(() => refreshMessages())
+      .catch((reason: unknown) => {
+        if (!active) return;
+        setError(reason instanceof Error ? reason.message : "Mail request failed. Try again");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [refreshMessages, refreshStatus]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounces the search field before requesting the external API
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const nextQuery = query.trim();
+      setDebouncedQuery(nextQuery);
+      if (status !== null) void refreshMessages({ query: nextQuery });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query, status, refreshMessages]);
+
+  const loadMore = async () => {
+    setLoadingMessages(true);
+    try {
+      const result = await getMailButlerMessages({
+        ...(accountId ? { accountId } : {}),
+        folder,
+        ...(debouncedQuery ? { query: debouncedQuery } : {}),
+        ...(unreadOnly ? { unreadOnly: true } : {}),
+        ...(flaggedOnly ? { flaggedOnly: true } : {}),
+        limit: 50,
+        offset: messages.length,
+      });
+      setMessages([...messages, ...result.items]);
+      setMessagesTotal(result.total);
+      setHasMore(result.hasMore);
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : "Mail request failed. Try again");
+    } finally {
+      setLoadingMessages(false);
+    }
+  };
+
+  const openMessage = async (message: MailMessage) => {
+    const requestId = detailRequestRef.current + 1;
+    detailRequestRef.current = requestId;
+    setError(null);
+    setSelected(null);
+    setSelectedMessageKey(messageKey(message));
+    setLoadingDetail(true);
+    try {
+      const detail = await getMailButlerDetail(message.accountId, message.uid, message.folder);
+      if (detailRequestRef.current !== requestId) return;
+      setSelected(detail);
+      setPlainText(false);
+    } catch (reason: unknown) {
+      if (detailRequestRef.current !== requestId) return;
+      setError(reason instanceof Error ? reason.message : "Mail request failed. Try again");
+    } finally {
+      if (detailRequestRef.current === requestId) setLoadingDetail(false);
+    }
+  };
+
+  const runAction = async (
+    action: "read" | "unread" | "flag" | "unflag" | "archive" | "move_to_inbox",
+    targetFolder?: MailFolderKey,
+  ) => {
+    if (!selected) return;
+    try {
+      await applyMailButlerAction({
+        accountId: selected.accountId,
+        uids: [selected.uid],
+        sourceFolder: selected.folder,
+        action,
+        ...(targetFolder ? { targetFolder } : {}),
+      });
+      await refreshStatus();
+      await refreshMessages();
+      if (action === "archive" || action === "move_to_inbox") {
+        setSelected(null);
+        setSelectedMessageKey(null);
+      } else {
+        setSelected(await getMailButlerDetail(selected.accountId, selected.uid, selected.folder));
+      }
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : text("Mail action failed. Try again"));
+    }
+  };
+
+  const sync = async () => {
+    setError(null);
+    setSyncing(true);
+    try {
+      const next = await syncMailButler(accountId ? { accountId } : {});
+      setStatus(next);
+      publishMailButlerBadge(next.totalUnread);
+      await refreshMessages();
+    } catch (reason: unknown) {
+      setError(reason instanceof Error ? reason.message : text("Sync failed. Try again"));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const copyReference = async () => {
+    if (!selected) return;
+    const reference = `[${selected.accountEmail}] ${selected.folderLabel} | ${selected.fromName} <${selected.fromEmail}> | ${selected.subject} | ${selected.date} | UID ${selected.uid}`;
+    try {
+      await navigator.clipboard?.writeText(reference);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1200);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const handToButler = async () => {
+    await copyReference();
+    const environmentId = readPrimaryEnvironmentId();
+    if (environmentId) {
+      await navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: BUTLER_THREAD_ID },
+      });
+    }
+  };
+
+  if (loading) {
+    return (
+      <MailShell>
+        <div
+          className="flex h-full items-center justify-center text-sm text-muted-foreground"
+          data-testid="mail-loading"
+        >
+          <LoaderCircleIcon className="mr-2 size-4" />
+          {text("Loading mail")}
+        </div>
+      </MailShell>
+    );
+  }
+  if (error && status === null) {
+    return (
+      <MailEmptyState
+        message={error}
+        action={text("Retry")}
+        onAction={() => window.location.reload()}
+      />
+    );
+  }
+  if (status?.installed === false) {
+    return (
+      <MailEmptyState
+        message={text(
+          "Mail Butler is not installed. Install and start Mail Butler to see your messages.",
+        )}
+        action={text("Retry")}
+        onAction={() => window.location.reload()}
+      />
+    );
+  }
+
+  return (
+    <MailShell>
+      <WorkspacePageHeader
+        electron={isElectron}
+        className="h-auto! min-h-[var(--workspace-topbar-height)] max-h-none! flex-col items-stretch gap-3 border-b border-border/80 py-3"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-3 [-webkit-app-region:no-drag]">
+          <div className="mr-auto flex items-center gap-2">
+            <MailIcon className="size-5" aria-hidden="true" />
+            <h1 className="text-lg font-bold">{text("Mail")}</h1>
+          </div>
+          <label className="sr-only" htmlFor="mail-account">
+            {text("Account")}
+          </label>
+          <select
+            id="mail-account"
+            value={accountId}
+            onChange={(event) => {
+              const nextAccountId = event.target.value;
+              setAccountId(nextAccountId);
+              void refreshMessages({ accountId: nextAccountId });
+            }}
+            className="h-9 max-w-[220px] rounded-full border border-border bg-secondary px-3 text-sm outline-none"
+            data-testid="mail-account-filter"
+          >
+            <option value="">{text("All accounts")}</option>
+            {status?.accounts.map((account) => (
+              <option key={account.id} value={account.id}>
+                {account.label || maskEmail(account.email)} · {account.unreadCount}
+              </option>
+            ))}
+          </select>
+          <div className="flex h-9 min-w-[160px] flex-1 items-center gap-2 rounded-full bg-secondary px-3 md:max-w-[320px]">
+            <SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={text("Search all mail")}
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+              data-testid="mail-search"
+            />
+            {query ? (
+              <button
+                type="button"
+                className="text-lg leading-none text-(--glimmer-warn)"
+                onClick={() => setQuery("")}
+                aria-label={text("Clear search")}
+              >
+                ×
+              </button>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span>{status?.daemonRunning ? text("Daemon running") : text("Daemon stopped")}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">
+              {status?.lastSyncAt ? formatDate(status.lastSyncAt) : text("Not synced")}
+            </span>
+          </div>
+          <Button
+            size="sm-pill"
+            variant="default"
+            disabled={syncing}
+            onClick={() => void sync()}
+            data-testid="mail-sync"
+          >
+            <RefreshCwIcon className="size-4" aria-hidden="true" />
+            {syncing ? text("Syncing") : text("Sync")}
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 [-webkit-app-region:no-drag]">
+          <div className="hidden items-center gap-2 lg:flex" data-testid="mail-desktop-filters">
+            <FilterButton
+              active={unreadOnly}
+              onClick={() => {
+                const next = !unreadOnly;
+                setUnreadOnly(next);
+                void refreshMessages({ unreadOnly: next });
+              }}
+            >
+              {text("Unread")}
+            </FilterButton>
+            <FilterButton
+              active={flaggedOnly}
+              onClick={() => {
+                const next = !flaggedOnly;
+                setFlaggedOnly(next);
+                void refreshMessages({ flaggedOnly: next });
+              }}
+            >
+              {text("Starred")}
+            </FilterButton>
+          </div>
+          <div
+            className="flex min-w-0 gap-2 overflow-x-auto pb-0.5 lg:hidden"
+            data-testid="mail-folder-tabs"
+          >
+            {FOLDER_KEYS.map((key) => (
+              <FolderTab
+                key={key}
+                folder={folder}
+                setFolder={(next) => {
+                  setFolder(next);
+                  void refreshMessages({ folder: next });
+                }}
+                status={status}
+                text={text}
+                folderKey={key}
+              />
+            ))}
+          </div>
+        </div>
+      </WorkspacePageHeader>
+      {error ? (
+        <div
+          role="alert"
+          className="mx-4 mt-3 rounded-xl border border-destructive/25 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          {error}{" "}
+          <button
+            type="button"
+            className="ml-2 underline"
+            onClick={() => {
+              setError(null);
+              void refreshMessages();
+            }}
+          >
+            {text("Retry")}
+          </button>
+        </div>
+      ) : null}
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-(--mail-group-background) p-3 dark:bg-black md:gap-3 md:p-4">
+        <aside
+          className="hidden w-52 shrink-0 flex-col overflow-y-auto rounded-group bg-card lg:flex"
+          aria-label={text("Mail folders")}
+          data-testid="mail-folder-sidebar"
+        >
+          <div className="border-b border-border px-4 py-3 text-sm font-semibold">
+            {text("Folders")}
+          </div>
+          <nav className="p-2">
+            {FOLDER_KEYS.map((key) => (
+              <FolderRow
+                key={key}
+                folder={folder}
+                setFolder={(next) => {
+                  setFolder(next);
+                  void refreshMessages({ folder: next });
+                }}
+                status={status}
+                text={text}
+                folderKey={key}
+              />
+            ))}
+          </nav>
+        </aside>
+        <section
+          className={`${selectedMessageKey ? "hidden lg:flex" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-group bg-card`}
+          data-testid="mail-list"
+        >
+          <div className="flex items-center justify-between border-b border-border px-4 py-3 text-sm text-muted-foreground">
+            <span>
+              {loadingMessages ? text("Updating") : `${messages.length} / ${messagesTotal}`}
+            </span>
+            <span className="tabular-nums">
+              {status?.lastSyncAt ? formatDate(status.lastSyncAt) : text("Not synced")}
+            </span>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+            {messages.length === 0 ? (
+              <div className="p-8 text-center text-sm text-muted-foreground">
+                {text("No messages found")}
+              </div>
+            ) : (
+              messages.map((message) => {
+                const current = selectedMessageKey === messageKey(message);
+                return (
+                  <button
+                    key={messageKey(message)}
+                    type="button"
+                    onClick={() => void openMessage(message)}
+                    className={`flex min-h-18 w-full gap-3 border-b border-border px-4 py-3 text-left last:border-b-0 ${current ? "bg-(--shell-selected-row)" : "hover:bg-secondary"}`}
+                    data-testid="mail-row"
+                  >
+                    <div className="pt-1">
+                      {!message.isRead ? (
+                        <span
+                          className="block size-2 rounded-full bg-(--mail-primary)"
+                          aria-label={text("Unread")}
+                        />
+                      ) : (
+                        <span className="block size-2" aria-hidden="true" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={`truncate text-sm ${message.isRead ? "font-normal" : "font-bold"}`}
+                      >
+                        {message.fromName || maskEmail(message.fromEmail)}
+                      </div>
+                      <div className="truncate text-sm">
+                        {message.subject || text("No subject")}
+                      </div>
+                      <div className="truncate text-xs text-muted-foreground">
+                        {message.snippet}
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                        <span className="tabular-nums">{formatDate(message.date)}</span>
+                        {folder === "all" || accountId ? (
+                          <span className="truncate">
+                            {message.accountLabel || maskEmail(message.accountEmail)} ·{" "}
+                            {message.folderLabel}
+                          </span>
+                        ) : null}
+                        {message.hasAttachments ? (
+                          <PaperclipIcon
+                            className="size-3.5"
+                            aria-label={text("Has attachments")}
+                          />
+                        ) : null}
+                      </div>
+                    </div>
+                    <span className="pt-1">
+                      {message.isFlagged ? (
+                        <StarIcon
+                          className="size-4 fill-(--mail-primary) text-(--mail-gold) dark:text-(--mail-gold-dark)"
+                          aria-label={text("Starred")}
+                        />
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+            {hasMore ? (
+              <div className="flex justify-center border-t border-border p-3">
+                <Button variant="secondary" size="sm-pill" onClick={() => void loadMore()}>
+                  {text("Load more")}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </section>
+        <section
+          className={`${selected || loadingDetail ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both rounded-group bg-card`}
+          data-testid="mail-detail"
+        >
+          {loadingDetail ? (
+            <div
+              className="m-auto flex items-center gap-2 text-sm text-muted-foreground"
+              data-testid="mail-detail-loading"
+            >
+              <LoaderCircleIcon className="size-4" />
+              {text("Loading message")}
+            </div>
+          ) : !selected ? (
+            <div className="m-auto max-w-xs px-6 text-center text-sm text-muted-foreground">
+              <MailOpenIcon className="mx-auto mb-3 size-8" />
+              {text("Select a message to read it")}
+            </div>
+          ) : (
+            <MailDetailView
+              detail={selected}
+              text={text}
+              isDark={isDark}
+              plainText={plainText}
+              setPlainText={setPlainText}
+              archiveFolder={archiveFolder}
+              setArchiveFolder={setArchiveFolder}
+              runAction={runAction}
+              copyReference={copyReference}
+              handToButler={handToButler}
+              copied={copied}
+              onBack={() => {
+                setSelected(null);
+                setSelectedMessageKey(null);
+              }}
+            />
+          )}
+        </section>
+      </div>
+    </MailShell>
+  );
+}
+
+function MailShell({ children }: { children: ReactNode }) {
+  const style = {
+    "--primary": "#FFB629",
+    "--primary-foreground": "#19191C",
+    "--mail-primary": "#FFB629",
+    "--mail-gold": "#925100",
+    "--mail-gold-dark": "#FFC454",
+    "--mail-group-background": "#F2F2F7",
+    "--mail-card-background-dark": "#1C1C1E",
+  } as CSSProperties;
+  return (
+    <SidebarInset
+      style={style}
+      className="h-dvh min-h-0 overflow-hidden bg-background dark:bg-black"
+    >
+      {children}
+    </SidebarInset>
+  );
+}
+
+function FilterButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`rounded-full px-3 py-1.5 text-sm ${active ? "bg-(--shell-selected-row) font-semibold text-(--mail-gold) dark:text-(--mail-gold-dark)" : "bg-secondary text-muted-foreground"}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function folderLabelKey(
+  folder: MailFolderKey,
+):
+  | "All mail"
+  | "Mail"
+  | "Todo"
+  | "Bills and orders"
+  | "Security"
+  | "Build notifications"
+  | "Promotions" {
+  if (folder === "all") return "All mail";
+  if (folder === "inbox") return "Mail";
+  if (folder === "todo") return "Todo";
+  if (folder === "bills") return "Bills and orders";
+  if (folder === "security") return "Security";
+  if (folder === "builds") return "Build notifications";
+  return "Promotions";
+}
+
+function FolderTab(props: {
+  folder: MailFolderKey;
+  setFolder: (folder: MailFolderKey) => void;
+  status: MailStatus | null;
+  text: ReturnType<typeof useCustomText>;
+  folderKey: MailFolderKey;
+}) {
+  const { folder, setFolder, status, text, folderKey } = props;
+  const item = status?.folders.find((candidate) => candidate.key === folderKey);
+  const selected = folder === folderKey;
+  return (
+    <button
+      type="button"
+      onClick={() => setFolder(folderKey)}
+      aria-current={selected ? "page" : undefined}
+      className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${selected ? "bg-(--shell-selected-row) font-semibold text-(--mail-gold) dark:text-(--mail-gold-dark)" : "bg-secondary text-muted-foreground"}`}
+    >
+      {item?.label ?? text(folderLabelKey(folderKey))}
+      <span className="ml-1 tabular-nums">
+        {item?.unreadCount ?? 0}/{item?.count ?? 0}
+      </span>
+    </button>
+  );
+}
+
+function FolderRow(props: {
+  folder: MailFolderKey;
+  setFolder: (folder: MailFolderKey) => void;
+  status: MailStatus | null;
+  text: ReturnType<typeof useCustomText>;
+  folderKey: MailFolderKey;
+}) {
+  const { folder, setFolder, status, text, folderKey } = props;
+  const item = status?.folders.find((candidate) => candidate.key === folderKey);
+  const selected = folder === folderKey;
+  return (
+    <button
+      type="button"
+      onClick={() => setFolder(folderKey)}
+      aria-current={selected ? "page" : undefined}
+      className={`flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-left text-sm ${selected ? "bg-(--shell-selected-row) font-semibold text-(--mail-gold) dark:text-(--mail-gold-dark)" : "text-foreground hover:bg-secondary"}`}
+    >
+      <span>{item?.label ?? text(folderLabelKey(folderKey))}</span>
+      <span className="tabular-nums text-xs text-muted-foreground">
+        {item?.unreadCount ?? 0}/{item?.count ?? 0}
+      </span>
+    </button>
+  );
+}
+
+function MailDetailView(props: {
+  detail: MailDetail;
+  text: ReturnType<typeof useCustomText>;
+  isDark: boolean;
+  plainText: boolean;
+  setPlainText: (value: boolean) => void;
+  archiveFolder: MailFolderKey;
+  setArchiveFolder: (value: MailFolderKey) => void;
+  runAction: (
+    action: "read" | "unread" | "flag" | "unflag" | "archive" | "move_to_inbox",
+    targetFolder?: MailFolderKey,
+  ) => Promise<void>;
+  copyReference: () => Promise<void>;
+  handToButler: () => Promise<void>;
+  copied: boolean;
+  onBack: () => void;
+}) {
+  const {
+    detail,
+    text,
+    isDark,
+    plainText,
+    setPlainText,
+    archiveFolder,
+    setArchiveFolder,
+    runAction,
+    copyReference,
+    handToButler,
+    copied,
+    onBack,
+  } = props;
+  const warning = containsClaude(detail);
+  return (
+    <article className="min-w-0" data-testid="mail-detail-content">
+      <div className="sticky top-0 z-1 border-b border-border bg-card/95 px-4 py-3 backdrop-blur">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="lg:hidden"
+          onClick={onBack}
+          aria-label={text("Back to list")}
+        >
+          <ArrowLeftIcon className="size-4" />
+          {text("Back to list")}
+        </Button>
+        {warning ? (
+          <div
+            className="mt-2 flex items-start gap-2 rounded-xl border border-(--glimmer-warn)/25 bg-(--glimmer-warn-soft) px-3 py-2 text-sm text-(--glimmer-warn)"
+            role="note"
+            data-testid="claude-warning"
+          >
+            <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" />
+            {text(
+              "This message mentions Anthropic or Claude. Avoid opening verification links in a regular browser because it can trigger account IP risk controls.",
+            )}
+          </div>
+        ) : null}
+      </div>
+      <div className="p-5 md:p-7">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="break-words text-xl font-bold">
+              {detail.subject || text("No subject")}
+            </h2>
+            <div className="mt-3 space-y-1 text-sm">
+              <div>
+                <span className="text-muted-foreground">{detail.fromName || text("From")} </span>
+                &lt;{detail.fromEmail}&gt;
+              </div>
+              <div className="text-muted-foreground">
+                {text("Account")} <span className="text-foreground">{detail.accountEmail}</span>
+              </div>
+              <div className="text-muted-foreground">
+                {text("To")} {detail.to.join(", ") || ""}
+              </div>
+              {detail.cc.length ? (
+                <div className="text-muted-foreground">
+                  {text("Cc")} {detail.cc.join(", ")}
+                </div>
+              ) : null}
+              <div className="text-muted-foreground">
+                <span className="tabular-nums">{formatDate(detail.date)}</span> ·{" "}
+                {detail.folderLabel}
+              </div>
+            </div>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => void runAction(detail.isFlagged ? "unflag" : "flag")}
+            aria-label={detail.isFlagged ? text("Remove star") : text("Starred")}
+          >
+            <StarIcon
+              className={
+                detail.isFlagged
+                  ? "fill-(--mail-primary) text-(--mail-gold) dark:text-(--mail-gold-dark)"
+                  : ""
+              }
+            />
+          </Button>
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-2 border-y border-border py-3">
+          <Button
+            variant="secondary"
+            size="sm-pill"
+            onClick={() => void runAction(detail.isRead ? "unread" : "read")}
+          >
+            <CheckIcon className="size-4" />
+            {detail.isRead ? text("Mark unread") : text("Mark read")}
+          </Button>
+          <div className="flex h-8 items-center gap-1 rounded-full bg-secondary px-3 text-sm">
+            <ArchiveIcon className="size-4" aria-hidden="true" />
+            <label htmlFor="archive-folder" className="sr-only">
+              {text("Archive to")}
+            </label>
+            <select
+              id="archive-folder"
+              value={archiveFolder}
+              onChange={(event) => setArchiveFolder(event.target.value as MailFolderKey)}
+              className="max-w-32 bg-transparent outline-none"
+            >
+              <option value="todo">{text("Todo")}</option>
+              <option value="bills">{text("Bills and orders")}</option>
+              <option value="security">{text("Security")}</option>
+              <option value="builds">{text("Build notifications")}</option>
+              <option value="promo">{text("Promotions")}</option>
+            </select>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm-pill"
+            onClick={() => void runAction("archive", archiveFolder)}
+            aria-label={text("Archive")}
+          >
+            <ArchiveIcon className="size-4" />
+            {text("Archive")}
+          </Button>
+          {detail.folder !== "inbox" ? (
+            <Button
+              variant="secondary"
+              size="sm-pill"
+              onClick={() => void runAction("move_to_inbox")}
+            >
+              <InboxIcon className="size-4" />
+              {text("Move to inbox")}
+            </Button>
+          ) : null}
+          <Button variant="ghost" size="sm-pill" onClick={() => void copyReference()}>
+            <CopyIcon className="size-4" />
+            {copied ? text("Copied") : text("Copy mail reference")}
+          </Button>
+          <Button variant="secondary" size="sm-pill" onClick={() => void handToButler()}>
+            {text("Give to Mail Butler")}
+          </Button>
+        </div>
+        {detail.attachments.length ? (
+          <div className="mt-5">
+            <h3 className="text-sm font-semibold">{text("Attachments")}</h3>
+            <ul className="mt-2 divide-y divide-border rounded-lg bg-secondary px-3">
+              {detail.attachments.map((attachment) => (
+                <li key={attachment.filename} className="flex items-center gap-2 py-2 text-sm">
+                  <PaperclipIcon className="size-4" />
+                  <span className="min-w-0 flex-1 truncate">{attachment.filename}</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {formatSize(attachment.size)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        <div className="mt-6">
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="text-sm font-semibold">{text("Message")}</h3>
+            {detail.htmlBody ? (
+              <Button variant="ghost" size="sm-pill" onClick={() => setPlainText(!plainText)}>
+                {plainText ? text("HTML view") : text("Plain text view")}
+              </Button>
+            ) : null}
+          </div>
+          {detail.htmlBody && !plainText ? (
+            <iframe
+              title={text("Message body")}
+              sandbox=""
+              srcDoc={safeHtmlDocument(detail.htmlBody, isDark)}
+              className="min-h-[320px] w-full rounded-lg border border-border bg-white dark:bg-(--mail-card-background-dark)"
+            />
+          ) : (
+            <pre className="whitespace-pre-wrap break-words rounded-lg bg-secondary p-4 font-sans text-sm leading-6">
+              {detail.textBody}
+            </pre>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function MailEmptyState({
+  message,
+  action,
+  onAction,
+}: {
+  message: string;
+  action: string;
+  onAction: () => void;
+}) {
+  return (
+    <MailShell>
+      <div className="flex h-full items-center justify-center bg-(--mail-group-background) p-6 dark:bg-black">
+        <div className="max-w-md rounded-group bg-card p-8 text-center">
+          <UserRoundIcon className="mx-auto mb-4 size-8 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">{message}</p>
+          <Button size="sm-pill" variant="default" className="mt-5" onClick={onAction}>
+            {action}
+          </Button>
+        </div>
+      </div>
+    </MailShell>
+  );
+}
+
+/* oxlint-enable t3code/no-untranslated-copy */
