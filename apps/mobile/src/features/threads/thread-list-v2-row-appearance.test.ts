@@ -16,13 +16,13 @@ describe("getThreadListV2RowAppearance", () => {
     });
 
     expect(appearance.swipeContainerStyle).toEqual({
-      borderRadius: 22,
+      borderRadius: 16,
       overflow: "hidden",
       marginHorizontal: 16,
       marginBottom: 12,
     });
     expect(appearance.cardStyle.backgroundColor).toBe(darkRainyTheme["--color-card"]);
-    expect(appearance.cardStyle.borderRadius).toBe(22);
+    expect(appearance.cardStyle.borderRadius).toBe(16);
     expect(appearance.providerIconSurfaceColor).toBe(darkRainyTheme["--color-card"]);
   });
 
@@ -35,7 +35,7 @@ describe("getThreadListV2RowAppearance", () => {
     });
 
     expect(appearance.cardStyle.backgroundColor).toBe(darkRainyTheme["--color-card"]);
-    expect(appearance.cardStyle.borderRadius).toBe(22);
+    expect(appearance.cardStyle.borderRadius).toBe(16);
     expect(String(appearance.cardStyle.borderColor ?? "")).not.toContain("52, 211, 153");
     expect(appearance.providerIconSurfaceColor).toBe(darkRainyTheme["--color-card"]);
   });
@@ -48,13 +48,13 @@ describe("getThreadListV2RowAppearance", () => {
     });
 
     expect(slimAppearance.swipeContainerStyle).toEqual({
-      borderRadius: 22,
+      borderRadius: 16,
       overflow: "hidden",
       marginHorizontal: 16,
       marginBottom: 12,
     });
     expect(slimAppearance.style.backgroundColor).toBe(lightRainyTheme["--color-card"]);
-    expect(slimAppearance.style.borderRadius).toBe(22);
+    expect(slimAppearance.style.borderRadius).toBe(16);
     expect(slimAppearance.providerIconSurfaceColor).toBe(lightRainyTheme["--color-card"]);
   });
 
@@ -66,7 +66,7 @@ describe("getThreadListV2RowAppearance", () => {
     });
     expect(nonRainy.swipeContainerStyle).toMatchObject({
       marginHorizontal: 16,
-      borderRadius: 22,
+      borderRadius: 16,
     });
     expect(nonRainy.cardStyle.backgroundColor).toBe(darkT3Theme["--color-card"]);
 
@@ -118,8 +118,8 @@ describe("getThreadListV2RowAppearance", () => {
     });
 
     expect(first.swipeContainerStyle).toMatchObject({
-      borderTopLeftRadius: 22,
-      borderTopRightRadius: 22,
+      borderTopLeftRadius: 16,
+      borderTopRightRadius: 16,
       borderBottomLeftRadius: 0,
       borderBottomRightRadius: 0,
       marginBottom: 0,
@@ -131,8 +131,8 @@ describe("getThreadListV2RowAppearance", () => {
     expect(last.swipeContainerStyle).toMatchObject({
       borderTopLeftRadius: 0,
       borderTopRightRadius: 0,
-      borderBottomLeftRadius: 22,
-      borderBottomRightRadius: 22,
+      borderBottomLeftRadius: 16,
+      borderBottomRightRadius: 16,
       marginBottom: 12,
     });
     const withHeading = getThreadListV2RowAppearance(darkT3Theme, false, false, {
@@ -141,7 +141,7 @@ describe("getThreadListV2RowAppearance", () => {
     });
     expect(withHeading.cardStyle).toMatchObject({
       borderTopLeftRadius: 0,
-      borderBottomLeftRadius: 22,
+      borderBottomLeftRadius: 16,
     });
   });
 });

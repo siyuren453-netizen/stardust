@@ -10,7 +10,7 @@ export function HomeNewTaskBar(props: { readonly onStartNewTask: () => void }) {
   const prompt = gt("What would you like Glimmer to do?");
   return (
     <View className="mx-4">
-      <GlassSurface style={{ borderRadius: 22 }}>
+      <GlassSurface style={{ borderRadius: 16 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={prompt}

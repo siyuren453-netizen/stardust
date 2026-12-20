@@ -40,7 +40,7 @@ export function AppTextInput({ className, ref, ...props }: AppTextInputProps) {
     <RNTextInput
       ref={ref}
       className={cn(
-        "min-h-11 android:min-h-12 rounded-[22px] bg-input px-4 py-3 font-sans text-base text-foreground",
+        "min-h-11 android:min-h-12 rounded-[16px] bg-input px-4 py-3 font-sans text-base text-foreground",
         className,
       )}
       placeholderTextColorClassName="accent-placeholder"

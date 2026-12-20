@@ -846,9 +846,9 @@ export function NewTaskDraftScreen(props: {
       {shareUnavailableNotice}
     </View>
   ) : (
-    <View className="items-center gap-6 px-6" testID="new-task-hero">
-      <View className="w-full items-center gap-1.5">
-        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+    <View className="items-center gap-3 px-6" testID="new-task-hero">
+      <View className="w-full items-center gap-1">
+        <Text className="text-center text-xl font-t3-medium tracking-tight text-foreground">
           {headingBefore}
         </Text>
         <Pressable
@@ -857,16 +857,16 @@ export function NewTaskDraftScreen(props: {
           accessibilityRole="button"
           disabled={isComposerInteractionLocked}
           onPress={chooseProject}
-          className="w-full border-b border-foreground-muted px-1 active:opacity-65"
+          className="rounded-xl bg-grouped-card px-3.5 py-1.5 active:opacity-65"
         >
           <Text
-            className="text-center text-xl font-t3-medium tracking-tight text-foreground"
+            className="text-center text-lg font-t3-bold tracking-tight text-primary-text"
             numberOfLines={2}
           >
             {selectedProjectLabel ?? selectedProject.title}
           </Text>
         </Pressable>
-        <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
+        <Text className="text-center text-xl font-t3-medium tracking-tight text-foreground">
           {headingAfter}
         </Text>
       </View>
@@ -897,7 +897,7 @@ export function NewTaskDraftScreen(props: {
             className="flex-1"
             contentInsetAdjustmentBehavior="never"
             contentContainerClassName="grow items-center"
-            contentContainerStyle={{ paddingVertical: 24 }}
+            contentContainerStyle={{ paddingVertical: 10 }}
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -906,7 +906,7 @@ export function NewTaskDraftScreen(props: {
           >
             <View style={{ flexGrow: 1 }} />
             {hero}
-            <View style={{ flexGrow: 2 }} />
+            <View style={{ flexGrow: 1 }} />
           </ScrollView>
         </View>
       </NativeScrollEdgeEffectsContext>
@@ -1070,7 +1070,7 @@ export function NewTaskDraftScreen(props: {
     viewportHeight: number,
     quickPromptsAction?: { readonly onPress: () => void },
   ) => (
-    <View className="pb-1">
+    <View className="mx-1 mb-1 gap-1 px-1">
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner

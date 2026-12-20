@@ -117,6 +117,7 @@ import {
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
 import { HomeNewTaskBar } from "./HomeNewTaskBar";
+import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { deriveHomeEmptyState } from "./home-empty-state";
@@ -142,6 +143,7 @@ interface HomeScreenProps {
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
   readonly onOpenEnvironments?: () => void;
+  readonly onOpenUsage?: (environmentId: EnvironmentId) => void;
   readonly onOpenAssistants?: () => void;
   readonly onOpenPhoneLocalControl?: () => void;
   readonly onStartPhoneLocalChat?: () => void;
@@ -915,7 +917,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListV2Layout.settledCount > 0;
-  const showNewTaskBar = showGlimmerHero && !props.searchActive && !hasAnyThreads;
+  const showNewTaskBar = showGlimmerHero && !props.searchActive;
   // A hidden list gets no layout, so it never reports its rows as laid out.
   const hasRowsToLayOut = props.visible && hasAnyThreads && displayListItems.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
@@ -1025,7 +1027,7 @@ export function HomeScreen(props: HomeScreenProps) {
         <Pressable
           onPress={props.onOpenEnvironments}
           accessibilityRole="button"
-          className="mx-4 mt-2 min-h-[48px] flex-row items-center gap-2 rounded-[22px] bg-card px-4 py-2 active:opacity-70"
+          className="mx-4 mt-2 min-h-[48px] flex-row items-center gap-2 rounded-[16px] bg-card px-4 py-2 active:opacity-70"
         >
           <SymbolView name="wifi.slash" size={20} tintColorClassName="accent-icon-muted" />
           <AppText className="flex-1 text-sm text-foreground">
@@ -1035,6 +1037,16 @@ export function HomeScreen(props: HomeScreenProps) {
             {gt("Reconnect")}
           </AppText>
         </Pressable>
+      ) : null}
+      {showGlimmerHero && !props.searchActive && disconnected === null ? (
+        <HomeGlimmerStatusBar
+          environments={props.environments}
+          selectedEnvironmentId={props.selectedEnvironmentId}
+          appearance={themeAppearance}
+          isRainyWindow={isRainyWindow}
+          onOpenEnvironments={props.onOpenEnvironments}
+          onOpenUsage={props.onOpenUsage}
+        />
       ) : null}
       {showGlimmerHero ? (
         <HomeGlimmerHeroSection

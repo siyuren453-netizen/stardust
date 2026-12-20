@@ -7,7 +7,7 @@ import type {
   MobileThemeVariables,
 } from "../../lib/mobileTheme";
 
-export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "min-h-[60px] justify-center px-4 py-3";
+export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "min-h-[52px] justify-center px-3.5 py-2.5";
 import {
   THREAD_LIST_V2_SIDEBAR_ROW_STYLE,
   THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
@@ -106,7 +106,7 @@ export function getThreadListV2RowAppearance(
   const position = options?.groupPosition ?? "solo";
   const radii = groupedRowRadii(
     options?.hasHeading ? (position === "solo" ? "last" : "middle") : position,
-    22,
+    16,
   );
   const surfaceStyle: ViewStyle = {
     ...radii,

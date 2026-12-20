@@ -116,7 +116,7 @@ function PendingFeedbackRequest(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[22px] bg-card p-4">
+    <View className="mb-3 gap-3 rounded-[16px] bg-card p-4">
       <View className="gap-1">
         <Text className="font-t3-bold text-base text-foreground">
           <T>Send this report to the T3 team?</T>

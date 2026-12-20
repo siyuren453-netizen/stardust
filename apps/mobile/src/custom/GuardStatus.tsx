@@ -153,9 +153,12 @@ export function GuardStatus({ c, state, data }: Controls) {
         <View
           style={{
             ...row,
-            gap: 16,
-            borderBottomColor: t.hairlineStrong,
-            borderBottomWidth: StyleSheet.hairlineWidth,
+            marginTop: 12,
+            marginBottom: 4,
+            gap: 4,
+            padding: 4,
+            borderRadius: 12,
+            backgroundColor: t.seg,
           }}
         >
           {data.guards.map((item) => {
@@ -168,11 +171,13 @@ export function GuardStatus({ c, state, data }: Controls) {
                 onPress={() => c.guard(item.id)}
                 style={{
                   ...row,
+                  flex: 1,
+                  justifyContent: "center",
                   gap: 5,
-                  minHeight: 46,
-                  borderBottomWidth: 2,
-                  borderBottomColor: selected ? t.t1 : "transparent",
-                  flexShrink: 1,
+                  minHeight: 36,
+                  paddingHorizontal: 8,
+                  borderRadius: 9,
+                  backgroundColor: selected ? t.segOn : "transparent",
                 }}
               >
                 <ProviderIcon provider={item.id === "codex" ? "codex" : "claudeAgent"} size={16} />
@@ -180,7 +185,7 @@ export function GuardStatus({ c, state, data }: Controls) {
                   numberOfLines={1}
                   adjustsFontSizeToFit
                   style={{
-                    color: selected ? t.t1 : t.t2,
+                    color: selected ? t.accentText : t.t2,
                     fontSize: 15,
                     fontWeight: selected ? "600" : "400",
                     flexShrink: 1,

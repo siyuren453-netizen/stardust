@@ -7,6 +7,7 @@ import { type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../components/ui/AppText";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
+import { MOBILE_SHAPE } from "../lib/designTokens";
 
 export type Controls = { c: GuardController; data: GuardOverview; state: GuardView };
 export const row = { flexDirection: "row", alignItems: "center", gap: 10 } as const;
@@ -17,7 +18,7 @@ export function Card({ children }: { children: ReactNode }) {
     <View
       style={{
         backgroundColor: t.surfaceCardSolid,
-        borderRadius: 22,
+        borderRadius: MOBILE_SHAPE.group,
         borderCurve: "continuous",
         paddingHorizontal: 16,
       }}

@@ -2,6 +2,7 @@ import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
+import { SymbolView } from "./ui/AppSymbol";
 import { AppText } from "./ui/AppText";
 
 export function ConversationTitleButton(props: {
@@ -46,6 +47,7 @@ export function ConversationTitleButton(props: {
           >
             {subtitle}
           </AppText>
+          <SymbolView name="chevron.down" size={11} tintColor={tokens.t3} />
         </View>
       ) : null}
     </Pressable>

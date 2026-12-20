@@ -695,8 +695,8 @@ const CURATED_THEME_SWATCHES: Readonly<
   >
 > = {
   "rainy-window": {
-    light: ["#F2F2F7", "#FFFFFF", "#FFB629"],
-    dark: ["#000000", "#1C1C1E", "#FFB629"],
+    light: ["#F2F2F7", "#FFFFFF", "#D97706"],
+    dark: ["#000000", "#18181B", "#F5A623"],
   },
   ink: {
     light: ["#FFFFFF", "#ECECEA", "#111111"],

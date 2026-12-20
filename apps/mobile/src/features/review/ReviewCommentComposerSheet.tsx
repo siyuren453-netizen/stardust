@@ -198,7 +198,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         }
       >
         {!target ? (
-          <View className="rounded-[22px] border border-border bg-card px-4 py-5">
+          <View className="rounded-[16px] border border-border bg-card px-4 py-5">
             <Text className="text-base font-t3-bold text-foreground">
               <T>No selection</T>
             </Text>
@@ -221,7 +221,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
               </Text>
             </View>
 
-            <View className="overflow-hidden rounded-[22px] border border-border bg-card">
+            <View className="overflow-hidden rounded-[16px] border border-border bg-card">
               <ScrollView
                 horizontal
                 bounces={false}

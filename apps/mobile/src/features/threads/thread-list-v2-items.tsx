@@ -102,6 +102,14 @@ function isScratchOrNoProject(project: EnvironmentProject | null): boolean {
   return project === null || project.isScratch === true || project.title === "No project";
 }
 
+function projectAnchorIndex(label: string, paletteLength: number): number {
+  let hash = 0;
+  for (let index = 0; index < label.length; index += 1) {
+    hash = (hash * 31 + label.charCodeAt(index)) | 0;
+  }
+  return Math.abs(hash) % paletteLength;
+}
+
 interface StatusLabel {
   // Null when the icon and timer carry the status on their own.
   readonly label: string | null;
@@ -1388,12 +1396,46 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : isWorking
         ? glimmerTokens.accentText
         : glimmerTokens.warn;
+  const projectAnchorColor = (() => {
+    if (selected) return glimmerTokens.accent;
+    if (rawStatus === "failed" || rawStatus === "limited") return glimmerTokens.bad;
+    if (isWorking) return glimmerTokens.accent;
+    if (status === "approval" || status === "input" || status === "request") {
+      return glimmerTokens.warn;
+    }
+    if (isUnread) return glimmerTokens.accent;
+    const palette = Object.values(glimmerTokens.avatarPalette);
+    return palette[projectAnchorIndex(projectLabel, palette.length)]!;
+  })();
   const workingStatusText = statusLabel?.label ?? gt("Working", { $context: "thread status" });
   const showDuration = !completed && (isWorking || status === "waiting");
   const metaLabel = snoozedRow ? (snoozeWakeLabelText ?? timeLabel) : timeLabel;
+  const metaContent = pendingSync ? (
+    timeLabel
+  ) : showDuration && !snoozedRow ? (
+    workingStartedAt || thread.latestRun?.completedAt ? (
+      <ThreadListV2Duration
+        environmentId={thread.environmentId}
+        startedAt={workingStartedAt ?? thread.latestRun?.completedAt ?? null}
+        leadingSpace={false}
+      />
+    ) : isWorking ? (
+      workingStatusText
+    ) : (
+      gt("Waiting", { $context: "thread status" })
+    )
+  ) : (
+    metaLabel
+  );
   const cardContent = (
     <View className="min-w-0">
       <View className="flex-row items-center gap-2">
+        {!sidebarPane ? (
+          <View
+            className="size-2 shrink-0 rounded-full"
+            style={{ backgroundColor: projectAnchorColor }}
+          />
+        ) : null}
         <Text
           className={cn(
             "flex-1 text-base font-t3-medium",
@@ -1451,6 +1493,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </Pressable>
           ) : null}
           {isUnread ? <View className="size-2 rounded-full bg-primary" /> : null}
+          <Text className={cn("max-w-full shrink text-xs tabular-nums", muted)} numberOfLines={1}>
+            {metaContent}
+          </Text>
         </View>
       </View>
       {props.searchMatch ? (
@@ -1463,7 +1508,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           />
         </View>
       ) : null}
-      <View className="mt-1 flex-row flex-wrap items-center gap-2">
+      <View className={cn("mt-1 flex-row flex-wrap items-center gap-2", !sidebarPane && "pl-4")}>
         <Text className={cn("min-w-0 flex-1 text-sm", muted)} numberOfLines={1}>
           {formatHomeProjectMachineLabel(projectLabel, props.environmentLabel)}
         </Text>
@@ -1483,28 +1528,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </Text>
           </View>
         ) : null}
-        <Text className={cn("max-w-[45%] text-right text-sm tabular-nums", muted)}>
-          {pendingSync ? (
-            timeLabel
-          ) : showDuration && !snoozedRow ? (
-            workingStartedAt || thread.latestRun?.completedAt ? (
-              <ThreadListV2Duration
-                environmentId={thread.environmentId}
-                startedAt={workingStartedAt ?? thread.latestRun?.completedAt ?? null}
-                leadingSpace={false}
-              />
-            ) : isWorking ? (
-              workingStatusText
-            ) : (
-              gt("Waiting", { $context: "thread status" })
-            )
-          ) : (
-            metaLabel
-          )}
-        </Text>
       </View>
       {props.subagentSummary?.total || pr ? (
-        <View className="mt-1 flex-row flex-wrap items-center gap-2">
+        <View className={cn("mt-1 flex-row flex-wrap items-center gap-2", !sidebarPane && "pl-4")}>
           {props.subagentSummary && props.subagentSummary.total > 0 ? (
             <View className="max-w-full flex-row items-center gap-1">
               {props.subagentSummary.running > 0 ? (

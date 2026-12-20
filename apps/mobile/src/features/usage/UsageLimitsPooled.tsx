@@ -398,7 +398,7 @@ export function UsageLimitsSection({
       ) : null}
 
       {orderedCards.length > 0 ? (
-        <View className="overflow-hidden rounded-[22px] bg-grouped-card">
+        <View className="overflow-hidden rounded-[16px] bg-grouped-card">
           {orderedCards.map((card, index) => {
             const host = magpieHosts.get(card.id);
             const props = { card, environmentIds: environmentIdsParam, onOpenDetail: openDetail };
@@ -421,7 +421,7 @@ export function UsageLimitsSection({
           key={link.url}
           style={{
             backgroundColor: tokens.surfaceCard,
-            borderRadius: 22,
+            borderRadius: 16,
             paddingHorizontal: 16,
             paddingVertical: 12,
             gap: 6,
@@ -456,7 +456,7 @@ export function UsageLimitsSection({
             alignItems: "flex-start",
             gap: 10,
             backgroundColor: tokens.surfaceCard,
-            borderRadius: 22,
+            borderRadius: 16,
             paddingHorizontal: 16,
             paddingVertical: 12,
           }}
@@ -617,7 +617,7 @@ function UsageLimitAccountDetail({
                 </Text>
               ) : null}
             </View>
-            <View className="gap-3 rounded-[22px] bg-grouped-card p-4">
+            <View className="gap-3 rounded-[16px] bg-grouped-card p-4">
               {orderedWindows.length > 0 ? (
                 <View className="gap-3">
                   {orderedWindows.map((reading) => (
@@ -667,7 +667,7 @@ function UsageLimitAccountDetail({
               ) : null}
             </View>
             {showSignedInComputers || account.sourceLabel ? (
-              <View className="gap-2 rounded-[22px] bg-grouped-card p-4">
+              <View className="gap-2 rounded-[16px] bg-grouped-card p-4">
                 <Text className="text-sm font-t3-medium text-foreground">
                   {showSignedInComputers
                     ? gt("Signed in", {
@@ -691,7 +691,7 @@ function UsageLimitAccountDetail({
               </View>
             ) : null}
             {account.redeem && account.limits.resetCredits ? (
-              <View className="gap-2 rounded-[22px] bg-grouped-card p-4">
+              <View className="gap-2 rounded-[16px] bg-grouped-card p-4">
                 <Text className="text-sm font-t3-medium text-foreground">
                   <T>Reset credits</T>
                 </Text>

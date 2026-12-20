@@ -344,62 +344,63 @@ function UsageScreen(props: {
   };
 
   const usageFilters = (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
-      <View
-        style={{
-          flexDirection: "row",
-          gap: 8,
-          flexGrow: 1,
-          flexShrink: 1,
-          flexBasis: showingLimits ? 188 : 104,
-        }}
-      >
+    <View
+      style={{
+        flex: 1,
+        minWidth: 0,
+        flexDirection: "row",
+        flexWrap: "nowrap",
+        alignItems: "center",
+        gap: 6,
+        overflow: "hidden",
+      }}
+    >
+      <UsageFilterMenu
+        tokens={tokens}
+        label={selectedEnvLabel}
+        accessibilityLabel={gt("Filter usage environments")}
+        active={selectedEnvironmentIds !== null}
+        shrinkable
+        actions={[
+          {
+            id: "all",
+            title: gt("All environments"),
+            state: selectedEnvironmentIds === null ? "on" : "off",
+          },
+          ...environments.map((environment) => ({
+            id: environment.environmentId,
+            title: environment.label,
+            subtitle: showingLimits
+              ? environment.isConnected
+                ? gt("Online")
+                : gt("Offline")
+              : usageEnvironmentStatus(environment, refreshingUsage, m),
+            state:
+              selectedEnvironmentIds === null ||
+              selectedEnvironmentIds.has(environment.environmentId)
+                ? ("on" as const)
+                : ("off" as const),
+          })),
+        ]}
+        onSelect={selectEnvironment}
+      />
+      {showingLimits ? (
         <UsageFilterMenu
           tokens={tokens}
-          label={selectedEnvLabel}
-          accessibilityLabel={gt("Filter usage environments")}
-          active={selectedEnvironmentIds !== null}
-          actions={[
-            {
-              id: "all",
-              title: gt("All environments"),
-              state: selectedEnvironmentIds === null ? "on" : "off",
-            },
-            ...environments.map((environment) => ({
-              id: environment.environmentId,
-              title: environment.label,
-              subtitle: showingLimits
-                ? environment.isConnected
-                  ? gt("Online")
-                  : gt("Offline")
-                : usageEnvironmentStatus(environment, refreshingUsage, m),
-              state:
-                selectedEnvironmentIds === null ||
-                selectedEnvironmentIds.has(environment.environmentId)
-                  ? ("on" as const)
-                  : ("off" as const),
-            })),
-          ]}
-          onSelect={selectEnvironment}
+          label={selectedProviderLabel}
+          accessibilityLabel={gt("Providers")}
+          active={providerFilter !== "all"}
+          actions={providerFilterOptions.map((option) => ({
+            id: option.id,
+            title: option.label,
+            state: providerFilter === option.id ? "on" : "off",
+          }))}
+          onSelect={(value) => {
+            void Haptics.selectionAsync().catch(() => undefined);
+            setProviderFilter(value);
+          }}
         />
-        {showingLimits ? (
-          <UsageFilterMenu
-            tokens={tokens}
-            label={selectedProviderLabel}
-            accessibilityLabel={gt("Providers")}
-            active={providerFilter !== "all"}
-            actions={providerFilterOptions.map((option) => ({
-              id: option.id,
-              title: option.label,
-              state: providerFilter === option.id ? "on" : "off",
-            }))}
-            onSelect={(value) => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              setProviderFilter(value);
-            }}
-          />
-        ) : null}
-      </View>
+      ) : null}
     </View>
   );
 
@@ -409,7 +410,16 @@ function UsageScreen(props: {
   };
 
   const usageControls = (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
+    <View
+      style={{
+        width: "100%",
+        flexDirection: "row",
+        flexWrap: "nowrap",
+        alignItems: "center",
+        justifyContent: "space-between",
+        columnGap: 8,
+      }}
+    >
       {usageFilters}
       <Pressable
         testID="usage-manage-accounts-button"
@@ -417,14 +427,15 @@ function UsageScreen(props: {
         onPress={manageAccounts}
         style={({ pressed }) => ({
           minHeight: 44,
-          marginLeft: "auto",
-          paddingHorizontal: 4,
-          maxWidth: "100%",
+          flexShrink: 0,
+          paddingHorizontal: 2,
           justifyContent: "center",
           opacity: pressed ? 0.65 : 1,
         })}
       >
-        <Text className="text-sm font-t3-medium text-primary-text">{gt("Manage accounts")}</Text>
+        <Text numberOfLines={1} className="text-sm font-t3-medium text-primary-text">
+          {gt("Manage accounts")}
+        </Text>
       </Pressable>
     </View>
   );
@@ -487,6 +498,7 @@ function UsageScreen(props: {
                 {usageControls}
               </>
             ) : null}
+            {showingLimits ? usageControls : null}
             {!showingLimits ? (
               <View style={{ width: "100%", maxWidth: 460, alignSelf: "center" }}>
                 <SegmentedControl
@@ -653,8 +665,7 @@ function UsageScreen(props: {
             </Animated.View>
             {showingLimits ? (
               <>
-                {environments.length > 1 || providerFilter !== "all" ? usageFilters : null}
-                <View className="overflow-hidden rounded-[22px] bg-grouped-card">
+                <View className="overflow-hidden rounded-[16px] bg-grouped-card">
                   <Pressable
                     accessibilityRole="button"
                     className="min-h-11 android:min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70"
@@ -668,23 +679,6 @@ function UsageScreen(props: {
                   >
                     <SymbolView name="chart.bar.xaxis" size={22} tintColor={tokens.t1} />
                     <Text className="flex-1 text-base font-t3-medium">{statsTitle}</Text>
-                    <SymbolView name="chevron.right" size={16} tintColor={tokens.t2} />
-                  </Pressable>
-                  <View
-                    style={{
-                      height: StyleSheet.hairlineWidth,
-                      marginStart: 50,
-                      backgroundColor: tokens.hairline,
-                    }}
-                  />
-                  <Pressable
-                    testID="usage-manage-accounts-button"
-                    accessibilityRole="button"
-                    className="min-h-11 android:min-h-12 flex-row items-center gap-3 px-4 py-2 active:opacity-70"
-                    onPress={manageAccounts}
-                  >
-                    <SymbolView name="person.2" size={22} tintColor={tokens.t1} />
-                    <Text className="flex-1 text-base font-t3-medium">{gt("Manage accounts")}</Text>
                     <SymbolView name="chevron.right" size={16} tintColor={tokens.t2} />
                   </Pressable>
                 </View>
@@ -708,6 +702,7 @@ function UsageFilterMenu(props: {
   readonly label: string;
   readonly accessibilityLabel: string;
   readonly active: boolean;
+  readonly shrinkable?: boolean | undefined;
   readonly actions: ComponentProps<typeof Menu>["actions"];
   readonly onSelect: (id: string) => void;
 }) {
@@ -719,9 +714,8 @@ function UsageFilterMenu(props: {
       accessibilityRole="button"
       accessibilityLabel={`${props.accessibilityLabel}, ${props.label}`}
       style={{
-        flexShrink: 1,
+        flexShrink: props.shrinkable ? 1 : 0,
         minWidth: 0,
-        maxWidth: "100%",
         justifyContent: "center",
         minHeight: 44,
       }}
@@ -730,9 +724,9 @@ function UsageFilterMenu(props: {
     >
       <View
         style={{
-          minHeight: 44,
-          paddingHorizontal: 12,
-          paddingVertical: 8,
+          minHeight: 34,
+          paddingHorizontal: 10,
+          paddingVertical: 6,
           borderRadius: 999,
           backgroundColor: active ? tokens.chipActiveBg : tokens.surfaceCard,
           flexDirection: "row",
@@ -741,7 +735,12 @@ function UsageFilterMenu(props: {
           gap: 4,
         }}
       >
-        <Text numberOfLines={1} ellipsizeMode="middle" className="shrink text-sm" style={{ color }}>
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="middle"
+          className={props.shrinkable ? "shrink text-xs" : "text-xs"}
+          style={{ color }}
+        >
           {props.label}
         </Text>
         <Svg width={11} height={11} viewBox="0 0 12 12" fill="none">

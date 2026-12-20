@@ -256,7 +256,7 @@ export function ThreadBotActions(props: {
           testID="assistant-dispatch-card"
           style={{
             backgroundColor: tokens.sheet,
-            borderRadius: 22,
+            borderRadius: 16,
             paddingHorizontal: 16,
             paddingVertical: 4,
           }}

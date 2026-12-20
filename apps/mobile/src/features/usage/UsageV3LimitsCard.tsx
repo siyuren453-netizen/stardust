@@ -140,14 +140,14 @@ function WindowColumns({ windows }: { windows: readonly UnifiedQuotaWindowItem[]
   const tokens = useGlimmerDepthTokens();
   if (!windows.length) return null;
   return (
-    <View className="flex-row flex-wrap gap-4">
+    <View className="flex-row flex-wrap gap-2.5">
       {windows.map((window) => {
         const { remainingPercent, overPace } = computeUsageWindowMetrics(window);
         const reset = formatDetailedResetCopy(window.resetsInMs, gt);
         const title = usageWindowTitle(window, gt);
         const exhausted = remainingPercent === 0;
         return (
-          <View key={window.key} className="min-w-0 grow basis-[44%] gap-1">
+          <View key={window.key} className="min-w-0 grow basis-[44%] gap-0.5">
             <Text className="text-sm text-foreground-muted">
               {window.balanceLabel ? title : gt("{window} left", { window: title })}
             </Text>
@@ -155,14 +155,14 @@ function WindowColumns({ windows }: { windows: readonly UnifiedQuotaWindowItem[]
               className={
                 window.balanceLabel
                   ? "text-base font-t3-medium tabular-nums"
-                  : "text-3xl font-t3-bold tabular-nums"
+                  : "text-2xl font-t3-bold tabular-nums"
               }
               style={{ color: exhausted ? tokens.bad : tokens.t1 }}
             >
               {window.balanceLabel ?? (remainingPercent === null ? "–" : `${remainingPercent}%`)}
             </Text>
             <View
-              className="h-1 overflow-hidden rounded-full"
+              className="h-1.5 overflow-hidden rounded-full"
               style={{ backgroundColor: tokens.trackBg }}
             >
               {remainingPercent !== null && remainingPercent > 0 ? (
@@ -244,9 +244,9 @@ export function UsageV3LimitsCard(props: {
         accessibilityState={canExpand ? { expanded } : undefined}
         disabled={!target && !canExpand}
         onPress={() => (target ? openDetail(target) : setExpanded((value) => !value))}
-        className="gap-3 py-4 active:opacity-70"
+        className="gap-2.5 py-3 active:opacity-70"
       >
-        <View className="min-h-11 flex-row items-center gap-3">
+        <View className="min-h-10 flex-row items-center gap-2.5">
           {workBuddy ? (
             <SymbolView name="bolt.circle" size={28} tintColor={tokens.t1} />
           ) : (
@@ -312,7 +312,7 @@ export function UsageV3LimitsCard(props: {
               key={account.key}
               disabled={!detail}
               accessibilityRole={detail ? "button" : "text"}
-              className="min-h-[60px] justify-center gap-2 border-t-[0.5px] border-border-subtle py-3"
+              className="min-h-[52px] justify-center gap-1.5 border-t-[0.5px] border-border-subtle py-2"
               onPress={() => detail && openDetail(detail)}
             >
               <View className="flex-row items-center gap-2">

@@ -45,6 +45,6 @@ describe("getGlimmerDepthTokens", () => {
 
   it("keeps the built-in Glimmer palette when no variables are supplied", () => {
     expect(getGlimmerDepthTokens("dark").bg).toBe("#000000");
-    expect(getGlimmerDepthTokens("light").accent).toBe("#FFB629");
+    expect(getGlimmerDepthTokens("light").accent).toBe("#D97706");
   });
 });

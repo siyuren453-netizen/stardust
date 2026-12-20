@@ -68,7 +68,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
 
   if (archivedThreads.length > 0) {
     return (
-      <View className="mx-4 overflow-hidden rounded-[22px] bg-card">
+      <View className="mx-4 overflow-hidden rounded-[16px] bg-card">
         {archivedThreads.map((entry, index) => {
           const subtitle = [
             entry.projectLabel,
@@ -140,7 +140,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
   }
 
   return (
-    <View className="mx-4 overflow-hidden rounded-[22px] bg-card">
+    <View className="mx-4 overflow-hidden rounded-[16px] bg-card">
       {archivedSnapshots.isLoading || archivedSnapshots.error ? (
         <AppText
           accessibilityLiveRegion="polite"

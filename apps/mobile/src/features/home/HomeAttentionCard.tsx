@@ -201,14 +201,14 @@ function RequestCard(
       <Pressable
         accessibilityRole="button"
         onPress={onOpen}
-        className="gap-1 rounded-[22px] bg-card p-4 active:opacity-70"
+        className="gap-1 rounded-[16px] bg-card p-4 active:opacity-70"
       >
         {header}
       </Pressable>
     );
   }
   return (
-    <View className="gap-3 rounded-[22px] bg-card p-4">
+    <View className="gap-3 rounded-[16px] bg-card p-4">
       {header}
       {summary ? (
         <View className="flex-row flex-wrap items-center gap-1">

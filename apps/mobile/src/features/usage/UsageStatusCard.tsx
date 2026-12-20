@@ -16,7 +16,7 @@ export function UsageStatusCard(props: {
       accessibilityLiveRegion="polite"
       accessibilityState={{ busy: Boolean(props.busy) }}
       style={{
-        borderRadius: 22,
+        borderRadius: 16,
         backgroundColor: tokens.surfaceCard,
         paddingHorizontal: 16,
         paddingVertical: 12,

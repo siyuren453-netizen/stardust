@@ -116,7 +116,7 @@ function ActivityRow(props: {
         onAccessibilityAction={({ nativeEvent }) => {
           if (nativeEvent.actionName === "longpress") toggleReply();
         }}
-        className="min-h-[60px] flex-row items-center gap-3 py-3 active:opacity-70"
+        className="min-h-[56px] flex-row items-center gap-3 py-2 active:opacity-70"
       >
         <View
           className="size-7 items-center justify-center rounded-full"
@@ -148,7 +148,7 @@ function ActivityRow(props: {
         <LiveActivityLabel thread={thread} nowMs={props.nowMs} />
       </Pressable>
       {replyOpen ? (
-        <View className="mb-2 flex-row items-center gap-1 rounded-[22px] bg-subtle pl-3">
+        <View className="mb-2 flex-row items-center gap-1 rounded-[16px] bg-subtle pl-3">
           <TextInput
             editable={submitState !== "submitting"}
             onBlur={() => {
@@ -233,7 +233,7 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
           <AppText accessibilityRole="header" className="text-lg font-t3-medium">
             {gt("In progress")}
           </AppText>
-          <View className="rounded-[22px] bg-card">
+          <View className="rounded-[16px] bg-card">
             {props.runningThreads.map((thread, index) => (
               <ActivityRow
                 key={scopedThreadKey(thread.environmentId, thread.id)}

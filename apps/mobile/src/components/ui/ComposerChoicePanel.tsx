@@ -79,7 +79,7 @@ export function ComposerChoicePanel(props: {
       />
       {position ? (
         <View
-          className="absolute rounded-[22px] px-2 pb-2"
+          className="absolute rounded-[16px] px-2 pb-2"
           style={{
             ...position,
             backgroundColor: tokens.surfaceCardSolid,

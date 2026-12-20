@@ -10,6 +10,7 @@ import { Pressable, View, type ViewInstance } from "react-native";
 import { providerCatalogRefreshError } from "../features/threads/provider-catalog-refresh";
 import type { modelEffortMenu } from "../lib/providerOptions";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
+import { themeColorWithAlpha } from "../lib/mobileTheme";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { SymbolView } from "./ui/AppSymbol";
@@ -92,23 +93,36 @@ export function ModelEffortMenu(props: {
         accessibilityLabel={accessibilityLabel}
         accessibilityState={{ disabled: Boolean(props.disabled), expanded: open }}
         disabled={props.disabled}
-        className="min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1 px-1 active:opacity-60 android:min-h-[48px] android:min-w-[48px]"
+        className="min-h-[44px] min-w-[44px] items-center justify-center active:opacity-60 android:min-h-[48px] android:min-w-[48px]"
         onPress={() => setOpen(true)}
       >
-        <AppText
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.86}
-          className={
-            props.compact ? "shrink font-t3-medium text-sm" : "shrink font-t3-medium text-base"
-          }
-          style={{ color: props.disabled ? tokens.t3 : tokens.t1 }}
+        <View
+          className="min-h-[34px] flex-row items-center justify-center gap-1 rounded-full border px-2.5"
+          style={{
+            backgroundColor: tokens.accentSoft,
+            borderColor: themeColorWithAlpha(tokens.accentText, 0.22),
+          }}
         >
-          {label}
-        </AppText>
-        {!props.disabled ? (
-          <SymbolView name="chevron.down" size={13} tintColor={tokens.t2} type="monochrome" />
-        ) : null}
+          <AppText
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.86}
+            className={
+              props.compact ? "shrink font-t3-medium text-xs" : "shrink font-t3-medium text-sm"
+            }
+            style={{ color: props.disabled ? tokens.t3 : tokens.accentText }}
+          >
+            {label}
+          </AppText>
+          {!props.disabled ? (
+            <SymbolView
+              name="chevron.down"
+              size={12}
+              tintColor={props.disabled ? tokens.t3 : tokens.accentText}
+              type="monochrome"
+            />
+          ) : null}
+        </View>
       </Pressable>
       {open && !props.disabled ? (
         <ComposerChoicePanel anchor={anchor} title={title} onClose={close}>

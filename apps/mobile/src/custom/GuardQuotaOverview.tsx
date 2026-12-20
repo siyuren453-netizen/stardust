@@ -121,7 +121,7 @@ export function GuardQuotaOverview({
           style={{
             ...row,
             backgroundColor: t.surfaceCardSolid,
-            borderRadius: 22,
+            borderRadius: 16,
             paddingHorizontal: 12,
             minHeight: 44,
           }}

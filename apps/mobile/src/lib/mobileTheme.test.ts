@@ -81,15 +81,15 @@ describe("mobile themes", () => {
       expect(light["--color-screen"]).toBe("#f2f2f7");
       expect(light["--color-drawer"]).toBe("#f2f2f7");
       expect(light["--color-card"]).toBe("#ffffff");
-      expect(light["--color-primary"]).toBe("#ffb629");
-      expect(light["--color-switch-active-track"]).toBe("#ffb629");
+      expect(light["--color-primary"]).toBe("#d97706");
+      expect(light["--color-switch-active-track"]).toBe("#d97706");
 
       const dark = getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, "dark", platform);
       expect(dark["--color-screen"]).toBe("#000000");
       expect(dark["--color-drawer"]).toBe("#000000");
-      expect(dark["--color-card"]).toBe("#1c1c1e");
-      expect(dark["--color-primary"]).toBe("#ffb629");
-      expect(dark["--color-switch-active-track"]).toBe("#ffb629");
+      expect(dark["--color-card"]).toBe("#18181b");
+      expect(dark["--color-primary"]).toBe("#f5a623");
+      expect(dark["--color-switch-active-track"]).toBe("#f5a623");
     }
   });
   it("declares every runtime theme variable in the static stylesheet", () => {

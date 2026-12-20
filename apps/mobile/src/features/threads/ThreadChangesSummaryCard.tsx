@@ -36,7 +36,7 @@ export function ThreadChangesSummaryCard(props: ThreadChangesSummaryCardProps) {
         })
       }
       onLongPress={props.onMoreActions}
-      className="min-h-[60px] flex-row items-center gap-2 rounded-[22px] px-4 py-2 active:opacity-60"
+      className="min-h-[60px] flex-row items-center gap-2 rounded-[16px] px-4 py-2 active:opacity-60"
       style={{ backgroundColor: tokens.sheet2, borderCurve: "continuous" }}
     >
       <SymbolView name="doc.on.doc" size={20} tintColor={tokens.t1} />

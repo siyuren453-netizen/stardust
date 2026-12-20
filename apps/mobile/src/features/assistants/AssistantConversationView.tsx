@@ -498,7 +498,7 @@ export function AssistantConversationView({
                     }}
                     style={({ pressed }) => ({
                       backgroundColor: depthTokens.sheet,
-                      borderRadius: 22,
+                      borderRadius: 16,
                       paddingHorizontal: 16,
                       paddingVertical: 12,
                       flexDirection: "row",
@@ -549,7 +549,7 @@ export function AssistantConversationView({
                 ) : null}
 
                 {activePendingUserInput ? (
-                  <View className="gap-3 rounded-[22px] bg-card p-4">
+                  <View className="gap-3 rounded-[16px] bg-card p-4">
                     <View className="gap-1">
                       <AppText
                         textRole="micro"

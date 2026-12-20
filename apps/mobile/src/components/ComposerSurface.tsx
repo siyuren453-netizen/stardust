@@ -22,6 +22,7 @@ import {
 } from "../native/native-layout-metrics";
 import type { ScaledTextRole } from "../features/settings/appearance/useScaledTextRole";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
+import { MOBILE_SHAPE } from "../lib/designTokens";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { GlassSurface } from "./ui/GlassSurface";
 
@@ -199,6 +200,7 @@ export function ComposerSurface(props: {
       layout={layoutTransition}
       style={[
         animatedShapeStyle,
+        { backgroundColor: colors["--color-composer-surface"] },
         Platform.OS === "android"
           ? {
               elevation: 2,
@@ -244,7 +246,7 @@ export function useComposerChrome() {
   return {
     usesLargeControls,
     controlSize: usesLargeControls ? ("large" as const) : ("regular" as const),
-    borderRadius: 22,
+    borderRadius: MOBILE_SHAPE.group,
     paddingVertical: usesLargeControls ? 8 : 4,
   };
 }

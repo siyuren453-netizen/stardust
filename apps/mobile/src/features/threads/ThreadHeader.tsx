@@ -69,15 +69,6 @@ export function ThreadHeader(
   const useCompactToolsMenu = !props.draft || (Platform.OS === "ios" && !layout.usesSplitView);
   const conversationTools = props.conversationTools ?? [];
   const toolItems = [
-    ...(!props.draft
-      ? actions.map((action) => ({
-          id: "files",
-          title: action.accessibilityLabel,
-          icon: "folder",
-          disabled: action.disabled,
-          onPress: action.onPress,
-        }))
-      : []),
     ...conversationTools,
     ...(Platform.OS === "android" && !layout.usesSplitView && !props.draft
       ? [
@@ -171,7 +162,7 @@ export function ThreadHeader(
             }
           : undefined
       }
-      actions={props.draft ? [props.draft.transfer, ...actions] : []}
+      actions={props.draft ? [props.draft.transfer, ...actions] : actions}
       menus={
         toolItems.length > 0 ? [...(useCompactToolsMenu ? [] : menus), conversationMenu] : menus
       }

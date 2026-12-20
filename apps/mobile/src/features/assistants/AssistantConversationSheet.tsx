@@ -118,7 +118,7 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
             style={({ pressed }) => ({
               minHeight: minTouchHeight,
               paddingHorizontal: 16,
-              borderRadius: 22,
+              borderRadius: 16,
               backgroundColor: accentBg,
               flexDirection: "row",
               alignItems: "center",
@@ -148,7 +148,7 @@ export function AssistantConversationSheet(props: AssistantConversationSheetProp
 
         <View
           style={{
-            borderRadius: 22,
+            borderRadius: 16,
             backgroundColor: cardBg,
             overflow: "hidden",
           }}

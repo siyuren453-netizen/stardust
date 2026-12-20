@@ -70,7 +70,7 @@ export function HomePhoneLocalQuickBar(props: {
   const canStartLocalChat = startChat !== undefined;
 
   return (
-    <View className="mt-3 rounded-[22px] bg-card px-4 py-3">
+    <View className="mt-3 rounded-[16px] bg-card px-4 py-3">
       <View className="flex-row flex-wrap items-center gap-2.5">
         <Pressable
           accessibilityRole="button"

@@ -118,7 +118,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       testID="pending-approval-card"
       style={{
         gap: 12,
-        borderRadius: 22,
+        borderRadius: 16,
         backgroundColor: tokens.sheet,
         padding: 16,
       }}

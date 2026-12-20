@@ -20,7 +20,7 @@ export function HomeSubagentFailureCard(props: {
       accessibilityRole="button"
       accessibilityHint={gt("View failed subagents")}
       onPress={props.onOpen}
-      className="gap-1 rounded-[22px] bg-card p-4 active:opacity-70"
+      className="gap-1 rounded-[16px] bg-card p-4 active:opacity-70"
     >
       <AppText className="text-base font-t3-medium">
         {displayThreadTitle(props.thread.title, m)}

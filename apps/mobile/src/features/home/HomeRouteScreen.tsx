@@ -339,6 +339,13 @@ export function HomeRouteScreen() {
         pairedEnvironments={pairedEnvironments}
         onAddConnection={() => pushSettings(navigation, "SettingsEnvironmentNew")}
         onOpenEnvironments={() => pushSettings(navigation, "SettingsEnvironments")}
+        onOpenUsage={(environmentId) => {
+          if (workspace !== null && primaryTabs.includes("usage")) {
+            selectTab("usage");
+          } else {
+            pushSettings(navigation, "SettingsUsage", { tab: "limits", environmentId });
+          }
+        }}
         onOpenAssistants={handleOpenAssistants}
         onOpenPhoneLocalControl={handleOpenPhoneLocalControl}
         onStartPhoneLocalChat={handleStartPhoneLocalChat}

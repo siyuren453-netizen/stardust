@@ -102,9 +102,15 @@ export function ComposerModelControl(props: {
     />
   );
   return (
-    <View className="min-w-0 flex-1 flex-row items-center gap-1" style={{ maxWidth: "100%" }}>
-      <View ref={anchor} collapsable={false} className="min-w-[44px] shrink android:min-w-[48px]">
-        {model}
+    <View className="min-w-0 flex-1 flex-row items-center gap-1.5" style={{ maxWidth: "100%" }}>
+      <View
+        ref={anchor}
+        collapsable={false}
+        className="min-w-[44px] shrink justify-center android:min-w-[48px]"
+      >
+        <View className="overflow-hidden rounded-full border border-border-subtle bg-subtle">
+          <View className="-my-1">{model}</View>
+        </View>
       </View>
       {open && !props.disabled ? (
         <ComposerModelChoices
