@@ -156,6 +156,7 @@ const CUSTOM_ZH_CN = {
   Security: "安全",
   "Build notifications": "构建通知",
   Promotions: "推广简报",
+  "Archive mail": "其他归档",
   "Has attachments": "有附件",
   "No subject": "无主题",
   Updating: "正在更新",
@@ -182,6 +183,14 @@ const CUSTOM_ZH_CN = {
   "HTML view": "HTML 视图",
   "Plain text view": "纯文本视图",
   "Message body": "邮件正文",
+  Translate: "翻译",
+  Translating: "翻译中…",
+  Original: "原文",
+  Translated: "译文",
+  Bilingual: "双语",
+  "Translation view": "翻译视图",
+  "Translation failed. Try again": "翻译失败，请重试",
+  "Retry translation": "重试翻译",
 } as const satisfies Record<string, string>;
 
 export type CustomCopyKey = keyof typeof CUSTOM_ZH_CN;

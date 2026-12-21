@@ -4,11 +4,23 @@ import { readCustomServerError } from "@t3tools/shared/custom/http-payload";
 import { m } from "../i18n/messages";
 import type { resolveMobileCustomApiConnection } from "./customApiClient";
 import { fetchCustomApi } from "./customHttp";
+import {
+  getThoughtTranslatorApiKey,
+  getThoughtTranslatorConfigSnapshot,
+} from "./thoughtTranslator";
 
 export type MobileCustomApiConnection = NonNullable<
   ReturnType<typeof resolveMobileCustomApiConnection>
 >;
-export type MailFolderKey = "inbox" | "todo" | "bills" | "security" | "builds" | "promo" | "all";
+export type MailFolderKey =
+  | "inbox"
+  | "todo"
+  | "bills"
+  | "security"
+  | "builds"
+  | "promo"
+  | "archive"
+  | "all";
 export type MailArchiveFolderKey = "todo" | "bills" | "security" | "builds" | "promo";
 export type MailAction = "read" | "unread" | "flag" | "unflag" | "archive" | "move_to_inbox";
 
@@ -70,6 +82,213 @@ export interface MailDetail extends Omit<MailMessage, "snippet" | "hasAttachment
 }
 
 const MAIL_PATH = "/api/custom/mail-butler";
+const TRANSLATE_PATH = "/api/custom/translate";
+const MAIL_TRANSLATION_MAX_CHUNK_LENGTH = 2400;
+
+export interface MailTranslationParagraph {
+  readonly original: string;
+  readonly translated: string;
+}
+
+export interface MailTranslationResult {
+  readonly subject: string;
+  readonly paragraphs: readonly MailTranslationParagraph[];
+  readonly fullTranslated: string;
+}
+
+const mailTranslationCache = new Map<string, Promise<MailTranslationResult>>();
+
+function decodeHtmlEntities(value: string): string {
+  const entities: Record<string, string> = {
+    amp: "&",
+    apos: "'",
+    gt: ">",
+    lt: "<",
+    nbsp: " ",
+    quot: '"',
+  };
+  return value.replace(/&(#x?[\da-f]+|\w+);/gi, (entity, value: string) => {
+    if (value.startsWith("#x")) {
+      const codePoint = Number.parseInt(value.slice(2), 16);
+      return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : entity;
+    }
+    if (value.startsWith("#")) {
+      const codePoint = Number.parseInt(value.slice(1), 10);
+      return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : entity;
+    }
+    return entities[value.toLowerCase()] ?? entity;
+  });
+}
+
+export function htmlToReadableText(html: string): string {
+  return decodeHtmlEntities(
+    html
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(
+        /<\/(?:p|div|section|article|header|footer|h[1-6]|li|tr|td|th|table|ul|ol|blockquote|pre)>/gi,
+        "\n",
+      )
+      .replace(/<[^>]+>/g, "")
+      .replace(/\r\n?/g, "\n")
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n[ \t]+/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim(),
+  );
+}
+
+export function readableTextFromDetail(detail: MailDetail): string {
+  const textBody = detail.textBody.trim();
+  return textBody || htmlToReadableText(detail.htmlBody ?? "");
+}
+
+function splitTranslationParagraphs(text: string): string[] {
+  const paragraphs = text
+    .split(/\n\s*\n/g)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean);
+  const chunks: string[] = [];
+  for (const paragraph of paragraphs) {
+    for (let offset = 0; offset < paragraph.length; offset += MAIL_TRANSLATION_MAX_CHUNK_LENGTH) {
+      chunks.push(paragraph.slice(offset, offset + MAIL_TRANSLATION_MAX_CHUNK_LENGTH).trim());
+    }
+  }
+  return chunks;
+}
+
+async function requestMailTranslation(
+  connection: MobileCustomApiConnection,
+  text: string,
+  targetLang: string,
+  kind: "title" | "thought",
+  mode: "llm" | "machine",
+  signal?: AbortSignal,
+): Promise<string> {
+  const config = getThoughtTranslatorConfigSnapshot();
+  const apiKey = getThoughtTranslatorApiKey();
+  const response = await fetchCustomApi({
+    connection,
+    pathname: TRANSLATE_PATH,
+    method: "POST",
+    includeJsonContentType: true,
+    timeoutMs: 30_000,
+    signal,
+    body: JSON.stringify({
+      mode,
+      text,
+      targetLang,
+      kind,
+      ...(mode === "llm"
+        ? {
+            baseUrl: config.baseUrl,
+            model: config.model,
+            ...(apiKey ? { apiKey } : {}),
+          }
+        : {}),
+    }),
+  });
+  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!response.ok || !payload || payload.ok !== true) {
+    const message =
+      payload && typeof payload.message === "string" && payload.message.trim()
+        ? payload.message
+        : `HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  const translatedText =
+    typeof payload.translatedText === "string" ? payload.translatedText.trim() : "";
+  if (!translatedText) throw new Error("服务端返回了空译文。");
+  return translatedText;
+}
+
+export function translateMailDetail(
+  connection: MobileCustomApiConnection,
+  detail: MailDetail,
+  targetLang = "zh-CN",
+  signal?: AbortSignal,
+): Promise<MailTranslationResult> {
+  const cacheKey = `${detail.accountId}:${detail.folder}:${detail.uid}:${targetLang}`;
+  const cached = mailTranslationCache.get(cacheKey);
+  if (cached) return cached;
+  const promise = (async () => {
+    const config = getThoughtTranslatorConfigSnapshot();
+    const modes: readonly ("llm" | "machine")[] =
+      config.mode === "llm" ? ["llm", "machine"] : ["machine"];
+    const translate = async (text: string, kind: "title" | "thought"): Promise<string> => {
+      let lastError: unknown = null;
+      for (const mode of modes) {
+        try {
+          return await requestMailTranslation(connection, text, targetLang, kind, mode, signal);
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error("翻译失败。");
+    };
+    const subject = detail.subject.trim() ? await translate(detail.subject.trim(), "title") : "";
+    const originals = splitTranslationParagraphs(readableTextFromDetail(detail));
+    const batches: string[][] = [];
+    let currentBatch: string[] = [];
+    let currentLength = 0;
+    for (const paragraph of originals) {
+      const added = currentBatch.length === 0 ? paragraph.length : paragraph.length + 2;
+      if (currentBatch.length > 0 && currentLength + added > 1_200) {
+        batches.push(currentBatch);
+        currentBatch = [paragraph];
+        currentLength = paragraph.length;
+      } else {
+        currentBatch.push(paragraph);
+        currentLength += added;
+      }
+    }
+    if (currentBatch.length > 0) batches.push(currentBatch);
+    const paragraphs: { readonly original: string; readonly translated: string }[] = [];
+    for (const batch of batches) {
+      const translatedBatch = await translate(batch.join("\n\n"), "thought");
+      if (batch.length === 1) {
+        paragraphs.push({ original: batch[0]!, translated: translatedBatch });
+        continue;
+      }
+      const byBlank = translatedBatch
+        .split(/\n\s*\n/)
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (byBlank.length === batch.length) {
+        for (let i = 0; i < batch.length; i += 1) {
+          paragraphs.push({ original: batch[i]!, translated: byBlank[i]! });
+        }
+        continue;
+      }
+      const byLine = translatedBatch
+        .split("\n")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (byLine.length === batch.length) {
+        for (let i = 0; i < batch.length; i += 1) {
+          paragraphs.push({ original: batch[i]!, translated: byLine[i]! });
+        }
+        continue;
+      }
+      paragraphs.push({ original: batch.join("\n"), translated: translatedBatch });
+    }
+    return {
+      subject,
+      paragraphs,
+      fullTranslated: paragraphs.map((paragraph) => paragraph.translated).join("\n\n"),
+    } satisfies MailTranslationResult;
+  })();
+  mailTranslationCache.set(cacheKey, promise);
+  void promise.catch(() => {
+    if (mailTranslationCache.get(cacheKey) === promise) mailTranslationCache.delete(cacheKey);
+  });
+  return promise;
+}
 
 function errorMessage(status: number, payload: unknown): string {
   if (status === 404) {

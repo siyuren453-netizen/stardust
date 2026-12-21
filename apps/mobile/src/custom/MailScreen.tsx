@@ -62,6 +62,7 @@ const FOLDER_KEYS: readonly MailFolderKey[] = [
   "security",
   "builds",
   "promo",
+  "archive",
   "all",
 ];
 function mailCopy(locale: string) {
@@ -93,6 +94,7 @@ function mailCopy(locale: string) {
     security: "安全",
     builds: "构建通知",
     promo: "推广简报",
+    archive: "其他归档",
     messages: "封邮件",
     selectMessage: "选择一封邮件查看详情",
     updating: "更新中",
@@ -130,6 +132,7 @@ function mailCopy(locale: string) {
     security: "Security",
     builds: "Build notifications",
     promo: "Promotions",
+    archive: "Archive",
     messages: "messages",
     selectMessage: "Select a message to read it",
     updating: "Updating",
@@ -403,6 +406,7 @@ export function MailScreen(props: MailScreenProps) {
         }}
         onAction={runAction}
         onOpenButlerThread={props.onOpenButlerThread}
+        connection={props.connection}
       />
     );
   }

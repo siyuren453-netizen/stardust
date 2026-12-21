@@ -5,6 +5,7 @@ import {
   CheckIcon,
   CopyIcon,
   InboxIcon,
+  LanguagesIcon,
   LoaderCircleIcon,
   MailIcon,
   MailOpenIcon,
@@ -29,7 +30,11 @@ import {
   getMailButlerDetail,
   getMailButlerMessages,
   getMailButlerStatus,
+  htmlToReadableText,
+  sanitizeMailHtml,
   syncMailButler,
+  translateMailDetail,
+  type MailTranslation,
   type MailDetail,
   type MailFolderKey,
   type MailMessage,
@@ -47,6 +52,7 @@ const FOLDER_KEYS: readonly MailFolderKey[] = [
   "security",
   "builds",
   "promo",
+  "archive",
   "all",
 ];
 const BUTLER_THREAD_ID = "91b7c4d5-eee3-4249-a45a-0110849bcdcb";
@@ -86,16 +92,6 @@ function containsClaude(detail: MailDetail): boolean {
     .join(" ")
     .toLowerCase();
   return content.includes("anthropic") || content.includes("claude");
-}
-
-function safeHtmlDocument(html: string, isDark: boolean): string {
-  const colors = isDark
-    ? { background: "#1C1C1E", foreground: "#FAFAFC", link: "#FFC454", border: "#3D3D40" }
-    : { background: "#FFFFFF", foreground: "#19191C", link: "#925100", border: "#DCDCE0" };
-  const darkOverride = isDark
-    ? `html,body{background:${colors.background}!important;color:${colors.foreground}!important}table,tbody,tr,td,th,div,section,article,header,footer,p,span,li,h1,h2,h3,h4,h5,h6{background-color:transparent!important;color:inherit!important;border-color:${colors.border}!important}`
-    : "";
-  return `<!doctype html><html><head><meta name="color-scheme" content="${isDark ? "dark" : "light"}"><style>html,body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:${colors.foreground};background:${colors.background};line-height:1.6;margin:16px;word-break:break-word}img{max-width:100%;height:auto}img[src=""],img:not([src]){display:none!important}a{color:${colors.link}!important}${darkOverride}</style></head><body>${html}</body></html>`;
 }
 
 function messageKey(message: Pick<MailMessage, "accountId" | "uid" | "folder">): string {
@@ -629,6 +625,7 @@ export function MailPage() {
             </div>
           ) : (
             <MailDetailView
+              key={selectedMessageKey}
               detail={selected}
               text={text}
               isDark={isDark}
@@ -703,13 +700,15 @@ function folderLabelKey(
   | "Bills and orders"
   | "Security"
   | "Build notifications"
-  | "Promotions" {
+  | "Promotions"
+  | "Archive mail" {
   if (folder === "all") return "All mail";
   if (folder === "inbox") return "Mail";
   if (folder === "todo") return "Todo";
   if (folder === "bills") return "Bills and orders";
   if (folder === "security") return "Security";
   if (folder === "builds") return "Build notifications";
+  if (folder === "archive") return "Archive mail";
   return "Promotions";
 }
 
@@ -795,6 +794,30 @@ function MailDetailView(props: {
     onBack,
   } = props;
   const warning = containsClaude(detail);
+  const [translation, setTranslation] = useState<MailTranslation | null>(null);
+  const [translationView, setTranslationView] = useState<"original" | "translated" | "bilingual">(
+    "original",
+  );
+  const [translating, setTranslating] = useState(false);
+  const [translationError, setTranslationError] = useState<string | null>(null);
+  const readableText = detail.textBody.trim() || htmlToReadableText(detail.htmlBody ?? "");
+  const translate = async () => {
+    setTranslating(true);
+    setTranslationError(null);
+    try {
+      const result = await translateMailDetail(detail);
+      setTranslation(result);
+      setTranslationView("bilingual");
+    } catch (reason: unknown) {
+      setTranslationError(
+        reason instanceof Error ? reason.message : text("Translation failed. Try again"),
+      );
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  const showOriginal = translationView === "original" || translation === null;
   return (
     <article className="flex min-h-full min-w-0 flex-col" data-testid="mail-detail-content">
       <div
@@ -829,6 +852,11 @@ function MailDetailView(props: {
             <h2 className="break-words text-xl font-bold">
               {detail.subject || text("No subject")}
             </h2>
+            {translation && translationView !== "original" && translation.subject ? (
+              <p className="mt-2 break-words text-base font-medium text-(--mail-gold) dark:text-(--mail-gold-dark)">
+                {translation.subject}
+              </p>
+            ) : null}
             <div className="mt-3 space-y-1 text-sm">
               <div>
                 <span className="text-muted-foreground">{detail.fromName || text("From")} </span>
@@ -875,6 +903,41 @@ function MailDetailView(props: {
             <CheckIcon className="size-4" />
             {detail.isRead ? text("Mark unread") : text("Mark read")}
           </Button>
+          <Button
+            variant="secondary"
+            size="sm-pill"
+            onClick={() => void translate()}
+            disabled={translating}
+            data-testid="mail-translate"
+          >
+            <LanguagesIcon className="size-4" aria-hidden="true" />
+            {translating ? text("Translating") : text("Translate")}
+          </Button>
+          {translation ? (
+            <div
+              className="flex items-center gap-1 rounded-full bg-secondary p-1"
+              role="group"
+              aria-label={text("Translation view")}
+            >
+              {(["original", "translated", "bilingual"] as const).map((view) => (
+                <button
+                  key={view}
+                  type="button"
+                  onClick={() => setTranslationView(view)}
+                  aria-pressed={translationView === view}
+                  className={`rounded-full px-3 py-1 text-sm ${translationView === view ? "bg-(--shell-selected-row) font-semibold text-(--mail-gold) dark:text-(--mail-gold-dark)" : "text-muted-foreground"}`}
+                >
+                  {text(
+                    view === "original"
+                      ? "Original"
+                      : view === "translated"
+                        ? "Translated"
+                        : "Bilingual",
+                  )}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <div className="flex h-8 items-center gap-1 rounded-full bg-secondary px-3 text-sm">
             <ArchiveIcon className="size-4" aria-hidden="true" />
             <label htmlFor="archive-folder" className="sr-only">
@@ -891,6 +954,7 @@ function MailDetailView(props: {
               <option value="security">{text("Security")}</option>
               <option value="builds">{text("Build notifications")}</option>
               <option value="promo">{text("Promotions")}</option>
+              <option value="archive">{text("Archive mail")}</option>
             </select>
           </div>
           <Button
@@ -945,17 +1009,44 @@ function MailDetailView(props: {
               </Button>
             ) : null}
           </div>
-          {detail.htmlBody && !plainText ? (
-            <iframe
-              title={text("Message body")}
-              sandbox=""
-              srcDoc={safeHtmlDocument(detail.htmlBody, isDark)}
-              className="min-h-[460px] w-full rounded-lg border border-border bg-white dark:bg-(--mail-card-background-dark)"
-            />
+          {translationError ? (
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              <span>{text("Translation failed. Try again")}</span>
+              <Button variant="ghost" size="sm-pill" onClick={() => void translate()}>
+                {text("Retry translation")}
+              </Button>
+            </div>
+          ) : null}
+          {showOriginal ? (
+            detail.htmlBody && !plainText ? (
+              <div
+                className="w-full overflow-x-auto break-words rounded-lg border border-border bg-card px-4 py-3 text-sm leading-6 [&_a]:text-(--mail-gold) [&_a]:underline dark:[&_a]:text-(--mail-gold-dark) [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_code]:rounded [&_code]:bg-secondary [&_code]:px-1 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:mb-3 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_li]:ml-5 [&_ol]:my-3 [&_p]:my-3 [&_pre]:my-3 [&_pre]:overflow-x-auto [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:bg-secondary [&_th]:p-2 [&_ul]:my-3"
+                dangerouslySetInnerHTML={{ __html: sanitizeMailHtml(detail.htmlBody, isDark) }}
+              />
+            ) : (
+              <pre className="whitespace-pre-wrap break-words rounded-lg bg-secondary p-4 font-sans text-sm leading-6">
+                {readableText}
+              </pre>
+            )
           ) : (
-            <pre className="whitespace-pre-wrap break-words rounded-lg bg-secondary p-4 font-sans text-sm leading-6">
-              {detail.textBody}
-            </pre>
+            <div className="space-y-4 rounded-lg border border-border bg-card px-4 py-3 text-sm leading-6">
+              {translation?.paragraphs.map((paragraph) => (
+                <div key={paragraph.original}>
+                  {translationView === "bilingual" ? (
+                    <>
+                      <p className="whitespace-pre-wrap break-words">{paragraph.original}</p>
+                      <p className="mt-3 whitespace-pre-wrap break-words border-t border-border pt-3 text-(--mail-gold) dark:text-(--mail-gold-dark)">
+                        {paragraph.translated}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words text-(--mail-gold) dark:text-(--mail-gold-dark)">
+                      {paragraph.translated}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </div>

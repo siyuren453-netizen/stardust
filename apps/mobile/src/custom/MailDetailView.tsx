@@ -14,9 +14,13 @@ import { useWorkspaceScrollInsets } from "../features/layout/workspace/useWorksp
 import type { GlimmerPaletteColors } from "../lib/glimmerPalettes";
 import {
   formatMailReference,
+  readableTextFromDetail,
+  translateMailDetail,
   type MailArchiveFolderKey,
   type MailDetail,
   type MailAction,
+  type MailTranslationResult,
+  type MobileCustomApiConnection,
 } from "./mailButlerClient";
 
 const BUTLER_THREAD_ID = "91b7c4d5-eee3-4249-a45a-0110849bcdcb";
@@ -42,6 +46,13 @@ function mailCopy(locale: string) {
     message: "正文",
     plain: "纯文本",
     html: "HTML 视图",
+    retry: "重试",
+    translate: "翻译邮件",
+    translating: "翻译中…",
+    original: "原文",
+    translated: "译文",
+    bilingual: "双语",
+    translationFailed: "翻译失败",
     noSubject: "无主题",
     warning:
       "这封邮件提到了 Anthropic 或 Claude。请不要在普通浏览器中直接点击邮件里的验证链接，以免触发账号串 IP 风控。",
@@ -75,6 +86,13 @@ function mailCopy(locale: string) {
     message: "Message",
     plain: "Plain text",
     html: "HTML view",
+    retry: "Retry",
+    translate: "Translate email",
+    translating: "Translating…",
+    original: "Original",
+    translated: "Translation",
+    bilingual: "Bilingual",
+    translationFailed: "Translation failed",
     noSubject: "No subject",
     warning:
       "This message mentions Anthropic or Claude. Avoid opening verification links in a regular browser because it can trigger account IP risk controls.",
@@ -133,8 +151,21 @@ function safeHtmlDocument(html: string, palette: GlimmerPaletteColors, isDark: b
   const darkOverride = isDark
     ? `html,body,table,tbody,tr,td,th,div,section,article,header,footer,p,span,li,h1,h2,h3,h4,h5,h6{background-color:transparent!important;color:inherit!important;border-color:${palette.border}!important}`
     : "";
-  return `<!doctype html><html><head><meta name="color-scheme" content="${isDark ? "dark" : "light"}"><style>html,body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:${palette.text};background:${palette.surface};line-height:1.6;margin:16px;word-break:break-word}img{max-width:100%;height:auto}img[src=""],img:not([src]){display:none!important}a{color:${linkColor}!important}${darkOverride}</style></head><body>${html}</body></html>`;
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'none';"><meta name="color-scheme" content="${isDark ? "dark" : "light"}"><style>html,body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:${palette.text};background:${palette.surface};line-height:1.6;margin:0;padding:4px 0;max-width:100%!important;overflow-x:hidden;word-break:break-word}table,tbody,tr,td,th,div,section,article,pre,blockquote{max-width:100%!important;box-sizing:border-box!important}table{width:100%!important;height:auto!important}td,th{word-break:break-word!important}img{max-width:100%;height:auto}img[src=""],img:not([src]){display:none!important}a{color:${linkColor}!important}${darkOverride}</style></head><body>${html}</body></html>`;
 }
+
+const INJECTED_HEIGHT_SCRIPT = `
+(function () {
+  function reportHeight() {
+    var value = Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement ? document.documentElement.scrollHeight : 0);
+    if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify({ type: "height", value: value }));
+  }
+  reportHeight();
+  setTimeout(reportHeight, 150);
+  setTimeout(reportHeight, 600);
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(reportHeight).observe(document.documentElement);
+})(); true;
+`;
 
 export interface MailDetailViewProps {
   readonly detail: MailDetail;
@@ -146,6 +177,7 @@ export interface MailDetailViewProps {
     | ((environmentId: EnvironmentId, threadId: string) => void)
     | undefined;
   readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly connection: MobileCustomApiConnection | null;
 }
 
 export function MailDetailView(props: MailDetailViewProps) {
@@ -153,7 +185,14 @@ export function MailDetailView(props: MailDetailViewProps) {
   const copy = mailCopy(locale);
   const scrollInsets = useWorkspaceScrollInsets();
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const [plainText, setPlainText] = useState(true);
+  const [plainText, setPlainText] = useState(!props.detail.htmlBody);
+  const [webViewHeight, setWebViewHeight] = useState(200);
+  const [translation, setTranslation] = useState<MailTranslationResult | null>(null);
+  const [translationMode, setTranslationMode] = useState<"original" | "translated" | "bilingual">(
+    "translated",
+  );
+  const [translating, setTranslating] = useState(false);
+  const [translationError, setTranslationError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const onBack = props.onBack;
   const warning = containsClaude(props.detail);
@@ -192,6 +231,20 @@ export function MailDetailView(props: MailDetailViewProps) {
       props.onOpenButlerThread?.(props.selectedEnvironmentId, BUTLER_THREAD_ID);
     }
   };
+  const translate = async () => {
+    if (!props.connection || translating) return;
+    setTranslating(true);
+    setTranslationError(null);
+    try {
+      const result = await translateMailDetail(props.connection, props.detail);
+      setTranslation(result);
+      setTranslationMode("translated");
+    } catch (error) {
+      setTranslationError(error instanceof Error ? error.message : copy("translationFailed"));
+    } finally {
+      setTranslating(false);
+    }
+  };
 
   return (
     <View style={[styles.root, { backgroundColor: props.palette.bg }]}>
@@ -199,6 +252,23 @@ export function MailDetailView(props: MailDetailViewProps) {
         title={copy("back")}
         onBack={props.onBack}
         actions={[
+          {
+            accessibilityLabel: translating ? copy("translating") : copy("translate"),
+            icon: "globe",
+            selected: Boolean(translation && translationMode !== "original"),
+            tintColor:
+              translation && translationMode !== "original"
+                ? accentForeground(props.palette)
+                : props.palette.text,
+            disabled: translating || !props.connection,
+            onPress: () => {
+              if (translation) {
+                setTranslationMode((mode) => (mode === "original" ? "translated" : "original"));
+              } else {
+                void translate();
+              }
+            },
+          },
           {
             accessibilityLabel: props.detail.isFlagged ? copy("unstar") : copy("star"),
             icon: props.detail.isFlagged ? "star.fill" : "star",
@@ -326,8 +396,27 @@ export function MailDetailView(props: MailDetailViewProps) {
             icon="person.crop.circle"
             palette={props.palette}
             onPress={() => void copyReference(true)}
-            last
+            last={false}
           />
+          <ActionRow
+            label={translating ? copy("translating") : copy("translate")}
+            icon="globe"
+            palette={props.palette}
+            onPress={() => void translate()}
+            last={!translationError}
+          />
+          {translationError ? (
+            <View style={styles.translationError} accessibilityRole="alert">
+              <AppText style={{ flex: 1, color: props.palette.danger, fontSize: 14 }}>
+                {translationError}
+              </AppText>
+              <Pressable accessibilityRole="button" onPress={() => void translate()}>
+                <AppText style={{ color: accentForeground(props.palette), fontSize: 14 }}>
+                  {copy("retry")}
+                </AppText>
+              </Pressable>
+            </View>
+          ) : null}
           {archiveOpen ? (
             <View
               style={[
@@ -426,18 +515,112 @@ export function MailDetailView(props: MailDetailViewProps) {
               </Pressable>
             ) : null}
           </View>
-          {props.detail.htmlBody && !plainText && htmlDocument ? (
+          {translation ? (
+            <View style={styles.translationModes}>
+              {(["original", "translated", "bilingual"] as const).map((mode) => (
+                <Pressable
+                  key={mode}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: translationMode === mode }}
+                  onPress={() => setTranslationMode(mode)}
+                  style={[
+                    styles.translationMode,
+                    {
+                      backgroundColor:
+                        translationMode === mode ? props.palette["accent-bg"] : "transparent",
+                    },
+                  ]}
+                >
+                  <AppText
+                    style={{
+                      color:
+                        translationMode === mode
+                          ? accentForeground(props.palette)
+                          : props.palette["text-muted"],
+                      fontSize: 14,
+                      fontWeight: translationMode === mode ? "600" : "400",
+                    }}
+                  >
+                    {copy(mode)}
+                  </AppText>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          {translation && translationMode !== "original" && translation.subject ? (
+            <AppText style={[styles.translatedSubject, { color: accentForeground(props.palette) }]}>
+              {translation.subject}
+            </AppText>
+          ) : null}
+          {translation && translationMode !== "original" ? (
+            translationMode === "bilingual" ? (
+              <View style={styles.bilingualBody}>
+                {translation.paragraphs.map((paragraph) => (
+                  <View
+                    key={`${paragraph.original}\u0000${paragraph.translated}`}
+                    style={styles.bilingualParagraph}
+                  >
+                    <AppText
+                      selectable
+                      style={{ color: props.palette["text-muted"], fontSize: 16, lineHeight: 23 }}
+                    >
+                      {paragraph.original}
+                    </AppText>
+                    <AppText
+                      selectable
+                      style={{ color: props.palette.text, fontSize: 17, lineHeight: 24 }}
+                    >
+                      {paragraph.translated}
+                    </AppText>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <AppText
+                selectable
+                style={{ color: props.palette.text, fontSize: 17, lineHeight: 24 }}
+              >
+                {translation.fullTranslated}
+              </AppText>
+            )
+          ) : props.detail.htmlBody && !plainText && htmlDocument ? (
             <WebView
+              key={props.detail.uid}
               source={{ html: htmlDocument, baseUrl: "about:blank" }}
-              javaScriptEnabled={false}
+              javaScriptEnabled={true}
+              injectedJavaScript={INJECTED_HEIGHT_SCRIPT}
               originWhitelist={["about:blank"]}
               setSupportMultipleWindows={false}
               onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}
-              style={[styles.webView, { backgroundColor: props.palette.surface }]}
+              onMessage={(event) => {
+                try {
+                  const payload: unknown = JSON.parse(event.nativeEvent.data);
+                  if (
+                    typeof payload === "object" &&
+                    payload !== null &&
+                    "type" in payload &&
+                    payload.type === "height" &&
+                    "value" in payload &&
+                    typeof payload.value === "number" &&
+                    Number.isFinite(payload.value)
+                  ) {
+                    setWebViewHeight(
+                      Math.min(20_000, Math.max(200, Math.ceil(payload.value) + 24)),
+                    );
+                  }
+                } catch {
+                  // Ignore messages that are not height reports from our document.
+                }
+              }}
+              scrollEnabled={false}
+              style={[
+                styles.webView,
+                { height: webViewHeight, backgroundColor: props.palette.surface },
+              ]}
             />
           ) : (
             <AppText selectable style={{ color: props.palette.text, fontSize: 17, lineHeight: 24 }}>
-              {props.detail.textBody}
+              {readableTextFromDetail(props.detail)}
             </AppText>
           )}
         </View>
@@ -498,7 +681,7 @@ function ActionRow({
         { opacity: pressed ? 0.65 : 1 },
       ]}
     >
-      <SymbolView name={icon} size={19} tintColor={palette["accent-text"]} />
+      <SymbolView name={icon} size={19} tintColor={accentForeground(palette)} />
       <AppText style={{ flex: 1, color: palette.text, fontSize: 17, fontWeight: "600" }}>
         {label}
       </AppText>
@@ -562,5 +745,22 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   viewSwitch: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8 },
-  webView: { minHeight: 460, borderRadius: 12 },
+  webView: { borderRadius: 12 },
+  translationModes: {
+    flexDirection: "row",
+    alignSelf: "flex-start",
+    borderRadius: 999,
+    padding: 3,
+    backgroundColor: "transparent",
+  },
+  translationMode: {
+    minHeight: 34,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    justifyContent: "center",
+  },
+  translatedSubject: { fontSize: 18, lineHeight: 24, fontWeight: "600" },
+  bilingualBody: { gap: 16 },
+  bilingualParagraph: { gap: 8 },
+  translationError: { flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 8 },
 });

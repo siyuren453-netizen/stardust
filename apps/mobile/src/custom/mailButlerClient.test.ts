@@ -9,8 +9,11 @@ import {
   getMailButlerDetail,
   getMailButlerMessages,
   getMailButlerStatus,
+  htmlToReadableText,
   maskEmailAddress,
+  readableTextFromDetail,
   syncMailButler,
+  translateMailDetail,
 } from "./mailButlerClient";
 
 const connection = { httpBaseUrl: "http://mail.test" };
@@ -132,5 +135,74 @@ describe("mailButlerClient", () => {
       Response.json({ error: "Mailbox unavailable" }, { status: 503 }),
     );
     await expect(getMailButlerStatus(connection)).rejects.toThrow("Mailbox unavailable");
+  });
+
+  it("extracts readable text from HTML and falls back when textBody is empty", () => {
+    const html = `<head><style>.hidden{display:none}</style></head><body><h1>Hello &amp; welcome</h1><p>First<br>line</p><script>alert('no')</script></body>`;
+    expect(htmlToReadableText(html)).toBe("Hello & welcome\nFirst\nline");
+    expect(
+      readableTextFromDetail({
+        accountId: "a",
+        accountEmail: "a@example.com",
+        accountLabel: "A",
+        uid: "html-1",
+        folder: "inbox",
+        folderLabel: "Inbox",
+        fromName: "Sender",
+        fromEmail: "sender@example.com",
+        subject: "HTML",
+        date: "2026-01-01",
+        isRead: true,
+        isFlagged: false,
+        attachments: [],
+        to: ["a@example.com"],
+        cc: [],
+        textBody: "",
+        htmlBody: "<div>Rendered from HTML</div>",
+      }),
+    ).toBe("Rendered from HTML");
+  });
+
+  it("translates a detail and reuses the account-folder-UID cache", async () => {
+    fetchCustomApi.mockClear();
+    fetchCustomApi.mockImplementation(() =>
+      Promise.resolve(Response.json({ ok: true, translatedText: "中文译文" })),
+    );
+    const detail = {
+      accountId: "translate-account",
+      accountEmail: "a@example.com",
+      accountLabel: "A",
+      uid: "translate-1",
+      folder: "inbox",
+      folderLabel: "Inbox",
+      fromName: "Sender",
+      fromEmail: "sender@example.com",
+      subject: "Subject to translate",
+      date: "2026-01-01",
+      isRead: true,
+      isFlagged: false,
+      attachments: [],
+      to: ["a@example.com"],
+      cc: [],
+      textBody: "Paragraph to translate",
+      htmlBody: null,
+    } as const;
+    const first = await translateMailDetail(connection, detail);
+    const second = await translateMailDetail(connection, detail);
+    expect(first).toEqual({
+      subject: "中文译文",
+      paragraphs: [{ original: "Paragraph to translate", translated: "中文译文" }],
+      fullTranslated: "中文译文",
+    });
+    expect(second).toBe(first);
+    expect(fetchCustomApi).toHaveBeenCalledTimes(2);
+    expect(fetchCustomApi).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        pathname: "/api/custom/translate",
+        timeoutMs: 30_000,
+        body: expect.stringContaining('"mode":"machine"'),
+      }),
+    );
   });
 });

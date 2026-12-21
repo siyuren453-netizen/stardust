@@ -6,7 +6,16 @@ import * as MailButlerService from "./mailButlerService.ts";
 
 const READ_OPERATIONS = new Set(["status", "messages", "detail"]);
 const OPERATIONS = new Set(["status", "messages", "detail", "sync", "action"]);
-const FOLDERS = new Set(["inbox", "todo", "bills", "security", "builds", "promo", "all"]);
+const FOLDERS = new Set([
+  "inbox",
+  "todo",
+  "bills",
+  "security",
+  "builds",
+  "promo",
+  "archive",
+  "all",
+]);
 const ACTIONS = new Set(["read", "unread", "flag", "unflag", "archive", "move_to_inbox"]);
 const json = (status: number, body: unknown) =>
   HttpServerResponse.jsonUnsafe(body, { status, headers: { "cache-control": "no-store" } });

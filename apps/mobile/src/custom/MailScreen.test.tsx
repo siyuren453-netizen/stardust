@@ -59,6 +59,8 @@ const baseDetail = {
 it("加载状态、分类计数与备注名文案保持双语契约", () => {
   expect(mailCopy("zh-CN")("inbox")).toBe("收件箱");
   expect(mailCopy("en-US")("inbox")).toBe("Inbox");
+  expect(mailCopy("zh-CN")("archive")).toBe("其他归档");
+  expect(mailCopy("en-US")("archive")).toBe("Archive");
   expect(folderCount([{ key: "inbox", label: "收件箱", count: 12, unreadCount: 3 }], "inbox")).toBe(
     "3/12",
   );
@@ -113,6 +115,11 @@ it("HTML 邮件只生成 about:blank 沙箱文档并隐藏空图片", () => {
     false,
   );
   expect(html).toContain('img[src=""]');
+  expect(html).toContain(
+    'name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0"',
+  );
+  expect(html).toContain("default-src 'none'; style-src 'unsafe-inline'; img-src 'none';");
+  expect(html).toContain("table{width:100%!important;height:auto!important}");
   expect(html).not.toContain("javascript:");
   expect(html).toContain("Verify");
 });

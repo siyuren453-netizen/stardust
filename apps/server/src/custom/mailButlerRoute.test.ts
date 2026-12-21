@@ -80,6 +80,10 @@ describe("mail-butler custom route", () => {
     expect(
       (await post("action", "operate", { accountId: "a", uids: ["1"], action: "read" })).status,
     ).toBe(200);
+    expect((await post("messages", "operate", { folder: "archive" })).status).toBe(200);
+    expect(
+      (await post("detail", "operate", { accountId: "a", uid: "1", folder: "archive" })).status,
+    ).toBe(200);
   });
   it("returns a sanitized unavailable response", async () => {
     const service = {

@@ -7,8 +7,26 @@ import * as Semaphore from "effect/Semaphore";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 const DEFAULT_EXECUTABLE = "/Users/rensiyu/.local/bin/mail-butler";
-const folders = ["inbox", "todo", "bills", "security", "builds", "promo", "all"] as const;
-const folderLabels = ["收件箱", "待办", "账单订单", "安全", "构建通知", "推广简报", "全部邮件"];
+const folders = [
+  "inbox",
+  "todo",
+  "bills",
+  "security",
+  "builds",
+  "promo",
+  "archive",
+  "all",
+] as const;
+const folderLabels = [
+  "收件箱",
+  "待办",
+  "账单订单",
+  "安全",
+  "构建通知",
+  "推广简报",
+  "其他归档",
+  "全部邮件",
+];
 const emptyStatus = () => ({
   installed: false,
   daemonRunning: false,
