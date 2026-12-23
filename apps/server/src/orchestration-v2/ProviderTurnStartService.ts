@@ -1240,14 +1240,16 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
+      const isSubagent = projection.thread.lineage.relationshipToParent === "subagent";
       const assistantThread =
+        !isSubagent &&
         run.respondingAssistant === undefined &&
         projection.thread.assistantConversationOf !== undefined
           ? yield* projectionStore.getThread(projection.thread.assistantConversationOf)
           : projection.thread;
       const assistant =
         run.respondingAssistant ??
-        (assistantThread.assistantProfile === undefined
+        (isSubagent || assistantThread.assistantProfile === undefined
           ? undefined
           : {
               name: assistantThread.title,

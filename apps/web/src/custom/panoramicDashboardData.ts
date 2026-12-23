@@ -344,9 +344,14 @@ export function buildSessionsPanoramicData<T extends PanoramicThreadInput>(input
       projectKey = session.projectKey;
     } else {
       const room = roomByThreadKey.get(session.threadKey);
-      const assistantOwnerId =
-        session.thread.assistantConversationOf ??
-        (session.thread.assistantProfile !== undefined ? session.thread.id : undefined);
+      const isChildSubtask =
+        session.thread.delegatedFrom != null ||
+        session.thread.lineage?.relationshipToParent === "subagent" ||
+        session.thread.lineage?.sideChat === true;
+      const assistantOwnerId = isChildSubtask
+        ? undefined
+        : (session.thread.assistantConversationOf ??
+          (session.thread.assistantProfile !== undefined ? session.thread.id : undefined));
       const assistantOwnerKey =
         assistantOwnerId !== undefined
           ? scopedThreadKey(scopeThreadRef(session.thread.environmentId, assistantOwnerId))
@@ -511,7 +516,12 @@ export function buildAssistantsPanoramicData<T extends PanoramicThreadInput>(inp
   const childrenByParentKey = new Map<string, T[]>();
 
   for (const thread of nonDeleted) {
-    if (thread.assistantConversationOf !== undefined) {
+    if (
+      thread.assistantConversationOf !== undefined &&
+      thread.delegatedFrom == null &&
+      thread.lineage?.relationshipToParent !== "subagent" &&
+      thread.lineage?.sideChat !== true
+    ) {
       const ownerKey = scopedThreadKey(
         scopeThreadRef(thread.environmentId, thread.assistantConversationOf),
       );

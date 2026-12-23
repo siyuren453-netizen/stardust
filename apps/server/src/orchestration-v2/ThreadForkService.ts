@@ -99,9 +99,11 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           cause: forkableSourceRunStatusError(sourceRun),
         });
       }
-      // The remote parent delegated the source thread, not its forks.
-      // Nor is a fork a step of the run its source was one of.
+      // Forks and side chats are standalone branches, never assistant roots, assistant
+      // conversations, remote delegations, or workflow steps of their source thread.
       const {
+        assistantProfile: _assistantProfile,
+        assistantConversationOf: _assistantConversationOf,
         delegatedFrom: _delegatedFrom,
         workflowRun: _workflowRun,
         ...inherited

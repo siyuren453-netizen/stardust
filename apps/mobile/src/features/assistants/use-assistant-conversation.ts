@@ -857,7 +857,10 @@ export function useAssistantConversation(
                 shell.environmentId === environmentId &&
                 shell.deletedAt == null &&
                 shell.assistantConversationOf === assistantThreadId &&
-                shell.id !== assistantThreadId,
+                shell.id !== assistantThreadId &&
+                shell.delegatedFrom == null &&
+                shell.lineage?.relationshipToParent !== "subagent" &&
+                shell.lineage?.sideChat !== true,
             )
             .map((shell) => shell.id);
           for (const convId of relatedConversationIds) {

@@ -8,6 +8,13 @@ import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 import type { ConnectedFeatures } from "./optional-features";
 
 function isAssistantOwnedThreadShell(thread: EnvironmentThreadShell): boolean {
+  if (
+    isDrawerSubtaskThread(thread) ||
+    thread.lineage?.relationshipToParent === "subagent" ||
+    thread.lineage?.sideChat === true
+  ) {
+    return false;
+  }
   return thread.assistantProfile != null || thread.assistantConversationOf != null;
 }
 

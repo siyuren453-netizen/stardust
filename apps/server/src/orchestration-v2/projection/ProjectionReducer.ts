@@ -90,8 +90,18 @@ function preserveCompletionDelivery(
 export function emptyProjection(
   event: Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }>,
 ): OrchestrationV2ThreadProjection {
+  const thread =
+    event.payload.lineage.relationshipToParent === "subagent" &&
+    (event.payload.assistantProfile !== undefined ||
+      event.payload.assistantConversationOf !== undefined)
+      ? (({
+          assistantProfile: _assistantProfile,
+          assistantConversationOf: _assistantConversationOf,
+          ...rest
+        }) => rest)(event.payload)
+      : event.payload;
   return {
-    thread: event.payload,
+    thread,
     runs: [],
     attempts: [],
     nodes: [],

@@ -621,23 +621,30 @@ export function useThreadActions() {
     const shouldNavigateToFallback =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
-    const fallbackAssistantThreadId =
-      thread.assistantConversationOf !== undefined
-        ? (threads
-            .filter(
-              (entry) =>
-                entry.deletedAt === null &&
-                entry.archivedAt === null &&
-                entry.id !== threadRef.threadId &&
-                !deletedThreadIds.has(entry.id) &&
-                (entry.assistantConversationOf === thread.assistantConversationOf ||
-                  entry.id === thread.assistantConversationOf),
-            )
-            .toSorted(
-              (left, right) =>
-                right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id),
-            )[0]?.id ?? null)
-        : null;
+    const isAssistantConversation =
+      thread.assistantConversationOf !== undefined &&
+      thread.delegatedFrom == null &&
+      thread.lineage?.relationshipToParent !== "subagent" &&
+      thread.lineage?.sideChat !== true;
+    const fallbackAssistantThreadId = isAssistantConversation
+      ? (threads
+          .filter(
+            (entry) =>
+              entry.deletedAt === null &&
+              entry.archivedAt === null &&
+              entry.id !== threadRef.threadId &&
+              !deletedThreadIds.has(entry.id) &&
+              entry.delegatedFrom == null &&
+              entry.lineage?.relationshipToParent !== "subagent" &&
+              entry.lineage?.sideChat !== true &&
+              (entry.assistantConversationOf === thread.assistantConversationOf ||
+                entry.id === thread.assistantConversationOf),
+          )
+          .toSorted(
+            (left, right) =>
+              right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id),
+          )[0]?.id ?? null)
+      : null;
     const fallbackThreadId =
       fallbackAssistantThreadId ??
       getFallbackThreadIdAfterDelete({

@@ -170,7 +170,14 @@ export function MobileBotRunHistory({
   const roots = new Set<string>([root.id]);
   const parents = new Map<string, Omit<BotRunTreeNode, "children">>();
   for (const thread of threads) {
-    if (thread.assistantConversationOf === root.id) roots.add(thread.id);
+    if (
+      thread.assistantConversationOf === root.id &&
+      thread.delegatedFrom == null &&
+      thread.lineage?.relationshipToParent !== "subagent" &&
+      thread.lineage?.sideChat !== true
+    ) {
+      roots.add(thread.id);
+    }
     const parentThreadId =
       thread.delegatedFrom?.environmentId === root.environmentId
         ? thread.delegatedFrom.threadId

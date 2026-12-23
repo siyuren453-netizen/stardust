@@ -154,13 +154,14 @@ export function threadShellFromProjection(
     runs,
     pullRequests: projection.thread.pullRequests,
   });
+  const isSubagent = projection.thread.lineage.relationshipToParent === "subagent";
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
     id: projection.thread.id,
     projectId: projection.thread.projectId,
     title: projection.thread.title,
-    ...(projection.thread.assistantProfile === undefined
+    ...(isSubagent || projection.thread.assistantProfile === undefined
       ? {}
       : {
           assistantSummary: {
@@ -177,7 +178,7 @@ export function threadShellFromProjection(
               : { allowDelegation: projection.thread.assistantProfile.allowDelegation }),
           },
         }),
-    ...(projection.thread.assistantConversationOf === undefined
+    ...(isSubagent || projection.thread.assistantConversationOf === undefined
       ? {}
       : { assistantConversationOf: projection.thread.assistantConversationOf }),
     providerInstanceId: projection.thread.providerInstanceId,
@@ -501,13 +502,14 @@ export function shellFromState(input: {
   readonly state: ShellThreadState;
   readonly visibleItemCount: number;
 }): OrchestrationV2ThreadShell {
+  const isSubagent = input.state.thread.lineage.relationshipToParent === "subagent";
   return {
     createdBy: input.state.thread.createdBy,
     creationSource: input.state.thread.creationSource,
     id: input.state.thread.id,
     projectId: input.state.thread.projectId,
     title: input.state.thread.title,
-    ...(input.state.thread.assistantProfile === undefined
+    ...(isSubagent || input.state.thread.assistantProfile === undefined
       ? {}
       : {
           assistantSummary: {
@@ -524,7 +526,7 @@ export function shellFromState(input: {
               : { allowDelegation: input.state.thread.assistantProfile.allowDelegation }),
           },
         }),
-    ...(input.state.thread.assistantConversationOf === undefined
+    ...(isSubagent || input.state.thread.assistantConversationOf === undefined
       ? {}
       : { assistantConversationOf: input.state.thread.assistantConversationOf }),
     providerInstanceId: input.state.thread.providerInstanceId,

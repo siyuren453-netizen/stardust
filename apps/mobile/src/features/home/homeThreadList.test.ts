@@ -364,6 +364,18 @@ describe("home project scopes", () => {
       assistantProfile: { kind: "butler", preset: "butler", role: "统筹" },
       delegatedFrom: { environmentId, threadId: ThreadId.make("butler"), title: "常驻管家" },
     });
+    const subagentInheritedConversation = makeThread({
+      environmentId,
+      projectId,
+      id: ThreadId.make("subagent-inherited-conv"),
+      title: "情报员子代理",
+      assistantConversationOf: ThreadId.make("butler"),
+      lineage: {
+        parentThreadId: ThreadId.make("butler-chat"),
+        rootThreadId: ThreadId.make("butler"),
+        relationshipToParent: "subagent",
+      },
+    });
     const butler = makeThread({
       environmentId,
       projectId,
@@ -417,6 +429,7 @@ describe("home project scopes", () => {
     expect(isAssistantOwnedThread(regular)).toBe(false);
     expect(isAssistantOwnedThread(delegated)).toBe(false);
     expect(isAssistantOwnedThread(delegatedInheritedProfile)).toBe(false);
+    expect(isAssistantOwnedThread(subagentInheritedConversation)).toBe(false);
 
     expect(filterHomeThreadsByAssistantVisibility(all, false).map((t) => t.id)).toEqual([
       regular.id,

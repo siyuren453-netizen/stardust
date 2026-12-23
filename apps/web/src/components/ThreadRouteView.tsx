@@ -260,7 +260,11 @@ export function ThreadRouteView({
 
   const effectiveBackground = background || keepAliveHidden;
   const botThread =
-    serverThreadShell?.assistantProfile || serverThreadShell?.assistantConversationOf
+    serverThreadShell &&
+    serverThreadShell.delegatedFrom == null &&
+    serverThreadShell.lineage?.relationshipToParent !== "subagent" &&
+    serverThreadShell.lineage?.sideChat !== true &&
+    (serverThreadShell.assistantProfile || serverThreadShell.assistantConversationOf)
       ? serverThreadShell
       : null;
 

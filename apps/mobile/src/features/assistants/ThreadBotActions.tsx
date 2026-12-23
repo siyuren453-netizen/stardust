@@ -41,16 +41,23 @@ import { MobileBotHomeSheet } from "./MobileBotHomeSheet";
 
 export function useThreadBotActions(thread: EnvironmentThreadShell | null) {
   const gt = useGT();
+  const isChildSubtask =
+    thread != null &&
+    (thread.delegatedFrom != null ||
+      thread.lineage?.relationshipToParent === "subagent" ||
+      thread.lineage?.sideChat === true);
   const parent = useThreadShell(
-    thread?.assistantConversationOf && !thread.assistantProfile
+    !isChildSubtask && thread?.assistantConversationOf && !thread.assistantProfile
       ? scopeThreadRef(thread.environmentId, ThreadId.make(thread.assistantConversationOf))
       : null,
   );
-  const root = thread?.assistantProfile
-    ? thread
-    : parent?.assistantProfile && !parent.deletedAt
-      ? parent
-      : null;
+  const root = isChildSubtask
+    ? null
+    : thread?.assistantProfile
+      ? thread
+      : parent?.assistantProfile && !parent.deletedAt
+        ? parent
+        : null;
   const environmentId = root?.environmentId ?? null;
   const botClient = useMobileBotClient(environmentId);
   const permitted = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);

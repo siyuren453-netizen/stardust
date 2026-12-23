@@ -165,9 +165,14 @@ describe("assistant hub", () => {
     expect(latestAssistantReplyPreview([emptyNewest])).toBeNull();
   });
 
-  it("excludes subagent and delegated threads even when they inherit an assistantProfile", () => {
+  it("excludes subagent and delegated threads even when they inherit assistant ownership", () => {
     const butler = thread("butler", {
       assistantProfile: createAssistantPreset("butler", "zh").profile,
+      createdAt: "2026-11-27T10:00:00.000Z",
+    });
+    const butlerChat = thread("butler-chat", {
+      assistantConversationOf: butler.id,
+      createdAt: "2026-11-28T10:00:00.000Z",
     });
     const swarmWorker = thread("swarm-worker", {
       assistantProfile: butler.assistantProfile,
@@ -177,12 +182,33 @@ describe("assistant hub", () => {
         relationshipToParent: "subagent",
       },
     });
+    const contaminatedSubagent = thread("subagent-with-conv", {
+      assistantConversationOf: butler.id,
+      createdAt: "2026-11-29T10:00:00.000Z",
+      lineage: {
+        parentThreadId: butlerChat.id,
+        rootThreadId: butler.id,
+        relationshipToParent: "subagent",
+      },
+    });
     const delegatedChild = thread("delegated-child", {
       assistantProfile: butler.assistantProfile,
+      assistantConversationOf: butler.id,
+      createdAt: "2026-11-29T11:00:00.000Z",
       delegatedFrom: { environmentId: local, threadId: butler.id, title: butler.title },
     });
-    const groups = buildAssistantGroups([butler, swarmWorker, delegatedChild], local);
+    const all = [butler, butlerChat, swarmWorker, contaminatedSubagent, delegatedChild];
+    const groups = buildAssistantGroups(all, local);
     expect(groups.map(({ assistant }) => assistant.id)).toEqual([butler.id]);
+    expect(groups[0]?.history.map(({ id }) => id)).toEqual([butlerChat.id, butler.id]);
+    const tasks = filterAssistantHub({
+      threads: all,
+      groups,
+      filter: "Delegated tasks",
+      query: "",
+    }).tasks;
+    expect(tasks.map(({ thread }) => thread.id)).toContain(contaminatedSubagent.id);
+    expect(tasks.map(({ thread }) => thread.id)).toContain(delegatedChild.id);
   });
 
   it("aggregates live delegated task status, mood priority, and unread counts across assistants", () => {

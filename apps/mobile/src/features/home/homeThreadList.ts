@@ -94,11 +94,12 @@ export function buildHomeProjectScopes(
 
 export function isAssistantOwnedThread(
   thread: Pick<EnvironmentThreadShell, "assistantProfile" | "assistantConversationOf"> &
-    Partial<Pick<EnvironmentThreadShell, "delegatedFrom">>,
+    Partial<Pick<EnvironmentThreadShell, "delegatedFrom" | "lineage">>,
 ): boolean {
-  if (thread.assistantConversationOf !== undefined) return true;
   if (thread.delegatedFrom != null) return false;
-  return thread.assistantProfile !== undefined;
+  if (thread.lineage?.relationshipToParent === "subagent") return false;
+  if (thread.lineage?.sideChat === true) return false;
+  return thread.assistantConversationOf !== undefined || thread.assistantProfile !== undefined;
 }
 
 function isRunStatusActive(status: string | null | undefined): boolean {

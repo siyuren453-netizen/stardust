@@ -518,7 +518,10 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
                 shell.environmentId === assistant.environmentId &&
                 shell.deletedAt == null &&
                 shell.assistantConversationOf === assistant.id &&
-                shell.id !== assistant.id,
+                shell.id !== assistant.id &&
+                shell.delegatedFrom == null &&
+                shell.lineage?.relationshipToParent !== "subagent" &&
+                shell.lineage?.sideChat !== true,
             )
             .map((shell) => shell.id);
           for (const convId of relatedConversationIds) {

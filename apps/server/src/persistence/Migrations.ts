@@ -137,6 +137,7 @@ import Migration0123 from "./Migrations/123_GroupRooms.ts";
 import Migration0124 from "./Migrations/124_RetentionIndexes.ts";
 import Migration0125 from "./Migrations/125_GroupRoomRecords.ts";
 import Migration0126 from "./Migrations/126_SpotlightChanges.ts";
+import Migration0127 from "./Migrations/127_StripSubagentAssistantOwnership.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -266,6 +267,7 @@ const migrationEntries = [
   [124, "RetentionIndexes", Migration0124],
   [125, "GroupRoomRecords", Migration0125],
   [126, "SpotlightChanges", Migration0126],
+  [127, "StripSubagentAssistantOwnership", Migration0127],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

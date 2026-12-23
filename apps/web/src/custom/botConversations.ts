@@ -219,7 +219,10 @@ export function useDeleteBot() {
         shell !== null &&
         shell.deletedAt === null &&
         shell.assistantConversationOf === assistant.id &&
-        shell.id !== assistant.id
+        shell.id !== assistant.id &&
+        shell.delegatedFrom == null &&
+        shell.lineage?.relationshipToParent !== "subagent" &&
+        shell.lineage?.sideChat !== true
       ) {
         childIds.add(shell.id);
       }

@@ -955,6 +955,31 @@ describe("mobile assistant hub profiles & mapping", () => {
     expect(hub.tasks[0]?.assistant.id).toBe("t-butler");
     expect(hub.tasks[0]?.status).toBe("waiting");
 
+    // Legacy subagents that wrongly inherited assistantConversationOf must never hijack butler history.
+    const contaminatedSubagent: MobileAssistantThread = {
+      id: "t-subagent-contaminated",
+      environmentId: ENV_ID,
+      title: "情报员：调研美国独享静态家宽",
+      createdAt: "2026-11-29T03:00:00.000Z",
+      updatedAt: "2026-11-29T03:05:00.000Z",
+      assistantConversationOf: "t-butler",
+      lineage: {
+        relationshipToParent: "subagent",
+        parentThreadId: "t-butler-conv-2",
+      },
+    };
+    const hubWithContaminatedSubagent = buildMobileAssistantCards({
+      threads: [...threads, contaminatedSubagent],
+      environmentId: ENV_ID,
+    });
+    expect(hubWithContaminatedSubagent.configured[0]?.history.map((item) => item.id)).toEqual([
+      "t-butler-conv-2",
+      "t-butler",
+    ]);
+    expect(hubWithContaminatedSubagent.tasks.map((task) => task.thread.id)).toContain(
+      "t-subagent-contaminated",
+    );
+
     // Search & filter
     const filteredSlides = filterMobileAssistantHub({
       configured: hub.configured,

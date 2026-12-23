@@ -87,6 +87,7 @@ export function isAvailableAssistant(thread: HubThread, environmentScope: Enviro
     matchesEnvironmentScope(thread.environmentId, environmentScope) &&
     thread.assistantProfile !== undefined &&
     thread.lineage?.relationshipToParent !== "subagent" &&
+    thread.lineage?.sideChat !== true &&
     thread.delegatedFrom == null &&
     thread.deletedAt == null &&
     thread.archivedAt == null
@@ -170,6 +171,9 @@ export function buildAssistantGroups<T extends HubThread>(
     if (
       !matchesEnvironmentScope(thread.environmentId, environmentScope) ||
       thread.assistantConversationOf === undefined ||
+      thread.lineage?.relationshipToParent === "subagent" ||
+      thread.lineage?.sideChat === true ||
+      thread.delegatedFrom != null ||
       thread.deletedAt != null ||
       thread.archivedAt != null
     ) {

@@ -622,8 +622,10 @@ export const layerWithOptions = (
               runtimeRequestStatuses: ["pending"],
             },
           );
-          const profile =
-            details.thread.assistantConversationOf === undefined
+          const isSubagent = details.thread.lineage.relationshipToParent === "subagent";
+          const profile = isSubagent
+            ? undefined
+            : details.thread.assistantConversationOf === undefined
               ? details.thread.assistantProfile
               : (yield* projectionStore.findThread(details.thread.assistantConversationOf))
                   ?.assistantProfile;

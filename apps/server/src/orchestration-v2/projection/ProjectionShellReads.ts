@@ -134,8 +134,11 @@ export function makeProjectionShellReads(
             t.thread_id,
             t.payload_json,
             t.fork_run_ids_json,
-            CASE WHEN json_type(t.payload_json, '$.assistantProfile') IS NOT NULL
-              OR json_type(t.payload_json, '$.assistantConversationOf') IS NOT NULL THEN (
+            CASE WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+              AND (
+                json_type(t.payload_json, '$.assistantProfile') IS NOT NULL
+                OR json_type(t.payload_json, '$.assistantConversationOf') IS NOT NULL
+              ) THEN (
               SELECT json_object(
                 'id', message.message_id,
                 'role', message.role,

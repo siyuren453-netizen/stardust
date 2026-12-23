@@ -258,7 +258,9 @@ export function WorkspaceChatSpaceView({
         thread.archivedAt === null &&
         !(
           (thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined) &&
-          thread.delegatedFrom == null
+          thread.delegatedFrom == null &&
+          thread.lineage?.relationshipToParent !== "subagent" &&
+          thread.lineage?.sideChat !== true
         ),
     )
     .toSorted((left, right) => threadSortTimestamp(right) - threadSortTimestamp(left));

@@ -342,6 +342,7 @@ export interface MobileAssistantThread {
     | {
         readonly relationshipToParent?: string | null | undefined;
         readonly parentThreadId?: string | null | undefined;
+        readonly sideChat?: boolean | undefined;
       }
     | undefined;
   readonly delegatedFrom?: ScopedThreadRef | null | undefined;
@@ -386,9 +387,19 @@ export function isAvailableAssistant(
     (environmentId === null || thread.environmentId === environmentId) &&
     thread.assistantProfile !== undefined &&
     thread.lineage?.relationshipToParent !== "subagent" &&
+    thread.lineage?.sideChat !== true &&
     thread.delegatedFrom == null &&
     thread.deletedAt == null &&
     thread.archivedAt == null
+  );
+}
+
+function isAssistantConversationThread(thread: MobileAssistantThread): boolean {
+  return (
+    thread.assistantConversationOf !== undefined &&
+    thread.delegatedFrom == null &&
+    thread.lineage?.relationshipToParent !== "subagent" &&
+    thread.lineage?.sideChat !== true
   );
 }
 
@@ -536,9 +547,8 @@ export function buildAssistantConversationItems<T extends MobileAssistantThread>
     const isRoot = threadId === input.assistantThreadId;
     const isChildConversation =
       !isRoot &&
-      thread.assistantConversationOf === input.assistantThreadId &&
-      thread.delegatedFrom == null &&
-      thread.lineage?.relationshipToParent !== "subagent";
+      isAssistantConversationThread(thread) &&
+      thread.assistantConversationOf === input.assistantThreadId;
     if (!isRoot && !isChildConversation) continue;
     if (seenIds.has(threadId)) continue;
     seenIds.add(threadId);
@@ -684,13 +694,13 @@ export function buildAssistantGroups<T extends MobileAssistantThread>(
   for (const thread of threads) {
     if (
       (environmentId !== null && thread.environmentId !== environmentId) ||
-      thread.assistantConversationOf === undefined ||
+      !isAssistantConversationThread(thread) ||
       thread.deletedAt != null ||
       thread.archivedAt != null
     ) {
       continue;
     }
-    const parentKey = `${thread.environmentId}:${thread.assistantConversationOf}`;
+    const parentKey = `${thread.environmentId}:${thread.assistantConversationOf!}`;
     const group = conversations.get(parentKey);
     if (group) group.push(thread);
     else conversations.set(parentKey, [thread]);

@@ -17,6 +17,13 @@ export interface OverviewTaskGroups {
 }
 
 function assistantFamilyKey(thread: EnvironmentThreadShell): string | null {
+  if (
+    thread.delegatedFrom != null ||
+    thread.lineage?.relationshipToParent === "subagent" ||
+    thread.lineage?.sideChat === true
+  ) {
+    return null;
+  }
   if (thread.assistantConversationOf) {
     return `${thread.environmentId}:${thread.assistantConversationOf}`;
   }

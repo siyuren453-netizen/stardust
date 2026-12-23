@@ -68,10 +68,19 @@ export function isAssistantHubOnlyThread(thread: {
   readonly assistantProfile?: unknown;
   readonly assistantConversationOf?: unknown;
   readonly delegatedFrom?: unknown;
+  readonly lineage?:
+    | {
+        readonly relationshipToParent?: string | null | undefined;
+        readonly sideChat?: boolean | undefined;
+      }
+    | null
+    | undefined;
 }): boolean {
   return (
     (thread.assistantProfile !== undefined || thread.assistantConversationOf !== undefined) &&
-    thread.delegatedFrom == null
+    thread.delegatedFrom == null &&
+    thread.lineage?.relationshipToParent !== "subagent" &&
+    thread.lineage?.sideChat !== true
   );
 }
 

@@ -225,10 +225,14 @@ const resolveBotCaller = Effect.fn("BotHomeMcpTools.resolveBotCaller")(function*
   if (speaker !== undefined && scope.thread.subagent === true) {
     return yield* denied("A background subagent cannot act as the current speaker in a group.");
   }
+  const isSubagentCaller =
+    scope.thread.subagent === true || caller.lineage.relationshipToParent === "subagent";
   return {
     ...context,
     caller,
-    assistantThreadId: speaker?.threadId ?? caller.assistantConversationOf ?? caller.id,
+    assistantThreadId:
+      speaker?.threadId ??
+      (isSubagentCaller ? caller.id : (caller.assistantConversationOf ?? caller.id)),
   };
 });
 

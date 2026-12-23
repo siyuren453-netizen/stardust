@@ -309,6 +309,12 @@ export function presentThreadShell(
           assistantMessageId: null,
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
+  const isChildSubtask =
+    thread.lineage.relationshipToParent === "subagent" ||
+    thread.lineage.sideChat === true ||
+    thread.delegatedFrom !== undefined;
+  const assistantSummary = isChildSubtask ? undefined : thread.assistantSummary;
+  const assistantConversationOf = isChildSubtask ? undefined : thread.assistantConversationOf;
   return {
     environmentId,
     id: thread.id,
@@ -340,11 +346,9 @@ export function presentThreadShell(
     latestRun,
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
-    ...(thread.assistantSummary === undefined ? {} : { assistantProfile: thread.assistantSummary }),
-    ...(thread.assistantConversationOf === undefined
-      ? {}
-      : { assistantConversationOf: thread.assistantConversationOf }),
-    ...((thread.assistantSummary === undefined && thread.assistantConversationOf === undefined) ||
+    ...(assistantSummary === undefined ? {} : { assistantProfile: assistantSummary }),
+    ...(assistantConversationOf === undefined ? {} : { assistantConversationOf }),
+    ...((assistantSummary === undefined && assistantConversationOf === undefined) ||
     thread.latestVisibleMessage?.role !== "assistant"
       ? {}
       : {
