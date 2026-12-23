@@ -329,6 +329,20 @@ describe("applyAntigravityAcpModelSelection", () => {
       expect(selections).toEqual(["model=gemini-3.8-flash-low (unlisted)"]);
     }),
   );
+
+  it.effect("fails with a transport error when the session advertises no model options", () =>
+    Effect.gen(function* () {
+      const { runtime, selections } = makeModelRuntime([]);
+      const error = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-4-neon",
+        mapError: (cause) => cause,
+      }).pipe(Effect.flip);
+
+      expect(error._tag).toBe("AcpTransportError");
+      expect(selections).toEqual([]);
+    }),
+  );
 });
 
 const imageAttachment = {

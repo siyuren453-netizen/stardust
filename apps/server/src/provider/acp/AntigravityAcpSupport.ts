@@ -313,6 +313,18 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
     if (resolved === undefined || (!explicit && resolved === current)) return current;
     const options = antigravityModelOptions(configOptions);
+    if (options.length === 0) {
+      return yield* Effect.fail(
+        input.mapError(
+          new EffectAcpErrors.AcpTransportError({
+            method: "session/set_config_option",
+            detail:
+              "Antigravity session did not advertise any available models. Restart the session and retry.",
+            cause: undefined,
+          }),
+        ),
+      );
+    }
     const legacyFamily = options.some((option) => option.value === resolved)
       ? undefined
       : legacyAntigravityFamily(configOptions, resolved);

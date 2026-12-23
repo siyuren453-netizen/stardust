@@ -523,6 +523,12 @@ export interface AcpAdapterV2Flavor {
     EffectAcpErrors.AcpError,
     ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
   >;
+  /**
+   * Matches `AcpSessionRuntimeOptions.resumeMethod` when reactivating a session on a live or
+   * restarted runtime (for example Antigravity, whose `session/load` replays history and omits
+   * `configOptions`).
+   */
+  readonly resumeMethod?: "load" | "resume";
   readonly customModels?: ReadonlyArray<string>;
   /** The agent may run another model than session/new reports, so the model is always written. */
   readonly alwaysSetModel?: boolean;
@@ -9069,7 +9075,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               });
             }
             yield* reportStartupPhase("resume");
-            return canLoadSession
+            const preferResumeSession = flavor.resumeMethod === "resume" && canResumeSession;
+            return canLoadSession && !preferResumeSession
               ? yield* runtime.loadSession(sessionId, activationOptions)
               : yield* runtime.resumeSession(sessionId, activationOptions);
           }).pipe(
@@ -10532,7 +10539,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* Ref.set(activeSessionId, activated.sessionId);
               yield* Ref.set(loadingSessionId, null);
               yield* setActiveSessionSetup(activated);
-              yield* configureSession(activated, turnInput.modelSelection, turnInput.runtimePolicy);
+              yield* configureSession(
+                activated,
+                turnInput.modelSelection,
+                turnInput.runtimePolicy,
+              ).pipe(
+                Effect.tapError((cause) =>
+                  refusedWithSessionIntact(cause)
+                    ? Effect.void
+                    : Ref.set(runtimeRestartRequired, true),
+                ),
+              );
               yield* Ref.set(activeSelection, turnInput.modelSelection);
               yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
             } else {
@@ -10555,6 +10572,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   currentSessionSetup,
                   turnInput.modelSelection,
                   turnInput.runtimePolicy,
+                ).pipe(
+                  Effect.tapError((cause) =>
+                    refusedWithSessionIntact(cause)
+                      ? Effect.void
+                      : Ref.set(runtimeRestartRequired, true),
+                  ),
                 );
                 yield* Ref.set(activeSelection, turnInput.modelSelection);
                 yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
@@ -11324,7 +11347,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* setActiveSessionSetup(activated);
                     const nextSelection = threadInput.modelSelection ?? input.modelSelection;
                     const nextRuntimePolicy = threadInput.runtimePolicy ?? input.runtimePolicy;
-                    yield* configureSession(activated, nextSelection, nextRuntimePolicy);
+                    yield* configureSession(activated, nextSelection, nextRuntimePolicy).pipe(
+                      Effect.tapError((cause) =>
+                        refusedWithSessionIntact(cause)
+                          ? Effect.void
+                          : Ref.set(runtimeRestartRequired, true),
+                      ),
+                    );
                     yield* Ref.set(activeSelection, nextSelection);
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
                   }

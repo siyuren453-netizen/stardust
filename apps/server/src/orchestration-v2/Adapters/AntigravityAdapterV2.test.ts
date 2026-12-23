@@ -4071,4 +4071,124 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
         }
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "prefers session/resume after runtime teardown and restarts a runtime that advertises no models",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let spawnCount = 0;
+        const activationCalls: Array<"load" | "resume"> = [];
+        let terminateCurrentRuntime:
+          | ((error: EffectAcpErrors.AcpError) => Effect.Effect<void>)
+          | undefined;
+        const instanceId = ProviderInstanceId.make("antigravity-resume-recover-test");
+        const threadId = ThreadId.make("thread-antigravity-resume-recover");
+        assert.equal(flavor.resumeMethod, "resume");
+
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) => {
+            spawnCount += 1;
+            const currentSpawn = spawnCount;
+            terminateCurrentRuntime = input.onTermination;
+            return makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_SESSION_LIFECYCLE: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                loadSession: (sessionId, options) =>
+                  Effect.sync(() => {
+                    activationCalls.push("load");
+                  }).pipe(Effect.andThen(runtime.loadSession(sessionId, options))),
+                resumeSession: (sessionId, options) =>
+                  Effect.sync(() => {
+                    activationCalls.push("resume");
+                  }).pipe(Effect.andThen(runtime.resumeSession(sessionId, options))),
+                // Spawn #2 simulates an upstream auth/catalog hiccup returning empty configOptions.
+                getConfigOptions:
+                  currentSpawn === 2 ? Effect.succeed([]) : runtime.getConfigOptions,
+              })),
+            );
+          },
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-resume-recover"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        // Simulate runtime teardown between turns (e.g. upstream crash / agent executor error).
+        yield* terminateCurrentRuntime!(
+          new EffectAcpErrors.AcpProcessExitedError({ code: 1, stderr: "simulated teardown" }),
+        );
+
+        const now = yield* DateTime.now;
+        const makeTurn = (ordinal: number) =>
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            modelSelection,
+            runtimePolicy,
+            now,
+            ordinal,
+            messageText: `turn ${ordinal}`,
+          });
+
+        // Spawn #2 advertises no models: must fail as transport error (not refusedBeforePrompt)
+        // and mark the runtime for restart instead of stranding retries.
+        const firstFailure = yield* session.startTurn(makeTurn(1)).pipe(Effect.flip);
+        assert.instanceOf(firstFailure, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.notEqual(firstFailure.refusedBeforePrompt, true);
+        assert.equal(spawnCount, 2);
+        assert.deepEqual(activationCalls, ["resume"]);
+
+        // Next turn automatically spawns runtime #3, reactivates via session/resume, and succeeds.
+        yield* session.startTurn(makeTurn(2));
+        const events = Array.from(
+          yield* session.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const terminal = events.at(-1);
+        assert.equal(terminal?.type, "turn.terminal");
+        if (terminal?.type === "turn.terminal") {
+          assert.equal(terminal.status, "completed");
+        }
+        assert.equal(spawnCount, 3);
+        assert.deepEqual(activationCalls, ["resume", "resume"]);
+      }).pipe(Effect.provide(layerSession)),
+  );
 });

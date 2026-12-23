@@ -1416,6 +1416,37 @@ describe("AcpSessionRuntime", () => {
     ),
   );
 
+  it.effect("preserves live config options when session/load omits configOptions", () =>
+    Effect.gen(function* () {
+      const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
+      const started = yield* runtime.start();
+      const before = yield* runtime.getConfigOptions;
+      expect(before.some((option) => option.category === "model")).toBe(true);
+
+      const loaded = yield* runtime.loadSession(started.sessionId);
+      expect(loaded.sessionId).toBe(started.sessionId);
+      expect(loaded.modelConfigId).toBe(started.modelConfigId);
+      expect(yield* runtime.getConfigOptions).toEqual(before);
+    }).pipe(
+      Effect.provide(
+        AcpSessionRuntime.layer({
+          authMethodId: "test",
+          spawn: {
+            command: mockAgentCommand,
+            args: mockAgentArgs,
+            env: {
+              T3_ACP_OMIT_LOAD_CONFIG_OPTIONS: "1",
+            },
+          },
+          cwd: process.cwd(),
+          clientInfo: { name: "t3-test", version: "0.0.0" },
+        }),
+      ),
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  );
+
   it.effect("ignores session/update replay notifications during session/load", () =>
     Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;

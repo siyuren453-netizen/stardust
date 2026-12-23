@@ -2013,25 +2013,19 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       !Array.isArray(meta) &&
       (meta as { readonly t3SessionLoadReady?: unknown }).t3SessionLoadReady === "replay_idle";
     const extractedModelConfigId = extractModelConfigId(sessionSetupResult);
+    const hasConfigOptions =
+      sessionSetupResult.configOptions !== undefined && sessionSetupResult.configOptions !== null;
     const nextModelConfigId =
-      extractedModelConfigId ?? (syntheticReplayIdle ? current.modelConfigId : undefined);
+      extractedModelConfigId ?? (hasConfigOptions ? undefined : current.modelConfigId);
     const nextModeState = parseSessionModeState(sessionSetupResult);
     if (nextModeState !== undefined) {
       yield* Ref.set(modeStateRef, nextModeState);
     } else if (!syntheticReplayIdle) {
       yield* Ref.set(modeStateRef, undefined);
     }
-    // Synthetic replay-idle load responses only carry initialize model/mode
-    // meta; preserve live configOptions so setConfigOption still validates.
-    if (
-      sessionSetupResult.configOptions !== undefined &&
-      sessionSetupResult.configOptions !== null
-    ) {
-      yield* SubscriptionRef.set(
-        configOptionsRef,
-        sessionConfigOptionsFromSetup(sessionSetupResult),
-      );
-    } else if (!syntheticReplayIdle) {
+    // Preserve live configOptions when a load/resume response omits them (including
+    // synthetic replay-idle responses) so setConfigOption and model checks keep working.
+    if (hasConfigOptions) {
       yield* SubscriptionRef.set(
         configOptionsRef,
         sessionConfigOptionsFromSetup(sessionSetupResult),
