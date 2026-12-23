@@ -1,4 +1,5 @@
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 import * as NodeUtil from "node:util";
@@ -83,14 +84,38 @@ export async function refreshQuotas(dir, runMagpie = run) {
   return results.filter(Boolean);
 }
 
-function rows(path) {
-  let file;
+const usageFileCache = new Map();
+async function rows(path) {
   try {
-    file = readFileSync(path, "utf8");
+    const stat = await NodeFSP.stat(path);
+    const cached = usageFileCache.get(path);
+    if (cached?.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.rows;
+    const maxBytes = 2 * 1024 * 1024;
+    const start = Math.max(0, stat.size - maxBytes);
+    const handle = await NodeFSP.open(path, "r");
+    try {
+      const buffer = Buffer.alloc(stat.size - start);
+      let offset = 0;
+      while (offset < buffer.length) {
+        const { bytesRead } = await handle.read(
+          buffer,
+          offset,
+          buffer.length - offset,
+          start + offset,
+        );
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      const text = buffer.toString("utf8");
+      const rows = lines(start === 0 ? text : text.slice(text.indexOf("\n") + 1));
+      usageFileCache.set(path, { size: stat.size, mtimeMs: stat.mtimeMs, rows });
+      return rows;
+    } finally {
+      await handle.close();
+    }
   } catch {
     return [];
   }
-  return lines(file);
 }
 export function lines(file) {
   const result = [];
@@ -181,7 +206,7 @@ export async function overview(dir, history) {
     for (const [name, value] of Object.entries(p.accountProxies || {}))
       proxies.set((p.id + "/" + name).toLowerCase(), portOf(value));
   }
-  const stats = usage(rows(join(dir, "usage.jsonl")));
+  const stats = usage(await rows(join(dir, "usage.jsonl")));
   const accounts = [];
   for (const [id, { quota: q }] of quotaEntries(dir)) {
     const identity = accountIdentity(id);

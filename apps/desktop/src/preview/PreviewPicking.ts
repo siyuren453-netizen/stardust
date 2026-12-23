@@ -176,9 +176,12 @@ export function makePreviewPicking({
     tabId: string,
     enabled: boolean,
   ) {
-    const wc = yield* requireWebContents(tabId);
+    annotationSendEnabled.set(tabId, enabled);
+    const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
+    if (tab?.webContentsId == null) return;
+    const wc = webContents.fromId(tab.webContentsId);
+    if (!wc || wc.isDestroyed()) return;
     yield* attempt({ operation: "setAnnotationSendEnabled", tabId, webContentsId: wc.id }, () => {
-      annotationSendEnabled.set(tabId, enabled);
       wc.send(ANNOTATION_SEND_ENABLED_CHANNEL, enabled);
     });
   });

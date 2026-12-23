@@ -1,3 +1,4 @@
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { describe, expect, it } from "vite-plus/test";
 
 import { getMobileThemeVariables } from "../../lib/mobileTheme";
@@ -10,8 +11,7 @@ const darkT3Theme = getMobileThemeVariables("t3-code", "dark");
 describe("getThreadListV2RowAppearance", () => {
   it("renders rounded card rows with 16px margins for dark rainy-window matching graphite themes", () => {
     const appearance = getThreadListV2RowAppearance(darkRainyTheme, false, false, {
-      themeId: "rainy-window",
-      themeAppearance: "dark",
+      glimmerTokens: getGlimmerDepthTokens("dark", darkRainyTheme),
       variant: "card",
     });
 
@@ -28,8 +28,7 @@ describe("getThreadListV2RowAppearance", () => {
 
   it("keeps working card rows in dark rainy-window without bright green borders", () => {
     const appearance = getThreadListV2RowAppearance(darkRainyTheme, false, false, {
-      themeId: "rainy-window",
-      themeAppearance: "dark",
+      glimmerTokens: getGlimmerDepthTokens("dark", darkRainyTheme),
       isWorking: true,
       variant: "card",
     });
@@ -42,8 +41,7 @@ describe("getThreadListV2RowAppearance", () => {
 
   it("renders rounded slim card rows with 16px margins in light rainy-window", () => {
     const slimAppearance = getThreadListV2RowAppearance(lightRainyTheme, false, false, {
-      themeId: "rainy-window",
-      themeAppearance: "light",
+      glimmerTokens: getGlimmerDepthTokens("light", lightRainyTheme),
       variant: "slim",
     });
 
@@ -60,8 +58,7 @@ describe("getThreadListV2RowAppearance", () => {
 
   it("preserves rounded card rows for non-rainy-window themes and sidebar panes", () => {
     const nonRainy = getThreadListV2RowAppearance(darkT3Theme, false, false, {
-      themeId: "t3-code",
-      themeAppearance: "dark",
+      glimmerTokens: getGlimmerDepthTokens("dark", darkT3Theme),
       variant: "card",
     });
     expect(nonRainy.swipeContainerStyle).toMatchObject({
@@ -71,8 +68,7 @@ describe("getThreadListV2RowAppearance", () => {
     expect(nonRainy.cardStyle.backgroundColor).toBe(darkT3Theme["--color-card"]);
 
     const sidebar = getThreadListV2RowAppearance(darkRainyTheme, true, false, {
-      themeId: "rainy-window",
-      themeAppearance: "dark",
+      glimmerTokens: getGlimmerDepthTokens("dark", darkRainyTheme),
       variant: "card",
     });
     expect(sidebar.swipeContainerStyle).toMatchObject({
@@ -81,8 +77,7 @@ describe("getThreadListV2RowAppearance", () => {
     expect(sidebar.style.backgroundColor).toBe(darkRainyTheme["--color-drawer"]);
     expect(
       getThreadListV2RowAppearance(darkRainyTheme, true, true, {
-        themeId: "rainy-window",
-        themeAppearance: "dark",
+        glimmerTokens: getGlimmerDepthTokens("dark", darkRainyTheme),
         variant: "card",
       }).style,
     ).toMatchObject({
@@ -90,29 +85,33 @@ describe("getThreadListV2RowAppearance", () => {
     });
 
     const lightSidebar = getThreadListV2RowAppearance(lightRainyTheme, true, false, {
-      themeId: "rainy-window",
-      themeAppearance: "light",
+      glimmerTokens: getGlimmerDepthTokens("light", lightRainyTheme),
       variant: "card",
     });
     expect(lightSidebar.style.backgroundColor).toBe(lightRainyTheme["--color-drawer"]);
   });
 
+  it("uses the shared active colors for a working sidebar row", () => {
+    const glimmerTokens = { ...getGlimmerDepthTokens("dark"), activeCardBg: "#432123" };
+    expect(
+      getThreadListV2RowAppearance(darkT3Theme, true, false, { isWorking: true, glimmerTokens })
+        .style.backgroundColor,
+    ).toBe("#432123");
+  });
+
   it("fuses consecutive grouped rows into an inset card with a shared date heading", () => {
     const first = getThreadListV2RowAppearance(darkT3Theme, false, false, {
-      themeId: "t3-code",
-      themeAppearance: "dark",
+      glimmerTokens: getGlimmerDepthTokens("dark", darkT3Theme),
       variant: "card",
       groupPosition: "first",
     });
     const middle = getThreadListV2RowAppearance(darkT3Theme, false, false, {
-      themeId: "t3-code",
-      themeAppearance: "dark",
+      glimmerTokens: getGlimmerDepthTokens("dark", darkT3Theme),
       variant: "card",
       groupPosition: "middle",
     });
     const last = getThreadListV2RowAppearance(darkT3Theme, false, false, {
-      themeId: "t3-code",
-      themeAppearance: "dark",
+      glimmerTokens: getGlimmerDepthTokens("dark", darkT3Theme),
       variant: "card",
       groupPosition: "last",
     });
@@ -136,6 +135,7 @@ describe("getThreadListV2RowAppearance", () => {
       marginBottom: 12,
     });
     const withHeading = getThreadListV2RowAppearance(darkT3Theme, false, false, {
+      glimmerTokens: getGlimmerDepthTokens("dark", darkT3Theme),
       groupPosition: "solo",
       hasHeading: true,
     });

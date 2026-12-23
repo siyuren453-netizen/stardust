@@ -10,6 +10,8 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+const QUOTA_REFRESH_TIMEOUT_MS = 25_000;
+
 export function useQuotaRefresh(
   onSettled?: () => void,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
@@ -33,7 +35,7 @@ export function useQuotaRefresh(
     const presentations = appAtomRegistry.get(
       environmentPresentations.presentationsWithProvidersAtom,
     );
-    const results = await Promise.allSettled(
+    const refreshes = Promise.allSettled(
       [...presentations].flatMap(([environmentId, presentation]) =>
         (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)) &&
         presentation.connection.phase === "connected" &&
@@ -51,14 +53,31 @@ export function useQuotaRefresh(
           : [],
       ),
     );
+    let timedOut = false;
+    let timeout: number | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeout = window.setTimeout(
+        () => reject(new Error("Quota refresh timed out")),
+        QUOTA_REFRESH_TIMEOUT_MS,
+      );
+    });
+    let results: PromiseSettledResult<AtomCommandResult<unknown, unknown> | undefined>[];
+    try {
+      results = await Promise.race([refreshes, timeoutPromise]);
+    } catch {
+      timedOut = true;
+      results = [];
+    } finally {
+      if (timeout !== undefined) window.clearTimeout(timeout);
+    }
     if (active.current !== request) return;
     active.current = null;
     setStatus({
       ...request,
       refreshing: false,
-      failed: results.some(
-        (result) => result.status === "rejected" || result.value?._tag === "Failure",
-      ),
+      failed:
+        timedOut ||
+        results.some((result) => result.status === "rejected" || result.value?._tag === "Failure"),
     });
     onSettled?.();
   }

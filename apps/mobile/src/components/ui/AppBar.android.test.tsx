@@ -17,9 +17,11 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("./AndroidScreenHeader.android", () => ({
   AndroidScreenHeader: (props: { readonly title: string }) => <h1>{props.title}</h1>,
 }));
+const workspace = vi.hoisted(() => ({ active: false }));
 vi.mock("./WorkspaceAppBar.android", () => ({
-  useHasWorkspaceAppBar: () => false,
-  WorkspaceAppBar: () => null,
+  useHasWorkspaceAppBar: () => workspace.active,
+  WorkspaceAppBar: ({ onBack }: { onBack?: () => void }) =>
+    onBack ? <button onClick={onBack}>Back</button> : null,
 }));
 vi.mock("./AndroidAnchoredMenu.android", () => ({
   AndroidAnchoredMenu: (props: {
@@ -94,4 +96,22 @@ it("keeps sheet actions usable without mounting a second header during inline se
   expect(container.querySelector("h1")).toBeNull();
   act(() => container.querySelector("button")?.click());
   expect(onPress).toHaveBeenCalledOnce();
+});
+
+it("uses the explicit detail back action even when the workspace hosts the bar", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  roots.push(root);
+  workspace.active = true;
+  try {
+    const back = vi.fn();
+    act(() => root.render(<AppBar title="Mail" guardBack onBack={back} />));
+    act(() => container.querySelector("button")!.click());
+    expect(back).toHaveBeenCalledOnce();
+    act(() => root.render(<AppBar title="Mail" />));
+    expect(container.querySelector("button")).toBeNull();
+  } finally {
+    workspace.active = false;
+  }
 });

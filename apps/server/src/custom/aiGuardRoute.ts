@@ -80,12 +80,21 @@ export const layer = HttpRouter.add(
     if (!body || typeof body !== "object" || Array.isArray(body)) return json(400, {});
     return yield* Effect.tryPromise({
       try: async () => json(200, await guard().run(operation, body)),
-      catch: (cause) => (cause instanceof InputError ? cause : null),
+      catch: (cause) =>
+        cause instanceof InputError
+          ? cause
+          : {
+              _tag: "AiGuardUnexpectedError" as const,
+              errorType: cause instanceof Error ? cause.name : typeof cause,
+            },
     }).pipe(
-      Effect.orElseSucceed((error) =>
-        error
-          ? json(400, { error: error.message })
-          : json(503, { error: "这台电脑的守卫暂时不可用" }),
+      Effect.catch((error) =>
+        error instanceof InputError
+          ? Effect.succeed(json(400, { error: error.message }))
+          : Effect.logWarning("AI guard request failed.", {
+              operation,
+              errorType: error.errorType,
+            }).pipe(Effect.as(json(503, { error: "这台电脑的守卫暂时不可用" }))),
       ),
     );
   }),

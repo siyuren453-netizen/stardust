@@ -99,7 +99,8 @@ describe("buildProgressService & buildProgressRoute", () => {
           pid: 123,
         });
         const reportedReads = reads;
-        yield* TestClock.adjust("4 seconds");
+        yield* TestClock.adjust("2 seconds");
+        yield* TestClock.adjust("2 seconds");
         assert.isAtLeast(reads, reportedReads + 2);
       }),
     ),
@@ -716,6 +717,8 @@ describe("buildProgressService & buildProgressRoute", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const sentNotifications: BarkPushService.BarkNotification[] = [];
+          const succeeded = yield* Deferred.make<void>();
+          const failed = yield* Deferred.make<void>();
           const mockBarkLayer = Layer.mock(BarkPushService.BarkPushService)({
             getConfig: Effect.succeed({
               enabled: true,
@@ -726,8 +729,12 @@ describe("buildProgressService & buildProgressRoute", () => {
               updatedAt: "2026-12-01T00:00:00.000Z",
             }),
             send: (notification) =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 sentNotifications.push(notification);
+                yield* Deferred.succeed(
+                  sentNotifications.length === 1 ? succeeded : failed,
+                  undefined,
+                );
                 return { ok: true, statusCode: 200 };
               }),
           });
@@ -735,12 +742,13 @@ describe("buildProgressService & buildProgressRoute", () => {
             getEnvironmentId: Effect.succeed(EnvironmentId.make("env-test-1")),
           });
 
-          const service = yield* BuildProgressService.BuildProgressService.pipe(
-            Effect.provide(
-              BuildProgressService.layer.pipe(
-                Layer.provide(Layer.mergeAll(mockBarkLayer, mockEnvLayer)),
-              ),
+          const context = yield* Layer.build(
+            BuildProgressService.layer.pipe(
+              Layer.provide(Layer.mergeAll(mockBarkLayer, mockEnvLayer)),
             ),
+          );
+          const service = yield* BuildProgressService.BuildProgressService.pipe(
+            Effect.provide(context),
           );
 
           // 1) Short build (< 30s): must NOT trigger Bark push.
@@ -821,6 +829,7 @@ describe("buildProgressService & buildProgressRoute", () => {
             status: "succeeded",
             startedAtMs: 300_000,
           });
+          yield* Deferred.await(succeeded);
           assert.equal(sentNotifications.length, 1);
           assert.equal(sentNotifications[0]?.title, "编译完成 · 微光");
           assert.include(sentNotifications[0]?.body ?? "", "Windows 安装包");
@@ -851,6 +860,7 @@ describe("buildProgressService & buildProgressRoute", () => {
             startedAtMs: 400_000,
             error: "编译失败（退出码 1）",
           });
+          yield* Deferred.await(failed);
           assert.equal(sentNotifications.length, 2);
           assert.equal(sentNotifications[1]?.title, "编译失败 · 微光");
           assert.include(sentNotifications[1]?.body ?? "", "1 分 30 秒");

@@ -90,7 +90,8 @@ function validate(
     !accountId ||
     !Array.isArray(uids) ||
     uids.length === 0 ||
-    uids.some((uid) => typeof uid !== "string" || !uid.trim()) ||
+    uids.length > 200 ||
+    uids.some((uid) => typeof uid !== "string" || !uid.trim() || /[,\s\p{Cc}]/u.test(uid)) ||
     !action ||
     !ACTIONS.has(action) ||
     (body.sourceFolder !== undefined && !validFolder(body.sourceFolder, false)) ||
@@ -140,7 +141,15 @@ export const makeLayer = (service = MailButlerService.service) =>
                 : service.action(decoded.value as MailButlerService.MailButlerActionInput);
       return yield* result.pipe(
         Effect.map((value) => json(200, value)),
-        Effect.orElseSucceed(() => json(503, { error: "mail-butler 暂时不可用" })),
+        Effect.catch((error) =>
+          Effect.logWarning("mail-butler request failed.", {
+            operation,
+            errorType:
+              typeof error === "object" && error !== null && "_tag" in error
+                ? String(error._tag)
+                : "unknown",
+          }).pipe(Effect.as(json(503, { error: "mail-butler 暂时不可用" }))),
+        ),
       );
     }),
   );

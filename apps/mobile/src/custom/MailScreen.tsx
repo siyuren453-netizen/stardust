@@ -1,20 +1,18 @@
 /* oxlint-disable t3code/no-untranslated-copy -- custom mobile mail screen renders localized Chinese/English copy via useLocale */
-/* oxlint-disable react/set-state-in-effect -- screen activation starts an external Mail Butler request */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useLocale } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { useHardwareBack } from "../lib/backHandler";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { AppText, AppTextInput } from "../components/ui/AppText";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar";
 import { useWorkspaceScrollInsets } from "../features/layout/workspace/useWorkspaceScrollInsets";
-import {
-  glimmerPalettes,
-  isGlimmerPalette,
-  type GlimmerPaletteColors,
-} from "../lib/glimmerPalettes";
+import { themeColorWithAlpha } from "../lib/mobileTheme";
+import type { GlimmerPaletteColors } from "../lib/glimmerPalettes";
 import {
   applyMailButlerAction,
   getMailButlerDetail,
@@ -50,7 +48,6 @@ export interface MailScreenProps {
     | ((environmentId: EnvironmentId, threadId: string) => void)
     | undefined;
   readonly appearance: "light" | "dark";
-  readonly themeId: string;
   readonly connection: MobileCustomApiConnection | null;
   readonly active?: boolean | undefined;
 }
@@ -69,6 +66,7 @@ function mailCopy(locale: string) {
   const english = locale.toLowerCase().startsWith("en");
   const zh: Record<string, string> = {
     mail: "邮箱",
+    back: "返回列表",
     loading: "正在加载邮箱",
     retry: "重试",
     notConnected: "请先连接一台运行邮箱管家的电脑。",
@@ -107,6 +105,7 @@ function mailCopy(locale: string) {
   };
   const en: Record<string, string> = {
     mail: "Mail",
+    back: "Back to list",
     loading: "Loading mail",
     retry: "Retry",
     notConnected: "Connect a computer running Mail Butler first.",
@@ -147,13 +146,26 @@ function mailCopy(locale: string) {
   return (key: keyof typeof zh): string => table[key] ?? key;
 }
 
-function paletteFor(themeId: string, appearance: "light" | "dark"): GlimmerPaletteColors {
-  const id = isGlimmerPalette(themeId) ? themeId : "rainy-window";
-  return (
-    glimmerPalettes[id][appearance] ??
-    glimmerPalettes["rainy-window"][appearance] ??
-    glimmerPalettes.stardust[appearance]
-  );
+function paletteFor(tokens: ReturnType<typeof useGlimmerDepthTokens>): GlimmerPaletteColors {
+  return {
+    bg: tokens.bg,
+    surface: tokens.surfaceCard,
+    fill: tokens.sheet2,
+    "fill-2": tokens.bubble,
+    border: tokens.hairline,
+    "border-2": tokens.hairlineStrong,
+    text: tokens.t1,
+    "text-muted": tokens.t2,
+    "text-3": tokens.t3,
+    accent: tokens.accent,
+    "accent-text": tokens.accentFg,
+    "accent-bg": tokens.accentSoft,
+    "accent-fg-text": tokens.accentText,
+    warning: tokens.warn,
+    "warning-text": tokens.warn,
+    danger: tokens.bad,
+    done: tokens.ok,
+  };
 }
 
 function accentForeground(palette: GlimmerPaletteColors): string {
@@ -186,10 +198,8 @@ function errorMessage(reason: unknown, fallback: string): string {
 export function MailScreen(props: MailScreenProps) {
   const locale = useLocale();
   const copy = useMemo(() => mailCopy(locale), [locale]);
-  const palette = useMemo(
-    () => paletteFor(props.themeId, props.appearance),
-    [props.appearance, props.themeId],
-  );
+  const tokens = useGlimmerDepthTokens(props.appearance);
+  const palette = useMemo(() => paletteFor(tokens), [tokens]);
   const scrollInsets = useWorkspaceScrollInsets();
   const [status, setStatus] = useState<MailStatus | null>(null);
   const [messages, setMessages] = useState<readonly MailMessage[]>([]);
@@ -208,127 +218,131 @@ export function MailScreen(props: MailScreenProps) {
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const detailRequestRef = useRef(0);
+  const messagesRequestRef = useRef(0);
   const mountedRef = useRef(true);
   const accountRef = useRef("");
   const folderRef = useRef<MailFolderKey>("inbox");
   const queryRef = useRef("");
+  const nextOffsetRef = useRef(0);
+  const pagingRef = useRef(false);
   const unreadRef = useRef(false);
   const flaggedRef = useRef(false);
 
   const loadMessages = useCallback(
-    async (
-      overrides: {
-        folder?: MailFolderKey;
-        accountId?: string;
-        query?: string;
-        unreadOnly?: boolean;
-        flaggedOnly?: boolean;
-        offset?: number;
-      } = {},
-    ) => {
-      if (!props.connection) return;
+    async (offset?: number) => {
+      if (!props.connection || !mountedRef.current) return;
+      const paging = offset !== undefined;
+      if (paging && pagingRef.current) return;
+      pagingRef.current = paging;
+      const requestId = ++messagesRequestRef.current;
+      setError(null);
       setLoadingMessages(true);
       try {
-        const nextFolder = overrides.folder ?? folderRef.current;
-        const nextAccount = overrides.accountId ?? accountRef.current;
-        const nextQuery = overrides.query ?? queryRef.current;
+        const nextFolder = folderRef.current;
+        const nextAccount = accountRef.current;
+        const nextQuery = queryRef.current;
         const result = await getMailButlerMessages(props.connection, {
           ...(nextAccount ? { accountId: nextAccount } : {}),
           folder: nextFolder,
           ...(nextQuery ? { query: nextQuery } : {}),
-          ...((overrides.unreadOnly ?? unreadRef.current) ? { unreadOnly: true } : {}),
-          ...((overrides.flaggedOnly ?? flaggedRef.current) ? { flaggedOnly: true } : {}),
+          ...(unreadRef.current ? { unreadOnly: true } : {}),
+          ...(flaggedRef.current ? { flaggedOnly: true } : {}),
           limit: 50,
-          offset: overrides.offset ?? 0,
+          offset: offset ?? 0,
         });
-        if (!mountedRef.current) return;
-        setMessages((current) =>
-          (overrides.offset ?? 0) > 0 ? [...current, ...result.items] : result.items,
-        );
+        if (!mountedRef.current || messagesRequestRef.current !== requestId) return;
+        setError(null);
+        nextOffsetRef.current = (offset ?? 0) + result.items.length;
+        setMessages((current) => {
+          const rows = new Map<string, MailMessage>();
+          if (paging) for (const item of current) rows.set(messageKey(item), item);
+          for (const item of result.items) rows.set(messageKey(item), item);
+          return [...rows.values()];
+        });
         setTotal(result.total);
         setHasMore(result.hasMore);
       } catch (reason) {
-        if (mountedRef.current) setError(errorMessage(reason, copy("requestFailed")));
+        if (mountedRef.current && messagesRequestRef.current === requestId)
+          setError(errorMessage(reason, copy("requestFailed")));
       } finally {
-        if (mountedRef.current) setLoadingMessages(false);
+        if (mountedRef.current && messagesRequestRef.current === requestId) {
+          pagingRef.current = false;
+          setLoadingMessages(false);
+        }
       }
     },
     [copy, props.connection],
   );
 
-  const load = useCallback(async () => {
-    if (!props.connection) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const nextStatus = await getMailButlerStatus(props.connection);
-      if (!mountedRef.current) return;
-      setStatus(nextStatus);
-      publishMailButlerUnread(nextStatus.totalUnread);
-      if (nextStatus.installed) await loadMessages();
-    } catch (reason) {
-      if (mountedRef.current) setError(errorMessage(reason, copy("statusError")));
-    } finally {
-      if (mountedRef.current) setLoading(false);
-    }
-  }, [copy, loadMessages, props.connection]);
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!props.connection) {
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      setError(null);
+      try {
+        const nextStatus = await getMailButlerStatus(props.connection, signal);
+        if (signal?.aborted || !mountedRef.current) return;
+        setStatus(nextStatus);
+        if (props.selectedEnvironmentId)
+          publishMailButlerUnread(props.selectedEnvironmentId, nextStatus.totalUnread);
+        if (nextStatus.installed) await loadMessages();
+      } catch (reason) {
+        if (mountedRef.current && !signal?.aborted)
+          setError(errorMessage(reason, copy("statusError")));
+      } finally {
+        if (mountedRef.current && !signal?.aborted) setLoading(false);
+      }
+    },
+    [copy, loadMessages, props.connection, props.selectedEnvironmentId],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Mail Butler status and messages when the connected environment becomes active
   useEffect(() => {
-    mountedRef.current = true;
-    if (props.active !== false) {
-      void load();
-    }
+    const controller = new AbortController();
+    mountedRef.current = props.active !== false;
+    if (mountedRef.current) void load(controller.signal);
     return () => {
+      controller.abort();
+      messagesRequestRef.current++;
       mountedRef.current = false;
     };
   }, [load, props.active]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounces the search field before requesting the external Mail Butler API
   useEffect(() => {
+    const next = query.trim();
+    if (!status?.installed || props.active === false || queryRef.current === next) return;
     const timer = setTimeout(() => {
-      const next = query.trim();
-      if (status?.installed) void loadMessages({ query: next });
+      queryRef.current = next;
+      void loadMessages();
     }, 250);
     return () => clearTimeout(timer);
-  }, [loadMessages, query, status?.installed]);
+  }, [loadMessages, props.active, query, status?.installed]);
 
-  const refresh = async () => {
+  const sync = async (pull = false) => {
+    const setBusy = pull ? setRefreshing : setSyncing;
     if (!props.connection) return;
-    setRefreshing(true);
+    setBusy(true);
     setError(null);
     try {
       const nextStatus = await syncMailButler(props.connection, accountId ? { accountId } : {});
       setStatus(nextStatus);
-      publishMailButlerUnread(nextStatus.totalUnread);
+      if (props.selectedEnvironmentId)
+        publishMailButlerUnread(props.selectedEnvironmentId, nextStatus.totalUnread);
       await loadMessages();
     } catch (reason) {
       setError(errorMessage(reason, copy("requestFailed")));
     } finally {
-      setRefreshing(false);
-    }
-  };
-
-  const sync = async () => {
-    if (!props.connection) return;
-    setSyncing(true);
-    try {
-      const nextStatus = await syncMailButler(props.connection, accountId ? { accountId } : {});
-      setStatus(nextStatus);
-      publishMailButlerUnread(nextStatus.totalUnread);
-      await loadMessages();
-    } catch (reason) {
-      setError(errorMessage(reason, copy("requestFailed")));
-    } finally {
-      setSyncing(false);
+      setBusy(false);
     }
   };
 
   const openMessage = async (message: MailMessage) => {
     if (!props.connection) return;
+    setError(null);
     const requestId = detailRequestRef.current + 1;
     detailRequestRef.current = requestId;
     setDetail(null);
@@ -350,6 +364,7 @@ export function MailScreen(props: MailScreenProps) {
 
   const runAction = async (action: MailAction, targetFolder?: MailArchiveFolderKey) => {
     if (!props.connection || !detail) return;
+    const requestId = detailRequestRef.current;
     try {
       await applyMailButlerAction(props.connection, {
         accountId: detail.accountId,
@@ -360,16 +375,19 @@ export function MailScreen(props: MailScreenProps) {
       });
       const nextStatus = await getMailButlerStatus(props.connection);
       setStatus(nextStatus);
-      publishMailButlerUnread(nextStatus.totalUnread);
-      if (action === "archive" || action === "move_to_inbox") {
-        setDetail(null);
-      } else {
-        const nextDetail = await getMailButlerDetail(props.connection, {
-          accountId: detail.accountId,
-          uid: detail.uid,
-          folder: detail.folder,
-        });
-        setDetail(nextDetail);
+      if (props.selectedEnvironmentId)
+        publishMailButlerUnread(props.selectedEnvironmentId, nextStatus.totalUnread);
+      if (requestId === detailRequestRef.current) {
+        if (action === "archive" || action === "move_to_inbox") {
+          setDetail(null);
+        } else {
+          const nextDetail = await getMailButlerDetail(props.connection, {
+            accountId: detail.accountId,
+            uid: detail.uid,
+            folder: detail.folder,
+          });
+          if (requestId === detailRequestRef.current) setDetail(nextDetail);
+        }
       }
       await loadMessages();
     } catch (reason) {
@@ -380,30 +398,35 @@ export function MailScreen(props: MailScreenProps) {
   const chooseFolder = (next: MailFolderKey) => {
     folderRef.current = next;
     setFolder(next);
-    void loadMessages({ folder: next });
+    void loadMessages();
   };
   const chooseAccount = (next: string) => {
     accountRef.current = next;
     setAccountId(next);
-    void loadMessages({ accountId: next });
+    void loadMessages();
   };
 
+  const closeDetail = () => {
+    detailRequestRef.current++;
+    setDetail(null);
+    setDetailLoading(false);
+  };
+  useHardwareBack(props.active !== false && (detailLoading || !!detail), () => {
+    closeDetail();
+    return true;
+  });
   if (detailLoading && !detail) {
-    return (
-      <MailDetailLoading palette={palette} copy={copy} onBack={() => setDetailLoading(false)} />
-    );
+    return <MailDetailLoading palette={palette} copy={copy} onBack={closeDetail} />;
   }
   if (detail) {
     return (
       <MailDetailView
+        key={JSON.stringify([props.connection?.httpBaseUrl, messageKey(detail), locale])}
         detail={detail}
         palette={palette}
         appearance={props.appearance}
         selectedEnvironmentId={props.selectedEnvironmentId}
-        onBack={() => {
-          setDetail(null);
-          setDetailLoading(false);
-        }}
+        onBack={closeDetail}
         onAction={runAction}
         onOpenButlerThread={props.onOpenButlerThread}
         connection={props.connection}
@@ -472,7 +495,7 @@ export function MailScreen(props: MailScreenProps) {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => void refresh()}
+            onRefresh={() => void sync(true)}
             tintColor={palette.accent}
           />
         }
@@ -492,10 +515,7 @@ export function MailScreen(props: MailScreenProps) {
           <AppTextInput
             testID="mail-search"
             value={query}
-            onChangeText={(value) => {
-              queryRef.current = value;
-              setQuery(value);
-            }}
+            onChangeText={setQuery}
             placeholder={copy("search")}
             accessibilityLabel={copy("search")}
             style={[styles.searchInput, { color: palette.text }]}
@@ -505,10 +525,7 @@ export function MailScreen(props: MailScreenProps) {
               testID="mail-search-clear"
               accessibilityRole="button"
               accessibilityLabel={copy("clear")}
-              onPress={() => {
-                queryRef.current = "";
-                setQuery("");
-              }}
+              onPress={() => setQuery("")}
               style={styles.clearButton}
             >
               <SymbolView name="xmark.circle.fill" size={18} tintColor={palette["text-muted"]} />
@@ -562,7 +579,7 @@ export function MailScreen(props: MailScreenProps) {
               const next = !unreadOnly;
               unreadRef.current = next;
               setUnreadOnly(next);
-              void loadMessages({ unreadOnly: next });
+              void loadMessages();
             }}
             palette={palette}
             testID="mail-filter-unread"
@@ -574,7 +591,7 @@ export function MailScreen(props: MailScreenProps) {
               const next = !flaggedOnly;
               flaggedRef.current = next;
               setFlaggedOnly(next);
-              void loadMessages({ flaggedOnly: next });
+              void loadMessages();
             }}
             palette={palette}
             testID="mail-filter-starred"
@@ -613,7 +630,7 @@ export function MailScreen(props: MailScreenProps) {
           testID="mail-list"
           style={[styles.group, { backgroundColor: palette.surface, borderColor: palette.border }]}
         >
-          <View style={styles.listHeader}>
+          <View style={[styles.listHeader, { borderBottomColor: palette.border }]}>
             <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
               {loadingMessages
                 ? copy("updating")
@@ -647,8 +664,17 @@ export function MailScreen(props: MailScreenProps) {
             <Pressable
               testID="mail-load-more"
               accessibilityRole="button"
-              onPress={() => void loadMessages({ offset: messages.length })}
-              style={({ pressed }) => [styles.loadMore, { opacity: pressed ? 0.65 : 1 }]}
+              disabled={loadingMessages}
+              onPress={() => {
+                if (!loadingMessages) void loadMessages(nextOffsetRef.current);
+              }}
+              style={({ pressed }) => [
+                styles.loadMore,
+                {
+                  borderTopColor: palette.border,
+                  opacity: loadingMessages ? 0.45 : pressed ? 0.65 : 1,
+                },
+              ]}
             >
               <AppText
                 style={{ color: accentForeground(palette), fontSize: 15, fontWeight: "600" }}
@@ -836,7 +862,10 @@ function InlineError({
     <View
       style={[
         styles.inlineError,
-        { backgroundColor: `${palette.danger}18`, borderColor: `${palette.danger}55` },
+        {
+          backgroundColor: themeColorWithAlpha(palette.danger, 0.095),
+          borderColor: themeColorWithAlpha(palette.danger, 0.33),
+        },
       ]}
     >
       <AppText style={{ flex: 1, color: palette.danger, fontSize: 13 }}>{message}</AppText>
@@ -860,7 +889,7 @@ function MailDetailLoading({
 }) {
   return (
     <View style={[styles.root, { backgroundColor: palette.bg }]}>
-      <WorkspacePageBar title={copy("back")} onBack={onBack} />
+      <WorkspacePageBar title={copy("back")} onBack={onBack} guardBack />
       <ScreenScrollView contentContainerStyle={styles.detailLoading}>
         <SymbolView name="envelope.badge" size={28} tintColor={palette["text-muted"]} />
         <AppText style={{ color: palette["text-muted"], fontSize: 15 }}>
@@ -905,7 +934,7 @@ function MailEmptyState({
           {loading ? null : onRetry ? (
             <Pressable
               accessibilityRole="button"
-              onPress={onRetry}
+              onPress={() => onRetry()}
               style={({ pressed }) => [
                 styles.retry,
                 { backgroundColor: palette.accent, opacity: pressed ? 0.7 : 1 },

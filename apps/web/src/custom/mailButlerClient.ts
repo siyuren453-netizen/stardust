@@ -225,6 +225,7 @@ export function htmlToReadableText(html: string): string {
 export interface MailTranslation {
   readonly subject: string;
   readonly paragraphs: readonly {
+    readonly id?: string;
     readonly original: string;
     readonly translated: string;
   }[];
@@ -232,6 +233,7 @@ export interface MailTranslation {
 }
 
 const mailTranslationCache = new Map<string, MailTranslation>();
+const MAIL_TRANSLATION_CACHE_LIMIT = 50;
 const MAIL_TRANSLATION_BATCH_LENGTH = 1200;
 
 function groupTranslationBatches(paragraphs: readonly string[]): string[][] {
@@ -293,7 +295,9 @@ async function translateMailText(
   targetLang: string,
   mode: "machine" | "llm",
   config?: { readonly baseUrl: string; readonly model: string },
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const response = await fetchWebCustomApi("/api/custom/translate", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -305,6 +309,7 @@ async function translateMailText(
       ...(mode === "llm" && config ? { baseUrl: config.baseUrl, model: config.model } : {}),
     }),
     throwOnHttpError: true,
+    ...(signal === undefined ? {} : { signal }),
   });
   const payload = (await response.json()) as { readonly translatedText?: unknown };
   if (typeof payload.translatedText !== "string" || payload.translatedText.trim().length === 0) {
@@ -316,6 +321,7 @@ async function translateMailText(
 export async function translateMailDetail(
   detail: MailDetail,
   targetLang = "zh-CN",
+  signal?: AbortSignal,
 ): Promise<MailTranslation> {
   const cacheKey = `${detail.accountId}:${detail.folder}:${detail.uid}:${targetLang}`;
   const cached = mailTranslationCache.get(cacheKey);
@@ -330,25 +336,36 @@ export async function translateMailDetail(
   const configuredMode = translatorConfig.mode;
   const preferredMode = configuredMode === "llm" ? "llm" : "machine";
   const requestText = async (text: string) => {
+    signal?.throwIfAborted();
     try {
-      return await translateMailText(text, targetLang, preferredMode, translatorConfig);
+      return await translateMailText(text, targetLang, preferredMode, translatorConfig, signal);
     } catch (error) {
       if (preferredMode !== "llm") throw error;
-      return translateMailText(text, targetLang, "machine");
+      signal?.throwIfAborted();
+      return translateMailText(text, targetLang, "machine", undefined, signal);
     }
   };
   const translatedSubject = detail.subject.trim() ? await requestText(detail.subject.trim()) : "";
   const translatedParagraphs: { readonly original: string; readonly translated: string }[] = [];
   for (const batch of groupTranslationBatches(sourceParagraphs)) {
+    signal?.throwIfAborted();
     const translatedBatch = await requestText(batch.join("\n\n"));
     translatedParagraphs.push(...alignBatchTranslation(batch, translatedBatch));
   }
   const result: MailTranslation = {
     subject: translatedSubject,
-    paragraphs: translatedParagraphs,
+    paragraphs: translatedParagraphs.map((paragraph, index) => ({
+      id: `p-${index + 1}`,
+      ...paragraph,
+    })),
     fullTranslated: translatedParagraphs.map((paragraph) => paragraph.translated).join("\n\n"),
   };
   mailTranslationCache.set(cacheKey, result);
+  while (mailTranslationCache.size > MAIL_TRANSLATION_CACHE_LIMIT) {
+    const oldest = mailTranslationCache.keys().next().value;
+    if (oldest === undefined) break;
+    mailTranslationCache.delete(oldest);
+  }
   return result;
 }
 

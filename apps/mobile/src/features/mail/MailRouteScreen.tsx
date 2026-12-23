@@ -39,7 +39,7 @@ function MailHostSelection(props: {
     ),
   );
   const connection = useMemo(() => resolveMobileCustomApiConnection(prepared), [prepared]);
-  const { themeId, themeAppearance } = useAppearancePreferences();
+  const { themeAppearance } = useAppearancePreferences();
   const navigation = useNavigation();
   const screenActive = useTabScreenActive();
   const onOpenButlerThread = (environmentId: EnvironmentId, threadId: string) => {
@@ -57,7 +57,6 @@ function MailHostSelection(props: {
       onBack={props.onBack}
       onOpenButlerThread={onOpenButlerThread}
       appearance={themeAppearance}
-      themeId={themeId}
       connection={connection}
       active={props.active !== false && screenActive}
     />

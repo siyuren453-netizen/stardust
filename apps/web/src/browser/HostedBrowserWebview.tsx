@@ -163,24 +163,39 @@ export function HostedBrowserWebview(props: {
     let disposed = false;
     let recoveryTimeout: ReturnType<typeof setTimeout> | null = null;
     let registeredWebContentsId: number | null = null;
+    let registeringId: number | null = null;
+    let gone = false;
+    const isCurrent = () =>
+      !disposed && !gone && webviewRef.current === webview && webview.isConnected;
     const register = () => {
       const lease = tabLeaseRef.current;
       if (!lease) return;
-      void (async () => {
-        try {
-          // Tab creation and webview attachment use separate effects; wait to avoid PreviewTabNotFoundError.
-          await lease.ready;
-          if (disposed || webviewRef.current !== webview) return;
-          const webContentsId = webview.getWebContentsId();
-          if (Number.isInteger(webContentsId) && webContentsId > 0) {
-            await bridge.registerWebview(runtimeTabId, webContentsId);
-            registeredWebContentsId = webContentsId;
+      void lease.ready
+        .then(async () => {
+          if (!isCurrent()) return;
+          // Electron throws until the guest attaches. did-attach and dom-ready retry that read.
+          const id = webview.getWebContentsId();
+          if (
+            !Number.isInteger(id) ||
+            id <= 0 ||
+            id === registeredWebContentsId ||
+            id === registeringId
+          )
+            return;
+          registeringId = id;
+          try {
+            await bridge.registerWebview(runtimeTabId, id);
+            if (!isCurrent() || registeringId !== id) return;
+            registeredWebContentsId = id;
             withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, reportedShown()));
+          } finally {
+            if (registeringId === id) registeringId = null;
           }
-        } catch {}
-      })();
+        })
+        .catch(() => undefined);
     };
     const recoverGuest = () => {
+      gone = true;
       if (disposed || recoveryTimeout !== null) return;
       const recovery = planWebviewCrashRecovery(crashRecoveryRef.current, Date.now());
       if (!recovery) return;

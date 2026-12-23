@@ -1,12 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - This adapter invokes the local executable directly.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
-const DEFAULT_EXECUTABLE = "/Users/rensiyu/.local/bin/mail-butler";
+const DEFAULT_EXECUTABLE = NodePath.join(NodeOS.homedir(), ".local", "bin", "mail-butler");
 const folders = [
   "inbox",
   "todo",
@@ -87,13 +89,16 @@ const makeService = (options: MailButlerServiceOptions = {}): MailButlerService 
   const executable = options.executable ?? process.env.MAIL_BUTLER_BIN ?? DEFAULT_EXECUTABLE;
   const runner = options.runner ?? execFile;
   const syncLock = Semaphore.makeUnsafe(1);
+  const queryLimit = Semaphore.makeUnsafe(4);
   const run = (args: ReadonlyArray<string>, timeout: number) =>
     Effect.tryPromise({
-      try: async () =>
+      try: async (signal) =>
         String(
           (
             await runner(executable, [...args], {
+              signal,
               timeout,
+              killSignal: "SIGKILL",
               maxBuffer: 8 * 1024 * 1024,
               windowsHide: true,
             })
@@ -107,7 +112,9 @@ const makeService = (options: MailButlerServiceOptions = {}): MailButlerService 
         ),
       ),
     );
-  const status = run(["web-status"], 20_000).pipe(
+  const query = (args: ReadonlyArray<string>, timeout: number) =>
+    queryLimit.withPermits(1)(run(args, timeout));
+  const status = query(["web-status"], 20_000).pipe(
     Effect.catchTags({
       MailButlerCommandError: (error) =>
         (error.cause as NodeJS.ErrnoException)?.code === "ENOENT"
@@ -126,10 +133,10 @@ const makeService = (options: MailButlerServiceOptions = {}): MailButlerService 
     if (input.flaggedOnly) args.push("--flagged-only");
     if (input.limit !== undefined) args.push(`--limit=${String(input.limit)}`);
     if (input.offset !== undefined) args.push(`--offset=${String(input.offset)}`);
-    return yield* run(args, 20_000);
+    return yield* query(args, 20_000);
   });
   const detail = (input: MailButlerDetailInput) =>
-    run(
+    query(
       [
         "web-detail",
         `--account-id=${input.accountId}`,
@@ -150,7 +157,7 @@ const makeService = (options: MailButlerServiceOptions = {}): MailButlerService 
       ),
     );
   const action = (input: MailButlerActionInput) =>
-    run(
+    query(
       [
         "web-action",
         `--account-id=${input.accountId}`,

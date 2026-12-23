@@ -2,7 +2,7 @@ import { useGT } from "gt-react-native";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { use, useState, type ReactNode } from "react";
+import { use, useMemo, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { ProviderIcon } from "../components/ProviderIcon";
@@ -20,6 +20,7 @@ import {
 } from "../features/usage/usageLimitsRefresh";
 import { formatMobileModelDisplayName } from "../lib/modelOptions";
 import { useNowMinuteMs } from "../lib/clock";
+import { useTabScreenActive } from "../lib/useTabScreenActive";
 import { cn } from "../lib/cn";
 import type { MobileThemeAppearance, MobileThemeVariables } from "../lib/mobileTheme";
 import {
@@ -257,17 +258,30 @@ function QuotaProviderOverviewRow(props: {
 export function useThreadQuotaOverview(
   props: Pick<ThreadQuotaPillProps, "serverConfig" | "activeSelection" | "connected">,
 ) {
-  const now = useNowMinuteMs();
+  const active = useTabScreenActive();
+  const now = useNowMinuteMs(active && props.connected !== false);
   const t = useCodexQuotaPoolText();
-  return buildThreadQuotaOverview({
-    providers: props.serverConfig?.providers ?? [],
-    settings: props.serverConfig?.settings,
-    usageLimitSources: props.serverConfig?.usageLimitSources,
-    activeSelection: props.activeSelection,
-    now,
-    connected: props.connected,
-    t,
-  });
+  return useMemo(
+    () =>
+      buildThreadQuotaOverview({
+        providers: props.serverConfig?.providers ?? [],
+        settings: props.serverConfig?.settings,
+        usageLimitSources: props.serverConfig?.usageLimitSources,
+        activeSelection: props.activeSelection,
+        now,
+        connected: props.connected,
+        t,
+      }),
+    [
+      now,
+      props.activeSelection,
+      props.connected,
+      props.serverConfig?.providers,
+      props.serverConfig?.settings,
+      props.serverConfig?.usageLimitSources,
+      t,
+    ],
+  );
 }
 
 export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
@@ -381,7 +395,7 @@ export function ThreadQuotaDetails(
   const formattingLocale = useFormattingLocale();
   const { themeVariables } = useAppearancePreferences();
   const registry = use(RegistryContext);
-  const nowMs = useNowMinuteMs();
+  const nowMs = useNowMinuteMs(useTabScreenActive());
   const tPool = useCodexQuotaPoolText();
   const [codexAccountsExpanded, setCodexAccountsExpanded] = useState(false);
   const offline = props.connected === false;

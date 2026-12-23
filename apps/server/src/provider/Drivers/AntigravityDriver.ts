@@ -193,6 +193,7 @@ export const AntigravityDriver: ProviderDriver<
         ? {
             runCliUsage: runAntigravityCliUsage({
               spawner,
+              fileSystem,
               resolveSpawn: installation.resolve(settings.binaryPath, processEnvironment).pipe(
                 Effect.map((executable) => ({
                   command: executable.executablePath,
@@ -200,9 +201,11 @@ export const AntigravityDriver: ProviderDriver<
                     profileDirectory,
                     baseEnv: processEnvironment,
                     auth,
+                    runtimeTempDirectory: path.join(profileDirectory, "antigravity-acp", "tmp"),
                   }),
                 })),
               ),
+              tempDirectory: path.join(profileDirectory, "antigravity-acp", "tmp"),
             }),
           }
         : {}),

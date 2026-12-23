@@ -55,9 +55,8 @@ import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { copyThreadReference } from "../../lib/copyThreadReference";
-import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import type { ThreadSubagentSummary } from "./threadSubagentSummary";
-import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -285,9 +284,9 @@ function ThreadListV2Section(props: {
     readonly accessibilityHint: string;
   };
 }) {
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const { themeAppearance } = useAppearancePreferences();
   const sidebarPane = props.pane === "sidebar";
-  const glimmerTokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const glimmerTokens = useGlimmerDepthTokens(themeAppearance);
 
   const working = props.tone === "working";
   const snoozed = props.tone === "snoozed";
@@ -541,15 +540,14 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   const metadataTypography = useScaledTextRole("label");
   const machineIconSize = metadataTypography.fontSize * fontScale;
   const dormant = useSwipeRowDormant(props.activationKey);
-  const theme = useUniwindTheme();
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
+  const { themeAppearance, themeVariables: theme } = useAppearancePreferences();
+  const glimmerTokens = useGlimmerDepthTokens(themeAppearance);
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected ?? false;
   const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected, {
-    themeId,
-    themeAppearance,
     variant: "card",
     groupPosition: props.groupPosition,
+    glimmerTokens,
   });
   const gt = useGT();
   const m = useMessages();
@@ -603,7 +601,6 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     [onDeletePendingTask, pendingTask],
   );
 
-  const glimmerTokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
   const hasRealProject = !isScratchOrNoProject(props.project);
   const projectLabel =
     hasRealProject && props.project !== null ? props.project.title : gt("No project");
@@ -895,9 +892,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (pr) onOpenThreadPullRequests(thread, pr);
   }, [onOpenThreadPullRequests, pr, thread]);
 
-  const theme = useUniwindTheme();
-  const { themeId, themeAppearance, themeVariables } = useAppearancePreferences();
-  const glimmerTokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const { themeId, themeAppearance, themeVariables: theme } = useAppearancePreferences();
+  const glimmerTokens = useGlimmerDepthTokens(themeAppearance);
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
 
@@ -905,12 +901,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const status = resolveThreadListV2RowStatus(thread);
   const isWorking = status === "working";
   const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected, {
-    themeId,
-    themeAppearance,
     isWorking: variant === "card" && isWorking,
     hasHeading: !!props.dayHeading,
     variant,
     groupPosition: props.groupPosition,
+    glimmerTokens,
   });
 
   const completed =
@@ -1744,7 +1739,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         )
       ) : null}
       {props.dayHeading ? (
-        <View className="mx-4 rounded-t-[22px] bg-card px-4 pt-3">
+        <View className="mx-4 rounded-t-[16px] bg-card px-4 pt-3">
           <Text accessibilityRole="header" className="text-xs text-foreground-secondary">
             {props.dayHeading === "today"
               ? gt("Today")

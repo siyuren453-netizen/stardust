@@ -96,7 +96,8 @@ export interface MailTranslationResult {
   readonly fullTranslated: string;
 }
 
-const mailTranslationCache = new Map<string, Promise<MailTranslationResult>>();
+const mailTranslationCache = new Map<string, MailTranslationResult>();
+const MAIL_TRANSLATION_CACHE_LIMIT = 50;
 
 function decodeHtmlEntities(value: string): string {
   const entities: Record<string, string> = {
@@ -207,87 +208,101 @@ async function requestMailTranslation(
   return translatedText;
 }
 
-export function translateMailDetail(
+export async function translateMailDetail(
   connection: MobileCustomApiConnection,
   detail: MailDetail,
   targetLang = "zh-CN",
   signal?: AbortSignal,
 ): Promise<MailTranslationResult> {
-  const cacheKey = `${detail.accountId}:${detail.folder}:${detail.uid}:${targetLang}`;
+  const cacheKey = JSON.stringify([
+    connection.httpBaseUrl,
+    detail.accountId,
+    detail.folder,
+    detail.uid,
+    targetLang,
+  ]);
   const cached = mailTranslationCache.get(cacheKey);
   if (cached) return cached;
-  const promise = (async () => {
-    const config = getThoughtTranslatorConfigSnapshot();
-    const modes: readonly ("llm" | "machine")[] =
-      config.mode === "llm" ? ["llm", "machine"] : ["machine"];
-    const translate = async (text: string, kind: "title" | "thought"): Promise<string> => {
-      let lastError: unknown = null;
-      for (const mode of modes) {
-        try {
-          return await requestMailTranslation(connection, text, targetLang, kind, mode, signal);
-        } catch (error) {
-          lastError = error;
-        }
-      }
-      throw lastError instanceof Error ? lastError : new Error("翻译失败。");
-    };
-    const subject = detail.subject.trim() ? await translate(detail.subject.trim(), "title") : "";
-    const originals = splitTranslationParagraphs(readableTextFromDetail(detail));
-    const batches: string[][] = [];
-    let currentBatch: string[] = [];
-    let currentLength = 0;
-    for (const paragraph of originals) {
-      const added = currentBatch.length === 0 ? paragraph.length : paragraph.length + 2;
-      if (currentBatch.length > 0 && currentLength + added > 1_200) {
-        batches.push(currentBatch);
-        currentBatch = [paragraph];
-        currentLength = paragraph.length;
-      } else {
-        currentBatch.push(paragraph);
-        currentLength += added;
+  const config = getThoughtTranslatorConfigSnapshot();
+  const modes: readonly ("llm" | "machine")[] =
+    config.mode === "llm" ? ["llm", "machine"] : ["machine"];
+  const translate = async (text: string, kind: "title" | "thought"): Promise<string> => {
+    let lastError: unknown = null;
+    for (const mode of modes) {
+      try {
+        const result = await requestMailTranslation(
+          connection,
+          text,
+          targetLang,
+          kind,
+          mode,
+          signal,
+        );
+        if (signal?.aborted) throw signal.reason;
+        return result;
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        lastError = error;
       }
     }
-    if (currentBatch.length > 0) batches.push(currentBatch);
-    const paragraphs: { readonly original: string; readonly translated: string }[] = [];
-    for (const batch of batches) {
-      const translatedBatch = await translate(batch.join("\n\n"), "thought");
-      if (batch.length === 1) {
-        paragraphs.push({ original: batch[0]!, translated: translatedBatch });
-        continue;
-      }
-      const byBlank = translatedBatch
-        .split(/\n\s*\n/)
-        .map((part) => part.trim())
-        .filter(Boolean);
-      if (byBlank.length === batch.length) {
-        for (let i = 0; i < batch.length; i += 1) {
-          paragraphs.push({ original: batch[i]!, translated: byBlank[i]! });
-        }
-        continue;
-      }
-      const byLine = translatedBatch
-        .split("\n")
-        .map((part) => part.trim())
-        .filter(Boolean);
-      if (byLine.length === batch.length) {
-        for (let i = 0; i < batch.length; i += 1) {
-          paragraphs.push({ original: batch[i]!, translated: byLine[i]! });
-        }
-        continue;
-      }
-      paragraphs.push({ original: batch.join("\n"), translated: translatedBatch });
+    throw lastError instanceof Error ? lastError : new Error("翻译失败。");
+  };
+  const subject = detail.subject.trim() ? await translate(detail.subject.trim(), "title") : "";
+  const originals = splitTranslationParagraphs(readableTextFromDetail(detail));
+  const batches: string[][] = [];
+  let currentBatch: string[] = [];
+  let currentLength = 0;
+  for (const paragraph of originals) {
+    const added = currentBatch.length === 0 ? paragraph.length : paragraph.length + 2;
+    if (currentBatch.length > 0 && currentLength + added > 1_200) {
+      batches.push(currentBatch);
+      currentBatch = [paragraph];
+      currentLength = paragraph.length;
+    } else {
+      currentBatch.push(paragraph);
+      currentLength += added;
     }
-    return {
-      subject,
-      paragraphs,
-      fullTranslated: paragraphs.map((paragraph) => paragraph.translated).join("\n\n"),
-    } satisfies MailTranslationResult;
-  })();
-  mailTranslationCache.set(cacheKey, promise);
-  void promise.catch(() => {
-    if (mailTranslationCache.get(cacheKey) === promise) mailTranslationCache.delete(cacheKey);
-  });
-  return promise;
+  }
+  if (currentBatch.length > 0) batches.push(currentBatch);
+  const paragraphs: { readonly original: string; readonly translated: string }[] = [];
+  for (const batch of batches) {
+    const translatedBatch = await translate(batch.join("\n\n"), "thought");
+    if (batch.length === 1) {
+      paragraphs.push({ original: batch[0]!, translated: translatedBatch });
+      continue;
+    }
+    const byBlank = translatedBatch
+      .split(/\n\s*\n/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (byBlank.length === batch.length) {
+      for (let i = 0; i < batch.length; i += 1) {
+        paragraphs.push({ original: batch[i]!, translated: byBlank[i]! });
+      }
+      continue;
+    }
+    const byLine = translatedBatch
+      .split("\n")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (byLine.length === batch.length) {
+      for (let i = 0; i < batch.length; i += 1) {
+        paragraphs.push({ original: batch[i]!, translated: byLine[i]! });
+      }
+      continue;
+    }
+    paragraphs.push({ original: batch.join("\n"), translated: translatedBatch });
+  }
+  const result = {
+    subject,
+    paragraphs,
+    fullTranslated: paragraphs.map((paragraph) => paragraph.translated).join("\n\n"),
+  } satisfies MailTranslationResult;
+  mailTranslationCache.set(cacheKey, result);
+  if (mailTranslationCache.size > MAIL_TRANSLATION_CACHE_LIMIT) {
+    mailTranslationCache.delete(mailTranslationCache.keys().next().value!);
+  }
+  return result;
 }
 
 function errorMessage(status: number, payload: unknown): string {

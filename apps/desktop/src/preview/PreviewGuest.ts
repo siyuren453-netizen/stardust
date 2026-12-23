@@ -257,7 +257,8 @@ export function makePreviewGuest(
   const ensureControlSession = Effect.fn("PreviewManager.ensureControlSession")(function* (
     wc: Electron.WebContents,
   ) {
-    return yield* SynchronizedRef.modifyEffect(
+    let created = false;
+    const session = yield* SynchronizedRef.modifyEffect(
       controlSessionsRef,
       (
         sessions,
@@ -350,14 +351,7 @@ export function makePreviewGuest(
               wcDebugger.on("detach", onDetach);
               wcDebugger.attach("1.3");
             });
-            // Set an opaque base before first paint or background-less dark pages retain white-on-white text.
-            yield* attemptPromise(
-              { operation: "initializeDebugger.defaultBackground", webContentsId: wc.id },
-              () =>
-                wcDebugger.sendCommand("Emulation.setDefaultBackgroundColorOverride", {
-                  color: { r: 255, g: 255, b: 255, a: 1 },
-                }),
-            );
+            created = true;
             return [
               control,
               replaceMap(sessions, (copy) => {
@@ -372,6 +366,23 @@ export function makePreviewGuest(
         return createControlSession();
       },
     );
+    if (!created || wc.isDestroyed()) return session;
+    // A stalled guest must not hold the session map while Chromium sets its first paint color.
+    yield* attemptPromise(
+      { operation: "initializeDebugger.defaultBackground", webContentsId: session.webContentsId },
+      () =>
+        session.debugger.sendCommand("Emulation.setDefaultBackgroundColorOverride", {
+          color: { r: 255, g: 255, b: 255, a: 1 },
+        }),
+    ).pipe(
+      Effect.timeoutOption("2 seconds"),
+      Effect.catch((error) =>
+        wc.isDestroyed()
+          ? Effect.void
+          : Effect.logDebug("Preview background color unavailable.", { error }),
+      ),
+    );
+    return session;
   });
 
   const detachListeners = Effect.fn("PreviewManager.detachListeners")(function* (
@@ -1326,6 +1337,9 @@ export function makePreviewGuest(
       );
       runFork(detachControlSession(webContentsId));
     });
+    // A webview can be removed in the same turn as Electron's attachment notification.
+    yield* Effect.yieldNow;
+    if (wc.isDestroyed()) return;
     yield* ensureControlSession(wc).pipe(
       Effect.catchCause((cause) =>
         Effect.logDebug("Preview webview control session was not opened on attach.", {

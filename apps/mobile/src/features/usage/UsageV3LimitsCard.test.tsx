@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { UsageDualRingSummaryCard } from "./UsageDualRingSummaryCard";
+import { themeColorContrastRatio } from "../../lib/mobileTheme";
 import type { UnifiedQuotaCardModel } from "../../custom/codexQuotaPool";
 
 const { pressable } = vi.hoisted(() => ({ pressable: vi.fn() }));
@@ -28,7 +30,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-svg", () => ({
   default: ({ children }: { children?: ReactNode }) => <svg>{children}</svg>,
   Path: () => null,
-  Circle: ({ r }: { r: number }) => <circle r={r} />,
+  Circle: ({ r, stroke }: { r: number; stroke: string }) => <circle r={r} stroke={stroke} />,
 }));
 vi.mock("../../components/ProviderIcon", () => ({
   ProviderIcon: () => null,
@@ -39,10 +41,6 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
 vi.mock("../../custom/codexQuotaPool", () => ({ isChineseLocale: () => true }));
-vi.mock("../../lib/glimmerDepthSurface", () => ({
-  GLIMMER_TABULAR_NUM_STYLE: {},
-  getGlimmerDepthTokens: () => ({}),
-}));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light" }),
 }));
@@ -97,6 +95,8 @@ function account(key: string, name: string, percent: number, environmentLabel?: 
 function renderCard(accounts: UnifiedQuotaCardModel["accounts"], driver = "codex") {
   return renderToStaticMarkup(
     <UsageV3LimitsCard
+      expanded={false}
+      onToggle={vi.fn()}
       card={{
         id: driver,
         driver,
@@ -130,6 +130,8 @@ it("shows the reported plan and opens the single account on the selected compute
   const markup = renderToStaticMarkup(
     <UsageAccountNavigationContext.Provider value={pushAccount}>
       <UsageV3LimitsCard
+        expanded={false}
+        onToggle={vi.fn()}
         card={{
           id: "codex",
           driver: "codex",
@@ -168,6 +170,8 @@ it("keeps missing quota distinct from a reported zero", () => {
   const render = (percent: number | null) =>
     renderToStaticMarkup(
       <UsageV3LimitsCard
+        expanded={false}
+        onToggle={vi.fn()}
         card={{
           id: "codex",
           driver: "codex",
@@ -182,4 +186,49 @@ it("keeps missing quota distinct from a reported zero", () => {
     );
   expect(render(null)).not.toContain("0%");
   expect(render(0)).toContain("0%");
+});
+
+it("keeps both tracks, counts every account, and opens the pool instead of its first account", () => {
+  const reveal = vi.fn();
+  const open = vi.fn();
+  const card = {
+    id: "pool",
+    driver: "codex",
+    title: "Codex",
+    badges: [],
+    windows: [
+      { ...sessionWindow, percent: 100, resetsInMs: null },
+      { key: "weekly", label: "Weekly", percent: 60, resetsInMs: null },
+    ],
+    accounts: [account("a", "A", 100), account("b", "B", 80), account("c", "C", 75)],
+  };
+  const render = (value: UnifiedQuotaCardModel) =>
+    renderToStaticMarkup(
+      <UsageDualRingSummaryCard
+        cards={[value]}
+        environmentIds={null}
+        onRevealCard={reveal}
+        onOpenDetail={open}
+      />,
+    );
+  const html = render(card);
+  expect(html).toContain("3 accounts · Week 60%");
+  expect(html).toContain("100%");
+  const inner = [...html.matchAll(/<circle r="27" stroke="([^"]+)"/g)];
+  expect(inner).toHaveLength(2);
+  expect(themeColorContrastRatio(inner[1]![1]!, "#FFFFFF")).toBeGreaterThanOrEqual(3);
+  pressable.mock.lastCall![0]();
+  expect(reveal).toHaveBeenCalledWith("pool");
+  expect(open).not.toHaveBeenCalled();
+  const empty = render({ ...card, windows: card.windows.map((w) => ({ ...w, percent: null })) });
+  expect(empty.match(/<circle/g)).toHaveLength(2);
+  const target = { quotaSourceKey: "mac:pool" };
+  const aggregate = render({
+    ...card,
+    magpie: { available: 4, total: 5, pending: 0 },
+    accounts: [{ ...card.accounts[0]!, detailTarget: target }],
+  });
+  expect(aggregate).toContain("5 accounts · Week 60%");
+  pressable.mock.lastCall![0]();
+  expect(open).toHaveBeenCalledWith(target);
 });

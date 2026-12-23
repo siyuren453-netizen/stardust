@@ -426,6 +426,45 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const refreshUsage = Effect.fn("ManagedServerProvider.refreshUsage")(function* () {
     const { snapshot } = yield* Ref.get(snapshotStateRef);
+    const canProbeUsage =
+      input.checkUsageLimits !== undefined &&
+      snapshot.enabled &&
+      snapshot.installed &&
+      snapshot.auth.status !== "unauthenticated";
+    if (canProbeUsage) {
+      const claim = Symbol();
+      const release = Ref.update(usageRefreshQueued, (queued) =>
+        queued === claim ? null : queued,
+      );
+      yield* Effect.uninterruptibleMask((restore) =>
+        Ref.modify(usageRefreshQueued, (queued) => [queued !== null, queued ?? claim]).pipe(
+          Effect.flatMap((held) =>
+            held
+              ? Effect.void
+              : restore(
+                  refreshSemaphore.withPermits(1)(
+                    release.pipe(
+                      Effect.andThen(input.invalidateUsageCache ?? Effect.void),
+                      Effect.andThen(input.checkUsageLimits!),
+                      Effect.flatMap((probed) =>
+                        Ref.modify(snapshotStateRef, (state) => {
+                          const usageLimits = resolveUsageLimitsAfterProbe({
+                            published: state.snapshot.usageLimits,
+                            probed,
+                          });
+                          const next = withUsageLimits(state.snapshot, usageLimits);
+                          return [next, { ...state, snapshot: next }] as const;
+                        }),
+                      ),
+                      Effect.tap((next) => PubSub.publish(changesPubSub, next)),
+                    ),
+                  ),
+                ),
+          ),
+        ),
+      );
+      return;
+    }
     if (
       !snapshot.enabled ||
       !snapshot.usageLimits ||

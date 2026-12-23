@@ -730,9 +730,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
     if (options.checkUsageLimits !== undefined) {
       const currentLimits = (yield* SubscriptionRef.get(metadata)).draft.usageLimits;
-      if (currentLimits === undefined || currentLimits.unavailable !== undefined) {
-        yield* (options.clearUsageLimitsCache ?? Effect.void).pipe(
-          Effect.andThen(managed.refresh),
+      const now = yield* Clock.currentTimeMillis;
+      const shouldRefresh =
+        currentLimits === undefined ||
+        currentLimits.unavailable !== undefined ||
+        currentLimits.windows.some(
+          (window) =>
+            window.usedPercent >= 100 ||
+            (window.resetsAt !== undefined && Date.parse(window.resetsAt) <= now),
+        );
+      if (shouldRefresh) {
+        yield* (managed.refreshUsage ?? managed.refresh).pipe(
           Effect.ignoreCause({ log: true }),
           Effect.forkIn(scope),
         );

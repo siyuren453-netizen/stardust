@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { useQuotaRefresh } from "./useQuotaRefresh";
 
 const harness = vi.hoisted(() => ({
@@ -49,4 +49,26 @@ it("refreshes the new computer immediately and ignores a late failure from the p
   }
   expect(screen.container.textContent).toBe("ready");
   expect(settled).toHaveBeenCalledExactlyOnceWith(second);
+});
+
+it("clears the busy state when a quota refresh hangs", async () => {
+  using _timers = fakeTimers();
+  const host = EnvironmentId.make("computer-timeout");
+  harness.get.mockReturnValue(new Map([[host, { connection: { phase: "connected" } }]]));
+  harness.request.mockReturnValue(new Promise(() => {}));
+  let refresh!: () => Promise<void>;
+  function Panel() {
+    const limits = useQuotaRefresh(undefined, new Set([host]));
+    refresh = limits.refresh;
+    return <output>{limits.refreshing ? "loading" : limits.failed ? "failed" : "ready"}</output>;
+  }
+  await using screen = await render(<Panel />);
+  let pending!: Promise<void>;
+  await act(() => {
+    pending = refresh();
+  });
+  expect(screen.container.textContent).toBe("loading");
+  await act(() => vi.advanceTimersByTimeAsync(25_000));
+  await pending;
+  expect(screen.container.textContent).toBe("failed");
 });

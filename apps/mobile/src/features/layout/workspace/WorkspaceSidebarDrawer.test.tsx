@@ -10,7 +10,16 @@ const mockSelectTab = vi.fn();
 const mockSelectDetail = vi.fn();
 const mockStartNewTask = vi.fn();
 const mockOpenSettings = vi.fn();
-const mailBadge = vi.hoisted(() => ({ count: 0, pinned: false }));
+import {
+  publishMailButlerUnread,
+  useMailButlerUnreadCount,
+} from "../../../custom/useMailButlerBadge";
+const mailBadge = vi.hoisted(() => ({
+  pinned: false,
+  active: false,
+  get: vi.fn(),
+  prepared: { httpBaseUrl: "http://mail.test" },
+}));
 
 vi.mock("@react-navigation/native", () => ({
   CommonActions: { navigate: (payload: unknown) => ({ type: "NAV", payload }) },
@@ -164,10 +173,22 @@ vi.mock("../../../components/ui/NeutralStatusMark", () => ({
 vi.mock("../../../custom/useFileTransferBadge", () => ({
   useUnreadFileTransferCount: () => false,
 }));
-vi.mock("../../../custom/useMailButlerBadge", () => ({
-  useMailButlerUnreadCount: () => mailBadge.count,
+vi.mock("../../../state/session", async () => {
+  const Option = await import("effect/Option");
+  return {
+    usePreparedConnection: (host: string | null) =>
+      host ? Option.some(mailBadge.prepared) : Option.none(),
+  };
+});
+vi.mock("../../../custom/customApiClient", () => ({
+  resolveMobileCustomApiConnection: (v: unknown) => v,
 }));
-vi.mock("../../../lib/appState", () => ({ useReduceMotionEnabled: () => true }));
+vi.mock("../../../custom/mailButlerClient", () => ({ getMailButlerStatus: mailBadge.get }));
+
+vi.mock("../../../lib/appState", () => ({
+  useReduceMotionEnabled: () => true,
+  useAppActive: () => mailBadge.active,
+}));
 vi.mock("../../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../../lib/clock", () => ({
   useNowMinuteMs: () => Date.parse("2026-12-09T13:00:00.000Z"),
@@ -309,6 +330,7 @@ vi.mock("./navigation-tabs", async () => {
   const { NAVIGATION_TAB_LABELS } = await import("./navigation-tab-order");
   return {
     WORKSPACE_TAB_LABELS: NAVIGATION_TAB_LABELS,
+    useEnabledNavigationTabs: () => ["mail"],
     usePrimaryWorkspaceTabs: () => [
       "fileTransfer",
       "usage",
@@ -390,7 +412,7 @@ function expectPrimaryNavigation(container: HTMLElement) {
 describe("WorkspaceSidebarDrawer", () => {
   it.each([false, true])("shows unread mail and routes to it when pinned is %s", (pinned) => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    mailBadge.count = 3;
+    publishMailButlerUnread(EnvironmentId.make("env-1"), 3);
     mailBadge.pinned = pinned;
     const container = document.createElement("div");
     const root = createRoot(container);
@@ -405,7 +427,7 @@ describe("WorkspaceSidebarDrawer", () => {
         expect(mockDispatch).toHaveBeenLastCalledWith({ type: "PUSH", payload: { name: "Mail" } });
     } finally {
       act(() => root.unmount());
-      mailBadge.count = 0;
+      publishMailButlerUnread(EnvironmentId.make("env-1"), 0);
       mailBadge.pinned = false;
       vi.unstubAllGlobals();
     }
@@ -707,6 +729,81 @@ it("follows the route or calling thread without redirecting an unavailable host"
   } finally {
     act(() => root.unmount());
     mockEnvironmentsRef.current = original;
+    vi.unstubAllGlobals();
+  }
+});
+
+function Badge({ enabled }: { enabled: boolean }) {
+  return <span>{useMailButlerUnreadCount(enabled)}</span>;
+}
+
+it("按主机共享前台轮询，失败保留计数，停用或退后台中止，旧响应不覆盖用户操作", async () => {
+  const original = mockEnvironmentsRef.current;
+  mailBadge.active = true;
+  mockEnvironmentsRef.current = [{ ...original[0]!, environmentId: EnvironmentId.make("mac") }];
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = async (enabled: boolean) =>
+    act(async () =>
+      root.render(
+        <>
+          <Badge enabled={enabled} />
+          <Badge enabled={enabled} />
+        </>,
+      ),
+    );
+  const tick = async () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+  const pending = Promise.withResolvers<{ installed: boolean; totalUnread: number }>();
+  mailBadge.get
+    .mockResolvedValueOnce({ installed: true, totalUnread: 7 })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ installed: true, totalUnread: 3 })
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue({ installed: true, totalUnread: 5 });
+  try {
+    await render(false);
+    expect(mailBadge.get).not.toHaveBeenCalled();
+    await render(true);
+    expect(mailBadge.get).toHaveBeenCalledOnce();
+    expect(container.textContent).toBe("77");
+    await tick();
+    expect(container.textContent).toBe("77");
+    await tick();
+    expect(container.textContent).toBe("33");
+    await tick();
+    await act(async () => {
+      publishMailButlerUnread(EnvironmentId.make("mac"), 1);
+      pending.resolve({ installed: true, totalUnread: 9 });
+    });
+    expect(container.textContent).toBe("11");
+    mailBadge.active = false;
+    await render(true);
+    expect(mailBadge.get.mock.lastCall![1].aborted).toBe(true);
+    await tick();
+    expect(mailBadge.get).toHaveBeenCalledTimes(4);
+    mockEnvironmentsRef.current = [{ ...original[0]!, environmentId: EnvironmentId.make("other") }];
+    await render(true);
+    expect(container.textContent).toBe("00");
+    mailBadge.active = true;
+    await render(true);
+    expect(container.textContent).toBe("55");
+    act(() => publishMailButlerUnread(EnvironmentId.make("mac"), 8));
+    expect(container.textContent).toBe("55");
+    await render(false);
+    expect(container.textContent).toBe("00");
+    expect(mailBadge.get.mock.lastCall![1].aborted).toBe(true);
+    await tick();
+    expect(mailBadge.get).toHaveBeenCalledTimes(5);
+  } finally {
+    act(() => root.unmount());
+    mockEnvironmentsRef.current = original;
+    mailBadge.active = false;
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });

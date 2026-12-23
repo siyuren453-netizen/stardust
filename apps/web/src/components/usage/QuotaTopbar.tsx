@@ -240,6 +240,7 @@ export function QuotaTopbarView({
   onPreferences,
   onRefresh,
   refreshing = false,
+  refreshFailed = false,
   onUsage,
   onOpenChange,
   current = null,
@@ -254,6 +255,7 @@ export function QuotaTopbarView({
   readonly onPreferences: (preferences: QuotaPreferences) => void;
   readonly onRefresh: (automatic: boolean) => void;
   readonly refreshing?: boolean;
+  readonly refreshFailed?: boolean;
   readonly onUsage: () => void;
   readonly onOpenChange?: (open: boolean) => void;
   /** The open thread's provider instance, whose login is shown first while following is on. */
@@ -398,6 +400,7 @@ export function QuotaTopbarView({
               onPreferences={onPreferences}
               onRefresh={onRefresh}
               refreshing={refreshing}
+              refreshFailed={refreshFailed}
               onUsage={onUsage}
               onClose={() => setOpen(false)}
               current={current}
@@ -566,14 +569,10 @@ function ActiveQuotaTopbar() {
         onPreferences={setPreferences}
         onRefresh={(automatic) => void refresh(automatic)}
         refreshing={refreshing}
+        refreshFailed={failed}
         onUsage={() => void navigate({ to: "/usage" })}
         openOnHover={!isMobile}
       />
-      {failed ? (
-        <span className="sr-only" role="status">
-          {copy("Quota refresh failed; keeping previous data.")}
-        </span>
-      ) : null}
     </div>
   );
 }

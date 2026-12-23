@@ -158,7 +158,7 @@ export function GuardStatus({ c, data, state }: Controls) {
             disabled={state.busy || !guard}
             onClick={c.probe}
           >
-            <RefreshCwIcon className={state.busy ? "animate-spin" : ""} />
+            <RefreshCwIcon className={state.busy ? "opacity-60" : ""} />
             {text("Refresh checks")}
           </Button>
         </div>

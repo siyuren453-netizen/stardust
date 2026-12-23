@@ -1770,6 +1770,49 @@ describe("PreviewManager", () => {
       ),
   );
 
+  effectIt.effect("isolates a stalled first paint and times it out after two seconds", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const slow = makeAttachingGuest(50);
+        const fast = makeAttachingGuest(51);
+        const started = yield* Deferred.make<void>();
+        slow.sendCommand.mockImplementationOnce(() => {
+          Deferred.doneUnsafe(started, Exit.void);
+          return new Promise(() => {});
+        });
+        const pending = yield* manager.prepareWebview(slow.wc).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* manager.prepareWebview(fast.wc);
+        expect(fast.attach).toHaveBeenCalledOnce();
+        expect(slow.sendCommand).toHaveBeenCalledWith(
+          "Emulation.setDefaultBackgroundColorOverride",
+          expect.any(Object),
+        );
+        expect(pending.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(pending);
+        expect(slow.attach).toHaveBeenCalledOnce();
+      }),
+    ),
+  );
+
+  effectIt.effect("retains annotation permissions until a live webview attaches", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAttachingGuest(52);
+        yield* manager.createTab("tab_pending");
+        yield* manager.setAnnotationSendEnabled("tab_pending", true);
+        fromId.mockReturnValue(guest.wc);
+        yield* manager.registerWebview("tab_pending", 52);
+        expect(webviewSend).toHaveBeenCalledWith("preview:annotation-send-enabled", true);
+        webviewSend.mockClear();
+        guest.destroy();
+        yield* manager.setAnnotationSendEnabled("tab_pending", false);
+        expect(webviewSend).not.toHaveBeenCalled();
+      }),
+    ),
+  );
+
   effectIt.effect("skips a guest destroyed while another guest's session opens", () =>
     withManager((manager) =>
       Effect.gen(function* () {

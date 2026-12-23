@@ -52,6 +52,7 @@ export class ConnectionResolver extends Context.Service<
   {
     readonly prepare: (
       entry: ConnectionCatalogEntry,
+      checkedDescriptor?: ExecutionEnvironmentDescriptor,
     ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
     /**
      * Authorizes a socket without the orchestration protocol gate, for hosts
@@ -90,6 +91,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 
   return Effect.fn("clientRuntime.connection.broker.primary")(function* (
     target: PrimaryConnectionTarget,
+    checkedDescriptor?: ExecutionEnvironmentDescriptor,
   ) {
     const bearerToken = yield* auth.bearerToken;
     if (Option.isNone(bearerToken)) {
@@ -109,6 +111,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
       wsBaseUrl: target.wsBaseUrl,
       bearerToken: bearerToken.value,
       connectionMethod: "direct",
+      ...(checkedDescriptor === undefined ? {} : { checkedDescriptor }),
     });
     return {
       ...authorized,
@@ -129,6 +132,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
+    checkedDescriptor?: ExecutionEnvironmentDescriptor,
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -168,6 +172,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             connectionId: credentialConnectionId(target.connectionId),
             httpBaseUrl: profile.httpBaseUrl,
             wsBaseUrl: profile.wsBaseUrl,
+            ...(checkedDescriptor === undefined ? {} : { checkedDescriptor }),
           })
         : yield* remote.authorizeBearer({
             expectedEnvironmentId: target.environmentId,
@@ -175,6 +180,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
             wsBaseUrl: profile.wsBaseUrl,
             bearerToken: credential.token,
             connectionMethod: "direct",
+            ...(checkedDescriptor === undefined ? {} : { checkedDescriptor }),
           });
     return {
       ...authorized,
@@ -191,6 +197,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
 
   return Effect.fn("clientRuntime.connection.broker.ssh")(function* (
     entry: ConnectionCatalogEntry & { readonly target: SshConnectionTarget },
+    checkedDescriptor?: ExecutionEnvironmentDescriptor,
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -247,6 +254,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       wsBaseUrl: prepared.bootstrap.wsBaseUrl,
       bearerToken: prepared.bearerToken,
       connectionMethod: "ssh",
+      ...(checkedDescriptor === undefined ? {} : { checkedDescriptor }),
     });
     return {
       ...authorized,
@@ -264,6 +272,7 @@ export const make = Effect.gen(function* () {
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
     entry: ConnectionCatalogEntry,
+    checkedDescriptor?: ExecutionEnvironmentDescriptor,
   ) {
     const target: ConnectionTarget = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -275,18 +284,19 @@ export const make = Effect.gen(function* () {
     } = yield* (() => {
       switch (target._tag) {
         case "PrimaryConnectionTarget":
-          return primary(target);
+          return primary(target, checkedDescriptor);
         case "BearerConnectionTarget":
-          return bearer({ ...entry, target });
+          return bearer({ ...entry, target }, checkedDescriptor);
         case "RelayConnectionTarget":
           return Effect.fail(hostedConnectionDisabled());
         case "SshConnectionTarget":
-          return ssh({ ...entry, target });
+          return ssh({ ...entry, target }, checkedDescriptor);
       }
     })();
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;
     const descriptor =
       authorizedDescriptor ??
+      checkedDescriptor ??
       (yield* fetchRemoteEnvironmentDescriptor({
         httpBaseUrl: prepared.httpBaseUrl,
       }).pipe(
@@ -304,8 +314,9 @@ export const make = Effect.gen(function* () {
 
   const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
     entry: ConnectionCatalogEntry,
+    checkedDescriptor?: ExecutionEnvironmentDescriptor,
   ) {
-    const { prepared, descriptor } = yield* authorize(entry);
+    const { prepared, descriptor } = yield* authorize(entry, checkedDescriptor);
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
     if (compatibilityError !== null) {
       return yield* compatibilityError;

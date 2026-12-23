@@ -231,13 +231,17 @@ export class AntigravityCliUsageError extends Schema.TaggedError<AntigravityCliU
   }
 }
 
+const isAntigravityCliUsageError = Schema.is(AntigravityCliUsageError);
+
 export const runAntigravityCliUsage = Effect.fn("AntigravityUsageProbe.runCliUsage")(
   function* <E>(input: {
     readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    readonly fileSystem?: FileSystem.FileSystem;
     readonly resolveSpawn: Effect.Effect<
       { readonly command: string; readonly env: NodeJS.ProcessEnv },
       E
     >;
+    readonly tempDirectory?: string;
   }): Effect.fn.Return<AntigravityCliUsageResult, AntigravityCliUsageError, Scope.Scope> {
     const { command, env } = yield* input.resolveSpawn.pipe(
       Effect.mapError(
@@ -248,10 +252,34 @@ export const runAntigravityCliUsage = Effect.fn("AntigravityUsageProbe.runCliUsa
           }),
       ),
     );
+    const fs = input.fileSystem;
+    const tempDirectory =
+      input.tempDirectory === undefined || fs === undefined
+        ? undefined
+        : yield* Effect.acquireRelease(
+            fs.makeDirectory(input.tempDirectory, { recursive: true }).pipe(
+              Effect.andThen(
+                fs.makeTempDirectory({ directory: input.tempDirectory, prefix: "usage-" }),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new AntigravityCliUsageError({
+                    detail:
+                      "Could not prepare temporary directory for Antigravity CLI usage check.",
+                    cause,
+                  }),
+              ),
+            ),
+            (directory) =>
+              fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
+          );
     const child = yield* input.spawner
       .spawn(
         ChildProcess.make(command, ["usage", "--json"], {
-          env,
+          env:
+            tempDirectory === undefined
+              ? env
+              : { ...env, TMPDIR: tempDirectory, TEMP: tempDirectory, TMP: tempDirectory },
           extendEnv: false,
           shell: false,
           stdin: "ignore",
@@ -295,7 +323,7 @@ export const runAntigravityCliUsage = Effect.fn("AntigravityUsageProbe.runCliUsa
   },
   Effect.scoped,
   Effect.timeoutOrElse({
-    duration: "15 seconds",
+    duration: "30 seconds",
     orElse: () =>
       Effect.fail(
         new AntigravityCliUsageError({
@@ -610,7 +638,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         {
           capacity: 1,
           timeToLive: (exit) =>
-            Exit.isSuccess(exit) ? Duration.seconds(45) : Duration.seconds(15),
+            Exit.isSuccess(exit) ? Duration.seconds(120) : Duration.seconds(60),
         },
       )
     : undefined;
@@ -902,9 +930,18 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   });
   const probe = read.pipe(
     Effect.provideService(Digest.Digest, crypto),
-    Effect.timeout("30 seconds"),
-    Effect.catch(() =>
+    Effect.timeout("35 seconds"),
+    Effect.catch((error) =>
       Effect.gen(function* () {
+        yield* Effect.logWarning("Antigravity usage probe failed.", {
+          errorType:
+            typeof error === "object" && error !== null && "_tag" in error
+              ? String(error._tag)
+              : "unknown",
+          reason: isAntigravityCliUsageError(error)
+            ? error.detail
+            : "The usage probe did not complete successfully.",
+        });
         return makeUnavailableUsageLimits({
           checkedAt: DateTime.formatIso(yield* DateTime.now),
           reason: "probeFailed",

@@ -46,6 +46,7 @@ vi.mock("react", async () => {
   const actual = await vi.importActual<typeof import("react")>("react");
   return {
     ...actual,
+    useCallback: <T>(callback: T) => callback,
     useState: <T>(initial: T) => [initial, vi.fn()] as const,
   };
 });

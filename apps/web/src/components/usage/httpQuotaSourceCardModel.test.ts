@@ -90,3 +90,25 @@ it("shows WorkBuddy credits alongside the existing Magpie Codex summary", () => 
     ],
   });
 });
+
+it("does not construct a pool from an incomplete Magpie count", () => {
+  const source = {
+    id: UsageLimitSourceId.make("magpie-codex-pool"),
+    kind: "http" as const,
+    label: "Codex pool",
+    checkedAt: "2026-12-16T00:00:00.000Z",
+    accounts: [],
+    quotaAccounts: [
+      {
+        id: "magpie-codex",
+        label: "Magpie 智能换号 · 1 个未更新",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        windows: [],
+      },
+    ],
+  };
+  expect(buildHttpQuotaSourceCardModel(source)).toMatchObject({
+    pool: null,
+    pending: 0,
+  });
+});

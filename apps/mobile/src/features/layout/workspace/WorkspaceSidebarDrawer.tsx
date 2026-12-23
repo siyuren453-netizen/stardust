@@ -43,7 +43,8 @@ import { useReduceMotionEnabled } from "../../../lib/appState";
 import { NativeScrollView } from "../../../native/NativeScrollViewMarker";
 import { useHardwareBack } from "../../../lib/backHandler";
 import { useNowMinuteMs } from "../../../lib/clock";
-import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE } from "../../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../../lib/useGlimmerDepthTokens";
 import {
   buildMobileMachineContext,
   resolveProjectGroupMachineLabel,
@@ -60,7 +61,11 @@ import {
 import { useAppearancePreferences } from "../../settings/appearance/AppearancePreferencesProvider";
 import { openSettings } from "../../settings/settings-navigation";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
-import { WORKSPACE_TAB_LABELS, usePrimaryWorkspaceTabs } from "./navigation-tabs";
+import {
+  WORKSPACE_TAB_LABELS,
+  useEnabledNavigationTabs,
+  usePrimaryWorkspaceTabs,
+} from "./navigation-tabs";
 import { connectedFeatures } from "./optional-features";
 import { useSelectWorkspaceDetail } from "./useSelectWorkspaceDetail";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
@@ -183,8 +188,8 @@ function WorkspaceSidebarDrawerOverlay(props: {
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const { themeAppearance } = useAppearancePreferences();
+  const tokens = useGlimmerDepthTokens(themeAppearance);
   const translateX = useSharedValue(0);
   const { drawerWidth, onClose } = props;
 
@@ -286,8 +291,8 @@ export function WorkspaceSidebarContent(props: {
   const primaryTabs = usePrimaryWorkspaceTabs();
   const selectTab = useSelectWorkspaceTab();
   const selectDetail = useSelectWorkspaceDetail();
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const { themeAppearance } = useAppearancePreferences();
+  const tokens = useGlimmerDepthTokens(themeAppearance);
 
   const [moreExpanded, setMoreExpanded] = useState(false);
   const [query, setQuery] = useState("");
@@ -300,7 +305,7 @@ export function WorkspaceSidebarContent(props: {
   const { environments } = useEnvironments();
   const moreEntries = drawerMoreEntries(connectedFeatures(environments));
   const hasUnreadTransfer = useUnreadFileTransferCount(true);
-  const mailUnread = useMailButlerUnreadCount(true);
+  const mailUnread = useMailButlerUnreadCount(useEnabledNavigationTabs().includes("mail"));
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );

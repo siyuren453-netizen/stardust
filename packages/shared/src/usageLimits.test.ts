@@ -32,6 +32,7 @@ import {
   usesChatGptSharing,
   balanceSiblingInstanceSelection,
   resolveNewThreadModelSelection,
+  magpieQuotaSummary,
 } from "./usageLimits.ts";
 import { collectLimitNotices } from "./usageLimitsCopy.ts";
 
@@ -218,6 +219,29 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+});
+
+describe("magpie quota summary", () => {
+  it("exposes pool counts while preserving the display summary", () => {
+    expect(
+      magpieQuotaSummary({
+        kind: "http",
+        quotaAccounts: [
+          {
+            id: "magpie-codex",
+            label: "Magpie 智能换号 · 2/5 个账号有额度 · 1 个未更新",
+            providerInstanceId: "codex",
+          },
+        ],
+      }),
+    ).toEqual({
+      name: "Magpie 智能",
+      summary: "2/5 个账号有额度 · 1 个未更新",
+      availableCount: 2,
+      totalCount: 5,
+      pendingCount: 1,
+    });
+  });
 });
 
 describe("sibling instance balance", () => {

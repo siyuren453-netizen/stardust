@@ -203,6 +203,7 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
   const idleSince = new Map<string, number>();
   const listeners = new Set<(snapshot: Snapshot) => void>();
   const gate = yield* Semaphore.make(1);
+  const scope = yield* Effect.scope;
   const wake = yield* Queue.sliding<void>(1);
   let updatedAtMs = yield* wallClock;
   let lastClockMs = updatedAtMs;
@@ -240,17 +241,23 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     for (const listener of listeners) listener(next);
   };
 
+  const claimNotifications = (settledJobs: ReadonlyArray<Job>): Job[] => {
+    return settledJobs.filter((job) => {
+      if (job.status === "running" || notifiedJobs.has(job.jobId)) return false;
+      notifiedJobs.add(job.jobId);
+      if (notifiedJobs.size > 256) {
+        const oldest = notifiedJobs.values().next().value;
+        if (oldest !== undefined) notifiedJobs.delete(oldest);
+      }
+      return true;
+    });
+  };
+
   const emitCompletionNotifications = Effect.fn("BuildProgressService.emitCompletionNotifications")(
     function* (settledJobs: ReadonlyArray<Job>) {
       const onBuildCompleted = options?.onBuildCompleted;
-      if (!onBuildCompleted || settledJobs.length === 0) return;
+      if (!onBuildCompleted) return;
       for (const job of settledJobs) {
-        if (job.status === "running" || notifiedJobs.has(job.jobId)) continue;
-        notifiedJobs.add(job.jobId);
-        if (notifiedJobs.size > 256) {
-          const oldest = notifiedJobs.values().next().value;
-          if (oldest !== undefined) notifiedJobs.delete(oldest);
-        }
         yield* onBuildCompleted(job).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Build completion notification handler failed.", {
@@ -262,6 +269,10 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
       }
     },
   );
+  const forkCompletionNotifications = (settledJobs: ReadonlyArray<Job>) =>
+    settledJobs.length === 0 || !options?.onBuildCompleted
+      ? Effect.void
+      : emitCompletionNotifications(settledJobs).pipe(Effect.forkIn(scope), Effect.asVoid);
 
   const applyReport = (
     input: Report,
@@ -402,51 +413,71 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     if (swept.newlySettled.length > 0) newlySettled.push(...swept.newlySettled);
     if (swept.changed || changed) notify(nowMs);
     yield* persistHistory();
-    yield* emitCompletionNotifications(newlySettled);
-    return nowMs;
+    return { nowMs, newlySettled: claimNotifications(newlySettled) };
   });
 
   const getStatus = Effect.fn("BuildProgressService.getStatus")(function* () {
-    return snapshot(yield* refresh());
-  }, gate.withPermit);
+    const result = yield* gate.withPermit(
+      Effect.gen(function* () {
+        const { nowMs, newlySettled } = yield* refresh();
+        return { value: snapshot(nowMs), newlySettled };
+      }),
+    );
+    yield* forkCompletionNotifications(result.newlySettled);
+    return result.value;
+  });
 
   const findJob = Effect.fn("BuildProgressService.findJob")(function* (jobId: string) {
-    const nowMs = yield* refresh();
-    const active = jobs.get(jobId);
-    if (active !== undefined) {
-      return estimate(active, nowMs);
-    }
-    const historical = completedHistory.find((entry) => entry.jobId === jobId);
-    return historical !== undefined ? estimate(historical, nowMs) : null;
-  }, gate.withPermit);
+    const result = yield* gate.withPermit(
+      Effect.gen(function* () {
+        const { nowMs, newlySettled } = yield* refresh();
+        const job = jobs.get(jobId) ?? completedHistory.find((entry) => entry.jobId === jobId);
+        return { value: job === undefined ? null : estimate(job, nowMs), newlySettled };
+      }),
+    );
+    yield* forkCompletionNotifications(result.newlySettled);
+    return result.value;
+  });
 
   const report = Effect.fn("BuildProgressService.report")(function* (input: Report) {
-    const nowMs = yield* wallClock;
-    advanceClock(nowMs);
-    const previous = jobs.get(input.jobId);
-    const applied = applyReport(input, nowMs);
-    if (jobs.get(applied.job.jobId) !== previous) notify(nowMs);
-    if (previous === undefined && jobs.size === 1) yield* Queue.offer(wake, undefined);
-    yield* persistHistory();
-    if (applied.newlySettled) {
-      yield* emitCompletionNotifications([applied.job]);
-    }
-    return { ...snapshot(nowMs), job: estimate(applied.job, nowMs) };
-  }, gate.withPermit);
+    const result = yield* gate.withPermit(
+      Effect.gen(function* () {
+        const nowMs = yield* wallClock;
+        advanceClock(nowMs);
+        const previous = jobs.get(input.jobId);
+        const applied = applyReport(input, nowMs);
+        if (jobs.get(applied.job.jobId) !== previous) notify(nowMs);
+        if (previous === undefined && jobs.size === 1) yield* Queue.offer(wake, undefined);
+        yield* persistHistory();
+        return {
+          value: { ...snapshot(nowMs), job: estimate(applied.job, nowMs) },
+          newlySettled: claimNotifications(applied.newlySettled ? [applied.job] : []),
+        };
+      }),
+    );
+    yield* forkCompletionNotifications(result.newlySettled);
+    return result.value;
+  });
 
   const dismiss = Effect.fn("BuildProgressService.dismiss")(function* (jobId: string) {
-    const nowMs = yield* refresh();
-    const job = jobs.get(jobId);
-    const removed = job !== undefined && job.status !== "running";
-    if (removed) {
-      jobs.delete(jobId);
-      dismissed.set(jobId, nowMs);
-      historyDirty = true;
-      notify(nowMs);
-      yield* persistHistory();
-    }
-    return { ...snapshot(nowMs), removed };
-  }, gate.withPermit);
+    const result = yield* gate.withPermit(
+      Effect.gen(function* () {
+        const { nowMs, newlySettled } = yield* refresh();
+        const job = jobs.get(jobId);
+        const removed = job !== undefined && job.status !== "running";
+        if (removed) {
+          jobs.delete(jobId);
+          dismissed.set(jobId, nowMs);
+          historyDirty = true;
+          notify(nowMs);
+          yield* persistHistory();
+        }
+        return { value: { ...snapshot(nowMs), removed }, newlySettled };
+      }),
+    );
+    yield* forkCompletionNotifications(result.newlySettled);
+    return result.value;
+  });
 
   const removeRunning = Effect.fn("BuildProgressService.removeRunning")(function* (jobId: string) {
     if (jobs.get(jobId)?.status !== "running") return;
@@ -508,7 +539,8 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     );
   }
 
-  yield* refresh();
+  const initialRefresh = yield* refresh();
+  yield* forkCompletionNotifications(initialRefresh.newlySettled);
   yield* Effect.gen(function* () {
     if (jobs.size > 0 || (historyFile !== undefined && historyDirty)) {
       yield* Queue.take(wake).pipe(
@@ -517,7 +549,8 @@ export const make = Effect.fn("BuildProgressService.make")(function* (
     } else {
       yield* Queue.take(wake);
     }
-    yield* gate.withPermit(refresh().pipe(Effect.annotateSpans(backgroundSpan)));
+    const refreshed = yield* gate.withPermit(refresh().pipe(Effect.annotateSpans(backgroundSpan)));
+    yield* forkCompletionNotifications(refreshed.newlySettled);
   }).pipe(Effect.forever, Effect.forkScoped);
   return BuildProgressService.of({
     getStatus: getStatus(),

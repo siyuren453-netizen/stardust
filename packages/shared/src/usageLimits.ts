@@ -508,9 +508,19 @@ export function magpieQuotaSummary(source: {
   // Only Magpie's aggregate is public copy. Other account labels can contain login identities.
   const magpie =
     aggregate?.id === "magpie-codex" && aggregate.providerInstanceId === "codex"
-      ? /^(Magpie 智能)换号 · (\d+\/\d+ 个账号有额度(?: · \d+ 个未更新)?)$/u.exec(aggregate.label)
+      ? /^(Magpie 智能)换号 · ((\d+)\/(\d+) 个账号有额度(?: · (\d+) 个未更新)?)$/u.exec(
+          aggregate.label,
+        )
       : null;
-  return magpie ? { name: magpie[1]!, summary: magpie[2]! } : null;
+  return magpie
+    ? {
+        name: magpie[1]!,
+        summary: magpie[2]!,
+        availableCount: Number(magpie[3]),
+        totalCount: Number(magpie[4]),
+        pendingCount: Number(magpie[5] ?? 0),
+      }
+    : null;
 }
 
 export function workBuddyQuotaAccount<

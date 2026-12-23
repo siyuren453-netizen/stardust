@@ -204,5 +204,30 @@ describe("mailButlerClient", () => {
         body: expect.stringContaining('"mode":"machine"'),
       }),
     );
+    const other = { httpBaseUrl: "http://other-mail.test" };
+    const controller = new AbortController();
+    await translateMailDetail(other, detail, "en", controller.signal);
+    expect(fetchCustomApi.mock.calls[2]?.[0].signal).toBe(controller.signal);
+    expect(fetchCustomApi).toHaveBeenCalledTimes(4);
+    expect(fetchCustomApi.mock.calls[2]?.[0].body).toContain('"targetLang":"en"');
+    await translateMailDetail(other, detail);
+    await translateMailDetail(connection, detail, "en");
+    expect(fetchCustomApi).toHaveBeenCalledTimes(8);
+    const cancelled = new AbortController();
+    const one = { ...detail, subject: "", uid: "retry" };
+    const pending = Promise.withResolvers<Response>();
+    fetchCustomApi.mockReturnValueOnce(pending.promise);
+    const old = translateMailDetail(connection, one, "en", cancelled.signal);
+    cancelled.abort();
+    const retry = translateMailDetail(connection, one, "en");
+    pending.resolve(Response.json({ ok: true, translatedText: "stale" }));
+    await expect(old).rejects.toMatchObject({ name: "AbortError" });
+    await expect(retry).resolves.toMatchObject({ fullTranslated: "中文译文" });
+    for (let index = 0; index < 49; index++) {
+      await translateMailDetail(connection, { ...one, uid: String(index) }, "en");
+    }
+    expect(await translateMailDetail(connection, one, "en")).toBe(await retry);
+    await translateMailDetail(connection, { ...one, uid: "newest" }, "en");
+    expect(await translateMailDetail(connection, one, "en")).not.toBe(await retry);
   });
 });

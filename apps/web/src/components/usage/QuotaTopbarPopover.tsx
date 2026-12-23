@@ -890,6 +890,7 @@ export interface QuotaTopbarPopoverProps {
   readonly onPreferences: (preferences: QuotaPreferences) => void;
   readonly onRefresh: (automatic: boolean) => void;
   readonly refreshing: boolean;
+  readonly refreshFailed: boolean;
   readonly onUsage: () => void;
   readonly onClose: () => void;
   readonly current: { readonly environmentId: string; readonly instanceId: string } | null;
@@ -910,6 +911,7 @@ export function QuotaTopbarPopover({
   onPreferences,
   onRefresh,
   refreshing,
+  refreshFailed,
   onUsage,
   onClose,
   current,
@@ -1010,7 +1012,7 @@ export function QuotaTopbarPopover({
   const latestCheckedMs = latestCheckedTimestamp(
     displayAccounts.filter((account) => account.id !== CODEX_QUOTA_POOL_ID),
   );
-  const retry = httpCards.some((card) => card.stale || card.error);
+  const retry = refreshFailed || httpCards.some((card) => card.stale || card.error);
   const relativeUpdated = retry ? "" : formatRelativeRefreshLabel(latestCheckedMs, now, gt);
 
   return (
@@ -1055,6 +1057,7 @@ export function QuotaTopbarPopover({
             <span className={styles["quota-counter"]}>{pins.length} / 4</span>
           ) : (
             <div className={styles["qh-head-right"]}>
+              {refreshing ? <span className={styles["qh-sub"]}>{text("Refreshing…")}</span> : null}
               {relativeUpdated ? <span className={styles["qh-sub"]}>{relativeUpdated}</span> : null}
               <Button
                 variant="ghost-muted"
@@ -1072,6 +1075,17 @@ export function QuotaTopbarPopover({
             </div>
           )}
         </div>
+
+        {view !== "settings" && refreshFailed ? (
+          <button
+            type="button"
+            role="status"
+            className="mt-2 w-full rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-left text-xs text-destructive hover:bg-destructive/15"
+            onClick={() => onRefresh(false)}
+          >
+            {text("Quota refresh failed; keeping previous data.")}
+          </button>
+        ) : null}
 
         {view === "settings" ? (
           <QuotaSettingsPanel
@@ -1608,6 +1622,11 @@ export function SidebarQuotaSummaryPopover({
           <span className={styles["quota-counter"]}>{pins.length} / 4</span>
         ) : (
           <div className="flex shrink-0 items-center gap-1.5">
+            {refreshing ? (
+              <span className="text-2xs text-muted-foreground" role="status">
+                {text("Refreshing…")}
+              </span>
+            ) : null}
             {updatedLabel ? (
               <span className="truncate text-2xs text-muted-foreground tabular-nums">
                 {updatedLabel}
@@ -1652,9 +1671,14 @@ export function SidebarQuotaSummaryPopover({
       ) : (
         <>
           {refreshFailed ? (
-            <p role="status" className="mt-2 text-xs text-muted-foreground">
+            <button
+              type="button"
+              role="status"
+              className="mt-2 w-full rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-left text-xs text-destructive hover:bg-destructive/15"
+              onClick={() => onRefresh(false)}
+            >
               {text("Quota refresh failed; keeping previous data.")}
-            </p>
+            </button>
           ) : null}
           <div className="mt-2 flex max-h-80 flex-col divide-y divide-border overflow-x-hidden overflow-y-auto pr-0.5">
             {hasPopoverCards ? (

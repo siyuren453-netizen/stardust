@@ -17,13 +17,23 @@ const state = vi.hoisted(() => ({
   refresh: vi.fn(),
   width: 390,
   press: undefined as (() => void) | undefined,
+  pressQuota: undefined as (() => void) | undefined,
+  dispatch: vi.fn(),
 }));
 function Box({ children, testID }: { children?: ReactNode; testID?: string }) {
   return <div data-testid={testID}>{children}</div>;
 }
 vi.mock("react-native", () => ({
   View: Box,
-  Pressable: Box,
+  Pressable: (props: {
+    children?: ReactNode;
+    testID?: string;
+    accessibilityHint?: string;
+    onPress?: () => void;
+  }) => {
+    if (props.accessibilityHint?.includes("17 accounts")) state.pressQuota = props.onPress;
+    return <Box {...props} />;
+  },
   StyleSheet: { hairlineWidth: 0.5, create: (v: unknown) => v },
 }));
 vi.mock("react-native-reanimated", () => ({
@@ -33,10 +43,11 @@ vi.mock("react-native-reanimated", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("react-native-svg", () => ({ default: () => null, Path: () => null, Circle: () => null }));
-vi.mock("expo-haptics", () => ({}));
+vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@react-navigation/native", () => ({
   useRoute: () => ({ params: state.params }),
-  useNavigation: () => ({}),
+  useNavigation: () => ({ dispatch: state.dispatch }),
+  StackActions: { push: (page: string, params: unknown) => ({ page, params }) },
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.hosts }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
@@ -241,12 +252,19 @@ it("shows one Codex pool with real account counts and guard alerts", () => {
     const html = renderToStaticMarkup(<UsageRouteScreen workspace />);
     expect(html.match(/usage-v3-card-/g)).toHaveLength(1);
     expect(html).toContain("17 accounts, 14 available");
+    state.pressQuota!();
+    expect(state.dispatch).toHaveBeenCalledWith({
+      page: "SettingsUsageAccount",
+      params: expect.objectContaining({ quotaSourceKey: "mac:pool" }),
+    });
     expect(html).toContain("Weekly quota used up: 2");
     expect(html).toContain("Guard disconnected: 1");
     expect(html).not.toContain("Magpie");
     expect(html).toContain("69%");
     expect(html).toContain("66%");
   } finally {
+    state.pressQuota = undefined;
+    state.dispatch.mockClear();
     state.accountQuery.mockReset();
     state.hosts.clear();
   }

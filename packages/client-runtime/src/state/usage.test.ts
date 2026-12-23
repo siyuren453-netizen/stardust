@@ -11,7 +11,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import { clearUsageLimitsRefreshCooldown, refreshUsage, refreshUsageLimits } from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -210,5 +210,29 @@ describe("limits refresh cooldown", () => {
     expect(await first).toBe("old limits");
     expect(await manual).toBe("old limits");
     expect(newCheck).not.toHaveBeenCalled();
+  });
+
+  it("uses a short backoff for rejected and settled command failures", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    try {
+      const rejectedId = EnvironmentId.make("limits-rejected");
+      await expect(
+        refreshUsageLimits(rejectedId, async () => Promise.reject(new Error("offline"))),
+      ).rejects.toThrow("offline");
+      const rejectedRefresh = vi.fn(async () => "recovered");
+      expect(await refreshUsageLimits(rejectedId, rejectedRefresh, true)).toBeUndefined();
+      vi.setSystemTime(30_001);
+      expect(await refreshUsageLimits(rejectedId, rejectedRefresh, true)).toBe("recovered");
+
+      const failureId = EnvironmentId.make("limits-settled-failure");
+      await refreshUsageLimits(failureId, async () => ({ _tag: "Failure" as const }));
+      const failureRefresh = vi.fn(async () => "recovered");
+      expect(await refreshUsageLimits(failureId, failureRefresh, true)).toBeUndefined();
+      clearUsageLimitsRefreshCooldown(failureId);
+      expect(await refreshUsageLimits(failureId, failureRefresh, true)).toBe("recovered");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

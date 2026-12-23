@@ -1,6 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Pushing a verified build artifact to the transfer box reads the local artifact file safely via Node fs APIs.
-import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
+import type * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as NodeStream from "@effect/platform-node/NodeStream";
@@ -20,8 +19,9 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { authenticateRawRouteWithScope } from "../http.ts";
 import * as BuildProgress from "./buildProgressService.ts";
-import { validateAndResolveHostPath } from "./fileTransferHostFs.ts";
 import * as FileTransferService from "./fileTransferService.ts";
+import { resolveDownloadableHostFile } from "./fileTransferHostFsTransfer.ts";
+import { isProtectedSystemPath } from "./fileTransferHostFsSecurity.ts";
 
 const BASE = "/api/custom/build-progress";
 const decodeReport = Schema.decodeUnknownEffect(BuildProgressReport);
@@ -39,30 +39,10 @@ const authErrors = {
   EnvironmentScopeRequiredError: () => requestError(403, "forbidden", "当前会话权限不足。"),
 };
 
-const BLOCKED_POSIX_PREFIXES = ["/etc", "/proc", "/sys", "/dev", "/boot", "/root"] as const;
-const BLOCKED_WINDOWS_PREFIXES = [
-  "\\windows\\",
-  "\\system volume information\\",
-  "\\$recycle.bin\\",
-] as const;
-
-function isProtectedSystemArtifactPath(realPath: string, platform: NodeJS.Platform): boolean {
-  if (platform === "win32") {
-    const normalized = realPath.replace(/\//gu, "\\").toLowerCase();
-    const withoutDrive = /^[a-z]:/u.test(normalized) ? normalized.slice(2) : normalized;
-    const withTrailing = `${withoutDrive}\\`;
-    return BLOCKED_WINDOWS_PREFIXES.some((prefix) => withTrailing.startsWith(prefix));
-  }
-  const normalized = realPath.replace(/\\/gu, "/").toLowerCase();
-  return BLOCKED_POSIX_PREFIXES.some(
-    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
-  );
-}
-
 type ArtifactCheckResult =
   | {
       readonly ok: true;
-      readonly realPath: string;
+      readonly handle: NodeFSP.FileHandle;
       readonly fileName: string;
       readonly sizeBytes: number;
     }
@@ -87,90 +67,49 @@ async function verifySafeBuildArtifactFile(
       error: "构建产物路径必须为本机绝对路径。",
     };
   }
-  const validated = validateAndResolveHostPath(rawArtifactPath, platform);
-  if (!validated.ok) {
+  const isProtectedArtifact = (filePath: string) => {
+    const normalized = pathMod.resolve(filePath).toLowerCase();
+    return (
+      isProtectedSystemPath(filePath, platform, "write") ||
+      (platform !== "win32" && (normalized === "/root" || normalized.startsWith("/root/"))) ||
+      normalized.split(pathMod.sep).some((part) => part === ".ssh" || part === ".t3")
+    );
+  };
+  const forbidden = {
+    ok: false as const,
+    status: 403,
+    errorCode: "forbidden_path",
+    error: "出于安全限制，禁止推送受保护目录中的文件。",
+  };
+  if (isProtectedArtifact(rawArtifactPath)) return forbidden;
+  const resolved = await resolveDownloadableHostFile(rawArtifactPath, platform);
+  if (!resolved.ok) {
+    const status =
+      resolved.error._tag === "HostFsNotFoundError"
+        ? 404
+        : resolved.error._tag === "HostFsForbiddenError"
+          ? resolved.error.message.includes("符号链接")
+            ? 400
+            : 403
+          : 400;
     return {
       ok: false,
-      status: 400,
-      errorCode: "invalid_artifact_path",
-      error: validated.message,
+      status,
+      errorCode:
+        resolved.error._tag === "HostFsForbiddenError"
+          ? resolved.error.message.includes("符号链接")
+            ? "symlink_not_allowed"
+            : "forbidden_path"
+          : "invalid_artifact_path",
+      error: resolved.error.message,
     };
   }
-
-  let lstat: NodeFS.Stats;
-  try {
-    lstat = await NodeFSP.lstat(validated.path);
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? String((error as { readonly code?: unknown }).code ?? "")
-        : "";
-    if (code === "ENOENT") {
-      return {
-        ok: false,
-        status: 404,
-        errorCode: "artifact_not_found",
-        error: "构建产物文件不存在或已被清理。",
-      };
-    }
-    return {
-      ok: false,
-      status: 403,
-      errorCode: "artifact_unreadable",
-      error: "无法读取构建产物文件。",
-    };
+  if (isProtectedArtifact(resolved.filePath)) {
+    await resolved.handle.close();
+    return forbidden;
   }
-
-  if (lstat.isSymbolicLink()) {
-    return {
-      ok: false,
-      status: 400,
-      errorCode: "symlink_not_allowed",
-      error: "出于安全限制，不允许将符号链接推送到中转箱。",
-    };
-  }
-  if (!lstat.isFile()) {
-    return {
-      ok: false,
-      status: 400,
-      errorCode: "invalid_artifact_path",
-      error: "构建产物路径必须是普通文件。",
-    };
-  }
-
-  let realPath: string;
-  try {
-    realPath = await NodeFSP.realpath(validated.path);
-  } catch {
-    return {
-      ok: false,
-      status: 404,
-      errorCode: "artifact_not_found",
-      error: "无法定位构建产物真实路径。",
-    };
-  }
-
-  if (isProtectedSystemArtifactPath(realPath, platform)) {
-    return {
-      ok: false,
-      status: 403,
-      errorCode: "forbidden_path",
-      error: "出于安全限制，禁止推送系统受保护目录中的文件。",
-    };
-  }
-
-  try {
-    await NodeFSP.access(realPath, NodeFS.constants.R_OK);
-  } catch {
-    return {
-      ok: false,
-      status: 403,
-      errorCode: "artifact_unreadable",
-      error: "没有权限读取构建产物文件。",
-    };
-  }
-
-  if (lstat.size > maxBytes) {
+  if (resolved.sizeBytes > maxBytes) {
+    await resolved.handle.close().catch(() => undefined);
     return {
       ok: false,
       status: 413,
@@ -181,9 +120,9 @@ async function verifySafeBuildArtifactFile(
 
   return {
     ok: true,
-    realPath,
-    fileName: pathMod.basename(realPath) || "artifact",
-    sizeBytes: lstat.size,
+    handle: resolved.handle,
+    fileName: resolved.fileName,
+    sizeBytes: resolved.sizeBytes,
   };
 }
 
@@ -242,19 +181,21 @@ const handlePushTransfer = Effect.gen(function* () {
 
   const readStream = NodeStream.fromReadable<Uint8Array>({
     evaluate: () =>
-      NodeFS.createReadStream(verified.realPath, {
+      verified.handle.createReadStream({
         autoClose: true,
         highWaterMark: 256 * 1024,
       }),
     closeOnDone: true,
   });
 
-  const saved = yield* fileTransfer.uploadFileStream({
-    name: verified.fileName,
-    sourceClient: platform === "win32" ? "windows-desktop" : "desktop",
-    expectedBytes: verified.sizeBytes,
-    stream: readStream,
-  });
+  const saved = yield* fileTransfer
+    .uploadFileStream({
+      name: verified.fileName,
+      sourceClient: platform === "win32" ? "windows-desktop" : "desktop",
+      expectedBytes: verified.sizeBytes,
+      stream: readStream,
+    })
+    .pipe(Effect.ensuring(Effect.promise(() => verified.handle.close().catch(() => undefined))));
 
   return json({ ok: true, item: saved.item, version: saved.version });
 }).pipe(

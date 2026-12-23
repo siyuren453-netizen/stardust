@@ -8,6 +8,7 @@ export interface WorkspacePageBarProps {
   readonly actions?: readonly AppBarAction[];
   readonly menus?: readonly AppBarMenu[];
   readonly onBack?: (() => void) | undefined;
+  readonly guardBack?: boolean | undefined;
   readonly iosTitleContent?: ReactNode;
   readonly titleContent?: ReactNode;
   readonly optionsVersion?: unknown;
@@ -21,6 +22,7 @@ export function WorkspacePageBar(props: WorkspacePageBarProps) {
       actions={props.actions}
       menus={props.menus}
       onBack={props.onBack}
+      guardBack={props.guardBack}
       iosTitleContent={props.iosTitleContent ?? props.titleContent}
       optionsVersion={props.optionsVersion}
     />

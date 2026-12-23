@@ -40,6 +40,7 @@ const ACTION_END_INSET = 4;
 export interface WorkspaceAppBarProps {
   readonly title: string;
   readonly titleContent?: ReactNode;
+  readonly onBack?: () => void;
   /** Shown in the right-edge action slots on tabs without native search. */
   readonly actions?: ReadonlyArray<AppBarAction>;
   readonly search?: {
@@ -157,6 +158,13 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: b
       : tint
     : "transparent";
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
+  const backButton = props.onBack ? (
+    <AndroidHeaderIconButton
+      accessibilityLabel={gt("Navigate up")}
+      icon="arrow.left"
+      onPress={props.onBack}
+    />
+  ) : undefined;
   const trailingActions =
     !searching && props.actions?.length
       ? props.actions.filter((action) => !action.overflowOnly).slice(0, filter || search ? 1 : 2)
@@ -270,12 +278,21 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps & { readonly hosted?: b
                   actionIconContentColor: tint,
                 }}
               >
+                {backButton ? (
+                  <TopAppBar.NavigationIcon>
+                    <RNHostView matchContents>{backButton}</RNHostView>
+                  </TopAppBar.NavigationIcon>
+                ) : null}
                 <TopAppBar.Title>{barTitle}</TopAppBar.Title>
                 <TopAppBar.Actions>{nativeActions}</TopAppBar.Actions>
               </TopAppBar>
             </NativeThemeHost>
           ) : (
-            <NativeAppBar title={barTitle} nativeActions={nativeActions} />
+            <NativeAppBar
+              title={barTitle}
+              navigationIcon={backButton}
+              nativeActions={nativeActions}
+            />
           )}
           {filter ? (
             <View

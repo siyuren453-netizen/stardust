@@ -10,7 +10,7 @@ vi.mock("expo-haptics", () => ({
   impactAsync: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
+  Platform: { OS: process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios" },
   Pressable: (props: {
     testID?: string;
     accessibilityLabel?: string;
@@ -147,7 +147,14 @@ describe("PendingApprovalCard", () => {
       expect(container.querySelector("[data-number-of-lines]")).toBeNull();
       expect(container.querySelector('[data-testid="nested-scroll"]')).toBeNull();
       const decline = declines.querySelector("button")!;
-      expect(decline.style.minHeight).toBe("44px");
+      const primary = allows.querySelector<HTMLButtonElement>(
+        '[data-testid="approval-btn-accept"]',
+      )!;
+      expect(primary.style.backgroundColor).toBe("rgb(0, 122, 255)");
+      expect(primary.querySelector("span")?.style.color).toBe("rgb(255, 255, 255)");
+      expect(decline.style.minHeight).toBe(
+        process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "48px" : "44px",
+      );
       expect(decline.querySelector("span")?.style.color).toBe("rgb(215, 0, 21)");
       act(() => decline.click());
       expect(onRespond).toHaveBeenCalledWith(RuntimeRequestId.make("req-1"), "decline");

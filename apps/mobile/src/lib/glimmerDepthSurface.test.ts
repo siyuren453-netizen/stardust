@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { getGlimmerDepthTokens } from "./glimmerDepthSurface";
-import type { MobileThemeVariables } from "./mobileTheme";
+import {
+  getMobileThemeVariables,
+  themeColorContrastRatio,
+  type MobileThemeVariables,
+} from "./mobileTheme";
 
 const paperVariables = {
   "--color-screen": "#fbf9f4",
@@ -43,8 +47,22 @@ describe("getGlimmerDepthTokens", () => {
     expect(tokens.selectedBg).toBe("#d8e1ee");
   });
 
+  it.each(["light", "dark"] as const)(
+    "keeps white on Apple blue and adjusts on pale yellow in %s",
+    (mode) => {
+      const vars = getMobileThemeVariables("rainy-window", mode);
+      const tokens = getGlimmerDepthTokens(mode, vars);
+      expect(tokens.accent.toUpperCase()).toBe(mode === "light" ? "#007AFF" : "#3B82F6");
+      expect(tokens.accentFg.toUpperCase()).toBe("#FFFFFF");
+      const yellow = getGlimmerDepthTokens(mode, { ...vars, "--color-primary": "#FFEF88" });
+      expect(themeColorContrastRatio(yellow.accent, yellow.accentFg)).toBeGreaterThanOrEqual(3);
+    },
+  );
+
   it("keeps the built-in Glimmer palette when no variables are supplied", () => {
     expect(getGlimmerDepthTokens("dark").bg).toBe("#0B0E14");
+    expect(getGlimmerDepthTokens("dark").accentFg).toBe("#FFFFFF");
     expect(getGlimmerDepthTokens("light").accent).toBe("#007AFF");
+    expect(getGlimmerDepthTokens("light").accentFg).toBe("#FFFFFF");
   });
 });

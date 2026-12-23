@@ -730,12 +730,15 @@ export function buildThreadQuotaOverview(input: {
       : "unavailable";
   const pillLabel =
     activeCard && activeCard.headlinePercent !== null
-      ? `额度 ${activeCard.headlinePercent}%`
+      ? t("Allowance {percent}%", { percent: activeCard.headlinePercent })
       : activeCard?.statusText
-        ? `额度 · ${activeCard.statusText}`
+        ? t("Allowance · {status}", { status: activeCard.statusText })
         : fallbackCard && fallbackCard.headlinePercent !== null
-          ? `额度 ${fallbackCard.shortLabel} ${fallbackCard.headlinePercent}%`
-          : "额度";
+          ? t("Allowance {label} {percent}%", {
+              label: fallbackCard.shortLabel,
+              percent: fallbackCard.headlinePercent,
+            })
+          : t("Allowance");
 
   return {
     activeCard,

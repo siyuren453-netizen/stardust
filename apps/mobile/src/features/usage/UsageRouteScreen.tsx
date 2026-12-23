@@ -42,7 +42,7 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import * as Haptics from "expo-haptics";
 import { use, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, View, type ScrollViewInstance } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 
@@ -155,6 +155,7 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const [providerFilter, setProviderFilter] = useState<string>("all");
   const initialView: UsageView =
     props.tabParam === "usage" || props.tabParam === "cost"
@@ -461,6 +462,7 @@ function UsageScreen(props: {
       />
       {headerOnly ? null : (
         <ScrollView
+          ref={scrollRef}
           style={scrollInsets}
           contentInsetAdjustmentBehavior="automatic"
           maxContentWidth={null}
@@ -531,6 +533,14 @@ function UsageScreen(props: {
                   }
                 >
                   <UsageLimitsSection
+                    onReveal={(card) => {
+                      const scroll = scrollRef.current;
+                      const content = scroll?.getInnerViewRef();
+                      if (scroll && content)
+                        card.measureLayout(content, (_, y) =>
+                          scroll.scrollTo({ y, animated: true }),
+                        );
+                    }}
                     now={limits.now}
                     failedLabels={limits.failedLabels}
                     selectedEnvironmentIds={effectiveEnvironmentIds}

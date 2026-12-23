@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import type {
   ProviderUsageAccessStatus,
   ServerProvider,
@@ -120,6 +121,10 @@ const CODEX_POOL_ZH_CN = {
   "Updated at {time}": "更新于 {time}",
   "Pull or tap to refresh live limits": "下拉或点右侧按钮刷新实时额度",
   "Refresh failed": "刷新失败，显示上次数据",
+  "Allowance {percent}%": "额度 {percent}%",
+  "Allowance · {status}": "额度 · {status}",
+  "Allowance {label} {percent}%": "额度 {label} {percent}%",
+  Allowance: "额度",
 } as const satisfies Record<string, string>;
 
 export type CodexQuotaPoolCopyKey = keyof typeof CODEX_POOL_ZH_CN;
@@ -154,12 +159,15 @@ export function useCodexQuotaPoolText(): CodexQuotaPoolTranslator {
   const locale = useLocale();
   const zh = isChineseLocale(locale);
   const resolve = useMessages();
-  return (key, values) => {
-    if (key === "Codex account pool") return resolve(msg("Codex account pool"));
-    if (key === "Running low") return resolve(msg("Running low"));
-    if (key === "Almost out") return resolve(msg("Almost out"));
-    return codexQuotaPoolText(key, values, zh ? "zh-CN" : "en");
-  };
+  return useCallback<CodexQuotaPoolTranslator>(
+    (key, values) => {
+      if (key === "Codex account pool") return resolve(msg("Codex account pool"));
+      if (key === "Running low") return resolve(msg("Running low"));
+      if (key === "Almost out") return resolve(msg("Almost out"));
+      return codexQuotaPoolText(key, values, zh ? "zh-CN" : "en");
+    },
+    [resolve, zh],
+  );
 }
 
 export function formatCodexResetDuration(ms: number, t: CodexQuotaPoolTranslator): string {

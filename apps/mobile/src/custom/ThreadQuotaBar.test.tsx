@@ -98,6 +98,8 @@ vi.mock("../features/usage/usageLimitsRefresh", () => ({
   limitsRefreshFailuresAtom: () => failures,
   refreshEnvironmentLimits: vi.fn().mockResolvedValue(true),
 }));
+const screen = vi.hoisted(() => ({ active: true }));
+vi.mock("../lib/useTabScreenActive", () => ({ useTabScreenActive: () => screen.active }));
 vi.mock("../lib/clock", () => ({
   useNowMinuteMs: () => Date.parse("2026-12-09T12:00:00.000Z"),
 }));
@@ -135,10 +137,34 @@ vi.mock("../components/ui/SheetHeader", () => ({
 import { refreshEnvironmentLimits } from "../features/usage/usageLimitsRefresh";
 import * as mobileClock from "../lib/clock";
 import { makeMagpieQuotaFixture } from "../test-fixtures";
-import { ThreadQuotaPill } from "./ThreadQuotaPill";
+import { ThreadQuotaPill, useThreadQuotaOverview } from "./ThreadQuotaPill";
 import { ThreadQuotaBar } from "./ThreadQuotaBar";
 
 describe("ThreadQuotaBar", () => {
+  it("reuses the same overview across unrelated updates and pauses ticks on hidden pages", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using clock = vi.spyOn(mobileClock, "useNowMinuteMs");
+    const root = createRoot(document.createElement("div"));
+    const values: ReturnType<typeof useThreadQuotaOverview>[] = [];
+    function Probe({ label }: { label: string }) {
+      const overview = useThreadQuotaOverview({ serverConfig: null, activeSelection: null });
+      values.push(overview);
+      return <span>{label}</span>;
+    }
+    try {
+      act(() => root.render(<Probe label="active" />));
+      expect(clock).toHaveBeenLastCalledWith(true);
+      screen.active = false;
+      act(() => root.render(<Probe label="hidden" />));
+      expect(clock).toHaveBeenLastCalledWith(false);
+      expect(values).toHaveLength(2);
+      expect(values[1]).toBe(values[0]);
+    } finally {
+      act(() => root.unmount());
+      screen.active = true;
+      vi.unstubAllGlobals();
+    }
+  });
   it("opens native quota details without host limits, handles dismissal and switches models", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");

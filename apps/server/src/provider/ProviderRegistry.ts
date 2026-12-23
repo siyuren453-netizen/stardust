@@ -899,7 +899,11 @@ export const layer = Layer.effect(
       const instances = yield* instanceRegistry.listInstances;
       yield* Effect.forEach(
         instances,
-        (instance) => instance.snapshot.refreshUsage?.pipe(Effect.ignoreCause) ?? Effect.void,
+        (instance) =>
+          instance.snapshot.refreshUsage?.pipe(
+            Effect.timeout("38 seconds"),
+            Effect.ignoreCause({ log: true }),
+          ) ?? Effect.void,
         { concurrency: "unbounded", discard: true },
       );
       return yield* Ref.get(providersRef);

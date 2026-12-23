@@ -273,7 +273,7 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
   const primaryTabs = enabled.slice(0, PRIMARY_TAB_COUNT);
   const selectTab = useSelectWorkspaceTab();
   const usageInBar = primaryTabs.includes("usage");
-  const mailUnread = useMailButlerUnreadCount(screenActive);
+  const mailUnread = useMailButlerUnreadCount(screenActive && enabled.includes("mail"));
   const openUsage = () =>
     usageInBar ? selectTab("usage") : pushSettings(navigation, "SettingsUsage");
   const usageLabel = gt("Quota", { $context: "navigation tab, provider usage limits" });

@@ -8171,22 +8171,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const userMessages = projection.messages.filter((message) => message.role === "user");
     // The recent runs of a compacted thread can hold only a `/compact` while an older prompt
     // exists, so when every loaded prompt is one, every user message is checked.
-    const onlyMaintenanceHistory = [
+    const loadedUserItems = [
       ...userMessages,
       ...projection.turnItems.flatMap((item) => (item.type === "user_message" ? [item] : [])),
-    ].every(isNativeMaintenanceCommand)
-      ? projectionStore
-          .getThreadRecords(command.threadId, ["messages"], { messageRoles: ["user"] })
-          .pipe(
-            // A thread this command creates has no stored messages yet.
-            Effect.catchTags({
-              ProjectionStoreThreadNotFoundError: () => Effect.succeed({ messages: [] }),
-            }),
-            Effect.map(({ messages }) => [...messages, ...userMessages]),
-            Effect.map((all) => all.length > 0 && all.every(isNativeMaintenanceCommand)),
-            mapDispatchError(command),
-          )
-      : Effect.succeed(false);
+    ];
+    const emittedEvents = yield* Ref.get(events);
+    const onlyMaintenanceHistory =
+      emittedEvents.some((event) => event.type === "thread.created") || loadedUserItems.length === 0
+        ? Effect.succeed(false)
+        : loadedUserItems.every(isNativeMaintenanceCommand)
+          ? projectionStore
+              .getThreadRecords(command.threadId, ["messages"], { messageRoles: ["user"] })
+              .pipe(
+                // A thread this command creates has no stored messages yet.
+                Effect.catchTags({
+                  ProjectionStoreThreadNotFoundError: () => Effect.succeed({ messages: [] }),
+                }),
+                Effect.map(({ messages }) => [...messages, ...userMessages]),
+                Effect.map((all) => all.length > 0 && all.every(isNativeMaintenanceCommand)),
+                mapDispatchError(command),
+              )
+          : Effect.succeed(false);
     // A thread named before its first message (for example by an MCP launch that tracks an issue)
     // keeps that name instead of a title generated from a terse prompt such as "work on this".
     const seedsUntitledThread =

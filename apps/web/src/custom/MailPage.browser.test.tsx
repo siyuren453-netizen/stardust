@@ -124,7 +124,11 @@ vi.mock(import("./mailButlerClient"), async (importOriginal) => ({
 import { render } from "../../test/render";
 import { testUiLocale } from "../../test/uiLocale";
 import { MailPage } from "./MailPage";
-import { applyMailButlerAction, getMailButlerMessages } from "./mailButlerClient";
+import {
+  applyMailButlerAction,
+  getMailButlerMessages,
+  translateMailDetail,
+} from "./mailButlerClient";
 
 describe("mail page", () => {
   it("loads messages, opens detail, shows the Claude warning and keeps controls safe", async () => {
@@ -141,6 +145,7 @@ describe("mail page", () => {
       expect.objectContaining({ action: "read" }),
     );
     expect(screen.getByRole("button", { name: "归档" })).toBeTruthy();
+    expect(screen.container.querySelector('option[value="archive"]')).toBeNull();
     expect(screen.getByText("sender@anthropic.com")).toBeTruthy();
     expect(
       screen.container.querySelector(
@@ -212,6 +217,19 @@ describe("mail page", () => {
     await userEvent.click(screen.getByRole("button", { name: "双语" }));
     expect(screen.getByText("Do not click")).toBeTruthy();
     expect(screen.getByText("不要点击")).toBeTruthy();
+  });
+
+  it("shows the translation service's failure reason", async () => {
+    vi.clearAllMocks();
+    vi.mocked(translateMailDetail).mockRejectedValueOnce(new Error("Translation quota exhausted"));
+    mailFixture.textBody = "Do not click";
+    mailFixture.htmlBody = null;
+    using _locale = testUiLocale("zh-CN");
+    await using screen = await render(<MailPage />);
+    await vi.waitFor(() => expect(screen.getByTestId("mail-row")).toBeTruthy());
+    await userEvent.click(screen.getByTestId("mail-row"));
+    await userEvent.click(screen.getByRole("button", { name: "翻译" }));
+    await vi.waitFor(() => expect(screen.getByText("Translation quota exhausted")).toBeTruthy());
   });
 
   it("switches to the other archive folder", async () => {

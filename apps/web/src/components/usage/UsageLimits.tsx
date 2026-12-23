@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { readUiLocale } from "~/i18n";
 import { quotaWindowLabel } from "./usageQuotaPresentation";
 import {
@@ -147,15 +147,23 @@ function WindowBar({
   readonly now: number;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
   const [barRef, paceMark] = usePaceMark(timeLeft);
-  const resetsIn = formatResetsIn(window, now);
+  const resetsIn = formatResetsIn(window, now, messages);
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now)
     : null;
-  const summary = `${quotaWindowLabel(window.label, readUiLocale() === "zh-CN")}: ${remaining}% left${timeLeft === null ? "" : `, ${timeLeft}% of the window left`}${resetsIn ? `, ${resetsIn}` : ""}`;
+  const remainingLabel =
+    timeLeft === null
+      ? messages("{remaining}% left", { remaining })
+      : messages("{remaining}% left · {timeLeft}% of the window left", {
+          remaining,
+          timeLeft,
+        });
+  const summary = `${quotaWindowLabel(window.label, readUiLocale() === "zh-CN")}: ${remainingLabel}${resetsIn ? `, ${resetsIn}` : ""}`;
 
   return (
     <SharedTooltipTrigger
@@ -230,7 +238,7 @@ export function LimitWindows({
   readonly now: number;
   readonly compact?: boolean;
 }) {
-  const uiText = useUiText();
+  const messages = useMessages();
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
   return (
     <div
@@ -242,7 +250,7 @@ export function LimitWindows({
     >
       {windows.map((window) => {
         const pace = paceOf(window, now);
-        const resetsIn = formatResetsIn(window, now);
+        const resetsIn = formatResetsIn(window, now, messages);
         return (
           <Fragment key={window.id}>
             <span className={"flex min-w-0 items-center gap-2 text-xs"}>
@@ -251,7 +259,7 @@ export function LimitWindows({
               </span>
               <span className={"ms-auto shrink-0 font-medium text-foreground tabular-nums"}>
                 {remainingPercent(window)}
-                {uiText("% left")}
+                {messages("{remaining}% left", { remaining: remainingPercent(window) })}
               </span>
             </span>
             <WindowBar color={color} window={window} now={now} />

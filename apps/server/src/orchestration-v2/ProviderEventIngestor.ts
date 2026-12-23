@@ -457,6 +457,33 @@ export const layer: Layer.Layer<
       return events;
     });
 
+    const refreshUsageAfterTerminal = Effect.fnUntraced(function* (
+      input: ProviderEventIngestInput,
+    ) {
+      if (input.event.type !== "turn.terminal") return;
+      const shouldRefreshFailed =
+        input.event.status === "failed" && input.event.failure.class === "usage_limit";
+      if (!shouldRefreshFailed && input.event.status !== "completed") return;
+      const instance = yield* instances.getInstance(input.providerInstanceId);
+      if (!instance?.snapshot.refreshUsage) return;
+      const snapshot = yield* instance.snapshot.getSnapshot;
+      const usage = snapshot.usageLimits;
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const shouldRefreshCompleted =
+        input.event.status === "completed" &&
+        (usage?.unavailable?.reason === "probeFailed" ||
+          usage?.windows.some(
+            (window) =>
+              window.usedPercent >= 100 ||
+              (window.resetsAt !== undefined && Date.parse(window.resetsAt) <= now),
+          ) === true);
+      if (!shouldRefreshFailed && !shouldRefreshCompleted) return;
+      yield* instance.snapshot.refreshUsage.pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(scope, { startImmediately: true }),
+      );
+    });
+
     const normalize: ProviderEventIngestorV2Shape["normalize"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
@@ -776,6 +803,7 @@ export const layer: Layer.Layer<
           function* (input) {
             const events = yield* normalize(input);
             if (events.length === 0) {
+              yield* refreshUsageAfterTerminal(input);
               return [];
             }
             const mapWriteError = (cause: unknown) =>
@@ -817,23 +845,7 @@ export const layer: Layer.Layer<
           },
           (effect, input) =>
             effect.pipe(
-              Effect.tap((storedEvents) =>
-                Effect.gen(function* () {
-                  if (
-                    storedEvents.length === 0 ||
-                    input.event.type !== "turn.terminal" ||
-                    input.event.status !== "failed" ||
-                    input.event.failure.class !== "usage_limit"
-                  )
-                    return;
-                  const instance = yield* instances.getInstance(input.providerInstanceId);
-                  if (!instance?.snapshot.refreshUsage) return;
-                  yield* instance.snapshot.refreshUsage.pipe(
-                    Effect.ignoreCause({ log: true }),
-                    Effect.forkIn(scope, { startImmediately: true }),
-                  );
-                }),
-              ),
+              Effect.tap(() => refreshUsageAfterTerminal(input)),
               Effect.flatMap((storedEvents) =>
                 Effect.gen(function* () {
                   if (input.event.type !== "app_thread.created") return storedEvents;

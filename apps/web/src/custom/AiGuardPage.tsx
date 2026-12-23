@@ -895,7 +895,7 @@ function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: st
               variant="ghost-muted"
               onClick={() => void c.manualRefresh()}
             >
-              <RefreshCwIcon className={state.refreshingQuotas ? "animate-spin" : undefined} />
+              <RefreshCwIcon className={state.refreshingQuotas ? "opacity-60" : undefined} />
             </Button>
           </div>
           {props ? (

@@ -1,7 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { createContext, use, useState } from "react";
+import { createContext, use } from "react";
 import { Pressable, View } from "react-native";
 import { maskAccountEmail } from "../../custom/guardAccountStatus";
 
@@ -233,10 +233,12 @@ export function UsageV3LimitsCard(props: {
   readonly environmentIds: ReadonlyArray<EnvironmentId> | null;
   readonly onOpenDetail: (target: UnifiedQuotaDetailTarget) => void;
   readonly alerts?: readonly string[];
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
 }) {
   const gt = useGT();
   const tokens = useGlimmerDepthTokens();
-  const [expanded, setExpanded] = useState(false);
+  const { expanded } = props;
   const openDetail = useOpenUsageAccount(props.environmentIds, props.onOpenDetail);
   const { card } = props;
   const { workBuddy, magpie, accounts } = card;
@@ -274,7 +276,7 @@ export function UsageV3LimitsCard(props: {
         accessibilityRole={target || canExpand ? "button" : "text"}
         accessibilityState={canExpand ? { expanded } : undefined}
         disabled={!target && !canExpand}
-        onPress={() => (target ? openDetail(target) : setExpanded((value) => !value))}
+        onPress={() => (target ? openDetail(target) : props.onToggle())}
         className="gap-2.5 py-3 active:opacity-70"
       >
         <View className="min-h-10 flex-row items-center gap-2.5">

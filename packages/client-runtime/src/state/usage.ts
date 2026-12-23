@@ -19,6 +19,16 @@ export function usageSummaryInput(
 
 const limitsRefreshAfter = new Map<EnvironmentId, number>();
 const limitsRefreshes = new Map<EnvironmentId, Promise<unknown>>();
+const LIMITS_REFRESH_COOLDOWN_MS = 5 * 60_000;
+const LIMITS_REFRESH_FAILURE_BACKOFF_MS = 30_000;
+
+function isRefreshFailure(value: unknown): boolean {
+  return typeof value === "object" && value !== null && "_tag" in value && value._tag === "Failure";
+}
+
+export function clearUsageLimitsRefreshCooldown(environmentId: EnvironmentId): void {
+  limitsRefreshAfter.delete(environmentId);
+}
 
 export async function refreshUsageLimits<A>(
   environmentId: EnvironmentId,
@@ -34,11 +44,26 @@ export async function refreshUsageLimits<A>(
   if (automatic && Date.now() < refreshAfter) return;
   const current = Promise.resolve()
     .then(refresh)
-    .finally(() => {
-      limitsRefreshes.delete(environmentId);
-      // @effect-diagnostics-next-line globalDate:off
-      limitsRefreshAfter.set(environmentId, Date.now() + 5 * 60_000);
-    });
+    .then(
+      (value) => {
+        // @effect-diagnostics-next-line globalDate:off
+        const now = Date.now();
+        limitsRefreshAfter.set(
+          environmentId,
+          now +
+            (isRefreshFailure(value)
+              ? LIMITS_REFRESH_FAILURE_BACKOFF_MS
+              : LIMITS_REFRESH_COOLDOWN_MS),
+        );
+        return value;
+      },
+      (error) => {
+        // @effect-diagnostics-next-line globalDate:off
+        limitsRefreshAfter.set(environmentId, Date.now() + LIMITS_REFRESH_FAILURE_BACKOFF_MS);
+        throw error;
+      },
+    )
+    .finally(() => limitsRefreshes.delete(environmentId));
   limitsRefreshes.set(environmentId, current);
   return await current;
 }

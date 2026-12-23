@@ -18,11 +18,21 @@ export function buildHttpQuotaSourceCardModel(
   const account = workBuddyQuotaAccount(source);
   const credits = account && workBuddyQuotaSummary(account);
   if (!credits) {
-    const summary = magpieQuotaSummary(source)?.summary;
+    const magpie = magpieQuotaSummary(source);
+    const available = typeof magpie?.availableCount === "number" ? magpie.availableCount : null;
+    const total = typeof magpie?.totalCount === "number" ? magpie.totalCount : null;
+    const pending = typeof magpie?.pendingCount === "number" ? magpie.pendingCount : null;
+    const summary = magpie?.summary;
     const counts = summary?.match(/\d+/g)?.map(Number);
+    const [fallbackAvailable, fallbackTotal, fallbackPending] = counts ?? [];
     return {
-      pool: counts ? { available: counts[0]!, total: counts[1]! } : null,
-      pending: counts?.[2] ?? 0,
+      pool:
+        available !== null && total !== null
+          ? { available, total }
+          : fallbackAvailable !== undefined && fallbackTotal !== undefined
+            ? { available: fallbackAvailable, total: fallbackTotal }
+            : null,
+      pending: pending ?? fallbackPending ?? 0,
       creditWindows: null,
       creditTotal: null,
       accountCount: source.quotaAccounts?.length,

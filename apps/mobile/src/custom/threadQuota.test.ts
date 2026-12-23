@@ -15,6 +15,7 @@ import {
   formatCompactProviderQuotaDetail,
   normalizeEffectiveQuotaWindows,
 } from "./threadQuota";
+import { codexQuotaPoolText } from "./codexQuotaPoolText";
 
 const NOW = Date.parse("2026-11-29T18:00:00.000Z");
 const FUTURE_5H = "2026-11-29T21:00:00.000Z";
@@ -43,6 +44,24 @@ function makeProvider(
 }
 
 describe("threadQuota", () => {
+  it("localizes the quota pill label through the quota copy resolver", () => {
+    const provider = makeProvider({
+      instanceId: "codex-label",
+      driver: "codex",
+      usageLimits: {
+        checkedAt: new Date(NOW).toISOString(),
+        windows: [{ id: "session", kind: "session", label: "5h", usedPercent: 40 }],
+      },
+    });
+    expect(
+      buildThreadQuotaOverview({
+        providers: [provider],
+        activeSelection: { instanceId: provider.instanceId, model: "gpt-6.2-sol" },
+        now: NOW,
+        t: (key, values) => codexQuotaPoolText(key, values, "en-US"),
+      }).pillLabel,
+    ).toBe("Allowance 60%");
+  });
   it("suppresses Antigravity 3p-5h 100% when 3p-weekly is exhausted and reports Gemini bottleneck on Gemini models", () => {
     const windows: ServerProviderUsageWindow[] = [
       { id: "3p-5h", kind: "session", label: "Claude & GPT (shared) · 5-hour", usedPercent: 0 },
@@ -566,6 +585,9 @@ describe("threadQuota", () => {
     expect(magpieQuotaSummary(summary)).toEqual({
       name: "Magpie 智能",
       summary: "8/12 个账号有额度",
+      availableCount: 8,
+      totalCount: 12,
+      pendingCount: 0,
     });
     const workBuddy = {
       ...summary,

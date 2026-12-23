@@ -21,8 +21,8 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
-import { useState, type ComponentProps } from "react";
-import { Pressable, View } from "react-native";
+import { useRef, useState, type ComponentProps } from "react";
+import { Pressable, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -207,6 +207,7 @@ function QuotaMeterRow(props: {
 }
 
 export function UsageLimitsSection({
+  onReveal,
   now,
   failedLabels,
   selectedEnvironmentIds,
@@ -216,6 +217,7 @@ export function UsageLimitsSection({
   onRetry,
 }: {
   readonly now: number;
+  readonly onReveal: (card: ViewInstance) => void;
   readonly failedLabels: readonly string[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly providerFilter?: string | null | undefined;
@@ -256,6 +258,8 @@ export function UsageLimitsSection({
   const rawNotices = collectLimitNotices(selected, m, showEnvironmentNames, sourceName);
   const externalLinks = collectExternalUsageLinks(selected, m, showEnvironmentNames);
   const tokens = useGlimmerDepthTokens();
+  const cardViews = useRef(new Map<string, ViewInstance>());
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
 
   const codexPoolEntries: Array<{
     readonly environmentId: EnvironmentId;
@@ -356,6 +360,11 @@ export function UsageLimitsSection({
       environmentIds: environmentIdsParam,
     });
   };
+  const revealCard = (id: string) => {
+    setExpanded((current) => new Set(current).add(id));
+    const view = cardViews.current.get(id);
+    if (view) onReveal(view);
+  };
 
   return (
     <View style={{ gap: 12 }}>
@@ -404,14 +413,32 @@ export function UsageLimitsSection({
             cards={orderedCards}
             environmentIds={environmentIdsParam}
             onOpenDetail={openDetail}
-            onRevealCard={() => undefined}
+            onRevealCard={revealCard}
           />
           <View className="overflow-hidden rounded-[16px] bg-grouped-card">
             {orderedCards.map((card, index) => {
               const host = magpieHosts.get(card.id);
-              const props = { card, environmentIds: environmentIdsParam, onOpenDetail: openDetail };
+              const props = {
+                card,
+                environmentIds: environmentIdsParam,
+                onOpenDetail: openDetail,
+                expanded: expanded.has(card.id),
+                onToggle: () =>
+                  setExpanded((current) => {
+                    const next = new Set(current);
+                    if (!next.delete(card.id)) next.add(card.id);
+                    return next;
+                  }),
+              };
               return (
-                <View key={card.id}>
+                <View
+                  key={card.id}
+                  collapsable={false}
+                  ref={(view) => {
+                    if (view) cardViews.current.set(card.id, view);
+                    else cardViews.current.delete(card.id);
+                  }}
+                >
                   {index ? <View className="mx-4 h-[0.5px] bg-border-subtle" /> : null}
                   {host ? (
                     <MagpieSection {...props} host={host} now={now} />

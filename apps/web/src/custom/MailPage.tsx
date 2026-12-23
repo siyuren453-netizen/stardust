@@ -121,19 +121,9 @@ export function MailPage() {
   const [archiveFolder, setArchiveFolder] = useState<MailFolderKey>("todo");
   const [plainText, setPlainText] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [isDark, setIsDark] = useState(
-    () => typeof document !== "undefined" && document.documentElement.classList.contains("dark"),
-  );
   const detailRequestRef = useRef(0);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the document theme class used by the embedded HTML message
-  useEffect(() => {
-    const root = document.documentElement;
-    const updateTheme = () => setIsDark(root.classList.contains("dark"));
-    const observer = new MutationObserver(updateTheme);
-    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
+  const messagesRequestRef = useRef(0);
+  const initializedRef = useRef(false);
 
   const refreshStatus = useStableCallback(async () => {
     const next = await getMailButlerStatus();
@@ -152,6 +142,8 @@ export function MailPage() {
         readonly flaggedOnly?: boolean;
       } = {},
     ) => {
+      const requestId = messagesRequestRef.current + 1;
+      messagesRequestRef.current = requestId;
       setLoadingMessages(true);
       try {
         const result = await getMailButlerMessages({
@@ -167,11 +159,18 @@ export function MailPage() {
           limit: 50,
           offset: 0,
         });
+        if (messagesRequestRef.current !== requestId) return;
         setMessages(result.items);
         setMessagesTotal(result.total);
         setHasMore(result.hasMore);
+      } catch (reason: unknown) {
+        if (messagesRequestRef.current === requestId) {
+          setError(
+            reason instanceof Error ? reason.message : text("Mail request failed. Try again"),
+          );
+        }
       } finally {
-        setLoadingMessages(false);
+        if (messagesRequestRef.current === requestId) setLoadingMessages(false);
       }
     },
   );
@@ -181,9 +180,12 @@ export function MailPage() {
     let active = true;
     void refreshStatus()
       .then(() => refreshMessages())
+      .then(() => {
+        initializedRef.current = true;
+      })
       .catch((reason: unknown) => {
         if (!active) return;
-        setError(reason instanceof Error ? reason.message : "Mail request failed. Try again");
+        setError(reason instanceof Error ? reason.message : text("Mail request failed. Try again"));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -191,17 +193,17 @@ export function MailPage() {
     return () => {
       active = false;
     };
-  }, [refreshMessages, refreshStatus]);
+  }, [refreshMessages, refreshStatus, text]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounces the search field before requesting the external API
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const nextQuery = query.trim();
       setDebouncedQuery(nextQuery);
-      if (status !== null) void refreshMessages({ query: nextQuery });
+      if (initializedRef.current) void refreshMessages({ query: nextQuery });
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [query, status, refreshMessages]);
+  }, [query, refreshMessages]);
 
   const loadMore = async () => {
     setLoadingMessages(true);
@@ -219,7 +221,7 @@ export function MailPage() {
       setMessagesTotal(result.total);
       setHasMore(result.hasMore);
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : "Mail request failed. Try again");
+      setError(reason instanceof Error ? reason.message : text("Mail request failed. Try again"));
     } finally {
       setLoadingMessages(false);
     }
@@ -239,7 +241,7 @@ export function MailPage() {
       setPlainText(false);
     } catch (reason: unknown) {
       if (detailRequestRef.current !== requestId) return;
-      setError(reason instanceof Error ? reason.message : "Mail request failed. Try again");
+      setError(reason instanceof Error ? reason.message : text("Mail request failed. Try again"));
     } finally {
       if (detailRequestRef.current === requestId) setLoadingDetail(false);
     }
@@ -628,7 +630,6 @@ export function MailPage() {
               key={selectedMessageKey}
               detail={selected}
               text={text}
-              isDark={isDark}
               plainText={plainText}
               setPlainText={setPlainText}
               archiveFolder={archiveFolder}
@@ -765,7 +766,6 @@ function FolderRow(props: {
 function MailDetailView(props: {
   detail: MailDetail;
   text: ReturnType<typeof useCustomText>;
-  isDark: boolean;
   plainText: boolean;
   setPlainText: (value: boolean) => void;
   archiveFolder: MailFolderKey;
@@ -782,7 +782,6 @@ function MailDetailView(props: {
   const {
     detail,
     text,
-    isDark,
     plainText,
     setPlainText,
     archiveFolder,
@@ -800,20 +799,33 @@ function MailDetailView(props: {
   );
   const [translating, setTranslating] = useState(false);
   const [translationError, setTranslationError] = useState<string | null>(null);
-  const readableText = detail.textBody.trim() || htmlToReadableText(detail.htmlBody ?? "");
+  const translationAbortRef = useRef<AbortController | null>(null);
+  const html = detail.htmlBody ?? "";
+  const readableText = detail.textBody.trim() || htmlToReadableText(html);
+  const sanitizedHtml = html ? sanitizeMailHtml(html, false) : "";
+  useEffect(() => {
+    return () => translationAbortRef.current?.abort();
+  }, []);
   const translate = async () => {
+    translationAbortRef.current?.abort();
+    const controller = new AbortController();
+    translationAbortRef.current = controller;
     setTranslating(true);
     setTranslationError(null);
     try {
-      const result = await translateMailDetail(detail);
+      const result = await translateMailDetail(detail, "zh-CN", controller.signal);
       setTranslation(result);
       setTranslationView("bilingual");
     } catch (reason: unknown) {
+      if (controller.signal.aborted) return;
       setTranslationError(
         reason instanceof Error ? reason.message : text("Translation failed. Try again"),
       );
     } finally {
-      setTranslating(false);
+      if (translationAbortRef.current === controller) {
+        translationAbortRef.current = null;
+        setTranslating(false);
+      }
     }
   };
 
@@ -954,7 +966,6 @@ function MailDetailView(props: {
               <option value="security">{text("Security")}</option>
               <option value="builds">{text("Build notifications")}</option>
               <option value="promo">{text("Promotions")}</option>
-              <option value="archive">{text("Archive mail")}</option>
             </select>
           </div>
           <Button
@@ -1011,7 +1022,7 @@ function MailDetailView(props: {
           </div>
           {translationError ? (
             <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              <span>{text("Translation failed. Try again")}</span>
+              <span>{translationError}</span>
               <Button variant="ghost" size="sm-pill" onClick={() => void translate()}>
                 {text("Retry translation")}
               </Button>
@@ -1021,7 +1032,7 @@ function MailDetailView(props: {
             detail.htmlBody && !plainText ? (
               <div
                 className="w-full overflow-x-auto break-words rounded-lg border border-border bg-card px-4 py-3 text-sm leading-6 [&_a]:text-(--mail-gold) [&_a]:underline dark:[&_a]:text-(--mail-gold-dark) [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_code]:rounded [&_code]:bg-secondary [&_code]:px-1 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:mb-3 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_li]:ml-5 [&_ol]:my-3 [&_p]:my-3 [&_pre]:my-3 [&_pre]:overflow-x-auto [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:bg-secondary [&_th]:p-2 [&_ul]:my-3"
-                dangerouslySetInnerHTML={{ __html: sanitizeMailHtml(detail.htmlBody, isDark) }}
+                dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
               />
             ) : (
               <pre className="whitespace-pre-wrap break-words rounded-lg bg-secondary p-4 font-sans text-sm leading-6">
@@ -1031,7 +1042,7 @@ function MailDetailView(props: {
           ) : (
             <div className="space-y-4 rounded-lg border border-border bg-card px-4 py-3 text-sm leading-6">
               {translation?.paragraphs.map((paragraph) => (
-                <div key={paragraph.original}>
+                <div key={paragraph.id ?? paragraph.original}>
                   {translationView === "bilingual" ? (
                     <>
                       <p className="whitespace-pre-wrap break-words">{paragraph.original}</p>

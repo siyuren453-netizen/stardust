@@ -1,10 +1,13 @@
+import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { MOBILE_THEME_IDS, resolveMobileThemeIds } from "../lib/mobileTheme";
+import { getMobileThemeRuntimeVariables } from "../lib/mobileThemeVariables";
 import { expect, it, vi } from "vite-plus/test";
 import { containsClaude, mailSafeHtmlDocument } from "./MailDetailView";
 import { folderCount, mailCopy, messageKey, paletteFor } from "./MailScreen";
 
 const probe = vi.hoisted(() => ({ action: vi.fn(), copy: vi.fn(), thread: vi.fn() }));
 vi.mock("gt-react-native", () => ({ useLocale: () => "zh-CN" }));
-vi.mock("@t3tools/contracts", () => ({}));
+vi.mock("../lib/backHandler", () => ({ useHardwareBack: vi.fn() }));
 vi.mock("./useMailButlerBadge", () => ({ publishMailButlerUnread: vi.fn() }));
 vi.mock("./mailButlerClient", () => ({
   getMailButlerStatus: vi.fn(),
@@ -68,9 +71,17 @@ it("加载状态、分类计数与备注名文案保持双语契约", () => {
 });
 
 it("主题切换始终返回可用色板，深色也有正文对比色", () => {
-  expect(paletteFor("missing-theme", "light").surface).toBeTruthy();
-  expect(paletteFor("missing-theme", "dark").text).toBeTruthy();
-  expect(paletteFor("stardust", "dark").bg).toBeTruthy();
+  const fallback = resolveMobileThemeIds({ themeId: "missing-theme" });
+  for (const mode of ["light", "dark"] as const) {
+    for (const id of [fallback[mode], ...MOBILE_THEME_IDS]) {
+      const variables = getMobileThemeRuntimeVariables(id, mode, "android");
+      const palette = paletteFor(getGlimmerDepthTokens(mode, variables));
+      expect(palette.bg).toBe(variables["--color-screen"]);
+      expect(palette.text).toBeTruthy();
+      expect(palette.surface).toBeTruthy();
+      expect(palette.accent).toBe(variables["--color-primary"]);
+    }
+  }
 });
 
 it("邮件 key 包含账号、分类和 UID，避免跨账号串行", () => {
@@ -120,8 +131,37 @@ it("HTML 邮件只生成 about:blank 沙箱文档并隐藏空图片", () => {
   );
   expect(html).toContain("default-src 'none'; style-src 'unsafe-inline'; img-src 'none';");
   expect(html).toContain("table{width:100%!important;height:auto!important}");
+  expect(html).toContain('id="mail-root"');
+  expect(html.match(/img-src/g)).toHaveLength(1);
+  expect(html).toContain("#mail-root img{display:none!important}");
   expect(html).not.toContain("javascript:");
   expect(html).toContain("Verify");
+});
+
+it("邮件深色覆写会清掉背景图和内联背景简写", () => {
+  const html = mailSafeHtmlDocument(
+    '<div style="background: white url(https://example.com/a.png)">正文</div>',
+    {
+      bg: "#111",
+      surface: "#222",
+      fill: "#333",
+      "fill-2": "#444",
+      border: "#555",
+      "border-2": "#666",
+      text: "#eee",
+      "text-muted": "#aaa",
+      "text-3": "#888",
+      accent: "#08f",
+      "accent-text": "#08f",
+      "accent-bg": "#124",
+      warning: "#fa0",
+      "warning-text": "#fa0",
+      danger: "#f44",
+      done: "#0c8",
+    },
+    true,
+  );
+  expect(html).toContain("background:transparent!important;background-image:none!important");
 });
 
 it("只读打开邮件不调用 read，安全操作使用明确动作契约", () => {

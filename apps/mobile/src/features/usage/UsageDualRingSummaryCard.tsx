@@ -7,6 +7,7 @@ import Svg, { Circle } from "react-native-svg";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { UnifiedQuotaCardModel, UnifiedQuotaDetailTarget } from "../../custom/codexQuotaPool";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { themeColorWithContrast } from "../../lib/mobileTheme";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import {
   computeUsageWindowMetrics,
@@ -29,12 +30,11 @@ function QuotaRing(props: {
   readonly track: string;
 }) {
   const { radius, percent, color, track } = props;
-  if (percent === null) return null;
   const circumference = 2 * Math.PI * radius;
   return (
     <>
       <Circle cx={CENTER} cy={CENTER} r={radius} stroke={track} strokeWidth={5} fill="none" />
-      {percent > 0 ? (
+      {percent !== null && percent > 0 ? (
         <Circle
           cx={CENTER}
           cy={CENTER}
@@ -62,6 +62,7 @@ export function UsageDualRingSummaryCard(props: {
 }) {
   const gt = useGT();
   const tokens = useGlimmerDepthTokens();
+  const weeklyColor = themeColorWithContrast(tokens.avatarPalette.teal, tokens.surfaceCard, 3);
   const openDetail = useOpenUsageAccount(props.environmentIds, props.onOpenDetail);
   const entries = props.cards
     .flatMap((card) => {
@@ -69,8 +70,7 @@ export function UsageDualRingSummaryCard(props: {
       const primary = primaryUsageWindow(card.windows);
       if (!primary) return [];
       const weekly = card.windows.find(
-        (window) =>
-          window !== primary && isWeeklyUsageWindow(window) && Number.isFinite(window.percent),
+        (window) => window !== primary && isWeeklyUsageWindow(window),
       );
       return [{ card, primary, weekly }];
     })
@@ -122,21 +122,21 @@ export function UsageDualRingSummaryCard(props: {
           );
           const tone = usageQuotaTone(main, hasError);
           const provider = usageCardTitle(card, gt);
-          const count = card.accounts.length;
+          const count = card.magpie?.total ?? card.accounts.length;
           const weeklyPercent = inner?.remainingPercent ?? null;
           const subtitle =
-            card.environmentLabel ??
+            (count <= 1 ? card.environmentLabel : null) ??
             (tone === "warning" && count > 1
               ? gt("{count} accounts · Going fast", { count })
               : weeklyPercent !== null
-                ? count === 2
+                ? count > 1
                   ? gt("{count} accounts · Week {percent}%", { count, percent: weeklyPercent })
                   : gt("Week {percent}% left", { percent: weeklyPercent })
                 : count > 1
                   ? gt("{count} accounts", { count })
                   : usageWindowTitle(primary, gt));
           const target =
-            count <= 1
+            card.accounts.length <= 1
               ? (card.singleAccountDetailTarget ?? card.accounts[0]?.detailTarget)
               : undefined;
           const value = main.remainingPercent === null ? "–" : `${main.remainingPercent}%`;
@@ -192,7 +192,7 @@ export function UsageDualRingSummaryCard(props: {
                     <QuotaRing
                       radius={27}
                       percent={inner.remainingPercent}
-                      color={usageToneColor(usageQuotaTone(inner, hasError), tokens, "#38BDF8")}
+                      color={usageToneColor(usageQuotaTone(inner, hasError), tokens, weeklyColor)}
                       track={tokens.trackBg}
                     />
                   ) : null}
@@ -200,10 +200,10 @@ export function UsageDualRingSummaryCard(props: {
                 <Text
                   numberOfLines={1}
                   adjustsFontSizeToFit
-                  maxFontSizeMultiplier={1.3}
+                  maxFontSizeMultiplier={1.1}
                   style={[
                     GLIMMER_TABULAR_NUM_STYLE,
-                    { maxWidth: 49, fontSize: 17, fontWeight: "700", color: tokens.t1 },
+                    { maxWidth: 49, fontSize: 15, fontWeight: "700", color: tokens.t1 },
                   ]}
                 >
                   {value}
@@ -219,7 +219,9 @@ export function UsageDualRingSummaryCard(props: {
                     color: tokens.t1,
                   }}
                 >
-                  {provider}
+                  {card.environmentLabel && count > 1
+                    ? `${provider} · ${card.environmentLabel}`
+                    : provider}
                 </Text>
                 <Text
                   numberOfLines={2}

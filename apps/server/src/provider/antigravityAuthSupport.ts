@@ -550,6 +550,7 @@ export function buildAntigravityUsageEnvironment(input: {
   readonly profileDirectory: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly auth?: AntigravityAuthConfig;
+  readonly runtimeTempDirectory?: string;
 }): NodeJS.ProcessEnv {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const environment: NodeJS.ProcessEnv = {};
@@ -569,6 +570,13 @@ export function buildAntigravityUsageEnvironment(input: {
       : {}),
     GEMINI_HOME: input.profileDirectory,
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    ...(input.runtimeTempDirectory === undefined
+      ? {}
+      : {
+          TMPDIR: input.runtimeTempDirectory,
+          TEMP: input.runtimeTempDirectory,
+          TMP: input.runtimeTempDirectory,
+        }),
   };
 }
 
