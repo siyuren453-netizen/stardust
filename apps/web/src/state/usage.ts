@@ -31,8 +31,9 @@ export interface EnvironmentUsageStatus {
   readonly summary: UsageSummary | null;
 }
 
-const usageByWindowAtom = Atom.family((windowKey: string) =>
-  Atom.make((get): readonly EnvironmentUsageStatus[] => {
+const usageByWindowAtom = Atom.family((windowKey: string) => {
+  let previousStatuses: readonly EnvironmentUsageStatus[] = [];
+  return Atom.make((get): readonly EnvironmentUsageStatus[] => {
     const input = windowKey === "" ? null : (JSON.parse(windowKey) as UsageSummaryInput);
     const presentations = get(environmentPresentations.presentationsAtom);
 
@@ -76,9 +77,27 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         summary,
       });
     }
+    if (
+      statuses.length === previousStatuses.length &&
+      statuses.every((next, index) => {
+        const previous = previousStatuses[index];
+        return (
+          previous?.environmentId === next.environmentId &&
+          previous.label === next.label &&
+          previous.isPending === next.isPending &&
+          previous.canReadDiagnostics === next.canReadDiagnostics &&
+          previous.isConnected === next.isConnected &&
+          previous.error === next.error &&
+          previous.summary === next.summary
+        );
+      })
+    ) {
+      return previousStatuses;
+    }
+    previousStatuses = statuses;
     return statuses;
-  }).pipe(Atom.withLabel(`web-usage:window:${windowKey}`)),
-);
+  }).pipe(Atom.withLabel(`web-usage:window:${windowKey}`));
+});
 
 export interface UsageView {
   readonly merged: MergedUsage;

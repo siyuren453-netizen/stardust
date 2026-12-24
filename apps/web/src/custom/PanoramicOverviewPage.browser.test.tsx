@@ -32,10 +32,9 @@ const mockState = vi.hoisted(() => ({
 vi.mock("../env", () => ({ isElectron: true }));
 
 vi.mock("../state/entities", () => ({
-  useThreadShells: () => mockState.threads,
   useQuietThreadShells: () => mockState.threads,
   useProjects: () => mockState.projects,
-  useThreadProjection: () => null,
+  useQuietThreadProjection: () => null,
   useServerConfigs: () => new Map(),
 }));
 

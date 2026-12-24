@@ -75,6 +75,9 @@ html:root[data-theme-id="apple"] {
     box-shadow:
       0 0 0 0.5px var(--border),
       0 8px 24px rgba(0, 0, 0, 0.08);
+  }
+  &[data-stardust-wallpaper="on"]
+    :is([data-slot="sidebar-inner"], [data-slot="sheet-popup"][data-sidebar="sidebar"]) {
     -webkit-backdrop-filter: blur(20px) saturate(1.4);
     backdrop-filter: blur(20px) saturate(1.4);
   }
@@ -437,6 +440,8 @@ html:root[data-theme-id="apple"] {
     border: 0.5px solid var(--apple-hair);
     border-radius: 999px;
     box-shadow: var(--apple-capsule-shadow);
+  }
+  &[data-stardust-wallpaper="on"] [data-panel-layout-controls] {
     backdrop-filter: blur(20px) saturate(1.7);
     -webkit-backdrop-filter: blur(20px) saturate(1.7);
   }

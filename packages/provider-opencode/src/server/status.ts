@@ -1197,7 +1197,11 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
         version,
         status: catalogReady ? "ready" : "warning",
         auth: {
-          status: catalogReady ? "authenticated" : "unknown",
+          status: catalogReady
+            ? "authenticated"
+            : connectedCount === 0
+              ? "unauthenticated"
+              : "unknown",
           type: "opencode",
         },
         message:

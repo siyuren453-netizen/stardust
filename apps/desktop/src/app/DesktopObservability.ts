@@ -36,8 +36,8 @@ import desktopPackageJson from "../../package.json" with { type: "json" };
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
-const DESKTOP_LOG_FILE_MAX_BYTES = 10 * 1024 * 1024;
-const DESKTOP_LOG_FILE_MAX_FILES = 10;
+const DESKTOP_LOG_FILE_MAX_BYTES = 5 * 1024 * 1024;
+const DESKTOP_LOG_FILE_MAX_FILES = 3;
 const DESKTOP_BACKEND_CHILD_LOG_FIBER_ID = "#backend-child";
 const DESKTOP_TRACE_BATCH_WINDOW_MS = 1_000;
 const DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_BYTES = 1024 * 1024;
@@ -682,6 +682,7 @@ const layerTelemetry = Layer.unwrap(
           batchWindowMs: DESKTOP_TRACE_BATCH_WINDOW_MS,
           sink,
           sampleRoutineSpans: true,
+          minSuccessDurationMs: SharedObservability.DEFAULT_FAST_SUCCESS_SPAN_DROP_MS,
           ...(delegate ? { delegate } : {}),
         });
 

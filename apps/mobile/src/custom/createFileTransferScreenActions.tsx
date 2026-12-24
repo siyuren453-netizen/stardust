@@ -657,8 +657,9 @@ export function createFileTransferScreenActions({
     !hostListLoading &&
     (hostVisibleLimit < hostEntries.length || currentHost?.hasMore === true);
 
-  const visibleDropboxItems =
-    items.length > dropboxVisibleLimit ? items.slice(0, dropboxVisibleLimit) : items;
+  const visibleDropboxItems = [...items]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, dropboxVisibleLimit);
   const dropboxHasMore = visibleDropboxItems.length < items.length;
 
   const downloadCategoryCounts = countDownloadedFilesByCategory(downloadedFiles);

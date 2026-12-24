@@ -14,47 +14,83 @@ export interface ClockStore<A> {
 // setTimeout fires immediately for delays beyond a signed 32-bit int.
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
-function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
+interface BrowserClockWindow {
+  readonly addEventListener?: (type: "blur" | "focus", listener: () => void) => void;
+}
+
+interface BrowserClockDocument {
+  readonly hidden?: boolean;
+  readonly addEventListener?: (type: "visibilitychange", listener: () => void) => void;
+}
+
+function makeTickStore<A>(
+  read: () => A,
+  periodMs: number,
+  pauseWhenInactive = false,
+): ClockStore<A> {
   let value = read();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
+  let windowBlurred = false;
+  const browserGlobals = globalThis as {
+    readonly window?: BrowserClockWindow;
+    readonly document?: BrowserClockDocument;
+  };
+  const browserWindow = pauseWhenInactive ? browserGlobals.window : undefined;
+  const browserDocument = pauseWhenInactive ? browserGlobals.document : undefined;
+  const paused = () => windowBlurred || browserDocument?.hidden === true;
 
-  // Each tick lands on a wall-clock boundary so every subscriber updates in
-  // the same frame instead of each drifting on its own phase.
+  const stop = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  const refresh = () => {
+    const next = read();
+    if (next === value) return;
+    value = next;
+    for (const listener of listeners) listener();
+  };
+  // Each tick lands on a wall-clock boundary so subscribers update together.
   const schedule = () => {
+    if (listeners.size === 0 || timer !== undefined || paused()) return;
     timer = setTimeout(
       () => {
         timer = undefined;
-        const next = read();
-        if (next !== value) {
-          value = next;
-          for (const listener of listeners) listener();
-        }
-        // Listeners may unsubscribe (stopping the clock) or resubscribe (arming
-        // a fresh timer) while notified; only continue a clock nobody re-armed.
-        if (listeners.size > 0 && timer === undefined) schedule();
+        refresh();
+        schedule();
       },
       periodMs - (Date.now() % periodMs),
     );
   };
+  const activityChanged = () => {
+    if (paused()) stop();
+    else if (listeners.size > 0) {
+      refresh();
+      schedule();
+    }
+  };
+  browserWindow?.addEventListener?.("blur", () => {
+    windowBlurred = true;
+    activityChanged();
+  });
+  browserWindow?.addEventListener?.("focus", () => {
+    windowBlurred = false;
+    activityChanged();
+  });
+  browserDocument?.addEventListener?.("visibilitychange", activityChanged);
 
   return {
     subscribe: (listener) => {
-      if (listeners.size === 0) {
-        value = read();
-        schedule();
-      }
+      if (listeners.size === 0) value = read();
       listeners.add(listener);
+      schedule();
       return () => {
         listeners.delete(listener);
-        if (listeners.size === 0) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
+        if (listeners.size === 0) stop();
       };
     },
     getSnapshot: () => {
-      if (timer === undefined) value = read();
+      if (listeners.size === 0) value = read();
       return value;
     },
   };
@@ -64,6 +100,7 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
 export const secondTick: ClockStore<number> = makeTickStore(
   () => Math.floor(Date.now() / 1000) * 1000,
   1000,
+  true,
 );
 
 /** ISO timestamp truncated to the minute (`YYYY-MM-DDTHH:mm`). */

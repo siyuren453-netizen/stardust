@@ -95,6 +95,31 @@ describe("ElectronSafeStorage", () => {
     }),
   );
 
+  it.effect("caches the first successful macOS availability check across concurrent callers", () =>
+    Effect.gen(function* () {
+      const pending = Promise.withResolvers<boolean>();
+      safeStorage.isAsyncEncryptionAvailable
+        .mockResolvedValueOnce(false)
+        .mockReturnValueOnce(pending.promise);
+      const storage = yield* macStorage;
+      assert.instanceOf(
+        yield* Effect.flip(storage.isEncryptionAvailable),
+        ElectronSafeStorage.ElectronSafeStorageKeychainAccessError,
+      );
+      const first = yield* storage.isEncryptionAvailable.pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const second = yield* storage.isEncryptionAvailable.pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      pending.resolve(true);
+      assert.isTrue(yield* Fiber.join(first));
+      assert.isTrue(yield* Fiber.join(second));
+      assert.isTrue(yield* storage.isEncryptionAvailable);
+      assert.equal(safeStorage.isAsyncEncryptionAvailable.mock.calls.length, 2);
+    }),
+  );
+
   it.effect("preserves the Windows storage calls", () =>
     Effect.gen(function* () {
       safeStorage.isEncryptionAvailable.mockReturnValue(true);

@@ -4,14 +4,14 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import { SidebarBotsSection } from "./SidebarBotsSection";
 import { createAssistantPreset } from "./assistantHub.logic";
-import { useVisibleThreadShells } from "../state/entities";
+import { useQuietThreadShells } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { useEnvironments, type EnvironmentPresentation } from "../state/environments";
 
 const deleteConversationMock = vi.fn();
 const deleteBotMock = vi.fn();
 
-vi.mock("../state/entities", () => ({ useVisibleThreadShells: vi.fn() }));
+vi.mock("../state/entities", () => ({ useQuietThreadShells: vi.fn() }));
 vi.mock("../state/session", () => ({ useEnvironmentScope: vi.fn(() => false) }));
 vi.mock("../state/environments", () => ({
   useEnvironment: () => null,
@@ -73,7 +73,7 @@ it("opens a Bot's latest full conversation in one click and exposes earlier disc
   const worker = thread("worker", "2026-12-03T10:00:00.000Z", {
     delegatedFrom: { environmentId: local, threadId: recent.id, title: recent.title },
   });
-  vi.mocked(useVisibleThreadShells).mockReturnValue([bot, recent, worker]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([bot, recent, worker]);
   await using screen = await render(<SidebarBotsSection environmentId={local} />);
   const mainRow = screen.getByRole("link", { name: "Writer", exact: true });
   await expect.element(mainRow).toHaveAttribute("href", "/local/newest");
@@ -96,7 +96,7 @@ it("deletes a Bot's child conversation or the Bot itself from the sidebar when p
     assistantProfile: createAssistantPreset("writing", "en").profile,
   });
   const recent = thread("newest", "2026-12-02T10:00:00.000Z", { assistantConversationOf: bot.id });
-  vi.mocked(useVisibleThreadShells).mockReturnValue([bot, recent]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([bot, recent]);
   await using screen = await render(<SidebarBotsSection environmentId={local} />);
   await screen.getByRole("button", { name: "Conversations for Writer" }).click();
 
@@ -115,7 +115,7 @@ it("shows the owning computer and opens the matching conversation for same-named
   const remote = EnvironmentId.make("remote");
   const profile = createAssistantPreset("butler", "en").profile;
   const date = "2026-12-01T10:00:00.000Z";
-  vi.mocked(useVisibleThreadShells).mockReturnValue([
+  vi.mocked(useQuietThreadShells).mockReturnValue([
     thread("Butler", date, { assistantProfile: profile }),
     thread("Butler", date, { assistantProfile: profile, environmentId: remote }),
   ]);

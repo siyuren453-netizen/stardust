@@ -54,6 +54,7 @@ import {
 import { resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
 import { fixPath } from "./os-jank.ts";
 import * as Ws from "./ws.ts";
+import { HeartbeatWebSocket } from "./socketHeartbeat.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
@@ -301,8 +302,8 @@ const layerProviderEventLoggers = Layer.effect(
       activeThreads,
       attribution,
       maxFiles: 3,
-      maxTotalBytes: 80 * 1024 * 1024,
-      maxAgeMs: 3 * 24 * 60 * 60 * 1000,
+      maxTotalBytes: 24 * 1024 * 1024,
+      maxAgeMs: 2 * 24 * 60 * 60 * 1000,
     }).pipe(
       Effect.catch((error) =>
         Effect.logWarning(error.message, { error }).pipe(
@@ -437,7 +438,7 @@ const layerHttpServer = Layer.unwrap(
         // window is shared across frames — that also makes small frames cheap
         // to compress, so no size threshold is set (ws only honors
         // `threshold` when context takeover is disabled).
-        websocket: { perMessageDeflate: true },
+        websocket: { perMessageDeflate: true, WebSocket: HeartbeatWebSocket },
       },
     ).pipe(Layer.merge(layerSpawner));
   }),
@@ -952,6 +953,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
       Layer.provide(ServerHttp.layerApiBodyLimit),
     ),
+    OrchestrationHttp.activeWorkLayer.pipe(Layer.provide(AuthHttp.layerAuthenticatedAuth)),
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,

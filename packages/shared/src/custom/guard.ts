@@ -970,10 +970,11 @@ export type GuardRequest = (
   body: GuardPayload,
   signal: AbortSignal,
 ) => Promise<unknown>;
+export type GuardText = ReturnType<typeof guardText>;
 const statusIntervalSeconds = 30;
 export function createGuardView(
   request: GuardRequest,
-  text: ReturnType<typeof guardText>,
+  text: GuardText,
   subscribeNetwork?: (notify: (online: boolean, changed?: boolean) => void) => () => void,
 ) {
   let state: GuardView = {
@@ -1005,6 +1006,8 @@ export function createGuardView(
   let logGeneration = 0;
   let pendingLog: number | null = null;
   let disconnected = false;
+  let pollingPaused = false;
+  let timer: ReturnType<typeof setInterval> | undefined;
   let lastStatusAt: number | null = null;
   let toast: ReturnType<typeof setTimeout> | undefined;
   const say = (message: string) => {
@@ -1064,7 +1067,7 @@ export function createGuardView(
     }
   }
   async function logs() {
-    if (disconnected) return;
+    if (disconnected || pollingPaused) return;
     const id = ++logGeneration;
     pendingLog = id;
     const { selected, channel } = state;
@@ -1086,9 +1089,15 @@ export function createGuardView(
   }
   function recheck() {
     if (controller.signal.aborted || !listeners.size || disconnected) return;
-    patch({ statusStale: true });
-    void refresh();
-    if (state.tab === "guards") void logs();
+    if (pollingPaused) {
+      lastStatusAt = null;
+      return;
+    }
+    if (!state.refreshingQuotas) {
+      if (state.data) patch({ statusStale: true });
+      void refresh();
+    }
+    if (state.tab === "guards" && pendingLog !== logGeneration) void logs();
   }
   function networkChanged(online: boolean, changed = false) {
     if (online) {
@@ -1229,16 +1238,16 @@ export function createGuardView(
         );
       } else say(guardFeedback(op, result));
       patch({ form: null });
-      await refresh();
+      if (pollingPaused) lastStatusAt = null;
+      else await refresh();
     } catch (e) {
       if (!signal.aborted) fail(e);
     } finally {
       if (!signal.aborted) patch({ busy: false });
     }
   }
-  function start() {
-    controller = new AbortController();
-    disconnected = false;
+  function startPolling() {
+    if (pollingPaused || !listeners.size) return;
     const elapsed = lastStatusAt === null ? null : Math.floor((Date.now() - lastStatusAt) / 1000);
     let ticks = 0;
     let lastTick = Date.now();
@@ -1246,17 +1255,16 @@ export function createGuardView(
       elapsed === null ||
       elapsed < 0 ||
       elapsed >= statusIntervalSeconds ||
-      state.error ||
+      state.statusStale ||
       state.data?.busy
     ) {
-      if (state.data) patch({ statusStale: true });
-      void refresh();
+      recheck();
     } else {
       ticks = elapsed;
+      if (state.tab === "guards" && pendingLog !== logGeneration) void logs();
     }
     if (state.data) patch({ displayTime: lastTick });
-    if (state.tab === "guards") void logs();
-    const timer = setInterval(() => {
+    timer = setInterval(() => {
       const now = Date.now();
       const elapsedMs = now - lastTick;
       lastTick = now;
@@ -1300,6 +1308,11 @@ export function createGuardView(
       if (ticks % statusIntervalSeconds === 0 && !state.refreshingQuotas) void refresh();
       if (ticks % 5 === 0 && state.tab === "guards" && pendingLog !== logGeneration) void logs();
     }, 1000);
+  }
+  function start() {
+    controller = new AbortController();
+    disconnected = false;
+    startPolling();
     const unsubscribe = subscribeNetwork?.(networkChanged);
     return () => {
       unsubscribe?.();
@@ -1318,6 +1331,15 @@ export function createGuardView(
   let stop: (() => void) | undefined;
   return {
     snapshot: () => state,
+    setText(nextText: GuardText) {
+      text = nextText;
+    },
+    setPollingPaused(paused: boolean) {
+      if (paused === pollingPaused) return;
+      pollingPaused = paused;
+      if (paused) clearInterval(timer);
+      else startPolling();
+    },
     subscribe(fn: () => void) {
       listeners.add(fn);
       if (listeners.size === 1) stop = start();

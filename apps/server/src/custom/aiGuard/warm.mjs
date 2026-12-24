@@ -1,7 +1,8 @@
 import * as NodePath from "node:path";
 const { join } = NodePath;
 import * as NodeFS from "node:fs";
-const { openSync, closeSync, readSync, statSync, existsSync, readFileSync } = NodeFS;
+const { existsSync, readFileSync } = NodeFS;
+import * as NodeFSP from "node:fs/promises";
 import * as NodeChildProcess from "node:child_process";
 const { spawn } = NodeChildProcess;
 import * as NodeTimersPromises from "node:timers/promises";
@@ -58,7 +59,7 @@ export function verified(entries, account, responseId) {
 }
 async function ignite(path, account) {
   requireValid(!/[\r\n\0]/.test(account));
-  const offset = statSync(path).size;
+  const offset = (await NodeFSP.stat(path)).size;
   const body = JSON.stringify({
     model,
     input: "Reply with OK.",
@@ -100,13 +101,14 @@ async function ignite(path, account) {
   if (!id) return { status, ok: false };
   for (let i = 0; i < 8; i++) {
     await delay(300);
-    const fd = openSync(path, "r");
+    const handle = await NodeFSP.open(path, "r");
     try {
       const buffer = Buffer.alloc(262144);
-      const n = readSync(fd, buffer, 0, buffer.length, offset);
-      if (verified(lines(buffer.toString("utf8", 0, n)), account, id)) return { status, ok: true };
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
+      if (verified(lines(buffer.toString("utf8", 0, bytesRead)), account, id))
+        return { status, ok: true };
     } finally {
-      closeSync(fd);
+      await handle.close();
     }
   }
   return { status, ok: false };
@@ -151,14 +153,15 @@ export function engine(dir, store, v, { inspect = overview, send = ignite, alert
   const save = () => atomic(file, state);
   if (!existsSync(file)) save();
   let busy = false,
-    ticking = false;
+    ticking = false,
+    lastInspectionAt = -Infinity;
   const status = () => inspect(dir, state.history);
-  async function warm({ mode, account = "", dry = false }, auto = false) {
+  async function warm({ mode, account = "", dry = false }, auto = false, initialSnapshot) {
     requireValid(!busy, "已有预热任务进行中");
     requireValid(["all", "cold", "one", "daily"].includes(mode) && typeof dry === "boolean");
     busy = true;
     try {
-      const snapshot = await status();
+      const snapshot = initialSnapshot ?? (await status());
       const results = [];
       const list = snapshot.accounts.filter(
         (a) => a.provider === "codex" && (mode !== "one" || a.id === account),
@@ -206,9 +209,13 @@ export function engine(dir, store, v, { inspect = overview, send = ignite, alert
         state.day = date.toDateString();
         save();
       }
-      if (mode) await warm({ mode }, true);
+      if (!mode && !c.notify) return;
+      if (mode !== "daily" && date.getTime() - lastInspectionAt < 5 * 60 * 1000) return;
+      lastInspectionAt = date.getTime();
+      const snapshot = await status();
+      if (mode) await warm({ mode }, true, snapshot);
       if (c.notify) {
-        for (const a of (await status()).accounts) {
+        for (const a of snapshot.accounts) {
           const remaining = 100 - Math.max(a.five?.used ?? 0, a.week?.used ?? 0);
           const level = remaining <= 0 ? 2 : remaining <= c.threshold ? 1 : 0;
           if (level && level !== state.alerts[a.id]) {

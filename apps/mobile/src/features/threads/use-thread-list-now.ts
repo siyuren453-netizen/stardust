@@ -11,13 +11,16 @@ import { nextSnoozeWakeAfter } from "./threadListV2";
  */
 export function useThreadListNow(
   threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
+  visible = true,
 ): string {
-  const minuteMs = useNowMinuteMs();
+  const minuteMs = useNowMinuteMs(visible);
   // The latest time returned. The next wake is searched after it, not after
   // the floored minute, so a second snooze expiring later in the same minute
   // arms its own wake instead of waiting for the next minute tick.
   const [latestMs, setLatestMs] = useState(minuteMs);
-  const afterWakeMs = useNowAfter(nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)));
+  const afterWakeMs = useNowAfter(
+    visible ? nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)) : null,
+  );
   const nowMs = Math.max(minuteMs, afterWakeMs, latestMs);
   if (nowMs !== latestMs) setLatestMs(nowMs);
   return new Date(nowMs).toISOString();

@@ -1721,9 +1721,9 @@ describe("PreviewManager", () => {
       detach,
       sendCommand,
       chromiumDetach,
-      destroy: () => {
+      destroy: (emitEvent = true) => {
         destroyed = true;
-        listeners.get("destroyed")?.();
+        if (emitEvent) listeners.get("destroyed")?.();
       },
     };
   };
@@ -1742,6 +1742,80 @@ describe("PreviewManager", () => {
         yield* Effect.yieldNow;
         yield* Effect.yieldNow;
         expect(guest.attach).toHaveBeenCalledTimes(2);
+      }),
+    ),
+  );
+
+  effectIt.effect("skips first paint when the debugger has already detached", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAttachingGuest(48);
+        vi.spyOn(guest.wc.debugger, "isAttached").mockReturnValue(false);
+        yield* manager.prepareWebview(guest.wc);
+
+        expect(guest.attach).toHaveBeenCalledOnce();
+        expect(guest.sendCommand).not.toHaveBeenCalled();
+      }),
+    ),
+  );
+
+  effectIt.effect("cleans up a destroyed guest still returned by WebContents.fromId", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAttachingGuest(49);
+        const findInPage = vi.fn();
+        Object.assign(guest.wc, { findInPage });
+        fromId.mockReturnValue(guest.wc);
+        yield* manager.createTab("tab_destroyed");
+        yield* manager.registerWebview("tab_destroyed", 49);
+        const cleared = yield* Deferred.make<void>();
+        yield* manager.subscribeStateChanges((tabId, state) =>
+          tabId === "tab_destroyed" && state.webContentsId === null
+            ? Deferred.succeed(cleared, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+
+        guest.destroy(false);
+        const failure = yield* Effect.flip(
+          manager.findInPage("tab_destroyed", "word", { forward: true, newSession: true }),
+        ).pipe(Effect.orDie);
+        expect(failure._tag).toBe("PreviewWebContentsNotFoundError");
+        expect(findInPage).not.toHaveBeenCalled();
+        yield* Deferred.await(cleared);
+        expect(
+          (yield* Effect.flip(manager.openDevTools("tab_destroyed")).pipe(Effect.orDie))._tag,
+        ).toBe("PreviewWebviewNotInitializedError");
+      }),
+    ),
+  );
+
+  effectIt.effect("treats stop, cancel and clear as successful when no webview remains", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const tabId = "tab_cleanup";
+        yield* manager.createTab(tabId);
+        const cleanup = Effect.all([
+          manager.stopLoading(tabId),
+          manager.cancelPickElement(tabId),
+          manager.stopFindInPage(tabId),
+        ]);
+        yield* cleanup;
+        const guest = makeAttachingGuest(49);
+        const stop = vi.fn();
+        const stopFindInPage = vi.fn();
+        Object.assign(guest.wc, { stop, stopFindInPage });
+        fromId.mockReturnValue(guest.wc);
+        yield* manager.registerWebview(tabId, 49);
+        yield* cleanup;
+        expect(stop).toHaveBeenCalledOnce();
+        expect(stopFindInPage).toHaveBeenCalledExactlyOnceWith("clearSelection");
+
+        guest.destroy(false);
+        yield* cleanup;
+        yield* manager.closeTab(tabId);
+        yield* cleanup;
+        expect(stop).toHaveBeenCalledOnce();
+        expect(stopFindInPage).toHaveBeenCalledOnce();
       }),
     ),
   );

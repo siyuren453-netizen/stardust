@@ -33,6 +33,9 @@ const decodeShell = Schema.decodeUnknownEffect(
     archivedThreads: Schema.Array(ThreadActivity),
   }),
 );
+const decodeActiveWork = Schema.decodeUnknownEffect(
+  Schema.Struct({ activeTaskCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+);
 const empty: ActiveWorkSummary = { activeTaskCount: 0, activeBuildCount: 0, activeBuildLabels: [] };
 const unknown: ActiveWorkSummary = { ...empty, probeIncomplete: true };
 const decodeBuilds = Schema.decodeUnknownEffect(
@@ -50,22 +53,23 @@ export const layer = Layer.effect(
     const pool = yield* DesktopBackendPool.DesktopBackendPool;
     const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
     const http = yield* HttpClient.HttpClient;
+    const activeWorkUnsupported = new WeakSet<DesktopBackendPool.DesktopBackendInstance>();
+    const getResponse = (origin: URL, path: string, token: string) =>
+      http.execute(
+        HttpClientRequest.get(new URL(path, origin)).pipe(
+          HttpClientRequest.bearerToken(token),
+          HttpClientRequest.setHeader(
+            ORCHESTRATION_PROTOCOL_HEADER,
+            ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+          ),
+        ),
+      );
     const getJson = (origin: URL, path: string, token: string) =>
-      http
-        .execute(
-          HttpClientRequest.get(new URL(path, origin)).pipe(
-            HttpClientRequest.bearerToken(token),
-            HttpClientRequest.setHeader(
-              ORCHESTRATION_PROTOCOL_HEADER,
-              ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-            ),
-          ),
-        )
-        .pipe(
-          Effect.flatMap((response) =>
-            response.status === 200 ? response.json : Effect.succeed(null),
-          ),
-        );
+      getResponse(origin, path, token).pipe(
+        Effect.flatMap((response) =>
+          response.status === 200 ? response.json : Effect.succeed(null),
+        ),
+      );
 
     // Bound acquiring credentials separately. Once queries start, a slow endpoint
     // must not erase a positive result already observed on the other endpoint.
@@ -96,22 +100,44 @@ export const layer = Layer.effect(
       const ready = yield* prepare(instance);
       if (!("origin" in ready)) return ready;
       const { origin, token } = ready;
+      const shellActiveTaskCount = getJson(
+        origin,
+        "/api/orchestration/shell?omitIdleSubagents=1&omitOlderSettled=1",
+        token,
+      ).pipe(
+        Effect.flatMap(decodeShell),
+        Effect.map(
+          ({ threads, archivedThreads }) =>
+            [...threads, ...archivedThreads].filter(
+              (thread) =>
+                activityStatuses.has(thread.status) ||
+                activityStatuses.has(thread.activityRunStatus ?? "") ||
+                thread.activeRunId !== null ||
+                thread.pendingBackgroundTasks?.some(
+                  (task) => task.awaited === true || !isPullRequestWatchTask(task),
+                ),
+            ).length,
+        ),
+      );
       const [activeTaskCount, builds] = yield* Effect.all(
         [
-          getJson(origin, "/api/orchestration/shell", token).pipe(
-            Effect.flatMap(decodeShell),
-            Effect.map(
-              ({ threads, archivedThreads }) =>
-                [...threads, ...archivedThreads].filter(
-                  (thread) =>
-                    activityStatuses.has(thread.status) ||
-                    activityStatuses.has(thread.activityRunStatus ?? "") ||
-                    thread.activeRunId !== null ||
-                    thread.pendingBackgroundTasks?.some(
-                      (task) => task.awaited === true || !isPullRequestWatchTask(task),
-                    ),
-                ).length,
-            ),
+          (activeWorkUnsupported.has(instance)
+            ? shellActiveTaskCount
+            : getResponse(origin, "/api/orchestration/active-work", token).pipe(
+                Effect.flatMap((response) =>
+                  response.status === 404
+                    ? Effect.sync(() => activeWorkUnsupported.add(instance)).pipe(
+                        Effect.andThen(shellActiveTaskCount),
+                      )
+                    : response.status === 200
+                      ? response.json.pipe(
+                          Effect.flatMap(decodeActiveWork),
+                          Effect.map((result) => result.activeTaskCount),
+                        )
+                      : Effect.succeed(null),
+                ),
+              )
+          ).pipe(
             Effect.timeout("3 seconds"),
             Effect.orElseSucceed(() => null),
           ),

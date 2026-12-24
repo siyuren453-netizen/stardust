@@ -61,6 +61,7 @@ import {
 } from "../../custom/personalSyncClient";
 import { m } from "../../i18n/messages";
 import { useNowMinuteMs } from "../../lib/clock";
+import { useHardwareBack } from "../../lib/backHandler";
 import { useTabScreenActive } from "../../lib/useTabScreenActive";
 import { uuidv4 } from "../../lib/uuid";
 
@@ -255,6 +256,11 @@ export function AssistantHubWorkspaceView(props: AssistantHubWorkspaceViewProps)
   const [creatingPreset, setCreatingPreset] = useState<AssistantPreset | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  useHardwareBack(screenActive && searchOpen, () => {
+    setSearchOpen(false);
+    setSearchQuery("");
+    return true;
+  });
   const [presetPickerOpen, setPresetPickerOpen] = useState(false);
   const [historySheetTarget, setHistorySheetTarget] = useState<{
     readonly environmentId: EnvironmentId;

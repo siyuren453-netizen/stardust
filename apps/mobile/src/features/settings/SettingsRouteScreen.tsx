@@ -288,7 +288,7 @@ function SettingsList(props: { readonly account?: SettingsListRow }) {
           icon: NAVIGATION_TAB_ICONS.aiGuard,
           label: gt("AI Guard"),
           onPress: () =>
-            enabled.includes("aiGuard")
+            primaryTabs.includes("aiGuard")
               ? selectTab("aiGuard")
               : pushSettings(navigation, "SettingsGuard"),
         },

@@ -14,7 +14,7 @@ vi.mock("./aiGuard/service.mjs", () => ({
   InputError: class extends Error {},
   createGuard: () => ({ tick: guard.tick }),
   exitAlert: guard.exitAlert,
-  installed: () => true,
+  installed: async () => true,
 }));
 const desktopConfig = Layer.effect(
   ServerConfig.ServerConfig,

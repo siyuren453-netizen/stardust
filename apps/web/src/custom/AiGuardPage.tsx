@@ -1,5 +1,5 @@
 import { useGT, useLocale, useMessages } from "gt-react";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ChevronDownIcon,
   RefreshCwIcon,
@@ -59,6 +59,7 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { Toggle, ToggleGroup } from "../components/ui/toggle-group";
 import { isElectron } from "../env";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useCustomText } from "./i18n/customText";
 import { useMultiHostEnvironments } from "./multiHostEnvironments";
@@ -815,6 +816,7 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
 }
 function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: string }) {
   const text = guardText(useLocale());
+  const requestText = useStableCallback(text);
   const [c] = useState(() =>
     createGuardView(
       async (op, body, signal) => {
@@ -824,7 +826,7 @@ function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: st
           !(target.isPrimaryTarget && !target.httpBaseUrl) &&
           !guardImportConnectionAllowed(target.httpBaseUrl ?? "")
         )
-          throw Error(text("Import on the host computer or use an encrypted connection."));
+          throw Error(requestText("Import on the host computer or use an encrypted connection."));
         const response = await fetchWebCustomApi("/api/custom/ai-guard/" + op, {
           environmentId: id,
           target,
@@ -837,24 +839,28 @@ function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: st
           throwOnHttpError: false,
         });
         if (op === "importLogins" && response.status === 404)
-          throw Error(text("Update and restart Glimmer on this computer to import passwords."));
+          throw Error(
+            requestText("Update and restart Glimmer on this computer to import passwords."),
+          );
         if (op === "importLogins" && response.status === 400)
           throw Error(
-            text("Could not import passwords. Check the accounts and select the file again."),
+            requestText(
+              "Could not import passwords. Check the accounts and select the file again.",
+            ),
           );
         if (op === "refreshQuotas" && response.status === 404)
           throw Error(
-            text("Update and restart Glimmer on the selected computer to refresh quotas."),
+            requestText("Update and restart Glimmer on the selected computer to refresh quotas."),
           );
         if (!response.ok)
           throw Error(
             response.status === 403
-              ? text("This connection does not have administrator access.")
+              ? requestText("This connection does not have administrator access.")
               : response.status === 400
                 ? op === "saveLogin"
-                  ? text("Check the login, two-step verification key and interval.")
-                  : text("Check the input, exit status or backup passphrase.")
-                : text("Check Glimmer and the guard service on the selected computer."),
+                  ? requestText("Check the login, two-step verification key and interval.")
+                  : requestText("Check the input, exit status or backup passphrase.")
+                : requestText("Check Glimmer and the guard service on the selected computer."),
           );
         return response.json();
       },
@@ -862,6 +868,17 @@ function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: st
       subscribeGuardNetwork,
     ),
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- suspend the guard controller's timers while the document is hidden
+  useEffect(() => {
+    const syncVisibility = () => c.setPollingPaused(document.hidden);
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => document.removeEventListener("visibilitychange", syncVisibility);
+  }, [c]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- update the existing controller without losing its form or polling session
+  useEffect(() => {
+    c.setText(text);
+  }, [c, text]);
   const state = useSyncExternalStore(c.subscribe, c.snapshot);
   const { data } = state;
   const props = data ? { data, state, c } : null;

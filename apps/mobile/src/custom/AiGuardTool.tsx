@@ -20,7 +20,7 @@ import {
 import * as Option from "effect/Option";
 import * as Clipboard from "expo-clipboard";
 import * as Network from "expo-network";
-import { useState, useSyncExternalStore, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../components/ui/AppText";
@@ -575,7 +575,64 @@ function guardSubscription(c: Controls["c"], initialTab: GuardTab | undefined) {
   };
 }
 
-const pauseGuard = () => () => {};
+type GuardPrepared = Option.Option.Value<ReturnType<typeof usePreparedConnection>> | null;
+type GuardCopy = ReturnType<typeof guardText>;
+
+function createMobileGuardStore(initialPrepared: GuardPrepared, initialText: GuardCopy) {
+  let currentPrepared = initialPrepared;
+  let currentText = initialText;
+  const view = createGuardView(
+    async (op, body, signal) => {
+      const prepared = currentPrepared;
+      const text = currentText;
+      if (!prepared) throw Error(text("Computer disconnected"));
+      const connection = resolveMobileCustomApiConnection(prepared);
+      if (!connection) throw Error(text("Computer disconnected"));
+      if (op === "importLogins" && !guardImportConnectionAllowed(connection.httpBaseUrl))
+        throw Error(text("Import on the host computer or use an encrypted connection."));
+      const response = await fetchCustomApi({
+        connection,
+        pathname: "/api/custom/ai-guard/" + op,
+        method: "POST",
+        includeJsonContentType: true,
+        body: JSON.stringify(body),
+        signal,
+        timeoutMs:
+          op === "warm" ? 300000 : op === "guard" || op === "refreshQuotas" ? 95000 : 18000,
+      });
+      if (op === "importLogins" && response.status === 404)
+        throw Error(text("Update and restart Glimmer on this computer to import passwords."));
+      if (op === "importLogins" && response.status === 400)
+        throw Error(
+          text("Could not import passwords. Check the accounts and select the file again."),
+        );
+      if (op === "refreshQuotas" && response.status === 404)
+        throw Error(text("Update and restart Glimmer on the selected computer to refresh quotas."));
+      if (!response.ok)
+        throw Error(
+          response.status === 403
+            ? text("This connection does not have administrator access.")
+            : response.status === 400
+              ? op === "saveLogin"
+                ? text("Check the login, two-step verification key and interval.")
+                : text("Check the input, exit status or backup passphrase.")
+              : text("Check the Glimmer version and guard status on the selected computer."),
+        );
+      return response.json();
+    },
+    initialText,
+    subscribeGuardNetwork,
+  );
+  return {
+    view,
+    sync(nextPrepared: GuardPrepared, nextText: GuardCopy) {
+      currentPrepared = nextPrepared;
+      currentText = nextText;
+      view.setText(nextText);
+    },
+  };
+}
+
 function GuardClient({
   environmentId,
   computer,
@@ -585,57 +642,42 @@ function GuardClient({
   environmentId: EnvironmentId;
   computer: string;
 }) {
+  const prepared = Option.getOrNull(usePreparedConnection(environmentId));
+  const resolved = prepared ? resolveMobileCustomApiConnection(prepared) : null;
+  const sessionKey = `${environmentId}\u0000${resolved?.httpBaseUrl ?? ""}`;
+  return (
+    <GuardClientSession
+      key={sessionKey}
+      prepared={prepared}
+      computer={computer}
+      initialTab={initialTab}
+    />
+  );
+}
+
+function GuardClientSession({
+  prepared,
+  computer,
+  initialTab,
+}: {
+  initialTab?: GuardTab | undefined;
+  prepared: GuardPrepared;
+  computer: string;
+}) {
   const locale = useLocale();
   const gt = useGT();
   const text = useMemo(() => guardText(locale), [locale]);
   const active = useTabScreenActive();
-  const prepared = Option.getOrNull(usePreparedConnection(environmentId));
-  const c = useMemo(
-    () =>
-      createGuardView(
-        async (op, body, signal) => {
-          if (!prepared) throw Error(text("Computer disconnected"));
-          const connection = resolveMobileCustomApiConnection(prepared);
-          if (!connection) throw Error(text("Computer disconnected"));
-          if (op === "importLogins" && !guardImportConnectionAllowed(connection.httpBaseUrl))
-            throw Error(text("Import on the host computer or use an encrypted connection."));
-          const response = await fetchCustomApi({
-            connection,
-            pathname: "/api/custom/ai-guard/" + op,
-            method: "POST",
-            includeJsonContentType: true,
-            body: JSON.stringify(body),
-            signal,
-            timeoutMs:
-              op === "warm" ? 300000 : op === "guard" || op === "refreshQuotas" ? 95000 : 18000,
-          });
-          if (op === "importLogins" && response.status === 404)
-            throw Error(text("Update and restart Glimmer on this computer to import passwords."));
-          if (op === "importLogins" && response.status === 400)
-            throw Error(
-              text("Could not import passwords. Check the accounts and select the file again."),
-            );
-          if (op === "refreshQuotas" && response.status === 404)
-            throw Error(
-              text("Update and restart Glimmer on the selected computer to refresh quotas."),
-            );
-          if (!response.ok)
-            throw Error(
-              response.status === 403
-                ? text("This connection does not have administrator access.")
-                : response.status === 400
-                  ? op === "saveLogin"
-                    ? text("Check the login, two-step verification key and interval.")
-                    : text("Check the input, exit status or backup passphrase.")
-                  : text("Check the Glimmer version and guard status on the selected computer."),
-            );
-          return response.json();
-        },
-        text,
-        subscribeGuardNetwork,
-      ),
-    [prepared, text],
-  );
+  const [store] = useState(() => createMobileGuardStore(prepared, text));
+  const c = store.view;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep requests on the latest committed connection without replacing the subscribed store.
+  useLayoutEffect(() => {
+    store.sync(prepared, text);
+  }, [store, prepared, text]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only the visible guard should poll the host.
+  useEffect(() => {
+    c.setPollingPaused(!active);
+  }, [c, active]);
   const subscribe = useMemo(() => guardSubscription(c, initialTab), [c, initialTab]);
   const guardTabs = [
     { value: "accounts", label: gt("Accounts") },
@@ -643,7 +685,7 @@ function GuardClient({
     { value: "warm", label: gt("Warm-up") },
     { value: "codes", label: gt("Password vault") },
   ] as const;
-  const state = useSyncExternalStore(active ? subscribe : pauseGuard, c.snapshot);
+  const state = useSyncExternalStore(subscribe, c.snapshot);
   const t = useGlimmerDepthTokens(),
     insets = useSafeAreaInsets(),
     bottom = useWorkspaceTabs()?.bottomClearance ?? 0;

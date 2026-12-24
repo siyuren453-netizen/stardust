@@ -110,6 +110,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     requireWebContents,
     attempt,
     withWebContents,
+    withWebContentsIfAvailable,
     runFork,
     tabsRef,
     listenersRef,
@@ -179,7 +180,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const refresh = (tabId: string) => leavePage("refresh", tabId, (wc) => wc.reload());
 
-  const stopLoading = (tabId: string) => withWebContents("stopLoading", tabId, (wc) => wc.stop());
+  const stopLoading = (tabId: string) =>
+    withWebContentsIfAvailable("stopLoading", tabId, (wc) => wc.stop());
 
   const hardReload = (tabId: string) =>
     leavePage("hardReload", tabId, (wc) => wc.reloadIgnoringCache());
@@ -195,12 +197,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     });
 
   const stopFindInPage = (tabId: string) =>
-    withWebContents("stopFindInPage", tabId, (wc) => wc.stopFindInPage("clearSelection")).pipe(
-      Effect.catchTags({
-        PreviewTabNotFoundError: () => Effect.void,
-        PreviewWebContentsNotFoundError: () => Effect.void,
-        PreviewWebviewNotInitializedError: () => Effect.void,
-      }),
+    withWebContentsIfAvailable("stopFindInPage", tabId, (wc) =>
+      wc.stopFindInPage("clearSelection"),
     );
 
   const openDevTools = Effect.fn("PreviewManager.openDevTools")(function* (tabId: string) {

@@ -12,7 +12,7 @@ const WORKTREE_MIN_AGE_MS = 12 * 60 * MINUTE_MS;
 const ACTIVE_LOG_AGE_MS = 15 * MINUTE_MS;
 const LOG_MAX_AGE_MS = 14 * 24 * 60 * MINUTE_MS;
 const LOG_BUDGET_BYTES = 32 * 1024 * 1024;
-const LOG_FILE = /\.(?:log(?:\..+)?|txt)$/u;
+const LOG_FILE = /\.(?:log(?:\..+)?|ndjson(?:\.\d+)?|txt)$/u;
 const MERGE_REFS = ["HEAD", "refs/remotes/origin/HEAD", "refs/heads/my-custom", "refs/heads/main"];
 
 const modifiedAt = (info: FileSystem.File.Info) =>

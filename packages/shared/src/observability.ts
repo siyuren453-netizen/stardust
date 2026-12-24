@@ -746,6 +746,13 @@ class LocalFileSpan implements Tracer.Span {
       this.sampled &&
       !dropBackground &&
       !dropFastSuccess &&
+      !(
+        this.minSuccessDurationNanos > 0n &&
+        !isHttpError &&
+        this.events.length === 0 &&
+        ExitRuntime.isFailure(traceExit) &&
+        Cause.hasInterruptsOnly(traceExit.cause)
+      ) &&
       !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, traceExit))
     ) {
       this.push(spanToTraceRecord(this));

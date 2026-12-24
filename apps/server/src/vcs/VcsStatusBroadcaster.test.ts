@@ -2496,7 +2496,12 @@ describe("VcsStatusBroadcaster", () => {
 
         yield* Fiber.interrupt(first);
         yield* Fiber.interrupt(second);
-        yield* subscribe;
+        const rejoined = yield* subscribe;
+        yield* TestClock.adjust("15 seconds");
+        assert.strictEqual(state.headPathCalls, 1);
+        assert.strictEqual(branchReads, 0);
+        yield* Fiber.interrupt(rejoined);
+        yield* TestClock.adjust("15 seconds");
         yield* subscribe;
         assert.strictEqual(state.headPathCalls, 2);
         assert.strictEqual(branchReads, 1);
@@ -2710,7 +2715,10 @@ describe("VcsStatusBroadcaster", () => {
       yield* Scope.close(firstScope, Exit.void);
       assert.isTrue(Option.isNone(yield* Deferred.poll(remoteInterrupted)));
 
-      yield* Scope.close(secondScope, Exit.void).pipe(Effect.forkScoped);
+      yield* Scope.close(secondScope, Exit.void);
+      yield* TestClock.adjust("14 seconds");
+      assert.isFalse(yield* Deferred.isDone(remoteInterrupted));
+      yield* TestClock.adjust("1 second");
       yield* Deferred.await(remoteInterrupted);
       assert.isTrue(Option.isSome(yield* Deferred.poll(remoteInterrupted)));
     }).pipe(Effect.provide(layerTest));

@@ -10,9 +10,10 @@ interface PreviewFindBarProps {
   readonly tabId: string;
   readonly focusRequestId: number;
   readonly onClose: () => void;
+  readonly ready: boolean;
 }
 
-export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBarProps) {
+export function PreviewFindBar({ tabId, focusRequestId, onClose, ready }: PreviewFindBarProps) {
   const gt = useGT();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState("");
@@ -27,7 +28,7 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Chromium find results for this tab and stops the search on unmount
   useEffect(() => {
-    if (!previewBridge) return;
+    if (!previewBridge || !ready) return;
     const unsubscribe = previewBridge.onFindResult((event) => {
       if (event.tabId !== tabId) return;
       // Chromium reports -1 for a field an update leaves unchanged.
@@ -40,10 +41,10 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
       unsubscribe();
       void previewBridge?.stopFindInPage(tabId).catch(() => undefined);
     };
-  }, [tabId]);
+  }, [ready, tabId]);
 
   const search = (text: string, options: { forward: boolean; newSession: boolean }) => {
-    if (!previewBridge) return;
+    if (!previewBridge || !ready) return;
     void previewBridge.findInPage(tabId, text, options).catch(() => undefined);
   };
 

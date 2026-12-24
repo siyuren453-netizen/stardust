@@ -1,5 +1,6 @@
-import { useCallback, useId, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 
+const STREAM_FRAME_MS = 33;
 const MIN_CHARS_PER_SECOND = 38;
 const DRAIN_MIN_CHARS_PER_SECOND = 78;
 const MAX_LAG_SECONDS = 0.3;
@@ -205,6 +206,19 @@ export class PacedStreamingStore {
     return this.rafId !== null;
   }
 
+  private continuesText(text: string): boolean {
+    const previous = this.previousText;
+    return text.length >= previous.length && text.startsWith(previous.slice(0, 32));
+  }
+
+  willDrain(text: string): boolean {
+    return (
+      (this.wasStreaming || this.draining) &&
+      this.pacer.shownLength < text.length &&
+      this.continuesText(text)
+    );
+  }
+
   sync(text: string, streaming: boolean, reduceMotion: boolean, nowMs = Date.now()): void {
     if (reduceMotion) {
       this.stopFrameLoop();
@@ -217,9 +231,7 @@ export class PacedStreamingStore {
 
     if (!streaming) {
       const prev = this.previousText;
-      const grewPrefix =
-        text.length >= prev.length &&
-        (prev.length === 0 || text.startsWith(prev.slice(0, Math.min(prev.length, 32))));
+      const grewPrefix = this.continuesText(text);
 
       if (this.wasStreaming) {
         this.wasStreaming = false;
@@ -271,10 +283,7 @@ export class PacedStreamingStore {
       return;
     }
 
-    const prev = this.previousText;
-    const grewPrefix =
-      text.length >= prev.length &&
-      (prev.length === 0 || text.startsWith(prev.slice(0, Math.min(prev.length, 32))));
+    const grewPrefix = this.continuesText(text);
     this.previousText = text;
     if (!grewPrefix) {
       this.stopFrameLoop();
@@ -287,7 +296,7 @@ export class PacedStreamingStore {
     }
   }
 
-  subscribe(listener: () => void, onEmpty?: () => void): () => void {
+  readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     if ((this.wasStreaming || this.draining) && this.pacer.hasPending) {
       this.ensureFrameLoop();
@@ -296,17 +305,23 @@ export class PacedStreamingStore {
       this.listeners.delete(listener);
       if (this.listeners.size === 0) {
         this.stopFrameLoop();
-        onEmpty?.();
       }
     };
-  }
+  };
 
   readonly getSnapshot = (): number => this.pacer.shownLength;
 
   /** Advances one frame; exposed for deterministic unit tests. */
   tickFrame(nowMs = Date.now()): void {
     this.rafId = null;
-    const dt = (nowMs - this.lastFrameMs) / 1000;
+    const elapsed = nowMs - this.lastFrameMs;
+    if (this.wasStreaming && elapsed >= 0 && elapsed < STREAM_FRAME_MS) {
+      if (this.pacer.hasPending && this.listeners.size > 0) {
+        this.rafId = requestAnimationFrame(this.onFrame);
+      }
+      return;
+    }
+    const dt = elapsed / 1000;
     this.lastFrameMs = nowMs;
     const before = this.pacer.shownLength;
     const after = this.pacer.step(dt, this.draining);
@@ -341,57 +356,22 @@ export class PacedStreamingStore {
   };
 }
 
-const activePacerStores = new Map<string, PacedStreamingStore>();
-
-function getOrSyncPacedStore(
-  sessionId: string,
-  text: string,
-  streaming: boolean,
-  reduceMotion: boolean,
-): PacedStreamingStore {
-  let store = activePacerStores.get(sessionId);
-  if (!store) {
-    store = new PacedStreamingStore(text, streaming && !reduceMotion);
-    activePacerStores.set(sessionId, store);
-  } else {
-    store.sync(text, streaming, reduceMotion);
-  }
-  return store;
-}
-
 /**
  * Smooths lumpy streaming chunks into steady frame-paced character reveal without tearing down
  * the animation loop when new chunks arrive, and drains the final tail gently on completion.
  */
-export function usePacedStreamingText(
-  text: string,
-  streaming: boolean,
-  reduceMotion: boolean,
-): string {
-  const sessionId = useId();
-  const store = getOrSyncPacedStore(sessionId, text, streaming, reduceMotion);
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      const current = activePacerStores.get(sessionId);
-      if (!current) return () => {};
-      return current.subscribe(listener, () => {
-        if (activePacerStores.get(sessionId) === current) {
-          activePacerStores.delete(sessionId);
-        }
-      });
-    },
-    [sessionId],
-  );
-  const getSnapshot = useCallback(
-    () => activePacerStores.get(sessionId)?.getSnapshot() ?? text.length,
-    [sessionId, text.length],
-  );
-  const visibleLength = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (reduceMotion) {
-    return streaming ? repairPartialStreamingMarkdown(text) : text;
-  }
-  if (!streaming && !store.isDraining) {
-    return text;
-  }
-  return slicePacedStreamingText(text, visibleLength, streaming);
+export function usePacedStreamingText(text: string, streaming: boolean, reduceMotion: boolean) {
+  const [store] = useState(() => new PacedStreamingStore(text, streaming && !reduceMotion));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only committed chunks should advance the animation loop.
+  useLayoutEffect(() => {
+    store.sync(text, streaming, reduceMotion);
+  }, [store, text, streaming, reduceMotion]);
+  const visibleLength = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const isStreamingOrDraining = streaming || (!reduceMotion && store.willDrain(text));
+  return {
+    text: isStreamingOrDraining
+      ? slicePacedStreamingText(text, reduceMotion ? text.length : visibleLength, streaming)
+      : text,
+    isStreamingOrDraining,
+  };
 }

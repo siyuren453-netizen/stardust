@@ -366,18 +366,20 @@ export function makePreviewGuest(
         return createControlSession();
       },
     );
-    if (!created || wc.isDestroyed()) return session;
+    if (!created) return session;
     // A stalled guest must not hold the session map while Chromium sets its first paint color.
     yield* attemptPromise(
       { operation: "initializeDebugger.defaultBackground", webContentsId: session.webContentsId },
-      () =>
-        session.debugger.sendCommand("Emulation.setDefaultBackgroundColorOverride", {
+      async () => {
+        if (wc.isDestroyed() || !session.debugger.isAttached()) return;
+        await session.debugger.sendCommand("Emulation.setDefaultBackgroundColorOverride", {
           color: { r: 255, g: 255, b: 255, a: 1 },
-        }),
+        });
+      },
     ).pipe(
       Effect.timeoutOption("2 seconds"),
       Effect.catch((error) =>
-        wc.isDestroyed()
+        wc.isDestroyed() || !session.debugger.isAttached()
           ? Effect.void
           : Effect.logDebug("Preview background color unavailable.", { error }),
       ),
@@ -933,7 +935,15 @@ export function makePreviewGuest(
       });
       yield* Ref.update(attachedRef, (attached) =>
         replaceMap(attached, (copy) => {
-          copy.set(wc.id, { attachmentId, cancelFaviconCapture, scope, webContents: wc });
+          copy.set(wc.id, {
+            attachmentId,
+            cancelFaviconCapture,
+            detachWhenUnavailable: (tabId, webContentsId) => {
+              runFork(detachDestroyedWebContents(tabId, webContentsId));
+            },
+            scope,
+            webContents: wc,
+          });
         }),
       );
     });
@@ -1131,6 +1141,9 @@ export function makePreviewGuest(
     const annotationTheme = yield* Ref.get(annotationThemeRef);
     const currentAttachment = attached.get(webContentsId);
     yield* keepFrameCaptureWebContentsUnthrottled(tabId, wc);
+    if (wc.isDestroyed()) {
+      return yield* new PreviewWebContentsNotFoundError({ tabId, webContentsId });
+    }
     if (tab.webContentsId === webContentsId && currentAttachment?.webContents === wc) {
       yield* assertTabZoom(tabId);
       yield* attempt({ operation: "registerWebview.sendTheme", tabId, webContentsId }, () => {
@@ -1467,6 +1480,32 @@ export function makePreviewGuest(
     yield* update(tabId, { zoomFactor: next });
   });
 
+  const sendColorScheme = (
+    tabId: string,
+    wc: Electron.WebContents,
+    control: BrowserControlSession,
+    colorScheme: DesktopPreviewColorScheme,
+  ) =>
+    attemptPromise(
+      { operation: "applyColorScheme", tabId, webContentsId: control.webContentsId },
+      async () => {
+        if (wc.isDestroyed() || !control.debugger.isAttached()) return;
+        await control.debugger.sendCommand("Emulation.setEmulatedMedia", {
+          features: [
+            {
+              name: "prefers-color-scheme",
+              value: colorScheme === "system" ? "" : colorScheme,
+            },
+          ],
+        });
+      },
+    ).pipe(
+      Effect.catchIf(
+        () => wc.isDestroyed() || !control.debugger.isAttached(),
+        () => Effect.void,
+      ),
+    );
+
   // Media emulation belongs to the debugger session and must be restored after every reattach.
   const applyColorScheme = Effect.fn("PreviewManager.applyColorScheme")(function* (
     tabId: string,
@@ -1474,16 +1513,7 @@ export function makePreviewGuest(
     colorScheme: DesktopPreviewColorScheme,
   ) {
     const control = yield* ensureControlSession(wc);
-    yield* attemptPromise({ operation: "applyColorScheme", tabId, webContentsId: wc.id }, () =>
-      control.debugger.sendCommand("Emulation.setEmulatedMedia", {
-        features: [
-          {
-            name: "prefers-color-scheme",
-            value: colorScheme === "system" ? "" : colorScheme,
-          },
-        ],
-      }),
-    );
+    yield* sendColorScheme(tabId, wc, control, colorScheme);
   });
 
   // The scheme is read after the session attaches so a concurrent setColorScheme is not
@@ -1491,7 +1521,7 @@ export function makePreviewGuest(
   const restoreControlSession = Effect.fn("PreviewManager.restoreControlSession")(
     function* (tabId: string, wc: Electron.WebContents) {
       const beforeAttach = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
-      if (beforeAttach?.webContentsId !== wc.id) return;
+      if (wc.isDestroyed() || beforeAttach?.webContentsId !== wc.id) return;
       const control = yield* ensureControlSession(wc);
       if (beforeAttach.serverTab) yield* listenToBrowserHost;
       const afterAttach = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
@@ -1499,6 +1529,7 @@ export function makePreviewGuest(
         yield* detachControlSession(wc.id);
         return;
       }
+      if (wc.isDestroyed()) return;
       if (afterAttach.serverTab) {
         browserHost.attach(afterAttach.serverTab, {
           webContents: wc,
@@ -1517,16 +1548,7 @@ export function makePreviewGuest(
         }
       }
       if (afterAttach.colorScheme !== "system") {
-        yield* attemptPromise({ operation: "applyColorScheme", tabId, webContentsId: wc.id }, () =>
-          control.debugger.sendCommand("Emulation.setEmulatedMedia", {
-            features: [
-              {
-                name: "prefers-color-scheme",
-                value: afterAttach.colorScheme,
-              },
-            ],
-          }),
-        );
+        yield* sendColorScheme(tabId, wc, control, afterAttach.colorScheme);
       }
     },
     (effect, _tabId, _wc) => effect.pipe(Effect.ignore),

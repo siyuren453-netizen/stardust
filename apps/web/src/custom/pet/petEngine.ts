@@ -130,9 +130,10 @@ export interface PetEngineSyncInput {
 export function resolveEffectiveMotionMode(
   mode: PetMotionMode,
   reducedMotion: boolean,
+  quietPreset = false,
 ): PetMotionMode {
   if (mode === "off") return "off";
-  if (reducedMotion || mode === "quiet") return "quiet";
+  if (reducedMotion || quietPreset || mode === "quiet") return "quiet";
   return "vivid";
 }
 

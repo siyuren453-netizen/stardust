@@ -123,6 +123,7 @@ export function MailPage() {
   const [copied, setCopied] = useState(false);
   const detailRequestRef = useRef(0);
   const messagesRequestRef = useRef(0);
+  const loadMoreInFlightRef = useRef(false);
   const initializedRef = useRef(false);
 
   const refreshStatus = useStableCallback(async () => {
@@ -174,6 +175,11 @@ export function MailPage() {
       }
     },
   );
+  const reload = useStableCallback(async () => {
+    setError(null);
+    await refreshStatus();
+    await refreshMessages();
+  });
 
   /* oxlint-disable t3code/no-unreasoned-state-sync -- loads Mail Butler data and keeps the external API query in sync */
   useEffect(() => {
@@ -206,6 +212,11 @@ export function MailPage() {
   }, [query, refreshMessages]);
 
   const loadMore = async () => {
+    if (loadMoreInFlightRef.current || !hasMore) return;
+    loadMoreInFlightRef.current = true;
+    const requestId = messagesRequestRef.current + 1;
+    messagesRequestRef.current = requestId;
+    const offset = messages.length;
     setLoadingMessages(true);
     try {
       const result = await getMailButlerMessages({
@@ -215,15 +226,19 @@ export function MailPage() {
         ...(unreadOnly ? { unreadOnly: true } : {}),
         ...(flaggedOnly ? { flaggedOnly: true } : {}),
         limit: 50,
-        offset: messages.length,
+        offset,
       });
-      setMessages([...messages, ...result.items]);
+      if (messagesRequestRef.current !== requestId) return;
+      setMessages((current) => [...current, ...result.items]);
       setMessagesTotal(result.total);
       setHasMore(result.hasMore);
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : text("Mail request failed. Try again"));
+      if (messagesRequestRef.current === requestId) {
+        setError(reason instanceof Error ? reason.message : text("Mail request failed. Try again"));
+      }
     } finally {
-      setLoadingMessages(false);
+      if (messagesRequestRef.current === requestId) setLoadingMessages(false);
+      loadMoreInFlightRef.current = false;
     }
   };
 
@@ -325,13 +340,7 @@ export function MailPage() {
     );
   }
   if (error && status === null) {
-    return (
-      <MailEmptyState
-        message={error}
-        action={text("Retry")}
-        onAction={() => window.location.reload()}
-      />
-    );
+    return <MailEmptyState message={error} action={text("Retry")} onAction={() => void reload()} />;
   }
   if (status?.installed === false) {
     return (
@@ -340,7 +349,7 @@ export function MailPage() {
           "Mail Butler is not installed. Install and start Mail Butler to see your messages.",
         )}
         action={text("Retry")}
-        onAction={() => window.location.reload()}
+        onAction={() => void reload()}
       />
     );
   }
@@ -833,7 +842,7 @@ function MailDetailView(props: {
   return (
     <article className="flex min-h-full min-w-0 flex-col" data-testid="mail-detail-content">
       <div
-        className={`sticky top-0 z-1 border-b border-border bg-card/95 px-4 py-3 backdrop-blur ${warning ? "" : "lg:hidden"}`}
+        className={`sticky top-0 z-1 border-b border-border bg-card/95 px-4 py-3 ${warning ? "" : "lg:hidden"}`}
       >
         <Button
           variant="ghost"

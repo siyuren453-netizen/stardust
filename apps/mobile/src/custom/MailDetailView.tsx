@@ -181,6 +181,8 @@ export interface MailDetailViewProps {
   readonly palette: GlimmerPaletteColors;
   readonly appearance: "light" | "dark";
   readonly onBack: () => void;
+  readonly actionBusy?: boolean | undefined;
+  readonly actionError?: string | null | undefined;
   readonly onAction: (action: MailAction, targetFolder?: MailArchiveFolderKey) => Promise<void>;
   readonly onOpenButlerThread?:
     | ((environmentId: EnvironmentId, threadId: string) => void)
@@ -196,6 +198,16 @@ export function MailDetailView(props: MailDetailViewProps) {
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [plainText, setPlainText] = useState(!props.detail.htmlBody);
   const [webViewHeight, setWebViewHeight] = useState(200);
+  const [webViewGeneration, setWebViewGeneration] = useState(0);
+  const webViewCrashes = useRef(0);
+  const restartWebView = () => {
+    webViewCrashes.current += 1;
+    if (webViewCrashes.current > 1) {
+      setPlainText(true);
+      return;
+    }
+    setWebViewGeneration((value) => value + 1);
+  };
   const [translation, setTranslation] = useState<MailTranslationResult | null>(null);
   const [translationMode, setTranslationMode] = useState<"original" | "translated" | "bilingual">(
     "translated",
@@ -373,23 +385,34 @@ export function MailDetailView(props: MailDetailViewProps) {
             { backgroundColor: props.palette.surface, borderColor: props.palette.border },
           ]}
         >
+          {props.actionError ? (
+            <AppText
+              accessibilityRole="alert"
+              style={{ color: props.palette.danger, fontSize: 14 }}
+            >
+              {props.actionError}
+            </AppText>
+          ) : null}
           <ActionRow
             label={props.detail.isRead ? copy("markUnread") : copy("markRead")}
             icon="envelope.badge"
             palette={props.palette}
             onPress={() => void action(props.detail.isRead ? "unread" : "read")}
+            disabled={props.actionBusy}
           />
           <ActionRow
             label={props.detail.isFlagged ? copy("unstar") : copy("star")}
             icon={props.detail.isFlagged ? "star.fill" : "star"}
             palette={props.palette}
             onPress={() => void action(props.detail.isFlagged ? "unflag" : "flag")}
+            disabled={props.actionBusy}
           />
           <ActionRow
             label={copy("archive")}
             icon="archivebox"
             palette={props.palette}
             onPress={() => setArchiveOpen((value) => !value)}
+            disabled={props.actionBusy}
           />
           {props.detail.folder !== "inbox" ? (
             <ActionRow
@@ -397,6 +420,7 @@ export function MailDetailView(props: MailDetailViewProps) {
               icon="tray.and.arrow.down"
               palette={props.palette}
               onPress={() => void action("move_to_inbox")}
+              disabled={props.actionBusy}
             />
           ) : null}
           <ActionRow
@@ -434,6 +458,7 @@ export function MailDetailView(props: MailDetailViewProps) {
                   key={folder}
                   accessibilityRole="button"
                   onPress={() => void action("archive", folder)}
+                  disabled={props.actionBusy}
                   style={({ pressed }) => [
                     styles.archiveButton,
                     { backgroundColor: pressed ? props.palette["fill-2"] : props.palette.surface },
@@ -619,13 +644,15 @@ export function MailDetailView(props: MailDetailViewProps) {
             )
           ) : props.detail.htmlBody && !plainText && htmlDocument ? (
             <WebView
-              key={props.detail.uid}
+              key={`${props.detail.uid}:${webViewGeneration}`}
               source={{ html: htmlDocument, baseUrl: "about:blank" }}
               javaScriptEnabled={true}
               injectedJavaScript={INJECTED_HEIGHT_SCRIPT}
               originWhitelist={["about:blank"]}
               setSupportMultipleWindows={false}
               onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}
+              onContentProcessDidTerminate={restartWebView}
+              onRenderProcessGone={restartWebView}
               onMessage={(event) => {
                 try {
                   const payload: unknown = JSON.parse(event.nativeEvent.data);
@@ -702,18 +729,21 @@ function ActionRow({
   icon,
   palette,
   onPress,
+  disabled,
   last,
 }: {
   label: string;
   icon: AppSymbolName;
   palette: GlimmerPaletteColors;
   onPress: () => void;
+  disabled?: boolean;
   last?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
+      disabled={disabled}
       style={({ pressed }) => [
         styles.actionRow,
         !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },

@@ -54,6 +54,10 @@ vi.mock("../features/assistants/AssistantHubWorkspaceView", () => ({
   AssistantHubWorkspaceView: () => null,
 }));
 vi.mock("../features/usage/UsageRouteScreen", () => ({ UsageRouteScreen: () => null }));
+vi.mock("../features/mail/MailRouteScreen", () => ({
+  MailRouteScreen: () => null,
+  MailTool: () => null,
+}));
 vi.mock("../features/workflows/WorkflowsScreen", () => ({ WorkflowsScreen: () => null }));
 vi.mock("expo-network", () => ({
   getNetworkStateAsync: async () => ({ isConnected: true, type: "WIFI" }),
@@ -323,7 +327,7 @@ it.each(["tab", "foreground"])(
       );
       expect(el.textContent).toContain("编辑登录信息");
       await render(false);
-      expect(probe.call.mock.calls[0]?.[0].signal.aborted).toBe(true);
+      expect(probe.call.mock.calls[0]?.[0].signal.aborted).toBe(reason === "tab");
       await act(async () => {
         await vi.advanceTimersByTimeAsync(31000);
       });
@@ -340,6 +344,7 @@ it.each(["tab", "foreground"])(
       probe.call.mockReturnValueOnce(other.promise);
       probe.connection = { id: "other", httpBaseUrl: "https://other.example.org" };
       await render(true);
+      expect(probe.call.mock.calls[0]?.[0].signal.aborted).toBe(true);
       expect(el.textContent).not.toContain("50%");
       expect(el.textContent).not.toContain("编辑登录信息");
       const empty = await status(20).json();
@@ -1397,8 +1402,16 @@ it("does not send chosen credentials to a cleartext remote or a newly selected c
   probe.call.mockReset().mockResolvedValue(status(33));
   probe.clean.mockClear();
   try {
+    const renderGuard = () =>
+      act(async () =>
+        root.render(
+          <NativeWorkspaceTabActivityContext value={{ active: true, isActive: () => true }}>
+            <AiGuardTool />
+          </NativeWorkspaceTabActivityContext>,
+        ),
+      );
     probe.connection = { id: "first", httpBaseUrl: "http://192.0.2.1" };
-    await act(async () => root.render(<AiGuardTool />));
+    await renderGuard();
     await click("密码库");
     await click("导入密码");
     await click("选择 CSV 文件");
@@ -1407,7 +1420,7 @@ it("does not send chosen credentials to a cleartext remote or a newly selected c
     expect(probe.call).toHaveBeenCalledTimes(1);
     await click("选择 CSV 文件");
     probe.connection = { id: "second", httpBaseUrl: "https://other.example.org" };
-    await act(async () => root.render(<AiGuardTool />));
+    await renderGuard();
     await act(async () => next.resolve(csv));
     expect(el.querySelector("aside")).toBeNull();
     expect(probe.clean).toHaveBeenCalledTimes(2);

@@ -149,6 +149,10 @@ export function createShortcutKeybindingsAtom(input: {
 
 // Settings' presentations import this module; mirror their catalog order and
 // connection presentation here to avoid a cycle.
+let previousEnvironmentConnections: ReadonlyMap<
+  EnvironmentId,
+  Pick<EnvironmentPresentation, "connection" | "serverConfig">
+> = new Map();
 const environmentConnectionsAtom = Atom.make((get) => {
   const environments = new Map<
     EnvironmentId,
@@ -167,6 +171,21 @@ const environmentConnectionsAtom = Atom.make((get) => {
       serverConfig: get(serverEnvironment.configValueAtom(environmentId)),
     });
   }
+  if (
+    environments.size === previousEnvironmentConnections.size &&
+    [...environments].every(([environmentId, next]) => {
+      const previous = previousEnvironmentConnections.get(environmentId);
+      return (
+        previous?.serverConfig === next.serverConfig &&
+        previous?.connection.phase === next.connection.phase &&
+        previous?.connection.error === next.connection.error &&
+        previous?.connection.traceId === next.connection.traceId
+      );
+    })
+  ) {
+    return previousEnvironmentConnections;
+  }
+  previousEnvironmentConnections = environments;
   return environments;
 });
 

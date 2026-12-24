@@ -20,10 +20,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
-import {
-  ProjectionMaintenanceV2,
-  pruneCompletedTurnItemHistory,
-} from "../orchestration-v2/ProjectionMaintenance.ts";
+import { reclaimFreePages } from "../persistence/DatabaseStorage.ts";
+import { ProjectionMaintenanceV2 } from "../orchestration-v2/ProjectionMaintenance.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -868,13 +866,12 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
     (yield* tryFs(() => safeFileSize(`${config.dbPath}-wal`)));
 
   const pruned = yield* projectionMaintenance.pruneEventStore(Effect.void, { immediate: true });
-  const completedTurnItemDeleted = yield* pruneCompletedTurnItemHistory();
   const trimmedArchivedItems = yield* trimArchivedToolOutput(
     yield* Clock.currentTimeMillis,
     Effect.void,
     1,
   ).pipe(Effect.orElseSucceed(() => 0));
-  const deletedEventCount = pruned.deletedEventCount + completedTurnItemDeleted;
+  const deletedEventCount = pruned.deletedEventCount;
 
   const [freelistBeforeRows, autoVacuumRows] = yield* Effect.all([
     sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`,
@@ -883,36 +880,10 @@ export const compactSessionDatabase = Effect.fn("SessionData.compactDatabase")(f
   const freelistBefore = freelistBeforeRows[0]?.freelist_count ?? 0;
   const autoVacuum = autoVacuumRows[0]?.auto_vacuum ?? 0;
 
-  let freelistAfter = freelistBefore;
-  if (autoVacuum === 2) {
-    const reclaimPage = sql`PRAGMA incremental_vacuum(1)`;
-    while (freelistAfter > 0) {
-      const previous = freelistAfter;
-      // The SQLite driver steps once per PRAGMA, so one transaction batches up to 256 pages.
-      yield* sql.withTransaction(
-        Effect.repeat(reclaimPage, { times: Math.min(previous, 256) - 1 }),
-      );
-      const rows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-      freelistAfter = rows[0]?.freelist_count ?? previous;
-      if (freelistAfter >= previous) break;
-      yield* Effect.yieldNow;
-    }
-  }
-  // Reclaim interior B-tree slack left behind by deleted/trimmed rows when no run is active.
-  const activeRunCount = (yield* loadActiveThreadIds()).size;
-  if (
-    activeRunCount === 0 &&
-    (freelistBefore > freelistAfter ||
-      deletedEventCount > 0 ||
-      trimmedArchivedItems > 0 ||
-      beforeBytes >= 64 * 1024 * 1024)
-  ) {
-    yield* sql`VACUUM`.pipe(Effect.ignore);
-    const postVacuumRows = yield* sql<{
-      readonly freelist_count: number;
-    }>`PRAGMA freelist_count`.pipe(Effect.orElseSucceed(() => [{ freelist_count: freelistAfter }]));
-    freelistAfter = postVacuumRows[0]?.freelist_count ?? freelistAfter;
-  }
+  const freelistAfter =
+    autoVacuum === 2
+      ? yield* reclaimFreePages(sql, freelistBefore, Math.ceil(freelistBefore / 64))
+      : freelistBefore;
   yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`.pipe(Effect.ignore);
 
   const afterBytes =

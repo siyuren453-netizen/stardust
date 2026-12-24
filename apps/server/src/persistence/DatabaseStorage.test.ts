@@ -61,14 +61,14 @@ it.effect("a new database returns freed pages online without losing data", () =>
       },
     });
     yield* storage.reclaim.pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
-    assert.equal(before - (yield* freePages), 1024);
+    assert.equal(before - (yield* freePages), 256);
     assert.lengthOf(spans, 1);
     assert.deepEqual(
       spans.map((span) => span.name),
       ["DatabaseStorage.reclaim"],
     );
-    assert.equal(spans[0]?.attributes.get("db.reclaimed_pages"), 1024);
-    yield* storage.reclaim;
+    assert.equal(spans[0]?.attributes.get("db.reclaimed_pages"), 256);
+    for (let i = 0; i < Math.ceil(before / 256); i++) yield* storage.reclaim;
     assert.equal(yield* freePages, 0);
     assert.deepEqual(yield* sql`SELECT value FROM retained`, [{ value: "keep" }]);
   }).pipe(Effect.provide(storageLayer(testConfig))),

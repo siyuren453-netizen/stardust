@@ -200,6 +200,7 @@ interface StubbedDesktop {
   readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
+  readonly readCatalog?: DesktopConnectionCatalogStore.DesktopConnectionCatalogStore["Service"]["get"];
   readonly activationStarted?: Deferred.Deferred<void>;
   readonly iconPaths?: DesktopAssets.DesktopIconPaths;
   readonly onAppEvent?: ElectronApp.ElectronApp["Service"]["on"];
@@ -411,7 +412,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopClientSettings.DesktopClientSettings, {
             get: Effect.succeedNone,
           }),
-          Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
+          Layer.succeed(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {
+            get: stub.readCatalog ?? Effect.succeedNone,
+            set: () => Effect.succeed(true),
+          }),
           Layer.mock(DesktopIpc.DesktopIpc, {}),
           Layer.mock(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
             getBearerToken: stub
@@ -481,6 +485,7 @@ it.effect.each([false, true])(
       const historyStarted = yield* Deferred.make<void>();
       const releaseHistory = yield* Deferred.make<void>();
       const tokenRequested = yield* Deferred.make<void>();
+      const catalogStarted = yield* Deferred.make<void>();
       const events: string[] = [];
       const app = yield* runStubbedDesktop({
         localEnvironmentEnabled: true,
@@ -493,6 +498,11 @@ it.effect.each([false, true])(
         windowStarted,
         firstReveal,
         tokenRequested,
+        readCatalog: Effect.gen(function* () {
+          assert.include(events, "ready");
+          yield* Deferred.succeed(catalogStarted, undefined);
+          return yield* Effect.never;
+        }),
         registerLinuxUrlHandler: Deferred.succeed(registrationStarted, undefined).pipe(
           Effect.andThen(Deferred.await(releaseRegistration)),
           Effect.ensuring(Deferred.succeed(registrationStopped, undefined)),
@@ -518,6 +528,7 @@ it.effect.each([false, true])(
         ),
       });
       yield* Deferred.await(windowStarted);
+      yield* Deferred.await(catalogStarted);
       assert.isFalse(yield* Deferred.isDone(registrationStarted));
       yield* Deferred.succeed(firstReveal, undefined);
       yield* Deferred.await(registrationStarted);

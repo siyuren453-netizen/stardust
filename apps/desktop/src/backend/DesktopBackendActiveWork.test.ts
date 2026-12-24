@@ -1,4 +1,8 @@
 import { it } from "@effect/vitest";
+import {
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -14,7 +18,13 @@ import * as ActiveWork from "./DesktopBackendActiveWork.ts";
 import * as Pool from "./DesktopBackendPool.ts";
 import * as Auth from "./DesktopLocalEnvironmentAuth.ts";
 
-const probe = (stall?: "shell" | "builds" | "both") =>
+const probe = (
+  options: {
+    readonly stall?: "shell" | "builds" | "both";
+    readonly activeWorkStatus?: (port: string) => number;
+    readonly repeat?: boolean;
+  } = {},
+) =>
   Effect.gen(function* () {
     const requests: string[] = [];
     const createBackend = (id: Pool.BackendInstanceId, port: number, ready: boolean) =>
@@ -37,9 +47,10 @@ const probe = (stall?: "shell" | "builds" | "both") =>
         waitForReady: () => Effect.succeed(ready),
       }) satisfies Pool.DesktopBackendInstance;
 
-    const report = yield* Effect.gen(function* () {
+    const reports = yield* Effect.gen(function* () {
       const service = yield* ActiveWork.DesktopBackendActiveWork;
-      return yield* service.probe;
+      const first = yield* service.probe;
+      return options.repeat ? [first, yield* service.probe] : [first];
     }).pipe(
       Effect.provide(
         ActiveWork.layer.pipe(
@@ -56,12 +67,36 @@ const probe = (stall?: "shell" | "builds" | "both") =>
               }),
               Layer.succeed(
                 HttpClient.HttpClient,
-                HttpClient.make((request) => {
-                  const endpoint = request.url.endsWith("/shell") ? "shell" : "builds";
-                  if (stall === "both" || stall === endpoint) return Effect.never;
+                HttpClient.make((request, url) => {
+                  const endpoint =
+                    url.pathname === "/api/orchestration/active-work"
+                      ? "active-work"
+                      : url.pathname.endsWith("/shell")
+                        ? "shell"
+                        : "builds";
+                  if (
+                    endpoint !== "active-work" &&
+                    (options.stall === "both" || options.stall === endpoint)
+                  ) {
+                    return Effect.never;
+                  }
                   return Effect.sync(() => {
-                    const url = new URL(request.url);
-                    requests.push(`${url.port} ${request.headers.authorization}`);
+                    expect(request.headers[ORCHESTRATION_PROTOCOL_HEADER.toLowerCase()]).toBe(
+                      ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+                    );
+                    requests.push(`${url.port} ${endpoint} ${request.headers.authorization}`);
+                    if (endpoint === "active-work") {
+                      const status = options.activeWorkStatus?.(url.port) ?? 404;
+                      return HttpClientResponse.fromWeb(
+                        request,
+                        status === 200
+                          ? Response.json({ activeTaskCount: 3 })
+                          : new Response(null, { status }),
+                      );
+                    }
+                    if (endpoint === "shell") {
+                      expect(url.search).toBe("?omitIdleSubagents=1&omitOlderSettled=1");
+                    }
                     const result = url.pathname.endsWith("/shell")
                       ? {
                           threads: [
@@ -122,17 +157,19 @@ const probe = (stall?: "shell" | "builds" | "both") =>
       ),
     );
 
-    return { requests, report };
+    return { requests, report: reports[0]!, reports };
   });
 
 it.effect("counts live runs and background work on each authenticated ready backend", () =>
   Effect.gen(function* () {
     const { requests, report } = yield* probe();
     expect(requests.sort()).toEqual([
-      `4101 Bearer ${Pool.PRIMARY_INSTANCE_ID}`,
-      `4101 Bearer ${Pool.PRIMARY_INSTANCE_ID}`,
-      "4102 Bearer second",
-      "4102 Bearer second",
+      `4101 active-work Bearer ${Pool.PRIMARY_INSTANCE_ID}`,
+      `4101 builds Bearer ${Pool.PRIMARY_INSTANCE_ID}`,
+      `4101 shell Bearer ${Pool.PRIMARY_INSTANCE_ID}`,
+      "4102 active-work Bearer second",
+      "4102 builds Bearer second",
+      "4102 shell Bearer second",
     ]);
     expect(report).toEqual({
       activeTaskCount: 10,
@@ -142,11 +179,41 @@ it.effect("counts live runs and background work on each authenticated ready back
   }),
 );
 
+it.effect("prefers the active-work route and remembers a 404 for just that backend", () =>
+  Effect.gen(function* () {
+    const { requests, reports } = yield* probe({
+      activeWorkStatus: (port) => (port === "4101" ? 200 : 404),
+      repeat: true,
+    });
+    expect(requests.filter((request) => request.startsWith("4101 active-work "))).toHaveLength(2);
+    expect(requests.filter((request) => request.startsWith("4101 shell "))).toHaveLength(0);
+    expect(requests.filter((request) => request.startsWith("4102 active-work "))).toHaveLength(1);
+    expect(requests.filter((request) => request.startsWith("4102 shell "))).toHaveLength(2);
+    expect(reports).toEqual([
+      { activeTaskCount: 8, activeBuildCount: 2, activeBuildLabels: ["Build 4101", "Build 4102"] },
+      { activeTaskCount: 8, activeBuildCount: 2, activeBuildLabels: ["Build 4101", "Build 4102"] },
+    ]);
+  }),
+);
+
+it.effect("marks an active-work error incomplete without fetching the shell", () =>
+  Effect.gen(function* () {
+    const { requests, report } = yield* probe({ activeWorkStatus: () => 503 });
+    expect(requests.some((request) => request.includes(" shell "))).toBe(false);
+    expect(report).toEqual({
+      activeTaskCount: 0,
+      activeBuildCount: 2,
+      activeBuildLabels: ["Build 4101", "Build 4102"],
+      probeIncomplete: true,
+    });
+  }),
+);
+
 it.effect.each(["shell", "builds", "both"] as const)(
   "pauses installation and preserves confirmed counts when %s times out",
   (stalled) =>
     Effect.gen(function* () {
-      const pending = yield* Effect.forkChild(probe(stalled));
+      const pending = yield* Effect.forkChild(probe({ stall: stalled }));
       yield* TestClock.adjust("3 seconds");
       const { report } = yield* Fiber.join(pending);
       expect(report.activeTaskCount).toBe(stalled === "builds" ? 10 : 0);

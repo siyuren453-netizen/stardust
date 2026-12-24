@@ -940,6 +940,7 @@ export function useAssistantConversation(
     runtimeStatusIndicatorColor,
     runtimeStatusTextClassName,
     chatBubbles,
+    projectCwd,
     projectTitle:
       project && !project.isScratch && project.title !== "No project" ? project.title : null,
     terminalReplies,

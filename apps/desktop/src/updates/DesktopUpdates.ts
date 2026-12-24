@@ -24,6 +24,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -43,6 +44,7 @@ import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import { downloadProgressMilestone } from "../electron/StardustUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -468,16 +470,53 @@ export const make = Effect.gen(function* () {
         ? sharedWindowsPowerSaveBlocker
         : createPowerSaveBlockerController();
     const { probe } = activeWorkService.value;
+    const electronApp = yield* ElectronApp.ElectronApp;
+    const windowChanges = yield* Queue.sliding<void>(1);
+    const onWindowChange = () => {
+      Queue.offerUnsafe(windowChanges, undefined);
+    };
+    yield* electronApp.on("browser-window-created", onWindowChange);
+    let consecutiveIdleProbes = 0;
     yield* Effect.addFinalizer(() => Effect.sync(() => blocker.setBackgroundWorkCount(0)));
-    yield* Effect.gen(function* () {
-      const window = yield* electronWindow.currentMainOrFirst;
-      const work =
-        Option.isNone(window) || window.value.isDestroyed() || !window.value.isVisible()
-          ? yield* probe
-          : null;
-      blocker.setBackgroundWorkCount(work ? work.activeTaskCount + work.activeBuildCount : null);
-      yield* Effect.sleep("15 seconds");
-    }).pipe(Effect.forever, Effect.forkScoped);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const window = Option.getOrUndefined(yield* electronWindow.currentMainOrFirst);
+        if (window && !window.isDestroyed()) {
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              window.on("show", onWindowChange);
+              window.on("hide", onWindowChange);
+              window.on("minimize", onWindowChange);
+              window.on("restore", onWindowChange);
+              window.on("closed", onWindowChange);
+            }),
+            () =>
+              Effect.sync(() => {
+                window.off("show", onWindowChange);
+                window.off("hide", onWindowChange);
+                window.off("minimize", onWindowChange);
+                window.off("restore", onWindowChange);
+                window.off("closed", onWindowChange);
+              }),
+          );
+        }
+        const work =
+          !window || window.isDestroyed() || !window.isVisible() || window.isMinimized()
+            ? yield* probe
+            : null;
+        blocker.setBackgroundWorkCount(work ? work.activeTaskCount + work.activeBuildCount : null);
+        consecutiveIdleProbes =
+          work !== null && !hasActiveWork(work) ? consecutiveIdleProbes + 1 : 0;
+        const wokeOnWindowChange = yield* Queue.take(windowChanges).pipe(
+          Effect.as(true),
+          Effect.timeoutOrElse({
+            duration: consecutiveIdleProbes >= 2 ? "60 seconds" : "15 seconds",
+            orElse: () => Effect.succeed(false),
+          }),
+        );
+        if (wokeOnWindowChange) consecutiveIdleProbes = 0;
+      }),
+    ).pipe(Effect.forever, Effect.forkScoped);
   }
   const localEnvironmentAuth = yield* Effect.serviceOption(
     DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth,

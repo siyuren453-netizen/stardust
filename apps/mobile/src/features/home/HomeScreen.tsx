@@ -590,7 +590,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
-  const now = useThreadListNow(sessionThreads);
+  const now = useThreadListNow(sessionThreads, props.visible);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
     providersByEnvironmentId,
@@ -953,6 +953,13 @@ export function HomeScreen(props: HomeScreenProps) {
       ? gt("No project")
       : scope.title;
 
+  const phoneLocalQuickBar =
+    !emptyState.loading && props.onOpenPhoneLocalControl ? (
+      <HomePhoneLocalQuickBar
+        onOpenSetup={props.onOpenPhoneLocalControl}
+        onStartLocalChat={props.onStartPhoneLocalChat}
+      />
+    ) : null;
   if (!hasAnyThreads && !showGlimmerHero) {
     return (
       <View className={containerClassName}>
@@ -989,12 +996,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 }
                 variant="plain"
               />
-              {!emptyState.loading && props.onOpenPhoneLocalControl ? (
-                <HomePhoneLocalQuickBar
-                  onOpenSetup={props.onOpenPhoneLocalControl}
-                  onStartLocalChat={props.onStartPhoneLocalChat}
-                />
-              ) : null}
+              {phoneLocalQuickBar}
               {emptyState.loading ? (
                 <View className="mt-4 items-center">
                   <AppActivityIndicator colorClassName="accent-icon-muted" />
@@ -1040,6 +1042,7 @@ export function HomeScreen(props: HomeScreenProps) {
       ) : null}
       {showGlimmerHero && !props.searchActive && disconnected === null ? (
         <HomeGlimmerStatusBar
+          visible={props.visible}
           environments={props.environments}
           selectedEnvironmentId={props.selectedEnvironmentId}
           appearance={themeAppearance}
@@ -1119,6 +1122,7 @@ export function HomeScreen(props: HomeScreenProps) {
           onAction={emptyAction?.onPress}
           variant="plain"
         />
+        {!hasAnyThreads ? phoneLocalQuickBar : null}
         {emptyState.loading ? <AppActivityIndicator colorClassName="accent-icon-muted" /> : null}
       </View>
     ) : v2ScopedProjectGroup !== null ? (

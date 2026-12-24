@@ -70,7 +70,7 @@ function BuildProgressRow({
   const { job, eta } = item;
   const running = job.status === "running";
   const succeeded = job.status === "succeeded";
-  const color = running ? tokens.accent : succeeded ? tokens.ok : tokens.bad;
+  const color = running ? tokens.accentText : succeeded ? tokens.ok : tokens.bad;
   const percent = buildPercent(item);
   const status = running ? formatBuildProgressEta(eta) : succeeded ? "已完成" : "打包失败";
   const summary = dismissState === "failed" ? "关闭失败，请重试" : job.error || job.stage;
@@ -124,7 +124,10 @@ function BuildProgressRow({
           disabled={pushState === "pending"}
         >
           <AppText
-            style={[styles.detail, { color: pushState === "failed" ? tokens.bad : tokens.accent }]}
+            style={[
+              styles.detail,
+              { color: pushState === "failed" ? tokens.bad : tokens.accentText },
+            ]}
           >
             {pushState === "pending"
               ? "正在送到文件互传…"
@@ -139,12 +142,12 @@ function BuildProgressRow({
           style={styles.action}
           onPress={() => navigation.navigate("FileTransfer", { environmentId })}
         >
-          <AppText style={[styles.detail, { color: tokens.accent }]}>打开文件互传</AppText>
+          <AppText style={[styles.detail, { color: tokens.accentText }]}>打开文件互传</AppText>
         </Pressable>
       ) : null}
       {running ? (
         <View style={[styles.track, { backgroundColor: tokens.statusAccentBg }]}>
-          <View style={{ width: `${percent}%`, height: "100%", backgroundColor: color }} />
+          <View style={{ width: `${percent}%`, height: "100%", backgroundColor: tokens.accent }} />
         </View>
       ) : null}
     </View>
@@ -196,7 +199,7 @@ function BuildProgressList({
               ? `${platform} 打包`
               : `${platform} 打包 · 另 ${items.length - 1} 项`}
         </AppText>
-        <AppText style={[styles.detail, GLIMMER_TABULAR_NUM_STYLE, { color: tokens.accent }]}>
+        <AppText style={[styles.detail, GLIMMER_TABULAR_NUM_STYLE, { color: tokens.accentText }]}>
           {running
             ? `${buildPercent(first)}% · ${formatBuildProgressEta(first.eta)}`
             : failed

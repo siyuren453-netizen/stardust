@@ -134,7 +134,7 @@ export function makePreviewPicking({
   runFork,
   runPromise,
   tabsRef,
-  withWebContents,
+  withWebContentsIfAvailable,
 }: PreviewState) {
   const cancelPickElement = Effect.fn("PreviewManager.cancelPickElement")(function* (
     tabId: string,
@@ -142,9 +142,9 @@ export function makePreviewPicking({
     const session = (yield* Ref.get(pickSessionsRef)).get(tabId);
     if (session) yield* session.cancel;
     else
-      yield* withWebContents("cancelPickElement", tabId, (wc) => wc.send(CANCEL_PICK_CHANNEL)).pipe(
-        Effect.ignore,
-      );
+      yield* withWebContentsIfAvailable("cancelPickElement", tabId, (wc) =>
+        wc.send(CANCEL_PICK_CHANNEL),
+      ).pipe(Effect.ignore);
   });
 
   const setAnnotationTheme = Effect.fn("PreviewManager.setAnnotationTheme")(function* (

@@ -530,7 +530,7 @@ function withFetchedMachineCatalogs(
 }
 
 // Configs are JSON-shaped. Missing and undefined object fields persist identically.
-function sameCacheValue(previous: unknown, next: unknown): boolean {
+function sameCacheValue(previous: unknown, next: unknown, skipProviderCheckedAt = false): boolean {
   if (previous === next) return true;
   if (
     previous === null ||
@@ -545,7 +545,7 @@ function sameCacheValue(previous: unknown, next: unknown): boolean {
       return false;
     }
     for (let index = 0; index < previous.length; index += 1) {
-      if (!sameCacheValue(previous[index], next[index])) return false;
+      if (!sameCacheValue(previous[index], next[index], skipProviderCheckedAt)) return false;
     }
     return true;
   }
@@ -558,9 +558,18 @@ function sameCacheValue(previous: unknown, next: unknown): boolean {
   const before = previous as Record<string, unknown>;
   const after = next as Record<string, unknown>;
   return (
-    Object.keys(before).every((key) =>
-      sameCacheValue(before[key], Object.hasOwn(after, key) ? after[key] : undefined),
-    ) && Object.keys(after).every((key) => Object.hasOwn(before, key) || after[key] === undefined)
+    Object.keys(before)
+      .filter((key) => !(skipProviderCheckedAt && key === "checkedAt"))
+      .every((key) =>
+        sameCacheValue(
+          before[key],
+          Object.hasOwn(after, key) ? after[key] : undefined,
+          key === "providers",
+        ),
+      ) &&
+    Object.keys(after)
+      .filter((key) => !(skipProviderCheckedAt && key === "checkedAt"))
+      .every((key) => Object.hasOwn(before, key) || after[key] === undefined)
   );
 }
 

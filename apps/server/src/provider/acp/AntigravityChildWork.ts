@@ -1062,6 +1062,7 @@ async function resolveAntigravityInvokeRecord(
   if (databasePath === undefined) return undefined;
   const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
   try {
+    database.exec("PRAGMA busy_timeout = 100");
     return findInvokeRecord(database, input);
   } finally {
     database.close();

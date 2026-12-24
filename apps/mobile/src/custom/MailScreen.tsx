@@ -3,6 +3,8 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useLocale } from "gt-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { LegendList } from "@legendapp/list/react-native";
+import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { useHardwareBack } from "../lib/backHandler";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { AppText, AppTextInput } from "../components/ui/AppText";
@@ -216,6 +218,8 @@ export function MailScreen(props: MailScreenProps) {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const detailRequestRef = useRef(0);
   const messagesRequestRef = useRef(0);
@@ -363,7 +367,9 @@ export function MailScreen(props: MailScreenProps) {
   };
 
   const runAction = async (action: MailAction, targetFolder?: MailArchiveFolderKey) => {
-    if (!props.connection || !detail) return;
+    if (!props.connection || !detail || actionBusy) return;
+    setActionBusy(true);
+    setActionError(null);
     const requestId = detailRequestRef.current;
     try {
       await applyMailButlerAction(props.connection, {
@@ -391,7 +397,9 @@ export function MailScreen(props: MailScreenProps) {
       }
       await loadMessages();
     } catch (reason) {
-      setError(errorMessage(reason, copy("requestFailed")));
+      setActionError(errorMessage(reason, copy("requestFailed")));
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -410,6 +418,7 @@ export function MailScreen(props: MailScreenProps) {
     detailRequestRef.current++;
     setDetail(null);
     setDetailLoading(false);
+    setActionError(null);
   };
   useHardwareBack(props.active !== false && (detailLoading || !!detail), () => {
     closeDetail();
@@ -427,6 +436,8 @@ export function MailScreen(props: MailScreenProps) {
         appearance={props.appearance}
         selectedEnvironmentId={props.selectedEnvironmentId}
         onBack={closeDetail}
+        actionBusy={actionBusy}
+        actionError={actionError}
         onAction={runAction}
         onOpenButlerThread={props.onOpenButlerThread}
         connection={props.connection}
@@ -474,6 +485,149 @@ export function MailScreen(props: MailScreenProps) {
       />
     );
 
+  const listHeader = (
+    <View style={styles.listHeaderWrap}>
+      {props.environments.length > 1 ? (
+        <EnvironmentChips
+          environments={props.environments}
+          selectedEnvironmentId={props.selectedEnvironmentId}
+          onSelect={props.onSelectEnvironment}
+          palette={palette}
+        />
+      ) : null}
+      <View style={[styles.search, { backgroundColor: palette.fill }]}>
+        <SymbolView name="magnifyingglass" size={18} tintColor={palette["text-muted"]} />
+        <AppTextInput
+          testID="mail-search"
+          value={query}
+          onChangeText={setQuery}
+          placeholder={copy("search")}
+          accessibilityLabel={copy("search")}
+          style={[styles.searchInput, { color: palette.text }]}
+        />
+        {query ? (
+          <Pressable
+            testID="mail-search-clear"
+            accessibilityRole="button"
+            accessibilityLabel={copy("clear")}
+            onPress={() => setQuery("")}
+            style={styles.clearButton}
+          >
+            <SymbolView name="xmark.circle.fill" size={18} tintColor={palette["text-muted"]} />
+          </Pressable>
+        ) : null}
+      </View>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipRow}
+      >
+        {FOLDER_KEYS.map((key) => (
+          <FilterChip
+            key={key}
+            label={`${folderLabel(copy, key)} ${folderCount(status?.folders, key)}`}
+            selected={folder === key}
+            onPress={() => chooseFolder(key)}
+            palette={palette}
+            testID={`mail-folder-${key}`}
+          />
+        ))}
+      </ScrollView>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipRow}
+      >
+        {status?.accounts.length && status.accounts.length > 1 ? (
+          <FilterChip
+            label={copy("allAccounts")}
+            selected={!accountId}
+            onPress={() => chooseAccount("")}
+            palette={palette}
+            testID="mail-account-all"
+          />
+        ) : null}
+        {status?.accounts.map((account) => (
+          <FilterChip
+            key={account.id}
+            label={`${account.label || maskEmailAddress(account.email)} ${account.unreadCount}`}
+            selected={account.id === accountId}
+            onPress={() => chooseAccount(account.id)}
+            palette={palette}
+            testID={`mail-account-${account.id}`}
+          />
+        ))}
+        <FilterChip
+          label={copy("unread")}
+          selected={unreadOnly}
+          onPress={() => {
+            const next = !unreadOnly;
+            unreadRef.current = next;
+            setUnreadOnly(next);
+            void loadMessages();
+          }}
+          palette={palette}
+          testID="mail-filter-unread"
+        />
+        <FilterChip
+          label={copy("starred")}
+          selected={flaggedOnly}
+          onPress={() => {
+            const next = !flaggedOnly;
+            flaggedRef.current = next;
+            setFlaggedOnly(next);
+            void loadMessages();
+          }}
+          palette={palette}
+          testID="mail-filter-starred"
+        />
+      </ScrollView>
+      <View style={styles.statusLine}>
+        <View style={styles.statusText}>
+          <View
+            style={[
+              styles.statusDot,
+              { backgroundColor: status?.daemonRunning ? palette.done : palette.danger },
+            ]}
+          />
+          <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
+            {status?.daemonRunning ? copy("daemonRunning") : copy("daemonOffline")}
+          </AppText>
+        </View>
+        <AppText
+          style={{ color: palette["text-muted"], fontSize: 13, fontVariant: ["tabular-nums"] }}
+        >
+          {status?.lastSyncAt ? formatDate(status.lastSyncAt, locale) : copy("notSynced")}
+        </AppText>
+      </View>
+      {error ? (
+        <InlineError
+          message={error}
+          retry={() => {
+            setError(null);
+            void loadMessages();
+          }}
+          palette={palette}
+          copy={copy}
+        />
+      ) : null}
+      <View
+        style={[
+          styles.listHeader,
+          styles.groupTop,
+          { backgroundColor: palette.surface, borderColor: palette.border },
+        ]}
+      >
+        <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
+          {loadingMessages ? copy("updating") : `${messages.length}/${total} ${copy("messages")}`}
+        </AppText>
+        <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
+          {folderLabel(copy, folder)}
+        </AppText>
+      </View>
+    </View>
+  );
+
   return (
     <View style={[styles.root, { backgroundColor: palette.bg }]}>
       <WorkspacePageBar
@@ -489,9 +643,16 @@ export function MailScreen(props: MailScreenProps) {
           },
         ]}
       />
-      <ScreenScrollView
-        style={scrollInsets}
+      <LegendList
+        testID="mail-list"
+        data={messages}
+        renderScrollComponent={NativeScrollView}
+        estimatedItemSize={92}
+        keyExtractor={messageKey}
+        style={[styles.root, scrollInsets]}
         contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ padding: 16, paddingTop: 10, paddingBottom: 32 }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -499,168 +660,24 @@ export function MailScreen(props: MailScreenProps) {
             tintColor={palette.accent}
           />
         }
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ padding: 16, paddingTop: 10, paddingBottom: 32, gap: 12 }}
-      >
-        {props.environments.length > 1 ? (
-          <EnvironmentChips
-            environments={props.environments}
-            selectedEnvironmentId={props.selectedEnvironmentId}
-            onSelect={props.onSelectEnvironment}
-            palette={palette}
-          />
-        ) : null}
-        <View style={[styles.search, { backgroundColor: palette.fill }]}>
-          <SymbolView name="magnifyingglass" size={18} tintColor={palette["text-muted"]} />
-          <AppTextInput
-            testID="mail-search"
-            value={query}
-            onChangeText={setQuery}
-            placeholder={copy("search")}
-            accessibilityLabel={copy("search")}
-            style={[styles.searchInput, { color: palette.text }]}
-          />
-          {query ? (
-            <Pressable
-              testID="mail-search-clear"
-              accessibilityRole="button"
-              accessibilityLabel={copy("clear")}
-              onPress={() => setQuery("")}
-              style={styles.clearButton}
-            >
-              <SymbolView name="xmark.circle.fill" size={18} tintColor={palette["text-muted"]} />
-            </Pressable>
-          ) : null}
-        </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
-        >
-          {FOLDER_KEYS.map((key) => (
-            <FilterChip
-              key={key}
-              label={`${folderLabel(copy, key)} ${folderCount(status?.folders, key)}`}
-              selected={folder === key}
-              onPress={() => chooseFolder(key)}
-              palette={palette}
-              testID={`mail-folder-${key}`}
-            />
-          ))}
-        </ScrollView>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
-        >
-          {status?.accounts.length && status.accounts.length > 1 ? (
-            <FilterChip
-              label={copy("allAccounts")}
-              selected={!accountId}
-              onPress={() => chooseAccount("")}
-              palette={palette}
-              testID="mail-account-all"
-            />
-          ) : null}
-          {status?.accounts.map((account) => (
-            <FilterChip
-              key={account.id}
-              label={`${account.label || maskEmailAddress(account.email)} ${account.unreadCount}`}
-              selected={account.id === accountId}
-              onPress={() => chooseAccount(account.id)}
-              palette={palette}
-              testID={`mail-account-${account.id}`}
-            />
-          ))}
-          <FilterChip
-            label={copy("unread")}
-            selected={unreadOnly}
-            onPress={() => {
-              const next = !unreadOnly;
-              unreadRef.current = next;
-              setUnreadOnly(next);
-              void loadMessages();
-            }}
-            palette={palette}
-            testID="mail-filter-unread"
-          />
-          <FilterChip
-            label={copy("starred")}
-            selected={flaggedOnly}
-            onPress={() => {
-              const next = !flaggedOnly;
-              flaggedRef.current = next;
-              setFlaggedOnly(next);
-              void loadMessages();
-            }}
-            palette={palette}
-            testID="mail-filter-starred"
-          />
-        </ScrollView>
-        <View style={styles.statusLine}>
-          <View style={styles.statusText}>
-            <View
-              style={[
-                styles.statusDot,
-                { backgroundColor: status?.daemonRunning ? palette.done : palette.danger },
-              ]}
-            />
-            <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
-              {status?.daemonRunning ? copy("daemonRunning") : copy("daemonOffline")}
-            </AppText>
-          </View>
-          <AppText
-            style={{ color: palette["text-muted"], fontSize: 13, fontVariant: ["tabular-nums"] }}
+        ListHeaderComponent={listHeader}
+        ListEmptyComponent={
+          <View
+            style={[
+              styles.emptyInner,
+              styles.groupSide,
+              styles.groupBottom,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
           >
-            {status?.lastSyncAt ? formatDate(status.lastSyncAt, locale) : copy("notSynced")}
-          </AppText>
-        </View>
-        {error ? (
-          <InlineError
-            message={error}
-            retry={() => {
-              setError(null);
-              void loadMessages();
-            }}
-            palette={palette}
-            copy={copy}
-          />
-        ) : null}
-        <View
-          testID="mail-list"
-          style={[styles.group, { backgroundColor: palette.surface, borderColor: palette.border }]}
-        >
-          <View style={[styles.listHeader, { borderBottomColor: palette.border }]}>
-            <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
-              {loadingMessages
-                ? copy("updating")
-                : `${messages.length}/${total} ${copy("messages")}`}
-            </AppText>
-            <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
-              {folderLabel(copy, folder)}
+            <SymbolView name="envelope.badge" size={28} tintColor={palette["text-3"]} />
+            <AppText style={{ color: palette["text-muted"], fontSize: 15 }}>
+              {copy("noMessages")}
             </AppText>
           </View>
-          {messages.length === 0 ? (
-            <View style={styles.emptyInner}>
-              <SymbolView name="envelope.badge" size={28} tintColor={palette["text-3"]} />
-              <AppText style={{ color: palette["text-muted"], fontSize: 15 }}>
-                {copy("noMessages")}
-              </AppText>
-            </View>
-          ) : (
-            messages.map((message, index) => (
-              <MailRow
-                key={messageKey(message)}
-                message={message}
-                palette={palette}
-                locale={locale}
-                showMeta={folder === "all" || Boolean(accountId)}
-                onPress={() => void openMessage(message)}
-                last={index === messages.length - 1}
-              />
-            ))
-          )}
-          {hasMore ? (
+        }
+        ListFooterComponent={
+          hasMore ? (
             <Pressable
               testID="mail-load-more"
               accessibilityRole="button"
@@ -670,8 +687,11 @@ export function MailScreen(props: MailScreenProps) {
               }}
               style={({ pressed }) => [
                 styles.loadMore,
+                styles.groupSide,
+                styles.groupBottom,
                 {
-                  borderTopColor: palette.border,
+                  backgroundColor: palette.surface,
+                  borderColor: palette.border,
                   opacity: loadingMessages ? 0.45 : pressed ? 0.65 : 1,
                 },
               ]}
@@ -682,9 +702,30 @@ export function MailScreen(props: MailScreenProps) {
                 {copy("loadMore")}
               </AppText>
             </Pressable>
-          ) : null}
-        </View>
-      </ScreenScrollView>
+          ) : null
+        }
+        renderItem={({ item: message, index }) => {
+          const isLastRow = index === messages.length - 1;
+          return (
+            <View
+              style={[
+                styles.groupSide,
+                isLastRow && !hasMore ? styles.groupBottom : null,
+                { backgroundColor: palette.surface, borderColor: palette.border },
+              ]}
+            >
+              <MailRow
+                message={message}
+                palette={palette}
+                locale={locale}
+                showMeta={folder === "all" || Boolean(accountId)}
+                onPress={() => void openMessage(message)}
+                last={isLastRow}
+              />
+            </View>
+          );
+        }}
+      />
     </View>
   );
 }
@@ -988,7 +1029,25 @@ const styles = StyleSheet.create({
   },
   statusText: { flexDirection: "row", alignItems: "center", gap: 6 },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
-  group: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 20, overflow: "hidden" },
+  listHeaderWrap: { gap: 12 },
+  groupTop: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    overflow: "hidden",
+  },
+  groupSide: {
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+  },
+  groupBottom: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomLeftRadius: 20,
+    borderBottomRightRadius: 20,
+    overflow: "hidden",
+  },
   listHeader: {
     minHeight: 44,
     paddingHorizontal: 16,

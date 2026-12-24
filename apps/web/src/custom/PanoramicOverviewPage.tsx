@@ -45,7 +45,7 @@ import {
   deriveProviderEntriesByEnvironment,
   type ProviderInstanceEntry,
 } from "../providerInstances";
-import { useProjects, useServerConfigs, useThreadShells } from "../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useEnvironmentProviders } from "../state/environments";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { PanoramicFlowCanvas, type PanoramicProviderDisplay } from "./PanoramicFlowCanvas";
@@ -200,7 +200,7 @@ function FilterCheckbox({
 
 interface PanoramicOverviewContentProps {
   readonly hidden: boolean;
-  readonly liveThreads: ReturnType<typeof useThreadShells>;
+  readonly liveThreads: ReturnType<typeof useQuietThreadShells>;
   readonly projects: ReturnType<typeof useProjects>;
   readonly providersByEnvironment: ReturnType<typeof useEnvironmentProviders>;
   readonly serverConfigs: ReturnType<typeof useServerConfigs>;
@@ -1362,22 +1362,49 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
 
 export function PanoramicOverviewPage() {
   const keepAliveHidden = use(KeepAliveHiddenContext);
-  const threads = useThreadShells(!keepAliveHidden);
+  const threads = useQuietThreadShells(!keepAliveHidden);
   const { targets } = useMultiHostEnvironments();
   const providers = useEnvironmentProviders();
-  const entries = deriveProviderEntriesByEnvironment(providers);
   return (
-    <OverviewTaskList
+    <OverviewTasks
+      hidden={keepAliveHidden}
       threads={threads}
       online={targets.length > 0}
-      providerFor={(thread) => resolveThreadProviderInfo(thread, entries)}
+      providers={providers}
     />
   );
 }
 
+const OverviewTasks = memo(
+  function OverviewTasks({
+    threads,
+    online,
+    providers,
+  }: {
+    readonly hidden: boolean;
+    readonly threads: ReturnType<typeof useQuietThreadShells>;
+    readonly online: boolean;
+    readonly providers: ReturnType<typeof useEnvironmentProviders>;
+  }) {
+    const entries = deriveProviderEntriesByEnvironment(providers);
+    return (
+      <OverviewTaskList
+        threads={threads}
+        online={online}
+        providerFor={(thread) => resolveThreadProviderInfo(thread, entries)}
+      />
+    );
+  },
+  (previous, next) =>
+    next.hidden ||
+    (previous.threads === next.threads &&
+      previous.online === next.online &&
+      previous.providers === next.providers),
+);
+
 export function PanoramicFlowView() {
   const keepAliveHidden = use(KeepAliveHiddenContext);
-  const liveThreads = useThreadShells(!keepAliveHidden);
+  const liveThreads = useQuietThreadShells(!keepAliveHidden);
   const projects = useProjects();
   const { targets: multiHostTargets, isMultiHost, labelById } = useMultiHostEnvironments();
   const providersByEnvironment = useEnvironmentProviders();

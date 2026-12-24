@@ -221,12 +221,14 @@ export async function guards() {
     }),
   );
 }
-export function exitStates(now = Date.now(), base = join(homedir(), ".orca")) {
+export async function exitStates(now = Date.now(), base = join(homedir(), ".orca")) {
   const exits = [];
   for (const [id, directory] of Object.entries(roots)) {
     let state;
     try {
-      state = JSON.parse(readFileSync(join(base, directory, "egress-state.json"), "utf8"));
+      state = JSON.parse(
+        await NodeFS.promises.readFile(join(base, directory, "egress-state.json"), "utf8"),
+      );
     } catch (error) {
       if (error?.code === "ENOENT") continue;
     }
@@ -252,8 +254,8 @@ export function exitStates(now = Date.now(), base = join(homedir(), ".orca")) {
 }
 export function exitWatch(read = exitStates) {
   const incidents = new Map();
-  return (now = Date.now()) => {
-    const blocked = read(now).filter((exit) => !exit.ready);
+  return async (now = Date.now()) => {
+    const blocked = (await read(now)).filter((exit) => !exit.ready);
     for (const key of incidents.keys())
       if (!blocked.some((exit) => exit.key === key)) incidents.delete(key);
     const due = [];

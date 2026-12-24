@@ -44,6 +44,12 @@ export function useAssistantConversationScroll(
   const viewportHeight = useRef(0);
   const contentHeight = useRef(0);
   const stickToBottom = useRef(true);
+  const [showScrollToEnd, setShowScrollToEnd] = useState(false);
+  const setFollowing = (following: boolean) => {
+    if (stickToBottom.current === following) return;
+    stickToBottom.current = following;
+    setShowScrollToEnd(!following);
+  };
   const readingHistory = useRef(false);
   const isDragging = useRef(false);
   const lastOffsetY = useRef(0);
@@ -88,18 +94,21 @@ export function useAssistantConversationScroll(
       layoutHeight: layoutMeasurement.height,
       contentHeight: contentSize.height,
     });
-    stickToBottom.current = resolveAssistantStickToBottom({
-      currentStick: stickToBottom.current,
-      nearBottom,
-      userDragging: isDragging.current,
-      contentOffsetY: contentOffset.y,
-      previousOffsetY: lastOffsetY.current,
-    });
+    setFollowing(
+      resolveAssistantStickToBottom({
+        currentStick: stickToBottom.current,
+        nearBottom,
+        userDragging: isDragging.current,
+        contentOffsetY: contentOffset.y,
+        previousOffsetY: lastOffsetY.current,
+      }),
+    );
     lastOffsetY.current = contentOffset.y;
   };
 
   return {
     scrollRef,
+    showScrollToEnd,
     historyCursor: cursor,
     handleHistoryLayout() {
       const list = scrollRef.current;
@@ -128,13 +137,13 @@ export function useAssistantConversationScroll(
     },
     followLatestMessage() {
       readingHistory.current = false;
-      stickToBottom.current = true;
+      setFollowing(true);
       scheduleScrollToBottom(true);
     },
     preserveReadingPosition() {
       shortHistory.stop();
       readingHistory.current = true;
-      stickToBottom.current = false;
+      setFollowing(false);
     },
   };
 }

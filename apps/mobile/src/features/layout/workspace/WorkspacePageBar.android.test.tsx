@@ -41,6 +41,34 @@ vi.mock("../../../custom/mailButlerClient", () => ({
     `[${detail.subject}] UID ${detail.uid}`,
 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: probe.copy }));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: <T,>(props: {
+    readonly data?: readonly T[];
+    readonly renderItem: (info: { readonly item: T; readonly index: number }) => ReactNode;
+    readonly keyExtractor?: (item: T, index: number) => string;
+    readonly ListHeaderComponent?: ReactNode;
+    readonly ListEmptyComponent?: ReactNode;
+    readonly ListFooterComponent?: ReactNode;
+  }) => {
+    const items = props.data ?? [];
+    return (
+      <section>
+        {props.ListHeaderComponent}
+        {items.length === 0
+          ? props.ListEmptyComponent
+          : items.map((item, index) => (
+              <div key={props.keyExtractor ? props.keyExtractor(item, index) : String(index)}>
+                {props.renderItem({ item, index })}
+              </div>
+            ))}
+        {props.ListFooterComponent}
+      </section>
+    );
+  },
+}));
+vi.mock("../../../native/NativeScrollViewMarker", () => ({
+  NativeScrollView: ({ children }: { children: ReactNode }) => <section>{children}</section>,
+}));
 vi.mock("react-native-webview", () => ({
   WebView: (props: typeof probe.web) => {
     probe.web = props;

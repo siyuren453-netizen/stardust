@@ -154,8 +154,10 @@ const serveOrchestrationHttp = (
         },
       ],
     });
-    const routes = HttpApiBuilder.layer(TranscriptTestApi).pipe(
-      Layer.provide(OrchestrationHttp.layer),
+    const routes = Layer.merge(
+      HttpApiBuilder.layer(TranscriptTestApi).pipe(Layer.provide(OrchestrationHttp.layer)),
+      OrchestrationHttp.activeWorkLayer,
+    ).pipe(
       Layer.provide(
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(environmentId),
@@ -481,5 +483,35 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     for (const cursor of [full.snapshotSequence + 1, "x"]) {
       expect((yield* shell(`?omitOlderSettled=1&resumeFrom=${cursor}`)).threads).toHaveLength(26);
     }
+  }),
+);
+
+it.effect("counts active and archived work with the shell protocol and read scope", () =>
+  Effect.gen(function* () {
+    let allowed = true;
+    const { services, handler } = yield* serveOrchestrationHttp(() => allowed);
+    const read = (version = ORCHESTRATION_PROTOCOL_VERSION_TEXT as string) =>
+      Effect.promise(() =>
+        handler(
+          new Request("http://localhost/api/orchestration/active-work", {
+            headers: { [ORCHESTRATION_PROTOCOL_HEADER]: version },
+          }),
+        ),
+      );
+    const count = read().pipe(Effect.flatMap((response) => Effect.promise(() => response.json())));
+    expect(yield* count).toEqual({ activeTaskCount: 0 });
+    const sql = Context.get(services, SqlClient.SqlClient);
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (thread_id,run_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES (${thread.id},'active',1,'codex','running','2026-01-01','{}'),
+      (${thread.id},'queued',2,'codex','queued','2026-01-01','{}')`;
+    expect(yield* count).toEqual({ activeTaskCount: 1 });
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = '2026-01-01'`;
+    expect(yield* count).toEqual({ activeTaskCount: 1 });
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-02'`;
+    expect(yield* count).toEqual({ activeTaskCount: 0 });
+    expect((yield* read("invalid")).status).toBe(400);
+    allowed = false;
+    expect((yield* read()).status).toBe(403);
   }),
 );

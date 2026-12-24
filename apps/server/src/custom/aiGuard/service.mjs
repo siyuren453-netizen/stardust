@@ -3,7 +3,7 @@ const { homedir } = NodeOS;
 import * as NodePath from "node:path";
 const { join } = NodePath;
 import * as NodeFS from "node:fs";
-const { existsSync } = NodeFS;
+
 import { engine } from "./warm.mjs";
 import { vault, requireValid, InputError, atomic } from "./vault.mjs";
 import { exitWatch, guardAction } from "./guards.mjs";
@@ -74,6 +74,11 @@ export function createGuard(dir = join(homedir(), ".config/magpie"), { runMagpie
     },
   };
 }
-export function installed() {
-  return existsSync(join(homedir(), ".config/magpie/magpie-ai-guard/config.json"));
+export async function installed() {
+  const file = await NodeFS.promises
+    .stat(join(homedir(), ".config/magpie/magpie-ai-guard/config.json"))
+    .catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+  return file?.isFile() === true;
 }

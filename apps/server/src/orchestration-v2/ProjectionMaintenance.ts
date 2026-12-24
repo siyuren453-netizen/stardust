@@ -58,6 +58,8 @@ export class ProjectionMaintenanceV2 extends Context.Service<
 const RETAINED_EVENT_HISTORY = Duration.days(1);
 // Small pages bound work on the reader worker and synchronous fallback.
 const PAGE_SIZE = 50;
+const EVENT_SCAN_CURSOR = "maintenance-event-scan";
+const FULL_RESCAN_MS = Duration.toMillis(Duration.days(7));
 const REFERENCE_SCAN_WINDOW = 1000;
 // Bounds how long one purge statement holds the writer: on a real database a 500-row batch of
 // turn items took about 400 ms, index and count-trigger work included.
@@ -272,6 +274,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     });
 
     const pruneEvents = Effect.fnUntraced(function* (
+      afterSequence: number,
       throughSequence: number,
       head: number,
       cutoff: string,
@@ -294,7 +297,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       yield* betweenPages;
       let referencesThrough = head;
       let deleted = 0;
-      let cursor = 0;
+      let cursor = afterSequence;
       while (cursor < throughSequence) {
         const rows = yield* sql<{
           readonly sequence: number;
@@ -407,63 +410,35 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     ) {
       let deletedEventCount = 0;
       let deletedReceiptCount = 0;
-      for (let cursor = 0; ;) {
-        const rows = yield* sql<{ readonly sequence: number; readonly imported: number }>`
-          SELECT
-            event.sequence,
-            event.aggregate_kind = 'thread' AND EXISTS (
-              SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
-              WHERE legacy_import.thread_id = event.stream_id
-                AND legacy_import.transcript_imported_at IS NOT NULL
-            ) AS imported
-          FROM orchestration_events AS event
-            INDEXED BY idx_orchestration_events_application_sequence
-          WHERE event.application_event_version = 1
-            AND event.sequence > ${cursor}
-            AND event.sequence <= ${throughSequence}
-          ORDER BY event.sequence ASC
+      const imported = yield* sql<{ thread_id: string }>`
+        SELECT thread_id FROM orchestration_v2_legacy_imports WHERE transcript_imported_at IS NOT NULL
+      `.pipe(NodeSqliteClient.readOnly);
+      for (const { thread_id } of imported) {
+        const oldEvents = sql`DELETE FROM orchestration_events WHERE sequence IN (
+          SELECT sequence FROM orchestration_events
+          WHERE aggregate_kind = 'thread' AND stream_id = ${thread_id}
+            AND application_event_version = 1 AND sequence <= ${throughSequence}
           LIMIT ${PAGE_SIZE}
-        `.pipe(NodeSqliteClient.readOnly);
-        const obsolete = rows.filter((row) => row.imported === 1).map((row) => row.sequence);
-        yield* Effect.yieldNow;
-        if (obsolete.length > 0) {
-          yield* sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(obsolete)}`;
-          deletedEventCount += obsolete.length;
-          yield* Effect.yieldNow;
+        ) RETURNING 1`;
+        const oldReceipts = sql`DELETE FROM orchestration_command_receipts WHERE rowid IN (
+          SELECT rowid FROM orchestration_command_receipts
+          WHERE aggregate_kind = 'thread' AND aggregate_id = ${thread_id}
+            AND command_type = 'legacy' AND rowid <= ${throughReceiptRowId}
+          LIMIT ${PAGE_SIZE}
+        ) RETURNING 1`;
+        for (const [type, statement] of [
+          ["event", oldEvents],
+          ["receipt", oldReceipts],
+        ] as const) {
+          for (;;) {
+            const rows = yield* statement;
+            if (type === "event") deletedEventCount += rows.length;
+            else deletedReceiptCount += rows.length;
+            if (rows.length < PAGE_SIZE) break;
+            yield* betweenPages;
+          }
         }
         yield* betweenPages;
-        if (rows.length < PAGE_SIZE) break;
-        cursor = rows.at(-1)?.sequence ?? cursor;
-      }
-      for (let cursor = 0; ;) {
-        const rows = yield* sql<{
-          readonly row_id: number;
-          readonly command_id: string;
-          readonly imported: number;
-        }>`
-          SELECT
-            receipt.rowid AS row_id,
-            receipt.command_id,
-            receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AND EXISTS (
-              SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
-              WHERE legacy_import.thread_id = receipt.aggregate_id
-                AND legacy_import.transcript_imported_at IS NOT NULL
-            ) AS imported
-          FROM orchestration_command_receipts AS receipt
-          WHERE receipt.rowid > ${cursor} AND receipt.rowid <= ${throughReceiptRowId}
-          ORDER BY receipt.rowid ASC
-          LIMIT ${PAGE_SIZE}
-        `.pipe(NodeSqliteClient.readOnly);
-        const obsolete = rows.filter((row) => row.imported === 1).map((row) => row.command_id);
-        yield* Effect.yieldNow;
-        if (obsolete.length > 0) {
-          yield* sql`DELETE FROM orchestration_command_receipts WHERE command_id IN ${sql.in(obsolete)}`;
-          deletedReceiptCount += obsolete.length;
-          yield* Effect.yieldNow;
-        }
-        yield* betweenPages;
-        if (rows.length < PAGE_SIZE) break;
-        cursor = rows.at(-1)?.row_id ?? cursor;
       }
       return { deletedEventCount, deletedReceiptCount };
     });
@@ -525,52 +500,20 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             AND task.status IN ('idle', 'pending', 'running', 'waiting')
             AND parent.deleted_at IS NULL
         )
-        -- The delete's own purge always runs; the sweep only takes threads with something left.
         AND ${
           deletedThreadId !== undefined
-            ? sql`1 = 1`
-            : sql.or([
-                sql`thread.title <> ${DELETED_THREAD_TITLE}`,
-                // A thread renamed to the placeholder still has its first title in thread.created.
-                sql`EXISTS (
-            SELECT 1 FROM orchestration_events
-              INDEXED BY idx_orchestration_events_agent_stream_sequence
-            WHERE application_event_version = 2
-              AND aggregate_kind = 'thread'
-              AND stream_id = thread.thread_id
-              AND event_type IN ('thread.created', 'thread.deleted')
-              AND json_extract(payload_json, '$.title') IS NOT ${DELETED_THREAD_TITLE}
-          )`,
-                sql`json_type(thread.payload_json, '$.guestShare') IS NOT NULL`,
-                // An interrupted pass leaves events the purge does not keep.
-                sql`EXISTS (
-                  SELECT 1 FROM orchestration_events
-                    INDEXED BY idx_orchestration_events_agent_stream_sequence
-                  WHERE application_event_version = 2
-                    AND aggregate_kind = 'thread'
-                    AND stream_id = thread.thread_id
-                    AND event_type NOT IN ('thread.created', 'thread.deleted')
-                    AND NOT (
-                      event_type = 'run.updated'
-                      AND json_extract(payload_json, '$.status') = 'running'
-                    )
-                )`,
-                // The purge deletes settled requests and clears a failed one's error.
-                sql`EXISTS (
-                  SELECT 1 FROM orchestration_v2_effect_outbox AS effect
-                  WHERE effect.thread_id = thread.thread_id
-                    AND effect.effect_type <> 'thread-content.purge'
-                    AND (
-                      effect.status IN ('succeeded', 'cancelled')
-                      OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)
-                    )
-                )`,
-                ...DELETED_THREAD_CONTENT_TABLES.map(
-                  (table) =>
-                    sql`EXISTS (SELECT 1 FROM ${sql(table)} WHERE thread_id = thread.thread_id)`,
-                ),
-              ])
+            ? sql`1`
+            : sql`(
+          NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_metadata stamp
+            WHERE stamp.projection_name = 'maintenance-purged:' || thread.thread_id
+              AND stamp.last_sequence = COALESCE((SELECT MAX(sequence) FROM orchestration_events
+                WHERE aggregate_kind = 'thread' AND stream_id = thread.thread_id), 0))
+          OR EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox effect
+            WHERE effect.thread_id = thread.thread_id AND effect.effect_type <> 'thread-content.purge'
+              AND (effect.status IN ('succeeded','cancelled') OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)))
+        )`
         }
+
     `.pipe(NodeSqliteClient.readOnly);
 
     const purgeThreads = Effect.fnUntraced(function* (
@@ -593,6 +536,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         }
       });
       for (const { thread_id: threadId } of threads) {
+        const [head] = yield* sql<{
+          sequence: number;
+        }>`SELECT COALESCE(MAX(sequence), 0) AS sequence
+          FROM orchestration_events WHERE aggregate_kind = 'thread' AND stream_id = ${threadId}`;
         const tombstone = sql`(
           SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
           FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
@@ -689,6 +636,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SET title = ${DELETED_THREAD_TITLE}, payload_json = ${tombstone}
           WHERE thread_id = ${threadId}
         `;
+        yield* writeMetadata(
+          sql,
+          `maintenance-purged:${threadId}`,
+          head!.sequence,
+          DateTime.makeUnsafe(now),
+        );
       }
       return purged;
     });
@@ -713,7 +666,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT projection_name, last_sequence, updated_at
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
-            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH}
+            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH}, ${EVENT_SCAN_CURSOR}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
@@ -754,7 +707,26 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
             yield* writeMetadata(sql, EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
           }
-          deletedEventCount += yield* pruneEvents(throughSequence, head, cutoff, betweenPages);
+          const scan = read(EVENT_SCAN_CURSOR);
+          // Previously retained runs and prompt anchors can become removable after a later settlement.
+          const revisit =
+            !scan || DateTime.toEpochMillis(now) - Date.parse(scan.updated_at) >= FULL_RESCAN_MS;
+          const after = revisit ? 0 : scan.last_sequence;
+          if (after < throughSequence) {
+            deletedEventCount += yield* pruneEvents(
+              after,
+              throughSequence,
+              head,
+              cutoff,
+              betweenPages,
+            );
+            yield* writeMetadata(
+              sql,
+              EVENT_SCAN_CURSOR,
+              throughSequence,
+              revisit ? now : DateTime.makeUnsafe(scan.updated_at),
+            );
+          }
         }
         if (mark === undefined || markIsDue)
           yield* writeMetadata(sql, EVENT_LOG_PRUNE_MARK, head, now);

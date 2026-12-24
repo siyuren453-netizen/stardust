@@ -138,6 +138,76 @@ describe("DesktopConnectionCatalogStore", () => {
     ),
   );
 
+  it.effect("shares concurrent cold reads and serves subsequent reads and saves from memory", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-connection-catalog-test-",
+      });
+      const writer = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+        Effect.provide(layerFor(baseDir)),
+      );
+      assert.isTrue(yield* writer.set(emptyCatalog));
+
+      const decrypting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const decryptions = yield* Ref.make(0);
+      const reader = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+        Effect.provide(
+          layerFor(
+            baseDir,
+            true,
+            null,
+            NodeServices.layer,
+            Ref.update(decryptions, (count) => count + 1).pipe(
+              Effect.andThen(Deferred.succeed(decrypting, undefined)),
+              Effect.andThen(Deferred.await(release)),
+            ),
+          ),
+        ),
+      );
+      const first = yield* reader.get.pipe(Effect.forkChild);
+      yield* Deferred.await(decrypting);
+      const second = yield* reader.get.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(release, undefined);
+      assert.deepStrictEqual(yield* Fiber.join(first), Option.some(emptyCatalog));
+      assert.deepStrictEqual(yield* Fiber.join(second), Option.some(emptyCatalog));
+      assert.deepStrictEqual(yield* reader.get, Option.some(emptyCatalog));
+
+      const saved = `${emptyCatalog}\n`;
+      assert.isTrue(yield* reader.set(saved));
+      assert.deepStrictEqual(yield* reader.get, Option.some(saved));
+      assert.equal(yield* Ref.get(decryptions), 1);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("reloads an externally edited catalog even at the same file size", () =>
+    withStore(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+        const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+        const original = ` ${emptyCatalog}`;
+        assert.isTrue(yield* store.set(original));
+        assert.deepStrictEqual(yield* store.get, Option.some(original));
+        const before = yield* fileSystem.stat(catalogPath);
+        const edited = `${emptyCatalog} `;
+        const encryptedCatalog = Base64.encode(textEncoder.encode(`encrypted:${edited}`));
+        yield* fileSystem.writeFileString(
+          catalogPath,
+          `${JSON.stringify({ version: 1, encryptedCatalog })}\n`,
+        );
+        const mtime = Option.getOrThrow(before.mtime).getTime() / 1_000 + 1;
+        yield* fileSystem.utimes(catalogPath, mtime, mtime);
+
+        assert.equal((yield* fileSystem.stat(catalogPath)).size, before.size);
+        assert.deepStrictEqual(yield* store.get, Option.some(edited));
+      }),
+    ),
+  );
+
   it.effect("does not persist when secure storage is unavailable", () =>
     withStore(
       Effect.gen(function* () {
@@ -297,14 +367,17 @@ describe("DesktopConnectionCatalogStore", () => {
         prefix: "t3-desktop-connection-catalog-test-",
       });
       const key = yield* Ref.make("original-key");
-      const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+      const writer = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
         Effect.provide(layerFor(baseDir, true, key)),
       );
       const stateDir = path.join(baseDir, "userdata");
       const catalogPath = path.join(stateDir, "connection-catalog.json");
-      assert.isTrue(yield* store.set('{"schemaVersion":1,"targets":[]}'));
+      assert.isTrue(yield* writer.set('{"schemaVersion":1,"targets":[]}'));
       const original = yield* fileSystem.readFileString(catalogPath);
       yield* Ref.set(key, "regenerated-key");
+      const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+        Effect.provide(layerFor(baseDir, true, key)),
+      );
 
       const results = yield* Effect.all([store.get, store.get], { concurrency: "unbounded" });
       assert.deepStrictEqual(results, [Option.none(), Option.none()]);
@@ -342,6 +415,10 @@ describe("DesktopConnectionCatalogStore", () => {
         reason: "unavailable",
         cause: null,
       });
+      const writer = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+        Effect.provide(layerFor(baseDir)),
+      );
+      assert.isTrue(yield* writer.set(emptyCatalog));
       const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
         Effect.provide(
           layerFor(
@@ -355,7 +432,6 @@ describe("DesktopConnectionCatalogStore", () => {
           ),
         ),
       );
-      assert.isTrue(yield* store.set(emptyCatalog));
       const stateDir = path.join(baseDir, "userdata");
       const catalogPath = path.join(stateDir, "connection-catalog.json");
       const original = yield* fileSystem.readFileString(catalogPath);

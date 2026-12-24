@@ -7,13 +7,13 @@ import { useCustomText } from "./i18n/customText";
 import { setActiveOnlyFilter, usePersonalPreferences } from "./personalPreferences";
 
 export function SidebarPersonalDeck() {
-  const t = useCustomText();
   const { activeOnlyFilter } = usePersonalPreferences();
-  const threads = useQuietThreadShells();
+  return activeOnlyFilter ? <ActivePersonalDeck /> : null;
+}
 
-  if (!activeOnlyFilter) {
-    return null;
-  }
+function ActivePersonalDeck() {
+  const t = useCustomText();
+  const threads = useQuietThreadShells();
 
   const summary = summarizePersonalActiveThreads(threads);
 

@@ -40,6 +40,7 @@ import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
+import { clearUsageLimitsRefreshCooldown } from "../state/usage.ts";
 import {
   PullRequestRoutingPermissions,
   pullRequestRoutingConnectionKey,
@@ -398,13 +399,22 @@ export const make = Effect.gen(function* () {
   const acquireSupervisor = Effect.fn("EnvironmentRegistry.acquireSupervisor")(function* (
     environmentId: EnvironmentId,
   ) {
+    const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+    const existing = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+    if (
+      entry !== undefined &&
+      existing?.entry === entry &&
+      !(yield* Ref.get(leaseLocks)).has(environmentId)
+    ) {
+      return existing.supervisor;
+    }
     return yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
         const entry = yield* getEntry(environmentId);
         const existing = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
         if (existing !== undefined) {
-          if (Equal.equals(existing.entry, entry)) {
+          if (existing.entry === entry || Equal.equals(existing.entry, entry)) {
             return existing.supervisor;
           }
           yield* closeServiceScope(environmentId);
@@ -445,28 +455,27 @@ export const make = Effect.gen(function* () {
       Stream.fromEffect(SubscriptionRef.get(entries)),
       SubscriptionRef.changes(entries),
     ).pipe(
-      Stream.map((current) => Option.fromUndefinedOr(current.get(environmentId))),
+      Stream.map((current) => current.get(environmentId)),
+      Stream.changesWith((previous, current) => previous === current),
+      Stream.mapEffect((entry) =>
+        entry !== undefined
+          ? acquireSupervisor(environmentId).pipe(
+              Effect.asSome,
+              Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.succeedNone }),
+            )
+          : Effect.succeedNone,
+      ),
       Stream.changesWith(
         (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
       ),
-      Stream.switchMap(
-        Option.match({
-          onNone: () => Stream.empty,
-          onSome: () =>
-            Stream.unwrap(
-              acquireSupervisor(environmentId).pipe(
-                Effect.match({
-                  onFailure: () => Stream.empty,
-                  onSuccess: (supervisor) =>
-                    Stream.provideService(
-                      stream,
-                      EnvironmentSupervisor.EnvironmentSupervisor,
-                      supervisor,
-                    ),
-                }),
-              ),
+      Stream.switchMap((supervisor) =>
+        Option.isNone(supervisor)
+          ? Stream.empty
+          : Stream.provideService(
+              stream,
+              EnvironmentSupervisor.EnvironmentSupervisor,
+              supervisor.value,
             ),
-        }),
       ),
     );
 
@@ -799,6 +808,7 @@ export const make = Effect.gen(function* () {
             next.delete(environmentId);
             return next;
           });
+          clearUsageLimitsRefreshCooldown(environmentId);
           if (entry !== undefined && entry.target._tag === "BearerConnectionTarget") {
             yield* credentials.remove(entry.target.connectionId).pipe(
               Effect.catch((error) =>
@@ -884,6 +894,7 @@ export const make = Effect.gen(function* () {
       next.delete(environmentId);
       return next;
     });
+    clearUsageLimitsRefreshCooldown(environmentId);
     yield* Effect.all(
       [
         cache.clear(environmentId).pipe(
@@ -1139,10 +1150,14 @@ export const make = Effect.gen(function* () {
   yield* Effect.addFinalizer(() =>
     SubscriptionRef.get(serviceScopes).pipe(
       Effect.flatMap((current) =>
-        Effect.forEach(current.values(), (lease) => Scope.close(lease.scope, Exit.void), {
-          concurrency: "unbounded",
-          discard: true,
-        }),
+        Effect.forEach(
+          current,
+          ([environmentId, lease]) =>
+            Scope.close(lease.scope, Exit.void).pipe(
+              Effect.ensuring(Effect.sync(() => clearUsageLimitsRefreshCooldown(environmentId))),
+            ),
+          { concurrency: "unbounded", discard: true },
+        ),
       ),
     ),
   );

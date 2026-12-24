@@ -1012,42 +1012,40 @@ export const make = Effect.gen(function* () {
     cwd: string,
     demandCwd: string,
   ) {
-    const pollerToInterrupt = yield* SynchronizedRef.modifyEffect(pollersRef, (activePollers) => {
+    const shouldDelay = yield* SynchronizedRef.modifyEffect(pollersRef, (activePollers) => {
       const existing = activePollers.get(cwd);
-      if (!existing) {
-        return Effect.succeed([null, activePollers] as const);
-      }
-
-      if (existing.subscriberCount > 1) {
-        return Ref.update(existing.demandCwds, (demandCwds) => {
-          const nextDemandCwds = new Map(demandCwds);
-          const count = nextDemandCwds.get(demandCwd) ?? 0;
-          if (count <= 1) {
-            nextDemandCwds.delete(demandCwd);
-          } else {
-            nextDemandCwds.set(demandCwd, count - 1);
-          }
-          return nextDemandCwds;
-        }).pipe(
-          Effect.as([
-            null,
-            new Map(activePollers).set(cwd, {
-              ...existing,
-              subscriberCount: existing.subscriberCount - 1,
-            }),
-          ] as const),
-        );
-      }
-
-      return Effect.succeed([
-        existing.fiber,
-        new Map([...activePollers].filter(([activeCwd]) => activeCwd !== cwd)),
-      ] as const);
+      if (!existing) return Effect.succeed([undefined, activePollers] as const);
+      const nextPoller = { ...existing, subscriberCount: existing.subscriberCount - 1 };
+      return Ref.update(existing.demandCwds, (demandCwds) => {
+        const next = new Map(demandCwds);
+        const count = next.get(demandCwd) ?? 1;
+        if (count <= 1) next.delete(demandCwd);
+        else next.set(demandCwd, count - 1);
+        return next;
+      }).pipe(
+        Effect.as([
+          nextPoller.subscriberCount === 0 ? nextPoller : undefined,
+          new Map(activePollers).set(cwd, nextPoller),
+        ] as const),
+      );
     });
-
-    if (pollerToInterrupt) {
-      yield* Fiber.interrupt(pollerToInterrupt).pipe(Effect.ignore);
-    }
+    if (!shouldDelay) return;
+    yield* Effect.sleep("15 seconds").pipe(
+      Effect.andThen(
+        SynchronizedRef.modifyEffect(pollersRef, (activePollers) => {
+          const existing = activePollers.get(cwd);
+          if (existing !== shouldDelay) return Effect.succeed([null, activePollers] as const);
+          return Effect.succeed([
+            existing.fiber,
+            new Map([...activePollers].filter(([key]) => key !== cwd)),
+          ] as const);
+        }),
+      ),
+      Effect.flatMap((fiber) =>
+        fiber === null ? Effect.void : Fiber.interrupt(fiber).pipe(Effect.ignore),
+      ),
+      Effect.forkIn(broadcasterScope),
+    );
   });
 
   // A request made during a refresh needs a read that starts after it, so overlapping requests
@@ -1178,6 +1176,9 @@ export const make = Effect.gen(function* () {
     const headPath = yield* workflow.headPath(cwd);
     if (headPath === null) return;
     const headDirectory = path.dirname(headPath);
+    let publishedHead = 0;
+    let reconciledHead = 0;
+    let headRevision = 0;
     // Git replaces HEAD by renaming HEAD.lock, which a watch on the file itself would lose.
     yield* fs
       .watch(headDirectory, {
@@ -1196,18 +1197,33 @@ export const make = Effect.gen(function* () {
           return name === "HEAD" || name === "index";
         }),
         // On arrival: the cache keeps the old branch until reads below land, and they can retry.
-        Stream.tap(() =>
-          Effect.sync(() => {
+        Stream.map((event) => {
+          if (path.basename(event.path) === "HEAD") {
             branchConfirmedUnder.delete(cwd);
             headGenerations.set(cwd, (headGenerations.get(cwd) ?? 0) + 1);
+            headRevision++;
+          }
+          return headRevision;
+        }),
+        Stream.buffer({ capacity: 1, strategy: "sliding" }),
+        Stream.mapEffect((revision) =>
+          Effect.gen(function* () {
+            if (revision !== publishedHead) {
+              publishedHead = revision;
+              yield* retryCheckedOutRef(cwd, publishCheckedOutRef(cwd));
+            }
+            return revision;
           }),
         ),
-        // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
-        // Detailed status waits behind its own reads; the branch keeps up on the stage above.
-        Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.runForEach(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd))),
+        Stream.runForEach((revision) => {
+          if (revision === reconciledHead)
+            return detailedSubscribers.has(cwd)
+              ? retryCheckedOutRef(cwd, refreshLocalStatusCore(cwd))
+              : Effect.void;
+          reconciledHead = revision;
+          return retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd));
+        }),
       );
   });
 
@@ -1251,23 +1267,33 @@ export const make = Effect.gen(function* () {
   const releaseHeadWatcher = Effect.fn("VcsStatusBroadcaster.releaseHeadWatcher")(function* (
     cwd: string,
   ) {
-    const watcherToInterrupt = yield* SynchronizedRef.modify(headWatchersRef, (activeWatchers) => {
+    const last = yield* SynchronizedRef.modify(headWatchersRef, (activeWatchers) => {
       const existing = activeWatchers.get(cwd);
-      if (!existing) return [null, activeWatchers] as const;
-      const nextWatchers = new Map(activeWatchers);
-      if (existing.subscriberCount > 1) {
-        nextWatchers.set(cwd, { ...existing, subscriberCount: existing.subscriberCount - 1 });
-        return [null, nextWatchers] as const;
-      }
-      nextWatchers.delete(cwd);
-      // In this step, so a watch that registers next for cwd cannot lose its generation.
-      if (branchConfirmedUnder.get(cwd) === existing.fiber) branchConfirmedUnder.delete(cwd);
-      headGenerations.delete(cwd);
-      return [existing.fiber, nextWatchers] as const;
+      if (!existing) return [undefined, activeWatchers] as const;
+      const next = { ...existing, subscriberCount: existing.subscriberCount - 1 };
+      return [
+        next.subscriberCount === 0 ? next : undefined,
+        new Map(activeWatchers).set(cwd, next),
+      ] as const;
     });
-    if (watcherToInterrupt) {
-      yield* Fiber.interrupt(watcherToInterrupt).pipe(Effect.ignore);
-    }
+    if (!last) return;
+    yield* Effect.sleep("15 seconds").pipe(
+      Effect.andThen(
+        SynchronizedRef.modifyEffect(headWatchersRef, (activeWatchers) => {
+          const existing = activeWatchers.get(cwd);
+          if (existing !== last) return Effect.succeed([null, activeWatchers] as const);
+          const next = new Map(activeWatchers);
+          next.delete(cwd);
+          if (branchConfirmedUnder.get(cwd) === existing.fiber) branchConfirmedUnder.delete(cwd);
+          headGenerations.delete(cwd);
+          return Effect.succeed([existing.fiber, next] as const);
+        }),
+      ),
+      Effect.flatMap((fiber) =>
+        fiber === null ? Effect.void : Fiber.interrupt(fiber).pipe(Effect.ignore),
+      ),
+      Effect.forkIn(broadcasterScope),
+    );
   });
 
   const streamStatus: VcsStatusBroadcaster["Service"]["streamStatus"] = (input) =>

@@ -21,7 +21,31 @@ import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
 
 // Bound each reclaim pass to one minute of churn.
-const RECLAIM_PAGES_PER_PASS = 1024;
+const RECLAIM_BATCHES_PER_PASS = 4;
+
+// node:sqlite's run() steps this zero-column PRAGMA once. Group the steps under one commit.
+export const reclaimFreePages = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  freelistBefore: number,
+  maxBatches: number,
+) {
+  let remaining = freelistBefore;
+  for (let batch = 0; batch < maxBatches && remaining > 0; batch++) {
+    const previous = remaining;
+    remaining = yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* Effect.repeat(sql`PRAGMA incremental_vacuum(64)`, {
+          times: Math.min(previous, 64) - 1,
+        });
+        const [row] = yield* sql<{ freelist_count: number }>`PRAGMA freelist_count`;
+        return row!.freelist_count;
+      }),
+    );
+    if (remaining >= previous) break;
+    yield* Effect.yieldNow;
+  }
+  return remaining;
+});
 const COMPACTION_INTERVAL = Duration.hours(6);
 
 export class DatabaseStorage extends Context.Service<
@@ -123,13 +147,9 @@ const make = Effect.gen(function* () {
     let page = 0;
     return Effect.gen(function* () {
       if (!(yield* readLayout).incrementalVacuum) return;
-      // The driver steps once per statement; incremental_vacuum frees one page per step. Yield between pages.
-      for (; page < RECLAIM_PAGES_PER_PASS; page++) {
-        const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-        if ((free[0]?.freelist_count ?? 0) === 0) break;
-        yield* sql`PRAGMA incremental_vacuum(1)`;
-        yield* Effect.yieldNow;
-      }
+      const [row] = yield* sql<{ freelist_count: number }>`PRAGMA freelist_count`;
+      const before = row!.freelist_count;
+      page = Math.max(0, before - (yield* reclaimFreePages(sql, before, RECLAIM_BATCHES_PER_PASS)));
     }).pipe(
       Effect.ensuring(Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", page))),
       Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),

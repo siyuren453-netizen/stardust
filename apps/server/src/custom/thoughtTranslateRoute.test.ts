@@ -1125,6 +1125,7 @@ describe("thoughtTranslateRoute chunking, in-flight dedup, LRU cache, and custom
           const upstreamAborted2 = yield* Deferred.make<void>();
           const interruptedA = yield* Deferred.make<void>();
           let interruptCount = 0;
+          let onNextAdmission: (() => void) | undefined;
 
           const fetchSpy = vi.fn<typeof fetch>().mockImplementation((_input, init) => {
             const callIndex = capturedSignals.length + 1;
@@ -1163,6 +1164,7 @@ describe("thoughtTranslateRoute chunking, in-flight dedup, LRU cache, and custom
               timeoutMs: 30_000,
             },
             {
+              onEnterGate: () => onNextAdmission?.(),
               onServerInterrupt: () => {
                 interruptCount += 1;
                 if (interruptCount === 1) {
@@ -1181,9 +1183,11 @@ describe("thoughtTranslateRoute chunking, in-flight dedup, LRU cache, and custom
           };
           const fiberA = yield* post("/api/custom/translate", body1).pipe(Effect.forkChild);
           yield* Deferred.await(fetchStarted1);
+          const admittedB = yield* Deferred.make<void>();
+          onNextAdmission = () => Deferred.doneUnsafe(admittedB, Effect.void);
           const fiberB = yield* post("/api/custom/translate", body1).pipe(Effect.forkChild);
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
+          yield* Deferred.await(admittedB);
+          onNextAdmission = undefined;
 
           yield* Fiber.interrupt(fiberA);
           yield* Deferred.await(interruptedA);
@@ -1205,9 +1209,11 @@ describe("thoughtTranslateRoute chunking, in-flight dedup, LRU cache, and custom
           };
           const fiberC = yield* post("/api/custom/translate", body2).pipe(Effect.forkChild);
           yield* Deferred.await(fetchStarted2);
+          const admittedD = yield* Deferred.make<void>();
+          onNextAdmission = () => Deferred.doneUnsafe(admittedD, Effect.void);
           const fiberD = yield* post("/api/custom/translate", body2).pipe(Effect.forkChild);
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
+          yield* Deferred.await(admittedD);
+          onNextAdmission = undefined;
 
           yield* Fiber.interrupt(fiberC);
           expect(capturedSignals[1]?.aborted).toBe(false);

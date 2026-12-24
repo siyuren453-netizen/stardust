@@ -1,4 +1,5 @@
 import * as NodeModule from "node:module";
+import * as NodeEvents from "node:events";
 
 import { assert, describe, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@t3tools/contracts";
@@ -25,12 +26,13 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
-import { STARDUST_REPOSITORY } from "./stardustUpdate.ts";
+import { STARDUST_REPOSITORY, type ActiveWorkSummary } from "./stardustUpdate.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Stream_ from "effect/Stream";
+import type * as Electron from "electron";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
 
@@ -97,6 +99,62 @@ const nextPublishedState = (emit: () => void) =>
   });
 
 describe("DesktopUpdates", () => {
+  it.effect(
+    "backs off confirmed idle work and wakes immediately on window visibility changes",
+    () => {
+      const idle = { activeTaskCount: 0, activeBuildCount: 0 };
+      let work: ActiveWorkSummary = idle;
+      let visible = false;
+      let probes = 0;
+      const events = new NodeEvents.EventEmitter();
+      const window = Object.assign(events, {
+        isDestroyed: () => false,
+        isVisible: () => visible,
+        isMinimized: () => false,
+      }) as unknown as Electron.BrowserWindow;
+      const harness = makeHarness({ currentWindow: Effect.succeedSome(window) });
+      const backend = Layer.succeed(ActiveWork.DesktopBackendActiveWork, {
+        probe: Effect.sync(() => {
+          probes += 1;
+          return work;
+        }),
+      });
+      return Effect.gen(function* () {
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(probes, 2);
+        yield* TestClock.adjust("59 seconds");
+        assert.equal(probes, 2);
+
+        work = { ...idle, activeBuildCount: 1 };
+        yield* TestClock.adjust("1 second");
+        assert.equal(probes, 3);
+        work = { ...idle, probeIncomplete: true };
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(probes, 4);
+        work = idle;
+        yield* TestClock.adjust("30 seconds");
+        assert.equal(probes, 6);
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(probes, 6);
+
+        visible = true;
+        events.emit("show");
+        yield* TestClock.adjust(0);
+        assert.equal(probes, 6);
+        visible = false;
+        events.emit("hide");
+        yield* TestClock.adjust(0);
+        assert.equal(probes, 7);
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(probes, 8);
+      }).pipe(
+        Effect.provide(
+          harness.layer.pipe(Layer.provide(backend), Layer.provideMerge(TestClock.layer())),
+        ),
+      );
+    },
+  );
+
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
       const linuxState = (packageType: string | undefined) =>

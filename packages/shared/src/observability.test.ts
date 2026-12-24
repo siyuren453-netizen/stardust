@@ -236,7 +236,7 @@ describe("observability", () => {
   );
 
   it.effect(
-    "drops fast silent successful spans below minSuccessDurationMs while keeping slow, failed, interrupted, event and HTTP error spans",
+    "drops fast silent successful spans below minSuccessDurationMs while keeping slow, failed, event and HTTP error spans",
     () =>
       Effect.gen(function* () {
         const names: Array<string> = [];
@@ -278,13 +278,7 @@ describe("observability", () => {
                 : Exit.void,
           );
         }
-        assert.deepEqual(names, [
-          "fast-http-err",
-          "slow-ok",
-          "fast-failed",
-          "fast-interrupted",
-          "fast-event",
-        ]);
+        assert.deepEqual(names, ["fast-http-err", "slow-ok", "fast-failed", "fast-event"]);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

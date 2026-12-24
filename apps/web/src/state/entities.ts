@@ -537,15 +537,27 @@ export function readResponseSubagents(
 
 const handoffShellSummaryAtom = Atom.family((key: string) => {
   const ref = parseScopedThreadKey(key)!;
-  const relevantShells = Atom.make((get) =>
-    get(environmentThreadShells.environmentThreadsAtom(ref.environmentId))
+  let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+  const relevantShells = Atom.make((get) => {
+    const next = get(environmentThreadShells.environmentThreadsAtom(ref.environmentId))
       .filter(
         (shell) =>
           shell.lineage.parentThreadId === ref.threadId ||
           shell.continuedFromThreadId === ref.threadId,
       )
-      .map((shell) => presentThreadShell(ref.environmentId, shell)),
-  );
+      .map(
+        (shell) =>
+          get(
+            environmentThreadShells.quietThreadShellAtom({
+              environmentId: ref.environmentId,
+              threadId: shell.id,
+            }),
+          ) ?? presentThreadShell(ref.environmentId, shell),
+      );
+    if (arrayElementsEqual(previous, next)) return previous;
+    previous = next;
+    return next;
+  });
   return createHandoffSummaryAtom(relevantShells, ref.threadId);
 });
 export function useThreadHandoffSummary(ref: ScopedThreadRef) {

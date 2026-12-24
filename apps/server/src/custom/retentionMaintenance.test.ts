@@ -140,10 +140,19 @@ it.effect(
       yield* createThread("recent-deleted", 6, true);
       yield* createThread("current", null);
       yield* createThread("deleted", null, true);
+      yield* createThread("settled", null);
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_object('settledAt', ${daysAgo(8).toISOString()}) WHERE thread_id = 'settled'`;
+      yield* createThread("history", null);
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (thread_id,run_id,ordinal,provider,status,requested_at,completed_at,payload_json) VALUES
+        ('history','old-run',1,'codex','completed',${daysAgo(45).toISOString()},${daysAgo(40).toISOString()},'{}'),
+        ('history','new-run',2,'codex','running',${daysAgo(1).toISOString()},NULL,'{}')`;
       const big = "begin" + "汉😀".repeat(7000) + "end";
       const extraIds = ["extra-1", "extra-2", "extra-3"];
       const items = [
         ...extraIds.map((id) => ({ id, thread: "old", type: "command_execution", output: big })),
+        { id: "settled", thread: "settled", type: "command_execution", output: big },
+        { id: "history", thread: "history", type: "command_execution", output: big },
         { id: "command", thread: "old", type: "command_execution", output: big },
         {
           id: "tool",
@@ -170,7 +179,7 @@ it.effect(
         const payload = JSON.stringify({
           id,
           threadId: thread,
-          runId: null,
+          runId: id === "history" ? "old-run" : null,
           nodeId: null,
           providerThreadId: null,
           providerTurnId: null,
@@ -191,15 +200,15 @@ it.effect(
         });
         originals.set(id, payload);
         yield* sql`INSERT INTO orchestration_v2_projection_turn_items
-        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
-        VALUES (${id}, ${thread}, 0, ${type}, 'completed', ${updated}, ${payload})`;
+        (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES (${id}, ${thread}, ${id === "history" ? "old-run" : null}, 0, ${type}, 'completed', ${updated}, ${payload})`;
       }
 
       let reclaims = 0;
       const reclaim = Effect.sync(() => {
         reclaims++;
       });
-      assert.equal(yield* trimArchivedToolOutput(now, reclaim), 6);
+      assert.equal(yield* trimArchivedToolOutput(now, reclaim), 8);
       assert.equal(reclaims, 1);
       const rows = sql<{
         turn_item_id: string;
@@ -208,7 +217,11 @@ it.effect(
       FROM orchestration_v2_projection_turn_items ORDER BY turn_item_id`;
       const after = yield* rows;
       for (const row of after) {
-        if (["command", "tool", "deleted", ...extraIds].includes(row.turn_item_id)) {
+        if (
+          ["history", "settled", "command", "tool", "deleted", ...extraIds].includes(
+            row.turn_item_id,
+          )
+        ) {
           const item = decodeItem(row.payload_json);
           const output =
             item.type === "dynamic_tool"
@@ -218,10 +231,12 @@ it.effect(
                 : undefined;
           assert.include(output, "begin");
           assert.include(output, "end");
-          assert.include(output, "会话归档后自动精简");
+          assert.include(output, "历史工具记录已自动精简");
           assert.notInclude(output, "�");
           if (row.turn_item_id === "deleted" && item.type === "command_execution") {
-            assert.equal(item.input, big);
+            assert.include(item.input, "begin");
+            assert.include(item.input, "end");
+            assert.include(item.input, "历史工具记录已自动精简");
             assert.isAbove(Buffer.byteLength(row.payload_json), 32 * 1024);
           } else {
             assert.isBelow(Buffer.byteLength(row.payload_json), 32 * 1024);
@@ -247,7 +262,7 @@ it.effect(
         WHERE turn_item_id = 'protected'`;
       assert.equal(yield* trimArchivedToolOutput(now, reclaim, 0), 3);
       const updated = (yield* rows).find((row) => row.turn_item_id === "protected")!;
-      assert.include(updated.payload_json, "会话归档后自动精简");
+      assert.include(updated.payload_json, "历史工具记录已自动精简");
     }).pipe(Effect.provide(testLayer)),
 );
 

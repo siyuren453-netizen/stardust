@@ -10,6 +10,7 @@ import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
 import type { HomeDeviceEnvironment } from "./home-list-machine-labels";
 
 export function HomeGlimmerStatusBar(props: {
+  readonly visible: boolean;
   readonly environments: readonly HomeDeviceEnvironment[];
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly appearance: MobileThemeAppearance;
@@ -67,7 +68,7 @@ export function HomeGlimmerStatusBar(props: {
           <HomeGlimmerQuotaSummary
             compactAlert
             fallbackLabel={gt("Details")}
-            visible
+            visible={props.visible}
             appearance={props.appearance}
             isRainyWindow={props.isRainyWindow}
             selectedEnvironmentId={props.selectedEnvironmentId}

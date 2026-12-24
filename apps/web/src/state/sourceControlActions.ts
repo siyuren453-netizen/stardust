@@ -184,14 +184,7 @@ export function useVcsInitAction(scope: SourceControlActionScope) {
 
 export function useVcsPullAction(scope: SourceControlActionScope) {
   const pull = useAtomCommand(vcsEnvironment.pull, { reportFailure: false });
-  const status = useEnvironmentQuery(
-    scope.environmentId !== null && scope.cwd !== null
-      ? vcsEnvironment.status({
-          environmentId: scope.environmentId,
-          input: { cwd: scope.cwd },
-        })
-      : null,
-  );
+  const refreshStatus = useAtomCommand(vcsEnvironment.refreshStatus, { reportFailure: false });
   const action = async () => {
     const target = resolveScope(scope);
     if (target === null) {
@@ -215,7 +208,11 @@ export function useVcsPullAction(scope: SourceControlActionScope) {
     label: msg("Pulling latest changes..."),
     scope,
     action,
-    onSuccess: status.refresh,
+    onSuccess: () => {
+      if (scope.environmentId !== null && scope.cwd !== null) {
+        void refreshStatus({ environmentId: scope.environmentId, input: { cwd: scope.cwd } });
+      }
+    },
   });
 }
 
@@ -223,14 +220,7 @@ export function useGitStackedAction(scope: SourceControlActionScope) {
   const runStackedAction = useAtomCommand(vcsActionManager.runStackedAction(scope), {
     reportFailure: false,
   });
-  const status = useEnvironmentQuery(
-    scope.environmentId !== null && scope.cwd !== null
-      ? vcsEnvironment.status({
-          environmentId: scope.environmentId,
-          input: { cwd: scope.cwd },
-        })
-      : null,
-  );
+  const refreshStatus = useAtomCommand(vcsEnvironment.refreshStatus, { reportFailure: false });
 
   const action = async (input: RunVcsStackedActionInput) => {
     if (resolveScope(scope) === null) {
@@ -252,7 +242,11 @@ export function useGitStackedAction(scope: SourceControlActionScope) {
     label: msg("Running source control action"),
     scope,
     action,
-    onSuccess: status.refresh,
+    onSuccess: () => {
+      if (scope.environmentId !== null && scope.cwd !== null) {
+        void refreshStatus({ environmentId: scope.environmentId, input: { cwd: scope.cwd } });
+      }
+    },
     managedExternally: true,
   });
 }
@@ -261,14 +255,7 @@ export function useSourceControlPublishRepositoryAction(scope: SourceControlActi
   const publishRepository = useAtomCommand(sourceControlEnvironment.publishRepository, {
     reportFailure: false,
   });
-  const status = useEnvironmentQuery(
-    scope.environmentId !== null && scope.cwd !== null
-      ? vcsEnvironment.status({
-          environmentId: scope.environmentId,
-          input: { cwd: scope.cwd },
-        })
-      : null,
-  );
+  const refreshStatus = useAtomCommand(vcsEnvironment.refreshStatus, { reportFailure: false });
   const action = async (input: {
     provider: SourceControlProviderKind;
     repository: string;
@@ -305,7 +292,11 @@ export function useSourceControlPublishRepositoryAction(scope: SourceControlActi
     label: msg("Publishing repository"),
     scope,
     action,
-    onSuccess: status.refresh,
+    onSuccess: () => {
+      if (scope.environmentId !== null && scope.cwd !== null) {
+        void refreshStatus({ environmentId: scope.environmentId, input: { cwd: scope.cwd } });
+      }
+    },
   });
 }
 

@@ -6,6 +6,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { Separator } from "~/components/ui/separator";
+import { useErgonomicsPreferences } from "../ergonomicsPreferences";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -490,7 +491,12 @@ const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetS
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 
   const isOff = preferences.mode === "off";
-  const effectiveMode = resolveEffectiveMotionMode(preferences.mode, reducedMotion);
+  const { performancePreset } = useErgonomicsPreferences();
+  const effectiveMode = resolveEffectiveMotionMode(
+    preferences.mode,
+    reducedMotion,
+    performancePreset === "quiet",
+  );
   const stageVisible = !isOff && !props.obscured;
 
   const factionPetId = resolvePetFaction({
@@ -613,7 +619,7 @@ const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetS
         sessionActivity,
         threadKey: props.threadKey,
         latestRunStatus,
-        mode: preferences.mode,
+        mode: effectiveMode,
         reducedMotion,
         stageWidth,
       },
@@ -623,7 +629,7 @@ const PixelPetStageContent = memo(function PixelPetStageContent(props: PixelPetS
     factionPetId,
     latestRunStatus,
     preferences.enabledPets,
-    preferences.mode,
+    effectiveMode,
     props.threadKey,
     reducedMotion,
     sessionActivity,

@@ -62,7 +62,11 @@ const transientNativeMethods = new Set([
   "thread/realtime/transcript/delta",
   "turn/diff/updated",
 ]);
-const transientAcpUpdates = new Set(["agent_message_chunk", "agent_thought_chunk"]);
+const transientAcpUpdates = new Set([
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call_content_chunk",
+]);
 const transientCursorUpdates = new Set([
   "text-delta",
   "thinking-delta",

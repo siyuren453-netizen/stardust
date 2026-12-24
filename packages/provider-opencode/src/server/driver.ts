@@ -429,13 +429,17 @@ export const OpenCodeDriver: ProviderDriver<
     const driverScope = yield* Effect.scope;
     // A configured server keeps one connection, so a dropped event stream is resubscribed on read.
     let following:
-      | { readonly url: string; readonly subscribed: Deferred.Deferred<void> }
+      | {
+          readonly connection: OpenCode2Server.OpenCode2Connection;
+          readonly subscribed: Deferred.Deferred<void>;
+        }
       | undefined;
     const followScans = Effect.fn("OpenCodeDriver.followScans")(function* (
       connection: OpenCode2Server.OpenCode2Connection,
     ) {
-      if (following?.url === connection.url) return yield* Deferred.await(following.subscribed);
-      const current = { url: connection.url, subscribed: yield* Deferred.make<void>() };
+      if (following?.connection.url === connection.url)
+        return yield* Deferred.await(following.subscribed);
+      const current = { connection, subscribed: yield* Deferred.make<void>() };
       following = current;
       const stopFollowing = Effect.sync(() => {
         if (following === current) following = undefined;
@@ -572,31 +576,43 @@ export const OpenCodeDriver: ProviderDriver<
       Effect.provideService(Digest.Digest, digest),
     );
     let unsupportedUsageVersion: string | undefined;
-    const checkUsageLimits = Effect.gen(function* () {
-      if (!effectiveConfig.enabled) return yield* legacyUsageLimits;
-      const runtime = yield* runtimeProbe.get;
-      if (runtime.generation === "v1" || runtime.version === unsupportedUsageVersion)
-        return yield* legacyUsageLimits;
-      const limits = yield* openCode2Server.withConnection((connection) =>
-        connection.usageLimits(machineDirectory(connection)),
-      );
-      if (limits === undefined) unsupportedUsageVersion = runtime.version;
-      if (limits !== undefined && limits.unavailable?.reason !== "unsupported") return limits;
-      // Without a Console workspace the server reports nothing, but a local Go key still has usage.
-      const legacy = yield* legacyUsageLimits;
-      return limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
-    }).pipe(
-      Effect.timeout("10 seconds"),
-      Effect.catch(() =>
-        Effect.map(DateTime.now, (now) => ({
-          checkedAt: DateTime.formatIso(now),
-          windows: [],
-          unavailable: {
-            reason: "probeFailed" as const,
-            message: "OpenCode could not read workspace usage.",
-          },
-        })),
-      ),
+    const checkUsageLimits = Effect.fn("OpenCodeDriver.checkUsageLimits")(
+      function* (checkingProvider: boolean) {
+        const managed = effectiveConfig.serverUrl.trim() === "";
+        const active = following?.connection;
+        if (!effectiveConfig.enabled || (managed && !checkingProvider && !active))
+          return yield* legacyUsageLimits;
+        const runtime = yield* runtimeProbe.get;
+        if (runtime.generation === "v1" || runtime.version === unsupportedUsageVersion)
+          return yield* legacyUsageLimits;
+        const readLimits = (active: OpenCode2Server.OpenCode2Connection) =>
+          active.usageLimits(machineDirectory(active));
+        const limits = yield* managed && !checkingProvider && active
+          ? readLimits(active)
+          : openCode2Server.withConnection(readLimits);
+        if (limits === undefined || limits.unavailable?.reason === "unsupported")
+          unsupportedUsageVersion = runtime.version;
+        if (limits !== undefined && limits.unavailable?.reason !== "unsupported") return limits;
+        // Without a Console workspace the server reports nothing, but a local Go key still has usage.
+        const legacy = yield* legacyUsageLimits;
+        return limits !== undefined && legacy.unavailable?.reason === "unsupported"
+          ? limits
+          : legacy;
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.timeout("10 seconds"),
+          Effect.catch(() =>
+            Effect.map(DateTime.now, (now) => ({
+              checkedAt: DateTime.formatIso(now),
+              windows: [],
+              unavailable: {
+                reason: "probeFailed" as const,
+                message: "OpenCode could not read workspace usage.",
+              },
+            })),
+          ),
+        ),
     );
     const checkProvider = Effect.all(
       {
@@ -624,7 +640,7 @@ export const OpenCodeDriver: ProviderDriver<
           Effect.annotateLogs({ providerInstanceId: instanceId }),
           Effect.annotateSpans({ providerInstanceId: instanceId }),
         ),
-        usageLimits: checkUsageLimits,
+        usageLimits: checkUsageLimits(true),
       },
       { concurrency: "unbounded" },
     ).pipe(
@@ -755,7 +771,7 @@ export const OpenCodeDriver: ProviderDriver<
       initialSnapshot: (settings) =>
         makePendingOpenCodeProvider(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
-      checkUsageLimits,
+      checkUsageLimits: checkUsageLimits(false),
       enrichSnapshot: ({ settings, snapshot, publishSnapshot }) => {
         let enriched = snapshot;
         let catalog: ReadonlyArray<OpenCode2Model> | undefined;

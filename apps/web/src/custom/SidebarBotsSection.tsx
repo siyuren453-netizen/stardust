@@ -21,7 +21,7 @@ import { useOpenThreadFamily } from "../components/ThreadRouteView";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { readLocalApi } from "../localApi";
-import { useVisibleThreadShells } from "../state/entities";
+import { useQuietThreadShells } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { useEnvironment, useEnvironments } from "../state/environments";
 import { displayThreadTitle } from "../i18n";
@@ -381,7 +381,7 @@ function SidebarBotsHost({
 export function SidebarBotsSection({ environmentId }: { environmentId: EnvironmentId | null }) {
   const t = useAssistantText();
   const navigate = useNavigate();
-  const threads = useVisibleThreadShells();
+  const threads = useQuietThreadShells();
   const hosts = Array.from(
     new Set(
       threads

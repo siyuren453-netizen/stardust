@@ -78,6 +78,7 @@ export class ConnectionDriver extends Context.Service<
     readonly connect: (
       entry: ConnectionCatalogEntry,
       reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+      preferredRouteId?: string,
     ) => Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope>;
     readonly preflight: (
       entry: ConnectionCatalogEntry,
@@ -95,8 +96,16 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     route: ConnectionRoute,
     checkedDescriptor?: ExecutionEnvironmentDescriptor,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
+  preferredRouteId?: string,
 ) {
-  const routes = usableRoutes(entry);
+  const savedRoutes = usableRoutes(entry);
+  const routes =
+    preferredRouteId === undefined
+      ? savedRoutes
+      : [
+          ...savedRoutes.filter((route) => connectionRouteId(route.target) === preferredRouteId),
+          ...savedRoutes.filter((route) => connectionRouteId(route.target) !== preferredRouteId),
+        ];
   const checks =
     routes.length === 1
       ? []
@@ -134,7 +143,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
   for (const [index, route] of routes.entries()) {
     const checked =
-      checks.length === 0
+      checks.length === 0 || (preferredRouteId !== undefined && index === 0)
         ? ({ check: "unchecked" } satisfies RouteCheckResult)
         : yield* Effect.raceFirst(
             Fiber.join(checks[index]!).pipe(Effect.map(normalizeRouteCheck)),
@@ -178,7 +187,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     // A route still silent after its whole check can hold the attempt open far
     // longer than the check did. Once another route failed in a way that
     // retries, the retry reaches it sooner than waiting here would.
-    if (transient !== undefined && stillSilent.some((entry) => entry.route === route)) break;
+    if (transient !== undefined) break;
     const result = yield* attempt(route);
     if (result._tag === "Success") {
       yield* interruptProbes();
@@ -276,6 +285,7 @@ export const make = Effect.gen(function* () {
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+    preferredRouteId?: string,
   ) {
     const target = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -313,16 +323,30 @@ export const make = Effect.gen(function* () {
         }
         return { prepared, session } satisfies RouteConnection;
       }),
+      preferredRouteId,
     );
   });
 
-  const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>
-    preflightRoute(
-      sendsTokenInClear(connectionRoutes(entry), route)
-        ? Effect.succeed("silent" as const)
-        : checkRoute(entry, route).pipe(Effect.map((result) => result.check)),
-      resolver.prepare(routeEntry(entry, route)),
-    ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
+  const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
+    const check = sendsTokenInClear(connectionRoutes(entry), route)
+      ? Effect.succeed<RouteCheckResult>({ check: "silent" })
+      : checkRoute(entry, route);
+    return check.pipe(
+      Effect.flatMap((result) =>
+        result.check === "answered"
+          ? resolver.prepare(routeEntry(entry, route), result.descriptor).pipe(
+              Effect.as<RoutePreflight>("ready"),
+              Effect.catch((error) =>
+                Effect.succeed<RoutePreflight>(
+                  isHostCredentialRefusal(error) ? "refused" : "unprepared",
+                ),
+              ),
+            )
+          : Effect.succeed<RoutePreflight>(result.check),
+      ),
+      Effect.withSpan("ConnectionDriver.preflight"),
+    );
+  };
 
   return ConnectionDriver.of({ connect, preflight, checkHost });
 });

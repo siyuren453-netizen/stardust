@@ -43,7 +43,7 @@ import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
-import { useThreadShells } from "../state/entities";
+import { useQuietThreadShells } from "../state/entities";
 import {
   useConnectedEnvironmentIds,
   useEnvironment,
@@ -597,7 +597,7 @@ interface AssistantHubContentProps {
   readonly secondary?: boolean | undefined;
   readonly hidden: boolean;
   readonly search: AssistantSearch;
-  readonly threads: ReturnType<typeof useThreadShells>;
+  readonly threads: ReturnType<typeof useQuietThreadShells>;
   readonly localVisitsByKey: Readonly<Record<string, string>>;
 }
 
@@ -1253,7 +1253,7 @@ export function AssistantHubRouteContent({ secondary }: { secondary?: boolean | 
     setRememberedSearch(liveSearch);
   }
   const search = liveSearch ?? rememberedSearch;
-  const threads = useThreadShells(!keepAliveHidden);
+  const threads = useQuietThreadShells(!keepAliveHidden);
   const localVisitsByKey = useUiStateStore((state) => state.threadLastVisitedAtById);
 
   return (

@@ -29,6 +29,8 @@ vi.mock("react-native", () => ({
   StyleSheet: { hairlineWidth: 1, create: (styles: unknown) => styles },
   View: () => null,
 }));
+vi.mock("@legendapp/list/react-native", () => ({ LegendList: () => null }));
+vi.mock("../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("react-native-webview", () => ({ WebView: () => null }));
 vi.mock("../components/ui/AppText", () => ({ AppText: () => null, AppTextInput: () => null }));
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));

@@ -5,6 +5,7 @@ import {
   OrchestrationV2StoredEvent,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type ModelSelection,
@@ -228,6 +229,61 @@ export class ProviderEventIngestorV2 extends Context.Service<
 
 function compactUndefined<T extends Record<string, unknown>>(record: T): T {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)) as T;
+}
+
+const STORAGE_FIELD_BYTES = 256 * 1024;
+const STORAGE_MARKER = "\n…（内容过长，已保留首尾）…\n";
+const HALF_FIELD_BYTES = Math.floor((STORAGE_FIELD_BYTES - Buffer.byteLength(STORAGE_MARKER)) / 2);
+
+function boundStorageText(value: string): string {
+  if (Buffer.byteLength(value) <= STORAGE_FIELD_BYTES) return value;
+  const head = Buffer.from(value.slice(0, HALF_FIELD_BYTES));
+  const tail = Buffer.from(value.slice(-HALF_FIELD_BYTES));
+  let end = HALF_FIELD_BYTES;
+  let start = tail.length - HALF_FIELD_BYTES;
+  while ((head[end]! & 0xc0) === 0x80) end--;
+  while ((tail[start]! & 0xc0) === 0x80) start++;
+  return head.toString("utf8", 0, end) + STORAGE_MARKER + tail.toString("utf8", start);
+}
+
+function boundStorageValue(value: unknown): unknown {
+  if (typeof value === "string") return boundStorageText(value);
+  if (typeof value !== "object" || value === null) return value;
+  const json = JSON.stringify(value);
+  if (Buffer.byteLength(json) <= STORAGE_FIELD_BYTES) return value;
+  return boundStorageText(json);
+}
+
+function boundSubagent<T extends Pick<OrchestrationV2Subagent, "prompt" | "progress" | "result">>(
+  agent: T,
+): T {
+  return {
+    ...agent,
+    prompt: boundStorageText(agent.prompt),
+    progress: agent.progress === undefined ? undefined : boundStorageText(agent.progress),
+    result: agent.result === null ? null : boundStorageText(agent.result),
+  };
+}
+
+function boundTurnItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  switch (item.type) {
+    case "command_execution":
+      return {
+        ...item,
+        input: boundStorageText(item.input),
+        output: item.output === undefined ? undefined : boundStorageText(item.output),
+      };
+    case "dynamic_tool":
+      return {
+        ...item,
+        input: boundStorageValue(item.input),
+        output: boundStorageValue(item.output),
+      };
+    case "subagent":
+      return boundSubagent(item);
+    default:
+      return boundFileChangeForStorage(item);
+  }
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
@@ -610,7 +666,7 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "subagent.updated",
                   threadId: input.event.subagent.threadId,
-                  payload: input.event.subagent,
+                  payload: boundSubagent(input.event.subagent),
                   runId: input.event.subagent.runId,
                   nodeId: input.event.subagent.id,
                 }),
@@ -630,9 +686,7 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
-                  payload: boundFileChangeForStorage(
-                    stripUnservedToolOutputImageBytes(input.event.turnItem),
-                  ),
+                  payload: boundTurnItem(stripUnservedToolOutputImageBytes(input.event.turnItem)),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,
                 }),

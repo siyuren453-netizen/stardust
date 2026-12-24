@@ -251,6 +251,7 @@ export function PreviewView({
   // A desktop page that mounted before its tab went headless leaves its stale state here.
   const desktopOverlay =
     tabId && !isServerTab ? (previewState.desktopByTabId[tabId] ?? null) : null;
+  const desktopGuestReady = isServerTab || desktopOverlay?.hasWebContents === true;
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
   // A new Electron tab is Idle until its first URL commits, while the server already has it Loading.
   const desktopNavStatus =
@@ -285,7 +286,7 @@ export function PreviewView({
       rememberPreviewUrl(threadRef, resolvedUrl);
       return activeProfileId;
     }
-    if (runtimeTabId && previewBridge) {
+    if (runtimeTabId && previewBridge && desktopGuestReady) {
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
       focusPreviewPage(runtimeTabId);
@@ -350,12 +351,14 @@ export function PreviewView({
 
   const handleRefresh = () => {
     if (isServerTab) serverSurfaceRef.current?.reload();
-    else if (previewBridge && runtimeTabId) void previewBridge.refresh(runtimeTabId);
+    else if (previewBridge && runtimeTabId && desktopGuestReady)
+      void previewBridge.refresh(runtimeTabId);
   };
 
   const handleStopLoading = () => {
     if (isServerTab) serverSurfaceRef.current?.stopLoading();
-    else if (previewBridge && runtimeTabId) void previewBridge.stopLoading(runtimeTabId);
+    else if (previewBridge && runtimeTabId && desktopGuestReady)
+      void previewBridge.stopLoading(runtimeTabId);
   };
 
   const adjustServerTab = async (change: Omit<PreviewAdjustInput, "threadId" | "tabId">) => {
@@ -395,6 +398,7 @@ export function PreviewView({
     previewBridge !== null &&
     runtimeTabId !== null &&
     desktopOverlay !== null &&
+    desktopGuestReady &&
     !isServerTab &&
     !showEmptyState &&
     !isUnreachable;
@@ -414,17 +418,20 @@ export function PreviewView({
 
   const handleZoomIn = () => {
     if (serverOwnsRendering) stepServerZoom(1);
-    else if (previewBridge && runtimeTabId) void previewBridge.zoomIn(runtimeTabId);
+    else if (previewBridge && runtimeTabId && desktopGuestReady)
+      void previewBridge.zoomIn(runtimeTabId);
   };
 
   const handleZoomOut = () => {
     if (serverOwnsRendering) stepServerZoom(-1);
-    else if (previewBridge && runtimeTabId) void previewBridge.zoomOut(runtimeTabId);
+    else if (previewBridge && runtimeTabId && desktopGuestReady)
+      void previewBridge.zoomOut(runtimeTabId);
   };
 
   const handleResetZoom = () => {
     if (serverOwnsRendering) stepServerZoom(0);
-    else if (previewBridge && runtimeTabId) void previewBridge.resetZoom(runtimeTabId);
+    else if (previewBridge && runtimeTabId && desktopGuestReady)
+      void previewBridge.resetZoom(runtimeTabId);
   };
 
   const handleToggleDeviceToolbar = () => {
@@ -450,12 +457,14 @@ export function PreviewView({
 
   const handleBack = () => {
     if (isServerTab) serverSurfaceRef.current?.history(-1);
-    else if (previewBridge && runtimeTabId) void previewBridge.goBack(runtimeTabId);
+    else if (previewBridge && runtimeTabId && desktopGuestReady)
+      void previewBridge.goBack(runtimeTabId);
   };
 
   const handleForward = () => {
     if (isServerTab) serverSurfaceRef.current?.history(1);
-    else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
+    else if (previewBridge && runtimeTabId && desktopGuestReady)
+      void previewBridge.goForward(runtimeTabId);
   };
 
   const handleOpenInBrowser = () => {
@@ -1191,6 +1200,7 @@ export function PreviewView({
             tabId={find.tabId}
             focusRequestId={find.requestId}
             onClose={closeFind}
+            ready={desktopGuestReady}
           />
         ) : null}
         {navStatus._tag === "LoadFailed" && navStatus.download ? (

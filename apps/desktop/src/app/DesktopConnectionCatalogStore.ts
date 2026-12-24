@@ -18,6 +18,7 @@ import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
@@ -25,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as DesktopSavedEnvironments from "../settings/DesktopSavedEnvironments.ts";
@@ -223,13 +225,28 @@ const readDocument = (fileSystem: FileSystem.FileSystem, catalogPath: string) =>
     ),
   );
 
+const readRevision = (fileSystem: FileSystem.FileSystem, catalogPath: string) =>
+  fileSystem
+    .stat(catalogPath)
+    .pipe(
+      Effect.option,
+      Effect.map(
+        Option.flatMap((stat) =>
+          Option.map(
+            stat.mtime,
+            (mtime) => `${stat.dev}:${Option.getOrNull(stat.ino)}:${mtime.getTime()}:${stat.size}`,
+          ),
+        ),
+      ),
+    );
+
 const writeDocument = Effect.fn("desktop.connectionCatalogStore.writeDocument")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly catalogPath: string;
   readonly contents: string;
   readonly suffix: string;
-}): Effect.fn.Return<void, DesktopConnectionCatalogStoreWriteError> {
+}): Effect.fn.Return<Option.Option<string>, DesktopConnectionCatalogStoreWriteError> {
   const directory = input.path.dirname(input.catalogPath);
   const tempPath = `${input.catalogPath}.${process.pid}.${input.suffix}.tmp`;
   yield* input.fileSystem.makeDirectory(directory, { recursive: true }).pipe(
@@ -242,7 +259,7 @@ const writeDocument = Effect.fn("desktop.connectionCatalogStore.writeDocument")(
         }),
     ),
   );
-  yield* Effect.gen(function* () {
+  return yield* Effect.gen(function* () {
     yield* input.fileSystem.writeFileString(tempPath, input.contents).pipe(
       Effect.mapError(
         (cause) =>
@@ -253,6 +270,8 @@ const writeDocument = Effect.fn("desktop.connectionCatalogStore.writeDocument")(
           }),
       ),
     );
+    // A concurrent replacement after rename must not be cached as this write.
+    const revision = yield* readRevision(input.fileSystem, tempPath);
     yield* input.fileSystem.rename(tempPath, input.catalogPath).pipe(
       Effect.mapError(
         (cause) =>
@@ -263,6 +282,7 @@ const writeDocument = Effect.fn("desktop.connectionCatalogStore.writeDocument")(
           }),
       ),
     );
+    return revision;
   }).pipe(
     Effect.ensuring(
       input.fileSystem.remove(tempPath, { force: true }).pipe(
@@ -383,6 +403,17 @@ export const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const savedEnvironments = yield* DesktopSavedEnvironments.DesktopSavedEnvironments;
   const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+  const mutation = yield* Semaphore.make(1);
+  let cached:
+    | { readonly revision: string; readonly catalog: string; readonly valid: boolean }
+    | undefined;
+  const cacheCatalog = Effect.fnUntraced(function* (
+    catalog: string,
+    revision: Option.Option<string>,
+  ) {
+    const valid = yield* Effect.isSuccess(decodeRuntimeConnectionCatalogDocumentJson(catalog));
+    cached = Option.isSome(revision) ? { revision: revision.value, catalog, valid } : undefined;
+  });
   const encryptionAvailable = safeStorage.isEncryptionAvailable.pipe(
     Effect.mapError((cause) =>
       cause._tag === "ElectronSafeStorageKeychainAccessError"
@@ -443,13 +474,14 @@ export const make = Effect.gen(function* () {
       ),
     );
     const suffix = (yield* random.uuidV4()).replace(/-/g, "");
-    yield* writeDocument({
+    const revision = yield* writeDocument({
       fileSystem,
       path,
       catalogPath,
       contents: `${encoded}\n`,
       suffix,
     });
+    yield* cacheCatalog(catalog, revision);
   });
 
   // Electron regenerates its key when the OS keyring entry is lost, orphaning the catalog for
@@ -565,25 +597,59 @@ export const make = Effect.gen(function* () {
     return Option.some(encoded);
   });
 
+  const readCatalog = Effect.gen(function* () {
+    const revision = yield* readRevision(fileSystem, catalogPath);
+    if (cached !== undefined && cached.revision === Option.getOrUndefined(revision)) {
+      return Option.some(cached.catalog);
+    }
+    cached = undefined;
+    const document = yield* readDocument(fileSystem, catalogPath);
+    if (Option.isNone(document)) {
+      return yield* migrateLegacyCatalog;
+    }
+    if (!(yield* encryptionAvailable)) {
+      return Option.none<string>();
+    }
+    const catalog = yield* decryptDocument(document.value);
+    if (Option.isSome(catalog)) yield* cacheCatalog(catalog.value, revision);
+    return catalog;
+  }).pipe(mutation.withPermits(1));
+
+  let pendingRead:
+    | Deferred.Deferred<Option.Option<string>, Effect.Error<typeof readCatalog>>
+    | undefined;
+  const get = Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      if (pendingRead !== undefined) return yield* restore(Deferred.await(pendingRead));
+      const pending = Deferred.makeUnsafe<
+        Option.Option<string>,
+        Effect.Error<typeof readCatalog>
+      >();
+      pendingRead = pending;
+      return yield* restore(readCatalog).pipe(
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            pendingRead = undefined;
+            Deferred.doneUnsafe(pending, exit);
+          }),
+        ),
+      );
+    }),
+  ).pipe(Effect.withSpan("desktop.connectionCatalogStore.get"));
+
   return DesktopConnectionCatalogStore.of({
-    get: Effect.gen(function* () {
-      const document = yield* readDocument(fileSystem, catalogPath);
-      if (Option.isNone(document)) {
-        return yield* migrateLegacyCatalog;
-      }
-      if (!(yield* encryptionAvailable)) {
-        return Option.none<string>();
-      }
-      return yield* decryptDocument(document.value);
-    }).pipe(Effect.withSpan("desktop.connectionCatalogStore.get")),
+    get,
     set: Effect.fn("desktop.connectionCatalogStore.set")(function* (catalog) {
       if (!(yield* encryptionAvailable)) {
         return false;
       }
-      yield* keepUnreadableCatalog;
+      const revision = yield* readRevision(fileSystem, catalogPath);
+      if (!cached?.valid || cached.revision !== Option.getOrUndefined(revision)) {
+        yield* keepUnreadableCatalog;
+      }
       yield* writeCatalog(catalog);
       return true;
-    }),
+    }, mutation.withPermits(1)),
   });
 });
 

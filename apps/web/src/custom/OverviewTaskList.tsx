@@ -35,7 +35,7 @@ import { useUiText } from "../i18n/useUiText";
 import { cn, newMessageId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { derivePendingApprovals } from "../session-logic";
-import { useProjects, useThreadProjection } from "../state/entities";
+import { useProjects, useQuietThreadProjection } from "../state/entities";
 import { useConnectedEnvironmentIds } from "../state/environments";
 import { useEnvironmentScope } from "../state/session";
 import { environmentThreadStateAtom, threadEnvironment } from "../state/threads";
@@ -99,7 +99,7 @@ function OverviewTaskRow({
   const keepAliveHidden = use(KeepAliveHiddenContext);
   const ref = scopeThreadRef(thread.environmentId, thread.id);
   const needsDetail = !keepAliveHidden && thread.hasPendingApprovals;
-  const projection = useThreadProjection(needsDetail ? ref : null)?.projection;
+  const projection = useQuietThreadProjection(needsDetail ? ref : null)?.projection;
   const approval =
     projection && thread.hasPendingApprovals
       ? derivePendingApprovals(derivePendingThreadRequests(projection).approvals)[0]

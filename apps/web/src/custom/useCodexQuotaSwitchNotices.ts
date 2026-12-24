@@ -2,6 +2,8 @@ import type { OrchestrationV2Run, RunId, ServerProvider } from "@t3tools/contrac
 
 import { formatCodexQuotaSwitchNotice } from "./codexQuotaSwitchNotice";
 import { useCodexSwitchText } from "./i18n/codexSwitchText";
+import { useLocale } from "gt-react";
+import { useState } from "react";
 
 export type CodexQuotaSwitchRun = Pick<
   OrchestrationV2Run,
@@ -15,12 +17,32 @@ export function useCodexQuotaSwitchNotices(
   providers: ReadonlyArray<ServerProvider>,
 ): ReadonlyMap<RunId, string> {
   const t = useCodexSwitchText();
+  const locale = useLocale();
+  const [cache, setCache] = useState<{ signature: string; value: ReadonlyMap<RunId, string> }>({
+    signature: "",
+    value: NO_NOTICES,
+  });
   if (providers.length === 0) return NO_NOTICES;
   const switched = runs.filter(
     (run) =>
       run.providerFallbackOfRunId !== undefined || run.codexQuotaPoolFromInstanceId !== undefined,
   );
   if (switched.length === 0) return NO_NOTICES;
+
+  const providerSignature = providers
+    .map(
+      (provider) =>
+        `${provider.instanceId}\u0000${provider.driver}\u0000${provider.displayName ?? ""}`,
+    )
+    .join("\u0001");
+  const runSignature = runs
+    .map(
+      (run) =>
+        `${run.id}\u0000${run.providerInstanceId}\u0000${run.providerFallbackOfRunId ?? ""}\u0000${run.codexQuotaPoolFromInstanceId ?? ""}`,
+    )
+    .join("\u0001");
+  const signature = `${locale}\u0002${providerSignature}\u0002${runSignature}`;
+  if (cache.signature === signature) return cache.value;
 
   const providerById = new Map(providers.map((provider) => [provider.instanceId, provider]));
   const runById = new Map(runs.map((run) => [run.id, run]));
@@ -47,5 +69,7 @@ export function useCodexQuotaSwitchNotices(
       ),
     );
   }
+  if (notices.size === 0) return NO_NOTICES;
+  setCache({ signature, value: notices });
   return notices;
 }

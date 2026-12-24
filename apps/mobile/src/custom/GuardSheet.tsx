@@ -68,10 +68,16 @@ export function GuardSheet({
     const asset = result.assets?.[0];
     if (!asset) return;
     saveBackup(undefined);
+    update("file", "");
+    if (!isDocumentPickerSandboxUri(asset.uri, Paths.cache.uri)) throw Error();
     const file = new File(asset.uri);
-    if (file.size > 2000000) throw Error(text("File too large"));
-    saveBackup(JSON.parse(await file.text()));
-    update("file", asset.name);
+    try {
+      if (file.size > 2000000) throw Error(text("File too large"));
+      saveBackup(JSON.parse(await file.text()));
+      update("file", asset.name);
+    } finally {
+      file.delete();
+    }
   }
   return (
     <Sheet
@@ -169,7 +175,7 @@ export function GuardSheet({
           <Text
             accessibilityRole="alert"
             accessibilityLiveRegion="assertive"
-            className="text-danger"
+            className="text-danger-foreground"
           >
             {state.error}
           </Text>

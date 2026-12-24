@@ -373,6 +373,22 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-visible-turn-items:${key}`));
   });
 
+  const visibleTurnItemsByIdAtomFamily = Atom.family((key: string) => {
+    let previousRows: OrchestrationV2ThreadProjection["visibleTurnItems"] | null = null;
+    let previous = new Map<string, VisibleTurnItem>();
+    return Atom.make((get) => {
+      const rows = get(visibleTurnItemsAtomFamily(key));
+      if (rows !== previousRows) {
+        previousRows = rows;
+        previous = new Map(rows.map((row) => [row.item.id, row]));
+      }
+      return previous;
+    }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-visible-turn-items-by-id:${key}`),
+    );
+  });
+
   const quietVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
     const projectQuestionHistory = createQuestionHistoryProjector<ThreadStructureVisibleTurnItem>();
     return Atom.make((get) => {
@@ -405,9 +421,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     const thread = key.slice(0, separator);
     const itemId = key.slice(separator + 1);
     return Atom.make((get) => {
-      const item = get(visibleTurnItemsAtomFamily(thread)).find(
-        (visibleItem) => visibleItem.item.id === itemId,
-      )?.item;
+      const item = get(visibleTurnItemsByIdAtomFamily(thread)).get(itemId)?.item;
       return item?.type === "assistant_message" ? item.text : null;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-assistant-message-text:${key}`));
   });

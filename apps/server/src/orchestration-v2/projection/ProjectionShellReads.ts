@@ -17,6 +17,7 @@ import {
 import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
+  isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -1228,6 +1229,60 @@ export function makeProjectionShellReads(
     Effect.mapError(shellSnapshotReadError),
   );
 
+  const countActiveWork = Effect.fn("ProjectionStore.countActiveWork")(function* () {
+    const candidates = yield* sql<{ thread_id: string; live: number }>`
+      WITH candidates(thread_id, live) AS (
+        SELECT r.thread_id, r.status <> 'queued'
+        FROM orchestration_v2_projection_runs r
+        WHERE r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+          AND NOT ${isSilentShellRun("r")}
+        UNION ALL
+        SELECT i.thread_id, 0 FROM orchestration_v2_projection_turn_items i
+          INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx
+        WHERE i.type IN ('command_execution','dynamic_tool','subagent')
+          AND i.status NOT IN ('completed','interrupted','failed','cancelled')
+        UNION ALL
+        SELECT p.thread_id, 0 FROM orchestration_v2_projection_provider_threads p
+        WHERE CASE WHEN json_valid(p.payload_json)
+          THEN json_array_length(p.payload_json, '$.pendingBackgroundTasks') > 0 ELSE 0 END
+        UNION ALL
+        SELECT t.thread_id, 0 FROM orchestration_v2_projection_threads t
+        WHERE CASE WHEN json_valid(t.payload_json) THEN json_type(t.payload_json, '$.pullRequests[0]') END IS NOT NULL
+          AND EXISTS (SELECT 1 FROM json_each(t.payload_json, '$.pullRequests') link
+            WHERE json_type(link.value, '$.watch') = 'object')
+      )
+      SELECT c.thread_id, MAX(c.live) AS live FROM candidates c
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = c.thread_id
+      WHERE t.deleted_at IS NULL GROUP BY c.thread_id
+    `;
+    const ids = candidates.filter((row) => !row.live).map((row) => ThreadId.make(row.thread_id));
+    let count = candidates.length - ids.length;
+    if (!ids.length) return count;
+    // Held queues, usage failures and background work use the same presentation rules as the shell.
+    const rows = yield* selectShellThreadRows(undefined, { threadIds: ids });
+    const background = yield* pendingBackgroundDataByThreadId({
+      providerThreadRows: yield* selectShellProviderThreadRows(ids),
+      pendingTurnItemRows: yield* selectShellPendingTurnItemRows(ids),
+    });
+    for (const row of rows) {
+      const state = yield* shellThreadStateFromRow({
+        row,
+        ...background,
+        runsByThreadId: new Map(),
+        itemCountsByThreadId: new Map(),
+        shellItemCountsByThreadId: new Map(),
+      });
+      if (
+        state.latestRunStatus === "queued" ||
+        state.pendingBackgroundTasks.some(
+          (task) => task.awaited === true || !isPullRequestWatchTask(task),
+        )
+      )
+        count++;
+    }
+    return count;
+  });
+
   const getShellSnapshot: ProjectionStoreV2Shape["getShellSnapshot"] = (options) =>
     sql
       .withTransaction(readShellSnapshotRows(options))
@@ -1642,6 +1697,7 @@ export function makeProjectionShellReads(
 
   return {
     getAgentAwarenessSnapshot,
+    countActiveWork,
     getShellSnapshot,
     getPullRequestSnapshot,
     listActiveSubagentThreadIds,

@@ -167,7 +167,7 @@ export const AssistantMarkdownContent = memo(function AssistantMarkdownContent(p
       linkedThreadEnvironmentIds(props.markdown, props.environmentId),
     ),
   );
-  const liveMarkdown = usePacedStreamingText(
+  const { text: liveMarkdown, isStreamingOrDraining } = usePacedStreamingText(
     resolvedLiveMarkdown,
     Boolean(props.streaming),
     Boolean(props.reduceMotion),
@@ -239,7 +239,7 @@ export const AssistantMarkdownContent = memo(function AssistantMarkdownContent(p
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
-        streaming={props.streaming}
+        streaming={isStreamingOrDraining}
         onCiteText={props.onCiteAssistantText && props.citationSource ? handleCiteText : undefined}
         markdownStyles={props.markdownStyles}
         iconSubtleColor={props.iconSubtleColor}

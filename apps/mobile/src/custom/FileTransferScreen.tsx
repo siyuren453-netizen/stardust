@@ -167,10 +167,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     void refreshDownloadedFilesNow();
   };
 
-  const sortedItems = [...visibleDropboxItems].sort((a, b) =>
-    b.createdAt.localeCompare(a.createdAt),
-  );
-
   const uploadMenu: AppBarMenu = {
     title: activeTab === "dropbox" ? gt("Upload to inbox") : gt("Upload to this folder"),
     icon: "square.and.arrow.up",
@@ -383,7 +379,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
           showsVerticalScrollIndicator={false}
           drawDistance={450}
           estimatedItemSize={68}
-          data={initialLoading ? [] : sortedItems}
+          data={initialLoading ? [] : visibleDropboxItems}
           extraData={dropboxListExtraData}
           keyExtractor={(item) => item.id}
           refreshControl={listRefreshControl}
@@ -416,7 +412,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             <TransferItemCard
               item={item}
               isFirst={index === 0}
-              isLast={index === sortedItems.length - 1}
+              isLast={index === visibleDropboxItems.length - 1}
               connection={connection}
               connectionKey={connectionKey}
               copied={copiedId === item.id}

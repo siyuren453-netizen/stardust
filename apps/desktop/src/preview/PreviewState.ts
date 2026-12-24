@@ -146,6 +146,7 @@ export type PreviewInputSignal =
 interface ManagedListeners {
   readonly attachmentId: symbol;
   readonly cancelFaviconCapture: () => void;
+  readonly detachWhenUnavailable: (tabId: string, webContentsId: number) => void;
   readonly scope: Scope.Closeable;
   readonly webContents: Electron.WebContents;
 }
@@ -499,6 +500,13 @@ export const makePreviewState = Effect.fn("PreviewManager.makeState")(function* 
     if (Option.isSome(next)) yield* emitIfCurrent(tabId, next.value);
   });
 
+  const findWebContents = Effect.fnUntraced(function* (tabId: string, webContentsId: number) {
+    const wc = webContents.fromId(webContentsId);
+    if (wc && !wc.isDestroyed()) return wc;
+    (yield* Ref.get(attachedRef)).get(webContentsId)?.detachWhenUnavailable(tabId, webContentsId);
+    return null;
+  });
+
   const requireWebContents = Effect.fn("PreviewManager.requireWebContents")(function* (
     tabId: string,
   ) {
@@ -510,8 +518,8 @@ export const makePreviewState = Effect.fn("PreviewManager.makeState")(function* 
     if (tab.webContentsId == null) {
       return yield* new PreviewWebviewNotInitializedError({ tabId });
     }
-    const wc = webContents.fromId(tab.webContentsId);
-    if (!wc) {
+    const wc = yield* findWebContents(tabId, tab.webContentsId);
+    if (wc === null) {
       return yield* new PreviewWebContentsNotFoundError({
         tabId,
         webContentsId: tab.webContentsId,
@@ -560,6 +568,17 @@ export const makePreviewState = Effect.fn("PreviewManager.makeState")(function* 
     yield* attempt({ operation, tabId, webContentsId: wc.id }, () => use(wc));
   });
 
+  const withWebContentsIfAvailable = Effect.fnUntraced(function* (
+    operation: string,
+    tabId: string,
+    use: (wc: Electron.WebContents) => void,
+  ) {
+    const webContentsId = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.webContentsId;
+    if (webContentsId == null) return;
+    const wc = yield* findWebContents(tabId, webContentsId);
+    if (wc !== null) yield* attempt({ operation, tabId, webContentsId }, () => use(wc));
+  });
+
   const emitOpenLink = Effect.fn("PreviewManager.emitOpenLink")(function* (
     event: DesktopPreviewOpenLinkEvent,
   ) {
@@ -595,6 +614,7 @@ export const makePreviewState = Effect.fn("PreviewManager.makeState")(function* 
     runFork,
     pickSessionsRef,
     withWebContents,
+    withWebContentsIfAvailable,
     attachedRef,
     currentIso,
     emitIfCurrent,

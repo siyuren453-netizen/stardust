@@ -33,6 +33,8 @@ function makeSyncInput(overrides: Partial<PetEngineSyncInput> = {}): PetEngineSy
 
 describe("PixelPetEngine zero-continuous-repaint guardrails", () => {
   it("reports needsAnimation=false in off, quiet, reduced-motion, and sleeping states", () => {
+    expect(resolveEffectiveMotionMode("vivid", false, true)).toBe("quiet");
+    expect(resolveEffectiveMotionMode("off", false, true)).toBe("off");
     expect(resolveEffectiveMotionMode("vivid", true)).toBe("quiet");
     expect(resolveEffectiveMotionMode("off", false)).toBe("off");
 

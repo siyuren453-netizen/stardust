@@ -30,7 +30,7 @@ export function startTaskBoardNotifications(
   const cards = new Map<string, ReturnType<typeof toastManager.add>>();
   let desktop: Notification | null = null;
   const tick = async () => {
-    if (stopped || !navigator.locks) return;
+    if (stopped || document.hidden || !navigator.locks) return;
     await navigator.locks
       .request(STORAGE_KEY, { ifAvailable: true }, (lock) => {
         if (!lock || stopped) return;
@@ -151,22 +151,24 @@ export function startTaskBoardNotifications(
   const unsubscribe = useTaskBoard.subscribe(() => {
     void tick();
   });
-  const timer = setInterval(() => {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const onFocus = () => void tick();
+  const syncVisibility = () => {
+    clearInterval(timer);
+    if (document.hidden) return;
     void tick();
-  }, 30000);
-  const onFocus = () => {
-    void tick();
+    timer = setInterval(onFocus, 30_000);
   };
-  document.addEventListener("focusout", onFocus);
-  document.addEventListener("visibilitychange", onFocus);
-  void tick();
+  document.addEventListener("visibilitychange", syncVisibility);
+  window.addEventListener("focus", onFocus);
+  syncVisibility();
   return () => {
     stopped = true;
     stopPolling();
     unsubscribe();
     clearInterval(timer);
-    document.removeEventListener("focusout", onFocus);
-    document.removeEventListener("visibilitychange", onFocus);
+    window.removeEventListener("focus", onFocus);
+    document.removeEventListener("visibilitychange", syncVisibility);
     for (const id of cards.values()) toastManager.close(id);
     desktop?.close();
   };

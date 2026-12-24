@@ -3820,9 +3820,13 @@ html[data-window-blurred="true"]
     .fable-lamp-dot-sm::before,
     .fable-lamp-dot-sm::after,
     .glimmer-lamp::after,
-    .glimmer-lamp-sm::after
+    .glimmer-lamp-sm::after,
+    .visible-animate-spin,
+    .animate-status-ping,
+    .animate-skeleton
   ) {
   animation-play-state: paused !important;
+  will-change: auto !important;
 }
 html[data-stardust-perf="quiet"]
   :is([data-stardust-particles], .stardust-nebula, .stardust-star, .panoramic-dot-ping) {

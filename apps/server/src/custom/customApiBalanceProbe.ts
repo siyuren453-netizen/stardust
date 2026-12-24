@@ -835,6 +835,7 @@ export function createCustomApiBalanceProber(options?: CustomApiBalanceProberOpt
             fetchFn,
             perProbeTimeoutMs: effectivePerProbeTimeoutMs,
             overallSignal,
+            dispatcher,
           });
           return parseOpenAiSubscription(
             subscriptionData,

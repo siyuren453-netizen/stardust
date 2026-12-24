@@ -192,7 +192,15 @@ export function HostedBrowserWebview(props: {
             if (registeringId === id) registeringId = null;
           }
         })
-        .catch(() => undefined);
+        .catch((reason: unknown) => {
+          if (
+            reason !== null &&
+            typeof reason === "object" &&
+            (reason as { readonly _tag?: unknown })._tag === "PreviewWebContentsNotFoundError"
+          ) {
+            recoverGuest();
+          }
+        });
     };
     const recoverGuest = () => {
       gone = true;
@@ -220,7 +228,11 @@ export function HostedBrowserWebview(props: {
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
-      if (changedTabId !== runtimeTabId || registeredWebContentsId === null) return;
+      if (
+        changedTabId !== runtimeTabId ||
+        (registeredWebContentsId === null && registeringId === null)
+      )
+        return;
       if (state.webContentsId !== null) return;
       registeredWebContentsId = null;
       recoverGuest();

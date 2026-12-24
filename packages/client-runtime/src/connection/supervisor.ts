@@ -513,12 +513,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
     synchronizedRoutes: Ref.Ref<number>,
+    preferredRouteId?: string,
   ) {
-    return yield* driver.connect(yield* attemptEntry, (progress) =>
-      (progress.stage === "synchronizing"
-        ? Ref.update(synchronizedRoutes, (count) => count + 1)
-        : Effect.void
-      ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+    return yield* driver.connect(
+      yield* attemptEntry,
+      (progress) =>
+        (progress.stage === "synchronizing"
+          ? Ref.update(synchronizedRoutes, (count) => count + 1)
+          : Effect.void
+        ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
+      preferredRouteId,
     );
   });
 
@@ -601,10 +605,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     pendingRetry: Option.Option<PendingRetryTrace>,
     synchronizedRoutes: Ref.Ref<number>,
+    preferredRouteId?: string,
   ) {
     if (usesRelay) {
       return yield* traceRelayEstablishment(
-        establishConnection(attempt, nextGeneration, lastFailure, synchronizedRoutes),
+        establishConnection(
+          attempt,
+          nextGeneration,
+          lastFailure,
+          synchronizedRoutes,
+          preferredRouteId,
+        ),
         attempt,
         nextGeneration,
         pendingRetry,
@@ -615,6 +626,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       nextGeneration,
       lastFailure,
       synchronizedRoutes,
+      preferredRouteId,
     ).pipe(
       Effect.map((lease) => ({
         attemptSpan: Option.none<Tracer.Span>(),
@@ -977,6 +989,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           lastFailure,
           pendingRetry,
           synchronizedRoutes,
+          Option.isSome(switchingTo) ? switchingTo.value : undefined,
         ),
       ).pipe(
         Effect.map((exit): EstablishmentEvent => ({
@@ -1125,6 +1138,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         stable: connectedForMs >= BACKOFF_RESET_AFTER_MS,
         resetRetry: connectedExit.value,
       } satisfies AttemptOutcome;
+    }
+    if (
+      Option.isSome(switchingTo) &&
+      switchingTo.value === activeRouteId &&
+      connectedForMs < BACKOFF_RESET_AFTER_MS
+    ) {
+      const until =
+        (yield* Clock.monotonicTimeNanos) + BigInt(BETTER_ROUTE_COOLDOWN_MS) * 1_000_000n;
+      yield* Ref.update(routeCooldowns, (current) => new Map(current).set(activeRouteId, until));
+    }
+    if (connectedForMs >= BACKOFF_RESET_AFTER_MS) {
+      yield* Ref.set(preferredRouteId, Option.some(activeRouteId));
     }
     yield* logUnexpectedFailure("attempt", connectedExit.cause);
     const outcome = failureFromCause(

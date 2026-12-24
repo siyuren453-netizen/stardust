@@ -916,7 +916,7 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
       };
       const current = yield* check;
       NodeAssert.equal(current.status, "warning");
-      NodeAssert.equal(current.auth.status, "unknown");
+      NodeAssert.equal(current.auth.status, "unauthenticated");
       NodeAssert.equal(runtimeMock.state.startCalls, 2);
       NodeAssert.equal(runtimeMock.state.closeCalls, 1);
     }),

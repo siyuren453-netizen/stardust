@@ -10,7 +10,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 
-const OPENCODE_SERVER_IDLE_TTL = "30 seconds";
+const OPENCODE_SERVER_IDLE_TTL = "60 seconds";
 const STATUS_INVENTORY_TTL_MS = Duration.toMillis(Duration.hours(1));
 
 interface StatusInventory {
@@ -82,7 +82,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
     }
   });
 
-  const watchServerExit = Effect.fn("OpenCodeServerOwner.watchServerExit")(function* (
+  const watchServerExit = Effect.fnUntraced(function* (
     server: OpenCodeRuntime.OpenCodeServerProcess,
   ) {
     yield* server.exitCode;

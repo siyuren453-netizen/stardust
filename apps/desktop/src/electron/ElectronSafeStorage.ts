@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import * as Electron from "electron";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -105,14 +106,18 @@ export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
 
   if (platform === "darwin") {
+    const available = yield* SynchronizedRef.make(false);
+    const checkAvailability = awaitKeychain(
+      () => Electron.safeStorage.isAsyncEncryptionAvailable(),
+      keychainUnavailable,
+    ).pipe(
+      Effect.flatMap((result) =>
+        result ? Effect.succeed(true) : Effect.fail(keychainUnavailable(null)),
+      ),
+    );
     return ElectronSafeStorage.of({
-      isEncryptionAvailable: awaitKeychain(
-        () => Electron.safeStorage.isAsyncEncryptionAvailable(),
-        keychainUnavailable,
-      ).pipe(
-        Effect.flatMap((available) =>
-          available ? Effect.succeed(true) : Effect.fail(keychainUnavailable(null)),
-        ),
+      isEncryptionAvailable: SynchronizedRef.updateAndGetEffect(available, (cached) =>
+        cached ? Effect.succeed(true) : checkAvailability,
       ),
       encryptString: Effect.fn("ElectronSafeStorage.encryptString")(function (value) {
         return awaitKeychain(

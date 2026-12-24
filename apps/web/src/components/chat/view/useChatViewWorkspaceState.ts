@@ -52,9 +52,8 @@ import {
 import { useDeviceState } from "../../../state/device";
 import { useThreadCheckpointSummaries } from "../../../state/entities";
 import { hostEnvironmentIdAtom } from "../../../state/primaryEnvironment";
-import { useEnvironmentQueryRefresh } from "../../../state/query";
-import { revisionedQuery } from "../../../state/revisionedQuery";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../../state/server";
+import { useAtomCommand } from "../../../state/use-atom-command";
 import {
   useKnownTerminalSessions,
   useThreadRunningTerminalIds,
@@ -455,24 +454,17 @@ export function useChatViewWorkspaceState(input: {
       !threadRuntimeIsActive(data.serverThreadShell?.runtime),
     mutationId: workspaceMutationId,
   });
-  const gitStatusRevision =
-    workspaceRevision.revision === null
-      ? undefined
-      : `${data.activeThreadKey ?? ""}\u0000${workspaceRevision.revision}`;
+  const refreshGitStatus = useAtomCommand(vcsEnvironment.refreshStatus, { reportFailure: false });
   const gitStatusQuery = {
-    data: useAtomValue(
-      gitStatusAtom
-        ? chatGitStatusAtom(
-            workspaceRevision.pending
-              ? revisionedQuery(gitStatusAtom, undefined, { startedUnder: gitStatusRevision })
-              : revisionedQuery(
-                  gitStatusAtom,
-                  workspaceMutationId === null ? undefined : gitStatusRevision,
-                ),
-          )
-        : NO_CHAT_GIT_STATUS_ATOM,
-    ),
-    refresh: useEnvironmentQueryRefresh(gitStatusAtom).refresh,
+    data: useAtomValue(gitStatusAtom ? chatGitStatusAtom(gitStatusAtom) : NO_CHAT_GIT_STATUS_ATOM),
+    refresh: () => {
+      if (gitStatusCwd !== null) {
+        void refreshGitStatus({
+          environmentId: input.environmentId,
+          input: { cwd: gitStatusCwd },
+        });
+      }
+    },
   };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const scriptKeybindings =

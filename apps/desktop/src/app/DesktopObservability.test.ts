@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -147,6 +148,12 @@ describe("DesktopObservability", () => {
         yield* outputLog.beginSession({ details: "pid=456" });
         yield* outputLog.writeOutputChunk("stderr", new TextEncoder().encode("normal shutdown\n"));
         yield* outputLog.discardSession;
+        const fast = yield* Effect.makeSpan("test.fast-success");
+        fast.end(fast.status.startTime + 1_000_000n, Exit.void);
+        const slow = yield* Effect.makeSpan("test.slow-success");
+        slow.end(slow.status.startTime + 200_000_000n, Exit.void);
+        const failed = yield* Effect.makeSpan("test.fast-failure");
+        failed.end(failed.status.startTime + 1_000_000n, Exit.fail("test failure"));
       }).pipe(
         Effect.annotateLogs({ runId: "test-run" }),
         Effect.provide(DesktopObservability.layer.pipe(Layer.provideMerge(layerEnvironment))),
@@ -186,11 +193,11 @@ describe("DesktopObservability", () => {
         .split("\n")
         .filter((line) => line.length > 0)
         .map((line) => decodeTraceRecordLine(line));
-      assert.isFalse(
-        traceRecords.some(
-          (record) => record.name === "desktop.observability.backendOutput.writeOutputChunk",
-        ),
-      );
+      const names = traceRecords.map((record) => record.name);
+      assert.notInclude(names, "desktop.observability.backendOutput.writeOutputChunk");
+      assert.notInclude(names, "test.fast-success");
+      assert.include(names, "test.slow-success");
+      assert.include(names, "test.fast-failure");
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeHttpClient.layerUndici, layerEmptyEnv)),

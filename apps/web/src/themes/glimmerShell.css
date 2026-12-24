@@ -101,8 +101,14 @@ html:root:is(
 [data-glimmer-shell] [data-slot="sidebar-inset"] {
   border-radius: 0;
 }
+[data-glimmer-shell] [data-app-sidebar] [data-slot="sidebar-inner"] {
+  background: var(--sidebar);
+}
 @media (prefers-reduced-transparency: no-preference) {
-  [data-glimmer-shell] [data-app-sidebar] [data-slot="sidebar-inner"] {
+  html[data-stardust-wallpaper="on"]
+    [data-glimmer-shell]
+    [data-app-sidebar]
+    [data-slot="sidebar-inner"] {
     background: color-mix(in srgb, var(--sidebar) 85%, transparent);
     backdrop-filter: blur(24px);
   }

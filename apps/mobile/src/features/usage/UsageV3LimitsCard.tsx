@@ -181,7 +181,7 @@ function WindowColumns({ windows }: { windows: readonly UnifiedQuotaWindowItem[]
         const reset = formatDetailedResetCopy(window.resetsInMs, gt);
         const title = usageWindowTitle(window, gt);
         const exhausted = remainingPercent === 0;
-        const valueColor = exhausted ? tokens.bad : overPace ? tokens.warn : tokens.accent;
+        const warningColor = exhausted ? tokens.bad : overPace ? tokens.warn : null;
         return (
           <View key={window.key} className="gap-1">
             <View className="flex-row items-center gap-2">
@@ -195,7 +195,7 @@ function WindowColumns({ windows }: { windows: readonly UnifiedQuotaWindowItem[]
               </View>
               <Text
                 className="text-base font-t3-semibold tabular-nums"
-                style={{ color: valueColor }}
+                style={{ color: warningColor ?? tokens.accentText }}
               >
                 {window.balanceLabel ?? (remainingPercent === null ? "–" : `${remainingPercent}%`)}
               </Text>
@@ -207,7 +207,10 @@ function WindowColumns({ windows }: { windows: readonly UnifiedQuotaWindowItem[]
               {remainingPercent !== null && remainingPercent > 0 ? (
                 <View
                   className="h-full rounded-full"
-                  style={{ width: `${remainingPercent}%`, backgroundColor: valueColor }}
+                  style={{
+                    width: `${remainingPercent}%`,
+                    backgroundColor: warningColor ?? tokens.accent,
+                  }}
                 />
               ) : null}
             </View>

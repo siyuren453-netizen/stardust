@@ -275,8 +275,8 @@ const makeIdlingOpenCode2Instance = Effect.gen(function* () {
         modelSelection: { instanceId: instance.instanceId, model: "opencode/big-pickle" },
       })
       .pipe(Effect.ignore, Effect.andThen(TestClock.adjust("5 seconds"))),
-    // The managed server stops 30 seconds after its last borrower.
-    idleOut: TestClock.adjust("31 seconds"),
+    // The managed server stops a minute after its last borrower.
+    idleOut: TestClock.adjust("61 seconds"),
   };
 });
 

@@ -39,13 +39,13 @@ export const scheduler = Layer.effectDiscard(
     const barkPush = yield* BarkPushService.BarkPushService;
     const tick = Effect.tryPromise({
       try: async () => {
-        if (installed()) await guard().tick();
+        await guard().tick();
       },
       catch: () => "guard-unavailable" as const,
     }).pipe(Effect.orElseSucceed(() => undefined));
     const alertBlockedExits = Effect.gen(function* () {
-      const alert = yield* Effect.try({
-        try: () => (installed() ? exitAlert() : undefined),
+      const alert = yield* Effect.tryPromise({
+        try: async () => exitAlert(),
         catch: () => "guard-unavailable" as const,
       }).pipe(Effect.orElseSucceed(() => undefined));
       if (!alert) return;
@@ -57,7 +57,13 @@ export const scheduler = Layer.effectDiscard(
       if (delivery.ok) alert.delivered();
     });
     yield* Effect.forkScoped(
-      alertBlockedExits.pipe(Effect.andThen(tick), Effect.repeat(Schedule.spaced("30 seconds"))),
+      Effect.tryPromise({ try: installed, catch: () => "guard-unavailable" as const }).pipe(
+        Effect.orElseSucceed(() => false),
+        Effect.flatMap((ready) =>
+          ready ? alertBlockedExits.pipe(Effect.andThen(tick)) : Effect.void,
+        ),
+        Effect.repeat(Schedule.spaced("30 seconds")),
+      ),
     );
   }),
 );

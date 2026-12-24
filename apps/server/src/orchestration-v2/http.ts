@@ -1,5 +1,17 @@
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Layer from "effect/Layer";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
+import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
+import { makeProjectionSql } from "./projection/ProjectionSql.ts";
+import { makeProjectionShellReads } from "./projection/ProjectionShellReads.ts";
 import {
   AuthOrchestrationReadScope,
+  EnvironmentAuthenticatedAuth,
+  EnvironmentScopeRequiredError,
+  EnvironmentInternalError,
+  ORCHESTRATION_PROTOCOL_HEADER,
+  ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   EnvironmentHttpApi,
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
@@ -317,4 +329,43 @@ export const layer = HttpApiBuilder.group(
         }),
       );
   }),
+);
+
+class ActiveWorkApi extends HttpApi.make("activeWork").add(
+  HttpApiGroup.make("activity").add(
+    HttpApiEndpoint.get("activeWork", "/api/orchestration/active-work", {
+      headers: {
+        [ORCHESTRATION_PROTOCOL_HEADER]: Schema.Literal(ORCHESTRATION_PROTOCOL_VERSION_TEXT),
+      },
+      success: Schema.Struct({ activeTaskCount: Schema.Number }),
+      error: [EnvironmentScopeRequiredError, EnvironmentInternalError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ),
+) {}
+
+export const activeWorkLayer = HttpApiBuilder.layer(ActiveWorkApi).pipe(
+  Layer.provide(
+    HttpApiBuilder.group(
+      ActiveWorkApi,
+      "activity",
+      Effect.fnUntraced(function* (handlers) {
+        const sql = yield* SqlClient.SqlClient;
+        const { countActiveWork } = makeProjectionShellReads(sql, makeProjectionSql(sql));
+        return handlers.handle(
+          "activeWork",
+          Effect.fn("environment.orchestration.activeWork")(function* () {
+            yield* annotateEnvironmentRequest("activeWork");
+            yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+            const activeTaskCount = yield* sql.withTransaction(countActiveWork()).pipe(
+              NodeSqliteClient.readOnly,
+              Effect.catch((cause) =>
+                failEnvironmentInternal("orchestration_snapshot_failed", cause),
+              ),
+            );
+            return { activeTaskCount };
+          }),
+        );
+      }),
+    ),
+  ),
 );

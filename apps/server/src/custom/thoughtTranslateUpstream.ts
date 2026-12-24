@@ -224,6 +224,7 @@ async function fetchWithoutRedirects(
       signal,
     });
     if (response.status >= 300 && response.status < 400) {
+      void response.body?.cancel().catch(() => {});
       return {
         ok: false,
         errorCode: "redirect_blocked",
@@ -445,6 +446,7 @@ export async function runMachineTranslate(input: {
 
     lastStatusCode = fetched.response.status;
     if (!fetched.response.ok) {
+      void fetched.response.body?.cancel().catch(() => {});
       return {
         ok: false,
         status: 502,
@@ -698,6 +700,7 @@ export async function runLlmTranslate(input: {
 
     lastStatusCode = fetched.response.status;
     if (!fetched.response.ok) {
+      void fetched.response.body?.cancel().catch(() => {});
       return {
         ok: false,
         status: 502,
