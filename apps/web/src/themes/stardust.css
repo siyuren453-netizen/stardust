@@ -2,8 +2,18 @@ html:root {
   --surface-grain: none;
   --radius: 0.75rem;
   --control-radius: 999px;
-  --apple-spring: cubic-bezier(0.3, 0.7, 0.2, 1);
+  --apple-spring: cubic-bezier(0.23, 1, 0.32, 1);
   --apple-ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
+  --liquid-glass-blur: 24px;
+  --liquid-glass-saturate: 1.5;
+  --liquid-glass-surface: color-mix(in srgb, var(--popover) 76%, transparent);
+  --liquid-glass-surface-strong: color-mix(in srgb, var(--popover) 86%, transparent);
+  --liquid-glass-border: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --liquid-glass-specular: rgb(255 255 255 / 88%);
+  --liquid-glass-shadow:
+    0 0 0 0.5px color-mix(in srgb, var(--foreground) 9%, transparent),
+    inset 0 0.5px 0 rgb(255 255 255 / 90%), 0 12px 32px -12px rgb(15 23 42 / 14%),
+    0 4px 12px -4px rgb(15 23 42 / 6%);
   --glimmer-sub-header: var(--glimmer-raise);
   --glimmer-raise-strong: var(--glimmer-elev);
   --glimmer-t4: var(--app-theme-placeholder);
@@ -92,6 +102,13 @@ html:root {
 }
 
 html:root.dark {
+  --liquid-glass-surface: color-mix(in srgb, var(--popover) 78%, transparent);
+  --liquid-glass-surface-strong: color-mix(in srgb, var(--popover) 86%, transparent);
+  --liquid-glass-border: rgb(226 236 255 / 11%);
+  --liquid-glass-specular: rgb(226 236 255 / 16%);
+  --liquid-glass-shadow:
+    0 0 0 0.5px rgb(226 236 255 / 11%), inset 0 0.5px 0 rgb(226 236 255 / 16%),
+    0 18px 44px -14px rgb(0 0 0 / 80%);
   --glimmer-sub-header: var(--glimmer-raise);
   --glimmer-raise-strong: var(--glimmer-elev);
   --glimmer-t4: var(--app-theme-placeholder);
@@ -170,6 +187,115 @@ html:root.dark {
   --app-scrollbar-thumb-hover: rgb(255 255 255 / 45%);
   --liquid-shadow: var(--glimmer-pick-shadow);
   accent-color: var(--glimmer-accent);
+}
+
+/* Direction A · Liquid Obsidian & Silk: strictly scoped to the default stardust palette. */
+html:root[data-theme-id="stardust"]:not(.dark) {
+  --background: #f3f5f9;
+  --app-chrome-background: #f3f5f9;
+  --toolbar-background: #f3f5f9;
+  --card: #fafbfd;
+  --surface-raised: #ffffff;
+  --popover: #ffffff;
+  --sidebar: #eef2f8;
+  --foreground: #0f172a;
+  --card-foreground: #0f172a;
+  --popover-foreground: #0f172a;
+  --muted-foreground: #475569;
+  --secondary-label: #475569;
+  --placeholder: #5a667a;
+  --icon-muted: #5a667a;
+  --border: rgb(15 23 42 / 8.5%);
+  --input: rgb(15 23 42 / 14%);
+  --primary: #0071e3;
+  --primary-foreground: #ffffff;
+  --message-action: #0071e3;
+  --message-action-foreground: #ffffff;
+  --message-action-hover: #0a66ff;
+  --ring: #0071e3;
+  --accent: #e6f1fe;
+  --accent-foreground: #0056b3;
+  --code-background: #eef2f7;
+  --message-surface: #e9eff8;
+  --glimmer-bg: #f3f5f9;
+  --glimmer-desk: #f3f5f9;
+  --glimmer-sub: #f3f5f9;
+  --glimmer-elev: #fafbfd;
+  --glimmer-raise: #ffffff;
+  --glimmer-sub-header: #ffffff;
+  --glimmer-t1: #0f172a;
+  --glimmer-t2: #475569;
+  --glimmer-t3: #475569;
+  --glimmer-t4: #5a667a;
+  --glimmer-accent: #0071e3;
+  --glimmer-accent-fg: #ffffff;
+  --glimmer-accent-soft: #e6f1fe;
+  --glimmer-pick: #e6f1fe;
+  --glimmer-lamp-text: #0056b3;
+  --glimmer-ok: #10b981;
+  --glimmer-ok-text: #047857;
+  --liquid-glass-surface: rgb(250 251 253 / 76%);
+  --liquid-glass-surface-strong: rgb(255 255 255 / 94%);
+  --liquid-glass-border: rgb(15 23 42 / 9%);
+  --liquid-glass-specular: rgb(255 255 255 / 94%);
+  --liquid-glass-shadow:
+    0 0 0 0.5px rgb(15 23 42 / 8.5%), inset 0 0.5px 0 rgb(255 255 255 / 94%),
+    0 12px 32px -12px rgb(15 23 42 / 14%), 0 4px 12px -4px rgb(15 23 42 / 6%);
+  --apple-float-shadow: var(--liquid-glass-shadow);
+}
+
+html:root[data-theme-id="stardust"].dark {
+  --background: #07090e;
+  --app-chrome-background: #07090e;
+  --toolbar-background: #07090e;
+  --card: #10141c;
+  --surface-raised: #171c28;
+  --popover: #141925;
+  --sidebar: #0c1018;
+  --foreground: #f1f5fb;
+  --card-foreground: #f1f5fb;
+  --popover-foreground: #f1f5fb;
+  --muted-foreground: #9aa6bc;
+  --secondary-label: #94a3b8;
+  --placeholder: #7d8aa2;
+  --icon-muted: #7d8aa2;
+  --border: rgb(226 236 255 / 8.5%);
+  --input: rgb(226 236 255 / 14%);
+  --primary: #3b82f6;
+  --primary-foreground: #07090e;
+  --message-action: #3b82f6;
+  --message-action-foreground: #07090e;
+  --message-action-hover: #60a5fa;
+  --ring: #3b82f6;
+  --accent: #142442;
+  --accent-foreground: #93c5fd;
+  --code-background: #10141c;
+  --message-surface: #171c28;
+  --glimmer-bg: #07090e;
+  --glimmer-desk: #07090e;
+  --glimmer-sub: #07090e;
+  --glimmer-elev: #10141c;
+  --glimmer-raise: #171c28;
+  --glimmer-sub-header: #171c28;
+  --glimmer-t1: #f1f5fb;
+  --glimmer-t2: #9aa6bc;
+  --glimmer-t3: #94a3b8;
+  --glimmer-t4: #7d8aa2;
+  --glimmer-accent: #3b82f6;
+  --glimmer-accent-fg: #07090e;
+  --glimmer-accent-soft: #142442;
+  --glimmer-pick: #142442;
+  --glimmer-lamp-text: #93c5fd;
+  --glimmer-ok: #34d399;
+  --glimmer-ok-text: #34d399;
+  --liquid-glass-surface: rgb(16 20 28 / 78%);
+  --liquid-glass-surface-strong: rgb(18 22 32 / 94%);
+  --liquid-glass-border: rgb(226 236 255 / 11%);
+  --liquid-glass-specular: rgb(226 236 255 / 18%);
+  --liquid-glass-shadow:
+    0 0 0 0.5px rgb(226 236 255 / 11%), inset 0 0.5px 0 rgb(226 236 255 / 18%),
+    0 0 0 1px rgb(59 130 246 / 6%), 0 18px 44px -14px rgb(0 0 0 / 82%);
+  --apple-float-shadow: var(--liquid-glass-shadow);
 }
 
 html:root body {
@@ -295,12 +421,12 @@ html:root body {
   [data-slot="popover-popup"],
   [data-slot="tooltip-popup"],
   [data-liquid-quota-popup] {
-    background: var(--glimmer-elev);
-    border: 0;
-    border-radius: 12px;
-    box-shadow: var(--apple-float-shadow);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
+    background: var(--liquid-glass-surface-strong);
+    border: 0.5px solid var(--liquid-glass-border);
+    border-radius: 14px;
+    box-shadow: var(--liquid-glass-shadow);
+    -webkit-backdrop-filter: blur(var(--liquid-glass-blur)) saturate(var(--liquid-glass-saturate));
+    backdrop-filter: blur(var(--liquid-glass-blur)) saturate(var(--liquid-glass-saturate));
   }
 
   :is(input, textarea, [role="textbox"]) {
@@ -496,16 +622,16 @@ html:root body {
   [data-liquid-quota-popup][data-starting-style] {
     scale: none;
     opacity: 0;
-    transform: scale(0.94) translateY(-6px);
+    transform: scale(0.95) translateY(-4px);
   }
 
   [data-liquid-quota-popup][data-ending-style] {
     scale: none;
     opacity: 0;
-    transform: scale(0.94) translateY(-6px);
+    transform: scale(0.95) translateY(-4px);
     transition:
-      transform 180ms var(--apple-ease-exit),
-      opacity 140ms ease;
+      transform 160ms var(--apple-ease-exit),
+      opacity 130ms ease;
   }
 
   [data-panel-layout-controls] {
@@ -916,14 +1042,35 @@ html:root body {
 @media (prefers-reduced-motion: reduce) {
   html:root [data-glimmer-shell] [data-slot="composer-host"],
   html:root [data-glimmer-shell] [data-inspector-tab-slider],
-  html:root [data-glimmer-shell] [data-liquid-quota-popup] {
+  html:root [data-glimmer-shell] [data-liquid-quota-popup],
+  html:root [data-glimmer-shell] .shell-floating-nav-item,
+  html:root [data-glimmer-shell] .shell-floating-nav [data-floating-nav-item="more"],
+  html:root [data-glimmer-shell] .shell-floating-nav-cmd-btn,
+  html:root [data-glimmer-shell] .shell-status-capsule,
+  html:root [data-glimmer-shell] .shell-status-capsule-segment,
+  html:root [data-glimmer-shell] .shell-drawer-pin-btn {
     transition: none;
+    transform: none;
   }
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   html:root [data-glimmer-shell] [data-slot="composer-host"],
   html:root [data-glimmer-shell] [data-slot="sidebar-inset"] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  html:root
+    [data-glimmer-shell]
+    :is(
+      [data-slot="dialog-popup"],
+      [data-slot="alert-dialog-popup"],
+      [data-slot="menu-popup"],
+      [data-slot="popover-popup"],
+      [data-slot="tooltip-popup"],
+      [data-liquid-quota-popup]
+    ) {
+    background: var(--glimmer-elev);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -993,6 +1140,12 @@ html:is([data-theme-id="harbor"], [data-theme-id="mist"], [data-theme-id="grove"
   height: 100%;
   pointer-events: none;
   z-index: 1;
+}
+
+html[data-stardust-wallpaper="on"] [data-slot="composer-host"] {
+  background-color: var(--glimmer-elev);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* Preserve user custom wallpaper translucency without opaque workspace covers. */

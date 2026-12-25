@@ -1,9 +1,10 @@
 import { useGT } from "gt-react-native";
+import { LegendList } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { use, useMemo, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { ProviderIcon } from "../components/ProviderIcon";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
@@ -11,6 +12,7 @@ import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { RefreshControl } from "../components/ui/RefreshControl";
 import { Sheet } from "../components/ui/Sheet";
+import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import {
   limitsLatestRefreshedAtAtom,
@@ -349,9 +351,9 @@ export function ThreadQuotaPill(props: ThreadQuotaPillProps) {
         >
           <View
             style={{
-              width: 6,
-              height: 6,
-              borderRadius: 999,
+              width: 3,
+              height: 10,
+              borderRadius: 1.5,
               backgroundColor: palette.dot,
             }}
           />
@@ -450,8 +452,19 @@ export function ThreadQuotaDetails(
         : gt("No limits yet. Tap Refresh to try again.");
 
   return (
-    <ScrollView
+    <LegendList
+      renderScrollComponent={NativeScrollView}
       testID="quota-detail-sheet"
+      data={otherCards}
+      keyExtractor={(card) => card.id}
+      estimatedItemSize={96}
+      extraData={{
+        appearance: props.appearance,
+        activeCard,
+        codexAccountsExpanded,
+        refreshing,
+        refreshStatusText,
+      }}
       contentInsetAdjustmentBehavior="automatic"
       refreshControl={
         offline ? undefined : (
@@ -462,283 +475,292 @@ export function ThreadQuotaDetails(
         paddingHorizontal: 16,
         paddingTop: 12,
         paddingBottom: 32,
-        gap: 12,
       }}
-    >
-      <View className="flex-row items-center justify-between gap-2">
-        <View className="min-w-0 flex-1 gap-0.5">
-          <AppText textRole="caption" numberOfLines={1} className="text-foreground-muted">
-            {modelLabel
-              ? gt("Current model: {model}", { model: modelLabel })
-              : offline
-                ? gt("Subscription quota")
-                : gt("Synced live from your host")}
-          </AppText>
-          {refreshStatusText ? (
-            <AppText
-              textRole="micro"
-              className={cn(
-                "tabular-nums",
-                refreshFailed ? "text-warning-foreground" : "text-foreground-tertiary",
-              )}
-            >
-              {refreshStatusText}
-            </AppText>
-          ) : null}
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt("Refresh limits")}
-          disabled={refreshing || offline}
-          onPress={() => void handleManualRefresh()}
-          hitSlop={6}
-          className={cn(
-            "flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-70",
-            (refreshing || offline) && "opacity-60",
-          )}
-          style={{ borderWidth: StyleSheet.hairlineWidth }}
-        >
-          {refreshing ? (
-            <AppActivityIndicator size="small" colorClassName="accent-primary" />
-          ) : (
-            <SymbolView name="arrow.clockwise" size={12} tintColorClassName="accent-icon-muted" />
-          )}
-          <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-            {refreshing ? gt("Refreshing…") : gt("Refresh")}
-          </AppText>
-        </Pressable>
-      </View>
-
-      {activeCard ? (
-        <View
-          className="gap-3 rounded-2xl border bg-card p-4"
-          style={{
-            borderColor: activePalette.border,
-            borderWidth: StyleSheet.hairlineWidth,
-          }}
-        >
+      ListHeaderComponent={
+        <View className="gap-3">
           <View className="flex-row items-center justify-between gap-2">
-            <View className="min-w-0 flex-1 flex-row items-center gap-2">
-              {activeCard.driver ? (
-                <ProviderIcon provider={activeCard.driver} size={18} />
-              ) : (
-                <SymbolView name="globe" size={16} tintColorClassName="accent-icon-muted" />
-              )}
-              <View className="min-w-0 flex-1">
-                <View className="flex-row flex-wrap items-center gap-1.5">
-                  <AppText
-                    textRole="body"
-                    numberOfLines={1}
-                    className="shrink font-t3-semibold text-base text-foreground"
-                  >
-                    {activeCard.title}
-                  </AppText>
-                  <View className="rounded-md bg-subtle px-1.5 py-0.5">
-                    <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-                      {gt("This conversation")}
-                    </AppText>
-                  </View>
-                </View>
-                {activeCard.magpieSummary ? (
-                  <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                    {activeCard.magpieSummary}
-                  </AppText>
-                ) : activeCard.isPooled && activeCard.accountCount >= 2 ? (
-                  <AppText textRole="micro" className="tabular-nums text-foreground-muted">
-                    {gt("Smart quota pool · {usable}/{total} accounts ready", {
-                      usable: activeCard.usableCount,
-                      total: activeCard.accountCount,
-                    })}
-                  </AppText>
-                ) : activeCard.statusText ? (
-                  <AppText
-                    textRole="micro"
-                    className="font-t3-medium"
-                    style={{ color: activePalette.text }}
-                  >
-                    {activeCard.statusText}
-                  </AppText>
-                ) : null}
-              </View>
-            </View>
-            <View className="shrink-0 items-end">
-              <AppText textRole="micro" className="text-foreground-muted">
-                {gt("Remaining quota")}
+            <View className="min-w-0 flex-1 gap-0.5">
+              <AppText textRole="caption" numberOfLines={1} className="text-foreground-muted">
+                {modelLabel
+                  ? gt("Current model: {model}", { model: modelLabel })
+                  : offline
+                    ? gt("Subscription quota")
+                    : gt("Synced live from your host")}
               </AppText>
-              <AppText
-                textRole="body"
-                className="font-t3-bold text-2xl tabular-nums"
-                style={{ color: activePalette.text }}
-              >
-                {activeCard.headlinePercent !== null ? `${activeCard.headlinePercent}%` : "–"}
-              </AppText>
-            </View>
-          </View>
-
-          {activeCard.primaryWindows.length > 0 ? (
-            <View className="gap-2.5 rounded-xl bg-subtle/50 p-3">
-              {activeCard.primaryWindows.map((window) => (
-                <QuotaWindowProgressRow
-                  key={window.key}
-                  window={window}
-                  appearance={props.appearance}
-                />
-              ))}
-            </View>
-          ) : (
-            <AppText textRole="caption" className="text-foreground-muted">
-              {noLimitsText}
-            </AppText>
-          )}
-
-          {activeCard.secondaryWindows.length > 0 ? (
-            <View className="gap-2 border-t border-border-subtle pt-2.5">
-              <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
-                {gt("Other model limits on this account")}
-              </AppText>
-              {activeCard.secondaryWindows.map((window) => (
-                <QuotaWindowProgressRow
-                  key={window.key}
-                  window={window}
-                  appearance={props.appearance}
-                  muted
-                />
-              ))}
-            </View>
-          ) : null}
-
-          {activeCard.codexPoolSummary && activeCard.codexPoolSummary.accounts.length >= 2 ? (
-            <View className="border-t border-border-subtle pt-2">
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: codexAccountsExpanded }}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  setCodexAccountsExpanded((expanded) => !expanded);
-                }}
-                className="flex-row items-center justify-between py-1 active:opacity-70"
-              >
-                <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
-                  {codexAccountsExpanded
-                    ? gt("Hide account details")
-                    : gt(
-                        "{count, plural, one {View {count} Codex account} other {View all {count} Codex accounts}}",
-                        { count: activeCard.codexPoolSummary.accounts.length },
-                      )}
+              {refreshStatusText ? (
+                <AppText
+                  textRole="micro"
+                  className={cn(
+                    "tabular-nums",
+                    refreshFailed ? "text-warning-foreground" : "text-foreground-tertiary",
+                  )}
+                >
+                  {refreshStatusText}
                 </AppText>
+              ) : null}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt("Refresh limits")}
+              disabled={refreshing || offline}
+              onPress={() => void handleManualRefresh()}
+              hitSlop={6}
+              className={cn(
+                "flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-card px-2.5 py-1 active:opacity-70",
+                (refreshing || offline) && "opacity-60",
+              )}
+              style={{ borderWidth: StyleSheet.hairlineWidth }}
+            >
+              {refreshing ? (
+                <AppActivityIndicator size="small" colorClassName="accent-primary" />
+              ) : (
                 <SymbolView
-                  name={codexAccountsExpanded ? "chevron.up" : "chevron.down"}
-                  size={11}
+                  name="arrow.clockwise"
+                  size={12}
                   tintColorClassName="accent-icon-muted"
                 />
-              </Pressable>
-              {codexAccountsExpanded ? (
-                <View className="mt-1.5 gap-1.5">
-                  {activeCard.codexPoolSummary.accounts.map((account) => {
-                    const dotPalette = resolveQuotaPalette(
-                      account.usable
-                        ? quotaRemainingTone(account.bottleneckRemainingPercent)
-                        : "unavailable",
-                      props.appearance,
-                      themeVariables,
-                    );
-                    return (
-                      <View
-                        key={account.instanceId}
-                        className={cn(
-                          "flex-row items-center justify-between gap-2 rounded-xl bg-subtle/40 px-3 py-2",
-                          !account.usable && "opacity-60",
-                        )}
+              )}
+              <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
+                {refreshing ? gt("Refreshing…") : gt("Refresh")}
+              </AppText>
+            </Pressable>
+          </View>
+
+          {activeCard ? (
+            <View
+              className="gap-3 rounded-2xl border bg-card p-4"
+              style={{
+                borderColor: activePalette.border,
+                borderWidth: StyleSheet.hairlineWidth,
+              }}
+            >
+              <View className="flex-row items-center justify-between gap-2">
+                <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                  {activeCard.driver ? (
+                    <ProviderIcon provider={activeCard.driver} size={18} />
+                  ) : (
+                    <SymbolView name="globe" size={16} tintColorClassName="accent-icon-muted" />
+                  )}
+                  <View className="min-w-0 flex-1">
+                    <View className="flex-row flex-wrap items-center gap-1.5">
+                      <AppText
+                        textRole="body"
+                        numberOfLines={1}
+                        className="shrink font-t3-semibold text-base text-foreground"
                       >
-                        <View className="min-w-0 flex-1 flex-row items-center gap-2">
-                          <View
-                            style={{
-                              width: 6,
-                              height: 6,
-                              borderRadius: 999,
-                              backgroundColor: dotPalette.dot,
-                            }}
-                          />
-                          <AppText
-                            textRole="micro"
-                            numberOfLines={1}
-                            className="shrink font-t3-medium text-foreground"
-                          >
-                            {account.identity.name}
-                          </AppText>
-                          {account.active ? (
-                            <View className="rounded bg-subtle-strong px-1.5 py-0.5">
-                              <AppText
-                                textRole="micro"
-                                className="font-t3-semibold text-foreground"
-                              >
-                                {gt("Current", { $context: "active account badge" })}
-                              </AppText>
-                            </View>
-                          ) : null}
-                        </View>
-                        <AppText
-                          textRole="micro"
-                          className="shrink-0 tabular-nums text-foreground-muted"
-                        >
-                          {formatCodexAccountDetail(account, tPool, gt)}
+                        {activeCard.title}
+                      </AppText>
+                      <View className="rounded-md bg-subtle px-1.5 py-0.5">
+                        <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
+                          {gt("This conversation")}
                         </AppText>
                       </View>
-                    );
-                  })}
+                    </View>
+                    {activeCard.magpieSummary ? (
+                      <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+                        {activeCard.magpieSummary}
+                      </AppText>
+                    ) : activeCard.isPooled && activeCard.accountCount >= 2 ? (
+                      <AppText textRole="micro" className="tabular-nums text-foreground-muted">
+                        {gt("Smart quota pool · {usable}/{total} accounts ready", {
+                          usable: activeCard.usableCount,
+                          total: activeCard.accountCount,
+                        })}
+                      </AppText>
+                    ) : activeCard.statusText ? (
+                      <AppText
+                        textRole="micro"
+                        className="font-t3-medium"
+                        style={{ color: activePalette.text }}
+                      >
+                        {activeCard.statusText}
+                      </AppText>
+                    ) : null}
+                  </View>
+                </View>
+                <View className="shrink-0 items-end">
+                  <AppText textRole="micro" className="text-foreground-muted">
+                    {gt("Remaining quota")}
+                  </AppText>
+                  <AppText
+                    textRole="body"
+                    className="font-t3-bold text-2xl tabular-nums"
+                    style={{ color: activePalette.text }}
+                  >
+                    {activeCard.headlinePercent !== null ? `${activeCard.headlinePercent}%` : "–"}
+                  </AppText>
+                </View>
+              </View>
+
+              {activeCard.primaryWindows.length > 0 ? (
+                <View className="gap-2.5 rounded-xl bg-subtle/50 p-3">
+                  {activeCard.primaryWindows.map((window) => (
+                    <QuotaWindowProgressRow
+                      key={window.key}
+                      window={window}
+                      appearance={props.appearance}
+                    />
+                  ))}
+                </View>
+              ) : (
+                <AppText textRole="caption" className="text-foreground-muted">
+                  {noLimitsText}
+                </AppText>
+              )}
+
+              {activeCard.secondaryWindows.length > 0 ? (
+                <View className="gap-2 border-t border-border-subtle pt-2.5">
+                  <AppText textRole="micro" className="font-t3-medium text-foreground-muted">
+                    {gt("Other model limits on this account")}
+                  </AppText>
+                  {activeCard.secondaryWindows.map((window) => (
+                    <QuotaWindowProgressRow
+                      key={window.key}
+                      window={window}
+                      appearance={props.appearance}
+                      muted
+                    />
+                  ))}
+                </View>
+              ) : null}
+
+              {activeCard.codexPoolSummary && activeCard.codexPoolSummary.accounts.length >= 2 ? (
+                <View className="border-t border-border-subtle pt-2">
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: codexAccountsExpanded }}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setCodexAccountsExpanded((expanded) => !expanded);
+                    }}
+                    className="flex-row items-center justify-between py-1 active:opacity-70"
+                  >
+                    <AppText textRole="caption" className="font-t3-medium text-foreground-muted">
+                      {codexAccountsExpanded
+                        ? gt("Hide account details")
+                        : gt(
+                            "{count, plural, one {View {count} Codex account} other {View all {count} Codex accounts}}",
+                            { count: activeCard.codexPoolSummary.accounts.length },
+                          )}
+                    </AppText>
+                    <SymbolView
+                      name={codexAccountsExpanded ? "chevron.up" : "chevron.down"}
+                      size={11}
+                      tintColorClassName="accent-icon-muted"
+                    />
+                  </Pressable>
+                  {codexAccountsExpanded ? (
+                    <View className="mt-1.5 gap-1.5">
+                      {activeCard.codexPoolSummary.accounts.map((account) => {
+                        const dotPalette = resolveQuotaPalette(
+                          account.usable
+                            ? quotaRemainingTone(account.bottleneckRemainingPercent)
+                            : "unavailable",
+                          props.appearance,
+                          themeVariables,
+                        );
+                        return (
+                          <View
+                            key={account.instanceId}
+                            className={cn(
+                              "flex-row items-center justify-between gap-2 rounded-xl bg-subtle/40 px-3 py-2",
+                              !account.usable && "opacity-60",
+                            )}
+                          >
+                            <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                              <View
+                                style={{
+                                  width: 3,
+                                  height: 11,
+                                  borderRadius: 1.5,
+                                  backgroundColor: dotPalette.dot,
+                                }}
+                              />
+                              <AppText
+                                textRole="micro"
+                                numberOfLines={1}
+                                className="shrink font-t3-medium text-foreground"
+                              >
+                                {account.identity.name}
+                              </AppText>
+                              {account.active ? (
+                                <View className="rounded bg-subtle-strong px-1.5 py-0.5">
+                                  <AppText
+                                    textRole="micro"
+                                    className="font-t3-semibold text-foreground"
+                                  >
+                                    {gt("Current", { $context: "active account badge" })}
+                                  </AppText>
+                                </View>
+                              ) : null}
+                            </View>
+                            <AppText
+                              textRole="micro"
+                              className="shrink-0 tabular-nums text-foreground-muted"
+                            >
+                              {formatCodexAccountDetail(account, tPool, gt)}
+                            </AppText>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : null}
                 </View>
               ) : null}
             </View>
+          ) : (
+            <View
+              className="gap-1 rounded-2xl border border-border-subtle bg-card px-4 py-3"
+              style={{ borderWidth: StyleSheet.hairlineWidth }}
+            >
+              <AppText textRole="caption" className="font-t3-semibold text-foreground">
+                {noLimitsText}
+              </AppText>
+              {otherCards.length > 0 ? (
+                <AppText textRole="micro" className="text-foreground-muted">
+                  {gt("See remaining limits for your other services below.")}
+                </AppText>
+              ) : null}
+            </View>
+          )}
+
+          {props.onOpenModelPicker ? (
+            <Pressable
+              testID="quota-detail-switch-model"
+              accessibilityRole="button"
+              accessibilityLabel={gt("Switch model or change reasoning effort")}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                props.onOpenModelPicker?.();
+              }}
+              className="min-h-11 flex-row items-center justify-center gap-2 rounded-2xl bg-primary px-4 py-3 active:opacity-80"
+            >
+              <SymbolView
+                name="slider.horizontal.3"
+                size={15}
+                tintColorClassName="accent-primary-foreground"
+              />
+              <AppText textRole="body" className="font-t3-semibold text-sm text-primary-foreground">
+                {gt("Model and reasoning effort")}
+              </AppText>
+            </Pressable>
           ) : null}
-        </View>
-      ) : (
-        <View
-          className="gap-1 rounded-2xl border border-border-subtle bg-card px-4 py-3"
-          style={{ borderWidth: StyleSheet.hairlineWidth }}
-        >
-          <AppText textRole="caption" className="font-t3-semibold text-foreground">
-            {noLimitsText}
-          </AppText>
+          {props.contextDetails}
           {otherCards.length > 0 ? (
-            <AppText textRole="micro" className="text-foreground-muted">
-              {gt("See remaining limits for your other services below.")}
+            <AppText
+              textRole="caption"
+              className="mb-2 px-0.5 font-t3-semibold text-foreground-muted"
+            >
+              {activeCard ? gt("Other service limits") : gt("All service limits")}
             </AppText>
           ) : null}
         </View>
-      )}
-
-      {props.onOpenModelPicker ? (
-        <Pressable
-          testID="quota-detail-switch-model"
-          accessibilityRole="button"
-          accessibilityLabel={gt("Switch model or change reasoning effort")}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            props.onOpenModelPicker?.();
-          }}
-          className="min-h-11 flex-row items-center justify-center gap-2 rounded-2xl bg-primary px-4 py-3 active:opacity-80"
-        >
-          <SymbolView
-            name="slider.horizontal.3"
-            size={15}
-            tintColorClassName="accent-primary-foreground"
-          />
-          <AppText textRole="body" className="font-t3-semibold text-sm text-primary-foreground">
-            {gt("Model and reasoning effort")}
-          </AppText>
-        </Pressable>
-      ) : null}
-      {props.contextDetails}
-      {otherCards.length > 0 ? (
-        <View className="gap-2">
-          <AppText textRole="caption" className="px-0.5 font-t3-semibold text-foreground-muted">
-            {activeCard ? gt("Other service limits") : gt("All service limits")}
-          </AppText>
-          {otherCards.map((card) => (
-            <QuotaProviderOverviewRow key={card.id} card={card} appearance={props.appearance} />
-          ))}
+      }
+      renderItem={({ item: card }) => (
+        <View className="mb-2">
+          <QuotaProviderOverviewRow card={card} appearance={props.appearance} />
         </View>
-      ) : null}
-    </ScrollView>
+      )}
+    />
   );
 }

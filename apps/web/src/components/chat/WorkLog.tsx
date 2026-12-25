@@ -40,7 +40,7 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <div className="flex w-full min-w-0 flex-col overflow-clip rounded-lg border border-border [&>div+div]:border-t [&>div+div]:border-border">
+      <div className="flex w-full min-w-0 flex-col overflow-clip rounded-xl bg-(--glimmer-raise)/50 ring-1 ring-inset ring-(--glimmer-line)/70 [&>div+div]:border-t [&>div+div]:border-(--glimmer-line)/50">
         {children}
       </div>
     </GroupedRows>
@@ -107,9 +107,9 @@ function WorkLogLine({ icon, label, trailing, wrapLabel }: RowContent) {
 function useRowClassName(interactive: boolean, focusable = interactive) {
   const grouped = use(GroupedRows);
   return cn(
-    "group/timeline-row relative w-full min-w-0 rounded-md px-3 text-left transition-colors",
-    grouped ? "py-0" : "border border-border",
-    interactive && "cursor-pointer hover:bg-(--chat-fill)",
+    "group/timeline-row relative w-full min-w-0 rounded-lg px-3 text-left transition-colors",
+    grouped ? "py-0" : "bg-(--glimmer-raise)/45 ring-1 ring-inset ring-(--glimmer-line)/65",
+    interactive && "hover:bg-(--glimmer-hover)",
     focusable && focusRingClassName,
   );
 }
@@ -144,11 +144,10 @@ export function WorkLogRow({
   children,
   ...rowProps
 }: RowContent & RowProps) {
-  const handleRowClick = toggle?.onToggle ?? rowProps.onClick;
-  const className = useRowClassName(handleRowClick !== undefined, false);
+  const className = useRowClassName(toggle !== undefined, false);
   const detailsId = useId();
   return (
-    <div {...rowProps} className={className} onClick={handleRowClick}>
+    <div {...rowProps} className={className}>
       {toggle ? (
         <>
           {/* Keep the full-row disclosure beside the links and other independent actions. */}
@@ -158,6 +157,7 @@ export function WorkLogRow({
               aria-expanded={toggle["aria-expanded"]}
               type="button"
               aria-controls={detailsId}
+              onClick={toggle.onToggle}
               className={cn("absolute inset-0 z-10 cursor-pointer", focusRingClassName)}
             />
             <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
@@ -210,7 +210,6 @@ export function WorkLogDetails({
             ? "mt-0.5 mb-1.5 pb-2"
             : "mt-1",
       )}
-      onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
     >
       {children}

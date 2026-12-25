@@ -4004,14 +4004,12 @@
   "7d49da3c635828ce": "プランをコピーする際にクリップボード API を利用できませんでした。",
   "ef0e4fcee07194f4": "プランをクリップボードにコピーできませんでした。",
   "7e2c4488f8ea9b23": "プランをコピーできませんでした",
-  "153d830090848f92": "コピー中にエラーが発生しました。",
   "5469bba2f5569925": "提案されたプラン",
   "aa008ea6bf164d63": "ワークスペースのパスを利用できません",
   "b1c1e4712776088c": "このスレッドには保存先のワークスペースパスがありません。",
   "d201af23193100b9": "ワークスペースのパスを入力してください",
   "042c9c88de8cd95c": "プランをワークスペースに保存しました",
   "979cece449deec58": "プランを保存できませんでした",
-  "6f04fb17a308322d": "保存中にエラーが発生しました。",
   "f2c5bb584187afc0": "プラン",
   "22cb24de4fe3c298": "プランの操作",
   "efd9775f35548e44": "コピーしました!",
@@ -12750,5 +12748,6 @@
   "fd47ebcfb8b5daf5": "状態別",
   "5b9264438cf5dae2": "The preview could not be opened.",
   "3ab6691a024c5d4d": "Unknown error removing project.",
-  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?"
+  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?",
+  "876e7a8c229f3d07": "固定解除"
 }

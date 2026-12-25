@@ -61,7 +61,7 @@ export function pageRoute(options: PageRouteOptions = {}): AppScreenOptions {
     ...(options.duoMinimize
       ? { unstable_headerMinimizationBehavior: options.duoMinimize }
       : undefined),
-    ...(options.root ? { headerBackVisible: false } : undefined),
+    ...(options.root ? { headerBackVisible: false } : { gestureEnabled: true }),
   };
 }
 
@@ -145,7 +145,7 @@ export function modalRoute(options: ModalRouteOptions = {}): AppScreenOptions {
   };
 }
 
-/** Full-screen media (a device stream, a browser, an app) with no bar and no dismiss gesture. */
+/** Full-screen media (a device stream, a browser, an app) presented as a full-screen modal. */
 export function immersiveRoute(
   options: {
     readonly hideSystemBars?: boolean;
@@ -159,7 +159,6 @@ export function immersiveRoute(
   return {
     presentation: "fullScreenModal",
     headerShown: false,
-    gestureEnabled: false,
     ...(options.fullWidth
       ? { sheetPrefersHorizontalBars: true, nativeContentInsetHorizontally: false }
       : undefined),

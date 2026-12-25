@@ -352,7 +352,7 @@ export function GroupChatRoomsTopBar({
                           <span
                             aria-hidden
                             className={cn(
-                              "size-2 rounded-full",
+                              "h-2.5 w-[2.5px] rounded-full",
                               activeRoom.scoutFirst === true
                                 ? "bg-primary"
                                 : "bg-muted-foreground/30",

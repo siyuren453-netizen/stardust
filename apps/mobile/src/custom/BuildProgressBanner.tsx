@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   AuthOrchestrationOperateScope,
@@ -6,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
@@ -214,11 +215,17 @@ function BuildProgressList({
         />
       </Pressable>
       {expanded ? (
-        <ScrollView nestedScrollEnabled style={[styles.stripDetails, { borderColor: tokens.line }]}>
-          {items.map((item) => (
+        // oxlint-disable-next-line t3code/require-registered-list-scroll -- nested collapsible banner list inside an existing screen scroll surface
+        <LegendList
+          nestedScrollEnabled
+          data={items}
+          keyExtractor={(item) => `${environmentId}:${item.job.jobId}`}
+          estimatedItemSize={72}
+          extraData={{ environmentId, tokens, operateDenied }}
+          style={[styles.stripDetails, { borderColor: tokens.line }]}
+          renderItem={({ item }) => (
             <BuildProgressRow
               environmentId={environmentId}
-              key={`${environmentId}:${item.job.jobId}`}
               item={item}
               tokens={tokens}
               onDismiss={
@@ -232,8 +239,8 @@ function BuildProgressList({
                   : () => buildProgressStore.pushTransfer(environmentId, item.job.jobId)
               }
             />
-          ))}
-        </ScrollView>
+          )}
+        />
       ) : null}
     </View>
   );

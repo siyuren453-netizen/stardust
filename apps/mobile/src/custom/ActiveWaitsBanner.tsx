@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   AuthOrchestrationOperateScope,
@@ -10,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
@@ -398,10 +399,16 @@ function ActiveWaitsStrip({
         </AppText>
       ) : null}
       {expanded ? (
-        <ScrollView nestedScrollEnabled style={[styles.stripDetails, { borderColor: tokens.line }]}>
-          {waits.map((wait, index) => (
+        // oxlint-disable-next-line t3code/require-registered-list-scroll -- nested collapsible banner list inside an existing screen scroll surface
+        <LegendList
+          nestedScrollEnabled
+          data={waits}
+          keyExtractor={(wait) => wait.taskId}
+          estimatedItemSize={76}
+          extraData={{ nowMs, tokens, currentThreadId }}
+          style={[styles.stripDetails, { borderColor: tokens.line }]}
+          renderItem={({ item: wait, index }) => (
             <ActiveWaitRow
-              key={wait.taskId}
               wait={wait}
               nowMs={nowMs}
               tokens={tokens}
@@ -410,8 +417,8 @@ function ActiveWaitsStrip({
               onNavigateThread={onNavigateThread}
               onUnwatch={onUnwatchTask ? () => onUnwatchTask(wait.taskId) : undefined}
             />
-          ))}
-        </ScrollView>
+          )}
+        />
       ) : null}
     </View>
   );
@@ -691,9 +698,9 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    width: 3,
+    height: 11,
+    borderRadius: 1.5,
     flexShrink: 0,
   },
   name: {

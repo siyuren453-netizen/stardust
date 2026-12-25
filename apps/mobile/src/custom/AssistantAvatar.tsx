@@ -301,13 +301,13 @@ const AssistantAvatarFallback = memo(function AssistantAvatarFallback({
         <View
           style={{
             position: "absolute",
-            right: -1,
+            right: -2,
             bottom: -1,
-            width: 10,
-            height: 10,
-            borderRadius: 5,
+            width: 12,
+            height: 7,
+            borderRadius: 3.5,
             backgroundColor: dotColor,
-            borderWidth: 2,
+            borderWidth: 1.5,
             borderColor: visual.eyeColor,
           }}
         />

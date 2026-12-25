@@ -77,10 +77,10 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
           ) : null}
         </button>
         <div className="contents @max-[528px]/host-files:col-start-2 @max-[528px]/host-files:flex @max-[528px]/host-files:min-w-0 @max-[528px]/host-files:flex-wrap @max-[528px]/host-files:gap-x-2">
-          <span className="glimmer-num text-right text-xs whitespace-nowrap text-muted-foreground">
+          <span className="glimmer-num tabular-nums text-right text-xs whitespace-nowrap text-muted-foreground">
             {folderLabel}
           </span>
-          <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
+          <span className="tabular-nums text-right text-xs whitespace-nowrap text-muted-foreground">
             {modifiedLabel}
           </span>
         </div>
@@ -127,10 +127,10 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
         ) : null}
       </div>
       <div className="contents @max-[528px]/host-files:col-start-2 @max-[528px]/host-files:flex @max-[528px]/host-files:min-w-0 @max-[528px]/host-files:flex-wrap @max-[528px]/host-files:gap-x-2">
-        <span className="glimmer-num text-right text-xs whitespace-nowrap text-muted-foreground">
+        <span className="glimmer-num tabular-nums text-right text-xs whitespace-nowrap text-muted-foreground">
           {formatFileTransferBytes(entry.size)}
         </span>
-        <span className="text-right text-xs whitespace-nowrap text-muted-foreground">
+        <span className="tabular-nums text-right text-xs whitespace-nowrap text-muted-foreground">
           {modifiedLabel}
         </span>
       </div>
@@ -306,7 +306,7 @@ export function HostFsEntriesTable({
   const cols = formatTableHeaders(locale);
   return (
     <div ref={attachTable} className="@container/host-files -mx-2">
-      <div className="grid h-7 @max-[528px]/host-files:hidden grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 border-b border-(--glimmer-line) px-2 text-xs font-medium text-muted-foreground select-none">
+      <div className="grid h-7 @max-[528px]/host-files:hidden grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 border-b border-(--glimmer-line)/65 px-2 text-xs font-medium text-muted-foreground select-none">
         <span />
         <span>{cols.name}</span>
         <span className="text-right">{cols.size}</span>

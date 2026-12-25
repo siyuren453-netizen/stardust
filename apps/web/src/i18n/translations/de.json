@@ -4015,14 +4015,12 @@
   "7d49da3c635828ce": "Die Zwischenablage-API ist beim Kopieren des Plans nicht verfügbar.",
   "ef0e4fcee07194f4": "Der Plan konnte nicht in die Zwischenablage kopiert werden.",
   "7e2c4488f8ea9b23": "Plan konnte nicht kopiert werden",
-  "153d830090848f92": "Beim Kopieren ist ein Fehler aufgetreten.",
   "5469bba2f5569925": "Vorgeschlagener Plan",
   "aa008ea6bf164d63": "Arbeitsbereichspfad ist nicht verfügbar",
   "b1c1e4712776088c": "Dieser Thread hat keinen Arbeitsbereichspfad zum Speichern.",
   "d201af23193100b9": "Gib einen Arbeitsbereichspfad ein",
   "042c9c88de8cd95c": "Plan im Arbeitsbereich gespeichert",
   "979cece449deec58": "Plan konnte nicht gespeichert werden",
-  "6f04fb17a308322d": "Beim Speichern ist ein Fehler aufgetreten.",
   "f2c5bb584187afc0": "Plan",
   "22cb24de4fe3c298": "Planaktionen",
   "efd9775f35548e44": "Kopiert!",
@@ -12813,5 +12811,6 @@
   "fd47ebcfb8b5daf5": "Nach Status",
   "5b9264438cf5dae2": "The preview could not be opened.",
   "3ab6691a024c5d4d": "Unknown error removing project.",
-  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?"
+  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?",
+  "876e7a8c229f3d07": "Lösen"
 }

@@ -156,7 +156,7 @@ function UsageOverview({
         {categories.map(({ key, color }) => (
           <div key={key} className="space-y-0.5">
             <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${color}`} />
+              <span aria-hidden="true" className={`h-[3px] w-2.5 shrink-0 rounded-full ${color}`} />
               {t(key)}
             </dt>
             <dd className="ps-3.5 text-sm font-medium tabular-nums">{formatBytes(sizes[key])}</dd>

@@ -4,9 +4,12 @@ import {
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
 import {
+  AlertTriangleIcon,
   ArchiveIcon,
   ArchiveRestoreIcon,
   CheckIcon,
+  CircleAlertIcon,
+  ClockIcon,
   Columns2Icon,
   MessagesSquareIcon,
   UsersIcon,
@@ -45,8 +48,6 @@ export interface PanoramicElapsedTextProps {
   readonly fallbackLabel: string;
   readonly className?: string | undefined;
 }
-
-const GLIMMER_WARN_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-(--glimmer-warn)";
 
 const WARNING_LABEL_CLASS =
   "inline-flex h-4.5 shrink-0 items-center text-xs leading-4.5 font-medium whitespace-nowrap text-warning-foreground";
@@ -103,7 +104,7 @@ export function PanoramicStatusMark({
         data-status-dot="needs_you"
         className={cn("inline-grid h-4.5 w-3.5 shrink-0 place-items-center", className)}
       >
-        <span className={GLIMMER_WARN_DOT_CLASS} />
+        <AlertTriangleIcon className="size-3.5 stroke-2 text-(--glimmer-warn)" />
       </span>
     );
   }
@@ -114,7 +115,7 @@ export function PanoramicStatusMark({
         data-status-dot="error"
         className={cn("inline-grid h-4.5 w-3.5 shrink-0 place-items-center", className)}
       >
-        <span className="inline-block size-[7px] rounded-full bg-(--glimmer-bad)" />
+        <CircleAlertIcon className="size-3.5 stroke-2 text-(--glimmer-bad)" />
       </span>
     );
   }
@@ -125,7 +126,7 @@ export function PanoramicStatusMark({
         data-status-dot="waiting"
         className={cn("inline-grid h-4.5 w-3.5 shrink-0 place-items-center", className)}
       >
-        <span className="inline-block size-1.5 rounded-full border border-muted-foreground/65" />
+        <ClockIcon className="size-3 stroke-2 text-muted-foreground/75" />
       </span>
     );
   }
@@ -162,9 +163,9 @@ export function cardSurfaceClassName(
     return "border-(--glimmer-line) bg-(--glimmer-raise)/42 opacity-35";
   }
   if (running) {
-    return "border-(--glimmer-lamp-ring) bg-(--glimmer-raise)/92 ring-1 ring-(--glimmer-lamp-ring)/55 shadow-xs hover:border-(--glimmer-lamp-text)/45 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-raise)/76";
+    return "border-(--glimmer-accent)/40 bg-(--glimmer-elev) ring-1 ring-(--glimmer-accent-soft) shadow-sm hover:border-(--glimmer-accent)/65 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-elev)/82";
   }
-  return "border-(--glimmer-line) bg-(--glimmer-raise)/84 shadow-xs hover:border-(--glimmer-line-strong) hover:bg-(--glimmer-raise) [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-raise)/72";
+  return "border-(--glimmer-line)/80 bg-(--glimmer-raise)/76 hover:border-(--glimmer-line-strong) hover:bg-(--glimmer-raise) [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-raise)/68";
 }
 
 function estimateTurns(thread: EnvironmentThreadShell): number | null {
@@ -488,7 +489,7 @@ export function SubagentCapsuleCard({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onHoverChange(null);
       }}
       className={cn(
-        "group/subagent relative grid min-h-8 w-full min-w-0 grid-cols-[22px_minmax(0,1fr)_auto_auto] items-center gap-x-1.5 rounded-md border px-2 py-1 text-left text-2xs leading-snug outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150",
+        "group/subagent relative grid min-h-8 w-full min-w-0 grid-cols-[22px_minmax(0,1fr)_auto_auto] items-center gap-x-1.5 rounded-md border px-2 py-1 text-left text-2xs leading-snug transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring",
         cardSurfaceClassName(highlighted, dimmed, isRunning, child.status.column),
         isRunning ? "text-foreground" : "text-muted-foreground",
       )}

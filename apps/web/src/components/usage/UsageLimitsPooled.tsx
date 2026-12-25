@@ -358,13 +358,6 @@ function ActiveSegmentPopover({
     </PopoverPopup>
   );
 }
-const TONE_DOT_CLASS: Record<QuotaRemainingTone, string> = {
-  healthy: "bg-success",
-  warning: "bg-warning",
-  critical: "bg-destructive",
-  unavailable: "bg-muted-foreground/45",
-};
-
 const TONE_BAR_CLASS: Record<QuotaRemainingTone, string> = {
   healthy: "bg-success",
   warning: "bg-warning",
@@ -497,7 +490,6 @@ function AccountLimitRowButton({
         />
       }
     >
-      <span className={cn("size-2 shrink-0 rounded-full", TONE_DOT_CLASS[tone])} aria-hidden />
       <span className="min-w-0 truncate text-stardust-body font-medium text-foreground">
         {identity.name}
       </span>
@@ -602,7 +594,6 @@ function UnavailableAccountRow({
       style={{ "--quota-row-delay": `${Math.min(index, 7) * 30}ms` } as CSSProperties}
       aria-label={t("{account}: {reason}", { account: identity.name, reason: reasonLabel })}
     >
-      <span className="size-2 shrink-0 rounded-full bg-muted-foreground/45" aria-hidden />
       <span className="min-w-0 truncate text-stardust-body font-medium text-foreground/85">
         {identity.name}
       </span>
@@ -1445,7 +1436,6 @@ function PoolSection({
               key={account.key}
               className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs opacity-60"
             >
-              <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" aria-hidden />
               <span className="min-w-0 truncate font-medium text-foreground">{identity.name}</span>
               {identity.plan ? <span className="quota-plan-tag">{identity.plan}</span> : null}
               <span
@@ -1916,21 +1906,12 @@ function HttpQuotaSourceCard({
             <>
               {" "}
               {quotaAccounts.map((account) => {
-                const minRemaining =
-                  account.windows.length > 0
-                    ? Math.min(...account.windows.map((window) => remainingPercent(window)))
-                    : null;
-                const dotTone = quotaRemainingTone(minRemaining);
                 return (
                   <div
                     key={account.id}
-                    className="flex flex-col gap-1.5 border-b border-border py-2 last:border-0"
+                    className="flex flex-col gap-1.5 border-b border-(--glimmer-line)/55 py-2 last:border-0"
                   >
                     <div className="flex items-center gap-1.5">
-                      <span
-                        className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT_CLASS[dotTone])}
-                        aria-hidden
-                      />
                       <span className="min-w-0 truncate text-xs font-medium text-foreground">
                         {account.label}
                       </span>

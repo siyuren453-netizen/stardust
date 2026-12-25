@@ -15,7 +15,7 @@ html:root[data-theme-id="apple"] {
   --apple-float-shadow:
     0 0 0 0.5px rgba(0, 0, 0, 0.09), 0 16px 40px -8px rgba(0, 0, 0, 0.16),
     0 4px 12px rgba(0, 0, 0, 0.05);
-  --apple-spring: cubic-bezier(0.3, 0.7, 0.2, 1);
+  --apple-spring: cubic-bezier(0.23, 1, 0.32, 1);
   --apple-ease-exit: cubic-bezier(0.4, 0, 0.85, 0.6);
   --apple-secondary: #ececf4;
   --apple-slider: #fff;
@@ -511,15 +511,15 @@ html:root[data-theme-id="apple"] {
   [data-liquid-quota-popup][data-starting-style] {
     scale: none;
     opacity: 0;
-    transform: scale(0.94) translateY(-6px);
+    transform: scale(0.95) translateY(-4px);
   }
   [data-liquid-quota-popup][data-ending-style] {
     scale: none;
     opacity: 0;
-    transform: scale(0.94) translateY(-6px);
+    transform: scale(0.95) translateY(-4px);
     transition:
-      transform 180ms var(--apple-ease-exit),
-      opacity 140ms ease;
+      transform 160ms var(--apple-ease-exit),
+      opacity 130ms ease;
   }
 
   /* Thin-line permission pills in composer footer (Apple legacy theme). */

@@ -41,7 +41,9 @@ import { SidebarInset } from "./ui/sidebar";
 import { useRightPanelStore } from "../rightPanelStore";
 
 describe("sidebar toggle shortcut", () => {
-  it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {
+  it("leaves the key to a focused terminal when its rule excludes terminalFocus and opens the floating drawer outside", async () => {
+    window.localStorage.removeItem("chat_thread_sidebar_open");
+    window.localStorage.removeItem("chat_thread_sidebar_pinned");
     await page.viewport(1280, 800);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     await using screen = await render(
@@ -53,13 +55,17 @@ describe("sidebar toggle shortcut", () => {
       </AppSidebarLayout>,
     );
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
+    expect(wrapper.getAttribute("data-sidebar-presentation")).toBe("floating");
 
     await userEvent.click(screen.getByRole("textbox", { name: "Terminal input" }));
     await userEvent.keyboard("{Control>}b{/Control}");
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
 
     await userEvent.click(screen.getByRole("button", { name: "Outside" }));
     await userEvent.keyboard("{Control>}b{/Control}");
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+    await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
   });
 });
@@ -96,6 +102,8 @@ describe("native fullscreen layout", () => {
           };
         },
       });
+      window.localStorage.removeItem("chat_thread_sidebar_open");
+      window.localStorage.removeItem("chat_thread_sidebar_pinned");
       await using screen = await render(
         <AppSidebarLayout>
           <SidebarInset className="h-dvh">
@@ -113,15 +121,13 @@ describe("native fullscreen layout", () => {
         </AppSidebarLayout>,
       );
       const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-      const brand = wrapper.querySelector<HTMLElement>(".shell-brand")!;
-      const footer = wrapper.querySelector<HTMLElement>(".shell-status-bar")!;
       const container = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
+      const floatingNavHost = wrapper.querySelector<HTMLElement>("[data-shell-floating-nav-host]")!;
       const assertLayout = (top: number) => {
-        expect(brand.getBoundingClientRect().top).toBe(top);
         expect(container.getBoundingClientRect().top).toBe(top);
-        expect(container.getBoundingClientRect().bottom).toBe(footer.getBoundingClientRect().top);
-        expect(footer.getBoundingClientRect().bottom).toBe(800);
-        expect(footer.getBoundingClientRect().height).toBe(30);
+        expect(container.getBoundingClientRect().bottom).toBe(800);
+        expect(floatingNavHost.getBoundingClientRect().top).toBe(top);
+        expect(wrapper.querySelector(".shell-status-bar")).toBeNull();
         expect(
           wrapper.querySelector("[data-workspace-titlebar-controls]")!.getBoundingClientRect().top,
         ).toBe(top);
@@ -232,9 +238,10 @@ describe("shared desktop shell", () => {
     );
   });
 
-  it("keeps labeled sidebar navigation available on every utility page and restores it after collapse", async () => {
+  it("defaults to zero persistent sidebar with top floating glass nav, floating drawer auto-close, and explicit pin/unpin", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
-    await page.viewport(906, 812);
+    window.localStorage.removeItem("chat_thread_sidebar_pinned");
+    await page.viewport(1280, 812);
     await using screen = await render(
       <AppSidebarLayout>
         <SidebarInset />
@@ -242,44 +249,84 @@ describe("shared desktop shell", () => {
     );
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
     expect(wrapper.querySelector("[data-primary-activity-rail]")).toBeNull();
+    expect(wrapper.querySelector(".shell-status-bar")).toBeNull();
     const sidebar = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
-    const footer = wrapper.querySelector<HTMLElement>(".shell-status-bar")!;
+    const gap = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!;
+    const floatingNav = wrapper.querySelector<HTMLElement>('[data-shell-floating-nav="true"]')!;
     const router = screen.router!;
 
     await act(() => router.navigate({ to: "/" }));
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
+    expect(wrapper.getAttribute("data-sidebar-pinned")).toBe("false");
+    expect(wrapper.getAttribute("data-sidebar-presentation")).toBe("floating");
+    expect(gap.getBoundingClientRect().width).toBe(0);
+
+    // Floating top nav pill exposes the 5 primary modules + More popover + Command palette trigger.
+    const floatingItems = Array.from(
+      floatingNav.querySelectorAll<HTMLElement>("[data-floating-nav-item]"),
+      (el) => el.getAttribute("data-floating-nav-item"),
+    );
+    expect(floatingItems).toEqual([
+      "chat",
+      "overview",
+      "mail",
+      "transfer",
+      "usage",
+      "more",
+      "command",
+    ]);
+
+    // Open floating drawer from top-left trigger: it overlays without claiming layout gap.
+    await userEvent.click(
+      wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!,
+    );
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+    expect(gap.getBoundingClientRect().width).toBe(0);
+    expect(sidebar.getAttribute("data-floating-drawer")).toBe("true");
+
+    // Navigating while unpinned automatically closes the floating drawer.
+    await act(() => router.navigate({ to: "/overview" as never }));
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+
+    // Pinning the sidebar turns it into a docked persistent rail that stays open across routes.
+    await userEvent.click(
+      wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!,
+    );
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+    await userEvent.click(
+      sidebar.querySelector<HTMLButtonElement>('[data-slot="sidebar-pin-toggle"]')!,
+    );
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-pinned")).toBe("true"));
+    expect(wrapper.getAttribute("data-sidebar-presentation")).toBe("docked");
     expect(sidebar.getBoundingClientRect().left).toBe(0);
     expect(sidebar.getBoundingClientRect().width).toBe(300);
-    expect(sidebar.querySelectorAll("nav [data-activity-rail-item]")).toHaveLength(6);
-    expect(footer.getBoundingClientRect().width).toBe(906);
-    expect(footer.getBoundingClientRect().top).toBe(782);
 
-    for (const path of ["/overview", "/transfer", "/mail", "/metrics", "/usage", "/guard"]) {
+    for (const path of [
+      "/overview",
+      "/transfer",
+      "/mail",
+      "/metrics",
+      "/usage",
+      "/bots",
+      "/settings",
+    ]) {
       await act(() => router.navigate({ to: path as never }));
       expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-      expect(footer.getBoundingClientRect().width).toBe(906);
     }
 
-    for (const path of ["/bots", "/schedule", "/settings"]) {
-      await act(() => router.navigate({ to: path as never }));
-      expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
-      expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
-      expect(sidebar.getBoundingClientRect().left).toBe(0);
-      expect(sidebar.getBoundingClientRect().width).toBe(300);
-    }
-
-    await act(() => router.navigate({ to: "/" }));
-    expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+    // Unpinning returns to floating mode and releases persistent gap width.
+    await userEvent.click(
+      sidebar.querySelector<HTMLButtonElement>('[data-slot="sidebar-pin-toggle"]')!,
+    );
+    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-pinned")).toBe("false"));
+    expect(gap.getBoundingClientRect().width).toBe(0);
 
     await userEvent.click(
       sidebar.querySelector<HTMLButtonElement>('[data-slot="sidebar-header-collapse"]')!,
     );
     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
-    await userEvent.click(
-      wrapper.querySelector<HTMLButtonElement>("[data-sidebar-control] button")!,
-    );
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
 
+    // Mobile viewport keeps full sheet navigation available.
     await page.viewport(905, 812);
     await vi.waitFor(() =>
       expect(wrapper.querySelector('[data-slot="sidebar-container"]')).toBeNull(),
@@ -293,8 +340,15 @@ describe("shared desktop shell", () => {
       .toBeVisible();
   });
 
-  it("auto-collapses the sidebar once when the right panel opens on narrow desktop viewports in chat", async () => {
-    window.localStorage.removeItem("chat_thread_sidebar_open");
+  it("auto-collapses a pinned sidebar once when the right panel opens on narrow desktop viewports in chat", async () => {
+    window.localStorage.setItem("chat_thread_sidebar_pinned", "true");
+    window.localStorage.setItem("chat_thread_sidebar_open", "true");
+    using _cleanupStorage = {
+      [Symbol.dispose]: () => {
+        window.localStorage.removeItem("chat_thread_sidebar_pinned");
+        window.localStorage.removeItem("chat_thread_sidebar_open");
+      },
+    };
     const envId = EnvironmentId.make("env-narrow");
     const threadId = ThreadId.make("thread-narrow");
     const threadRef = scopeThreadRef(envId, threadId);
@@ -343,8 +397,9 @@ describe("shared desktop shell", () => {
     });
   });
 
-  it("never unmounts children when switching across utility pages and modals, preserves the shared layout, and keeps single-layer drag headers", async () => {
+  it("never unmounts children when switching across utility pages and modals, releases full width by default, and keeps single-layer drag headers", async () => {
     window.localStorage.removeItem("chat_thread_sidebar_open");
+    window.localStorage.removeItem("chat_thread_sidebar_pinned");
     const previousThemeId = document.documentElement.getAttribute("data-theme-id");
     document.documentElement.setAttribute("data-theme-id", "stardust");
     using _restoreTheme = {
@@ -395,7 +450,7 @@ describe("shared desktop shell", () => {
     await act(async () => {
       await router.navigate({ to: "/bots" as never });
     });
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
     expect(getComputedStyle(main).borderRadius).toBe("0px");
@@ -418,13 +473,13 @@ describe("shared desktop shell", () => {
     await userEvent.keyboard("l");
     await expect.element(page.getByRole("button", { name: "Refresh limits" })).toBeVisible();
     expect(router.state.location.pathname).toBe("/usage");
-    expect(usagePage.getBoundingClientRect().width).toBe(606);
-    expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(780);
+    expect(usagePage.getBoundingClientRect().width).toBe(906);
+    expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(810);
     await act(async () => {
       await router.navigate({ to: "/metrics" as never });
     });
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/metrics"));
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
 
@@ -433,7 +488,7 @@ describe("shared desktop shell", () => {
     });
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
     expect(wrapper.getAttribute("data-utility-sidebar-hidden")).toBeNull();
-    expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
+    expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed");
     expect(mountCount).toBe(1);
     expect(unmountCount).toBe(0);
     const returnedMain = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-inset"]')!;

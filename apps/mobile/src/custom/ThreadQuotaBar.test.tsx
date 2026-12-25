@@ -80,6 +80,32 @@ vi.mock("../components/ProviderIcon", () => ({
     <span data-testid={`provider-icon-${props.provider ?? "unknown"}`} />
   ),
 }));
+vi.mock("../native/NativeScrollViewMarker", () => ({
+  NativeScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("@legendapp/list/react-native", () => ({
+  LegendList: <T,>(props: {
+    data: readonly T[];
+    renderItem: (info: { item: T; index: number }) => ReactNode;
+    keyExtractor?: (item: T, index: number) => string;
+    ListHeaderComponent?: ReactNode;
+    ListFooterComponent?: ReactNode;
+    ListEmptyComponent?: ReactNode;
+    testID?: string;
+  }) => (
+    <div data-testid={props.testID}>
+      {props.ListHeaderComponent}
+      {props.data.length === 0
+        ? props.ListEmptyComponent
+        : props.data.map((item, index) => (
+            <div key={props.keyExtractor ? props.keyExtractor(item, index) : String(index)}>
+              {props.renderItem({ item, index })}
+            </div>
+          ))}
+      {props.ListFooterComponent}
+    </div>
+  ),
+}));
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../components/ui/Sheet", () => ({
   Sheet: (props: { children: ReactNode }) => <div role="dialog">{props.children}</div>,

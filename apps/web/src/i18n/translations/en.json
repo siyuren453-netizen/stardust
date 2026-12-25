@@ -4013,14 +4013,12 @@
   "7d49da3c635828ce": "Clipboard API is unavailable while copying plan.",
   "ef0e4fcee07194f4": "Failed to copy plan to the clipboard.",
   "7e2c4488f8ea9b23": "Could not copy plan",
-  "153d830090848f92": "An error occurred while copying.",
   "5469bba2f5569925": "Proposed plan",
   "aa008ea6bf164d63": "Workspace path is unavailable",
   "b1c1e4712776088c": "This thread does not have a workspace path to save into.",
   "d201af23193100b9": "Enter a workspace path",
   "042c9c88de8cd95c": "Plan saved to workspace",
   "979cece449deec58": "Could not save plan",
-  "6f04fb17a308322d": "An error occurred while saving.",
   "f2c5bb584187afc0": "Plan",
   "22cb24de4fe3c298": "Plan actions",
   "efd9775f35548e44": "Copied!",
@@ -12824,5 +12822,6 @@
   "fd47ebcfb8b5daf5": "By status",
   "5b9264438cf5dae2": "The preview could not be opened.",
   "3ab6691a024c5d4d": "Unknown error removing project.",
-  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?"
+  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?",
+  "876e7a8c229f3d07": "Unpin"
 }

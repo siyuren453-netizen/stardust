@@ -186,7 +186,8 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
           action === "resume"
             ? m(msg("Could not change auto-resume"))
             : m(msg("Could not snooze thread")),
-        description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
+        description:
+          thrownErrorMessage(cause, m) ?? m(msg("Could not reach this environment. Try again.")),
       });
     }
     setPending(false);

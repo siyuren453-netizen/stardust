@@ -93,7 +93,7 @@ export function FileTransferImageThumb({
           src={currentSrc}
           alt={item.name}
           loading="lazy"
-          className="size-full object-cover transition-transform duration-150 group-hover:scale-105"
+          className="size-full object-cover transition-opacity duration-150 group-hover:opacity-88"
         />
       ) : failed ? (
         <FileImageIcon aria-hidden className="size-4 text-muted-foreground" />

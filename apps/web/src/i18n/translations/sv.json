@@ -4012,14 +4012,12 @@
   "7d49da3c635828ce": "Urklipps-API:t är inte tillgängligt vid kopiering av planen.",
   "ef0e4fcee07194f4": "Kunde inte kopiera planen till urklipp.",
   "7e2c4488f8ea9b23": "Kunde inte kopiera planen",
-  "153d830090848f92": "Ett fel uppstod vid kopieringen.",
   "5469bba2f5569925": "Föreslagen plan",
   "aa008ea6bf164d63": "Arbetsytans sökväg är inte tillgänglig",
   "b1c1e4712776088c": "Den här tråden har ingen sökväg till arbetsytan att spara i.",
   "d201af23193100b9": "Ange en sökväg i arbetsytan",
   "042c9c88de8cd95c": "Planen sparades i arbetsytan",
   "979cece449deec58": "Kunde inte spara planen",
-  "6f04fb17a308322d": "Ett fel uppstod när den skulle sparas.",
   "f2c5bb584187afc0": "Plan",
   "22cb24de4fe3c298": "Planåtgärder",
   "efd9775f35548e44": "Kopierat!",
@@ -12821,5 +12819,6 @@
   "fd47ebcfb8b5daf5": "Efter status",
   "5b9264438cf5dae2": "The preview could not be opened.",
   "3ab6691a024c5d4d": "Unknown error removing project.",
-  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?"
+  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?",
+  "876e7a8c229f3d07": "Lossa"
 }

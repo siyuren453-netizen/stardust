@@ -18,6 +18,7 @@ import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
+import { GlimmerPressable } from "./ui/GlimmerPressable";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const COMPOSER_TOOLBAR_GAP = 8;
@@ -311,12 +312,15 @@ export function ComposerActionButton(props: {
   const { scale, smallIconSize } = useAndroidControlSizing();
   const circleSize = Math.round((props.size === "large" ? 44 : 36) * scale);
   const fadeIcon = props.disabled === true && props.variant !== "danger";
+  const isActivePrimary = props.variant !== "danger" && !props.disabled;
   return (
-    <Pressable
+    <GlimmerPressable
+      pressScale={0.93}
+      haptic={isActivePrimary ? "light" : "selection"}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70 android:size-[48px]"
+      className="size-[44px] shrink-0 items-center justify-center android:size-[48px]"
       style={props.size === "large" ? { width: 62 } : undefined}
       disabled={props.disabled}
       onPress={props.onPress}
@@ -324,12 +328,36 @@ export function ComposerActionButton(props: {
       onTouchStart={props.onTouchStart}
     >
       <View
-        style={{ width: circleSize, height: circleSize }}
+        style={{
+          width: circleSize,
+          height: circleSize,
+          ...(isActivePrimary && Platform.OS === "ios"
+            ? {
+                shadowColor: "#000000",
+                shadowOpacity: 0.18,
+                shadowRadius: 6,
+                shadowOffset: { width: 0, height: 2 },
+              }
+            : null),
+        }}
         className={cn(
-          "items-center justify-center rounded-full",
+          "items-center justify-center overflow-hidden rounded-full",
           props.variant === "danger" ? "bg-danger" : props.disabled ? "bg-subtle" : "bg-primary",
         )}
       >
+        {isActivePrimary ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 6,
+              right: 6,
+              height: 0.5,
+              backgroundColor: "rgba(255, 255, 255, 0.42)",
+            }}
+          />
+        ) : null}
         {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
             copies it onto every path), stacks where the SVG strokes overlap. */}
         <View
@@ -351,7 +379,7 @@ export function ComposerActionButton(props: {
           />
         </View>
       </View>
-    </Pressable>
+    </GlimmerPressable>
   );
 }
 

@@ -26,16 +26,16 @@ function Shell({
 }
 
 const outlineClasses =
-  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-input focus-within:after:border-ring/60 motion-safe:after:transition-colors";
+  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-(--glimmer-line-strong)/65 focus-within:after:border-(--glimmer-accent)/55 motion-safe:after:transition-colors";
 
 function Host({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="composer-host"
       className={cn(
-        "relative z-10 w-full rounded-group bg-card shadow-composer after:z-1",
+        "relative z-10 w-full rounded-group bg-(--glimmer-elev)/88 shadow-composer backdrop-blur-xl after:z-1 dark:bg-(--glimmer-elev)/84",
         outlineClasses,
-        "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-transparent group-has-data-[composer-banner-surface=attached]/composer-surface:after:hidden",
+        "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-transparent group-has-data-[composer-banner-surface=attached]/composer-surface:backdrop-blur-none group-has-data-[composer-banner-surface=attached]/composer-surface:after:hidden",
         className,
       )}
       {...props}
@@ -49,9 +49,8 @@ function Main({ className, ...props }: ComponentProps<"div">) {
       data-chat-composer-main-surface="true"
       className={cn(
         "group relative z-10 rounded-group p-px",
-        outlineClasses,
-        "after:z-20 after:hidden group-has-data-[composer-banner-surface=attached]/composer-surface:after:block",
-        "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-(--chat-composer-glass-surface)",
+        "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-(--chat-composer-glass-surface)/92 group-has-data-[composer-banner-surface=attached]/composer-surface:backdrop-blur-xl",
+        "group-has-data-[composer-banner-surface=attached]/composer-surface:ring-1 group-has-data-[composer-banner-surface=attached]/composer-surface:ring-inset group-has-data-[composer-banner-surface=attached]/composer-surface:ring-(--glimmer-line-strong)/70",
         "group-has-data-[composer-banner-surface=attached]/composer-surface:**:data-[chat-composer-mobile-collapsed=true]:min-h-[calc(1rem+1px)]",
         className,
       )}

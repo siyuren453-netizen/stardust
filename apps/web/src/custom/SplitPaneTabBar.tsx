@@ -280,7 +280,7 @@ export function SplitPaneTabBar({
                       data-slot="split-pane-tab-dot"
                       data-status-kind={isDraft ? "draft" : statusKind}
                       className={cn(
-                        "size-1.5 shrink-0 rounded-full",
+                        "h-2.5 w-[2px] shrink-0 rounded-full",
                         isDraft ? "bg-primary/65" : statusDotClassName(statusKind),
                       )}
                     />

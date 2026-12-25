@@ -240,7 +240,10 @@ export const ChatHeader = memo(function ChatHeader({
         toastManager.add({
           type: "error",
           title: gt("Failed to rename thread"),
-          description: error instanceof Error ? error.message : gt("An error occurred."),
+          description:
+            error instanceof Error
+              ? error.message
+              : gt("Could not reach this environment. Try again."),
         });
       }
     });
@@ -304,7 +307,7 @@ export const ChatHeader = memo(function ChatHeader({
       onContextMenu={handleHeaderContextMenu}
     >
       <PageTopBar
-        className="@container/quota-header gap-1.5 @min-[48rem]/quota-header:gap-2.5"
+        className="@container/quota-header gap-1.5 border-(--glimmer-line)/55 bg-transparent @min-[48rem]/quota-header:gap-2.5"
         tagsClassName="shrink-0 gap-1 @min-[40rem]/quota-header:max-w-[44cqi] @min-[40rem]/quota-header:gap-1.5"
         titleLevel={isServerThread ? 1 : 2}
         title={
@@ -475,7 +478,7 @@ export const ChatHeader = memo(function ChatHeader({
                 render={
                   <span
                     data-chat-header-machine=""
-                    className="inline-flex h-6 min-w-0 max-w-32 items-center gap-1 rounded-md bg-(--chat-fill) px-1.5 text-xs text-foreground ring-1 ring-inset ring-border/60 [-webkit-app-region:no-drag] @max-[48rem]/quota-header:max-w-20 @max-[32rem]/quota-header:max-w-12"
+                    className="inline-flex h-6 min-w-0 max-w-32 items-center gap-1 rounded-md bg-(--glimmer-seg)/70 px-1.5 text-xs text-foreground ring-1 ring-inset ring-(--glimmer-line)/75 [-webkit-app-region:no-drag] @max-[48rem]/quota-header:max-w-20 @max-[32rem]/quota-header:max-w-12"
                   />
                 }
               >

@@ -1653,23 +1653,29 @@ export function V9CostDashboard({
                     <tr
                       key={row.key}
                       data-static={row.onClick ? undefined : "true"}
-                      tabIndex={row.onClick ? 0 : undefined}
-                      onClick={row.onClick}
-                      onKeyDown={(event) => {
-                        if (row.onClick && (event.key === "Enter" || event.key === " ")) {
-                          event.preventDefault();
-                          row.onClick();
-                        }
-                      }}
+                      className="relative"
                     >
                       <td data-ctv9="rank-idx" data-ctv9-num>
                         {String(idx + 1).padStart(2, "0")}
                       </td>
                       <td>
-                        <span data-ctv9="rank-name-cell">
-                          {row.provider ? <V9BrandLogo provider={row.provider} /> : null}
-                          <b>{row.name}</b>
-                        </span>
+                        {row.onClick ? (
+                          <button
+                            type="button"
+                            onClick={row.onClick}
+                            className="inline-flex max-w-full cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring after:absolute after:inset-0"
+                          >
+                            <span data-ctv9="rank-name-cell">
+                              {row.provider ? <V9BrandLogo provider={row.provider} /> : null}
+                              <b>{row.name}</b>
+                            </span>
+                          </button>
+                        ) : (
+                          <span data-ctv9="rank-name-cell">
+                            {row.provider ? <V9BrandLogo provider={row.provider} /> : null}
+                            <b>{row.name}</b>
+                          </span>
+                        )}
                       </td>
                       <td data-align="right" data-ctv9-num>
                         <b>{row.shownCost}</b>
@@ -2418,28 +2424,24 @@ export function V9TokensDashboard({
                   const hit = cacheHitRate(model);
                   const pct = (model.totalTokens / modelTokenSum) * 100;
                   return (
-                    <tr
-                      key={key}
-                      tabIndex={0}
-                      aria-label={copy("View details for {model}", {
-                        model: humanizeModelSlug(model.model) ?? model.model,
-                      })}
-                      onClick={() => onSelectModel(key)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          onSelectModel(key);
-                        }
-                      }}
-                    >
+                    <tr key={key} className="relative">
                       <td data-ctv9="rank-idx" data-ctv9-num>
                         {String(idx + 1).padStart(2, "0")}
                       </td>
                       <td>
-                        <span data-ctv9="rank-name-cell">
-                          <V9BrandLogo provider={model.provider} />
-                          <b>{humanizeModelSlug(model.model) ?? model.model}</b>
-                        </span>
+                        <button
+                          type="button"
+                          aria-label={copy("View details for {model}", {
+                            model: humanizeModelSlug(model.model) ?? model.model,
+                          })}
+                          onClick={() => onSelectModel(key)}
+                          className="inline-flex max-w-full cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring after:absolute after:inset-0"
+                        >
+                          <span data-ctv9="rank-name-cell">
+                            <V9BrandLogo provider={model.provider} />
+                            <b>{humanizeModelSlug(model.model) ?? model.model}</b>
+                          </span>
+                        </button>
                       </td>
                       <td data-align="right" data-ctv9-num>
                         <b>{formatTokens(model.totalTokens)}</b>

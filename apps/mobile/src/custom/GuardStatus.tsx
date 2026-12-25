@@ -59,7 +59,9 @@ export function GuardStatus({ c, state, data }: Controls) {
             {multi && (
               <Text style={{ color: t.t2, fontSize: 13 }}>{text("Slot {id}", { id: s.id })}</Text>
             )}
-            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: statusColor }} />
+            <View
+              style={{ width: 3, height: 11, borderRadius: 1.5, backgroundColor: statusColor }}
+            />
             <Text style={{ color: statusColor, flexShrink: 1, fontSize: 13, fontWeight: "500" }}>
               {display.label}
             </Text>

@@ -145,7 +145,7 @@ function BalanceWindowBar({
         </span>
       </div>
       <div
-        className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        className="h-[3px] w-full overflow-hidden rounded-full bg-foreground/10"
         role="progressbar"
         aria-label={t("{percent}% remaining", { percent: remainingPercent })}
         aria-valuemin={0}
@@ -214,8 +214,8 @@ export function CustomApiBalanceResultPanel({
     <div
       data-custom-api-balance-result=""
       className={cn(
-        "flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/25 text-xs",
-        compact ? "px-2.5 py-2" : "px-3 py-2.5",
+        "flex flex-col gap-2 rounded-xl bg-(--glimmer-raise)/55 text-xs ring-1 ring-inset ring-(--glimmer-line)/70",
+        compact ? "px-3 py-2" : "px-3.5 py-2.5",
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -257,7 +257,7 @@ export function CustomApiBalanceResultPanel({
       ) : null}
 
       {result.windows && result.windows.length > 0 ? (
-        <div className="flex flex-col gap-1.5 border-t border-border/50 pt-2">
+        <div className="flex flex-col gap-1.5 border-t border-(--glimmer-line)/55 pt-2">
           {result.windows.map((entry) => (
             <BalanceWindowBar
               key={`${entry.label}:${entry.limit}`}

@@ -64,10 +64,11 @@ function RunBadge({ status }: { status: BotBackgroundRunRecord["status"] }) {
         tone,
       )}
     >
-      <span
-        aria-hidden
-        className={cn("size-1.5 rounded-full", status === "running" ? "glimmer-lamp-sm" : dot)}
-      />
+      {status === "running" ? (
+        <span aria-hidden className="glimmer-lamp-sm" />
+      ) : (
+        <span aria-hidden className={cn("h-2.5 w-[2.5px] rounded-full", dot)} />
+      )}
       <span>{t(label)}</span>
     </span>
   );

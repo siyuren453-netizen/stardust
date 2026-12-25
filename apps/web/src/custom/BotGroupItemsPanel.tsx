@@ -115,7 +115,7 @@ function GroupItem({
         >
           <span
             aria-hidden
-            className={cn("mt-1.5 size-2 shrink-0 rounded-full", statusDotClass[item.status])}
+            className={cn("mt-1 h-3 w-[2.5px] shrink-0 rounded-full", statusDotClass[item.status])}
           />
           <span className="min-w-0 flex-1">
             <span
@@ -386,7 +386,6 @@ export function BotGroupItemsPanel({
                 statusColor(status),
               )}
             >
-              <span aria-hidden className={cn("size-1.5 rounded-full", statusDotClass[status])} />
               <span>
                 {t(groupLabels[status])} · <span className="tabular-nums">{rows.length}</span>
               </span>

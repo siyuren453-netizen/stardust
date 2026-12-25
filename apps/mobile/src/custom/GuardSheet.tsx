@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { useGT, useLocale } from "gt-react-native";
 import {
   formDescription,
@@ -14,11 +15,12 @@ import {
 import * as DocumentPicker from "expo-document-picker";
 import { File, Paths } from "expo-file-system";
 import { useState } from "react";
-import { View, ScrollView, Switch } from "react-native";
+import { View, Switch } from "react-native";
 import { AppText as Text, AppTextInput } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Sheet } from "../components/ui/Sheet";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { isDocumentPickerSandboxUri } from "./localStorageCleanup";
 
 const space = {
@@ -27,6 +29,7 @@ const space = {
   justifyContent: "space-between",
   gap: 10,
 } as const;
+
 async function pickGuardLogins() {
   const result = await DocumentPicker.getDocumentAsync({
     type: ["text/csv", "text/plain", "application/vnd.ms-excel"],
@@ -43,6 +46,7 @@ async function pickGuardLogins() {
     file.delete();
   }
 }
+
 export function GuardSheet({
   form,
   c,
@@ -59,6 +63,7 @@ export function GuardSheet({
   );
   const [backup, saveBackup] = useState<unknown>();
   const update = (key: string, value: string) => set((prev) => ({ ...prev, [key]: value }));
+
   async function pick() {
     const result = await DocumentPicker.getDocumentAsync({
       type: "application/json",
@@ -79,13 +84,21 @@ export function GuardSheet({
       file.delete();
     }
   }
+
+  const description = formDescription(form, text);
+
   return (
     <Sheet
       title={guardFormTitle(form, text)}
       onClose={() => c.form(null)}
       dismissDisabled={state.busy}
     >
-      <ScrollView
+      <LegendList
+        renderScrollComponent={NativeScrollView}
+        data={formFields}
+        keyExtractor={(f) => f.key}
+        estimatedItemSize={74}
+        extraData={{ fields, form, state, backup }}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -93,38 +106,42 @@ export function GuardSheet({
           paddingHorizontal: 18,
           paddingTop: 12,
           paddingBottom: 28,
-          gap: 12,
         }}
-      >
-        {formDescription(form, text) ? (
-          <Text className="text-sm leading-5 text-foreground-muted" selectable>
-            {formDescription(form, text)}
-          </Text>
-        ) : null}
-        {form.kind === "importLogins" ? (
-          <>
-            <Button
-              fullWidth
-              tone={form.count ? "secondary" : "primary"}
-              label={text("Choose CSV file")}
-              disabled={state.busy || form.reading}
-              onPress={() => void c.pickLogins(pickGuardLogins)}
-            />
-            {form.count ? (
-              <Text accessibilityLiveRegion="polite">
-                {text(
-                  "Matched {count} accounts. Skipped {skipped} rows. Matches will be checked again on import.",
-                  {
-                    count: form.count,
-                    skipped: form.skipped ?? 0,
-                  },
-                )}
-              </Text>
-            ) : null}
-          </>
-        ) : null}
-        {formFields.map((f) => (
-          <View key={f.key} style={{ gap: 5 }}>
+        ListHeaderComponent={
+          description || form.kind === "importLogins" ? (
+            <View style={{ gap: 12, marginBottom: formFields.length > 0 ? 12 : 0 }}>
+              {description ? (
+                <Text className="text-sm leading-5 text-foreground-muted" selectable>
+                  {description}
+                </Text>
+              ) : null}
+              {form.kind === "importLogins" ? (
+                <>
+                  <Button
+                    fullWidth
+                    tone={form.count ? "secondary" : "primary"}
+                    label={text("Choose CSV file")}
+                    disabled={state.busy || form.reading}
+                    onPress={() => void c.pickLogins(pickGuardLogins)}
+                  />
+                  {form.count ? (
+                    <Text accessibilityLiveRegion="polite">
+                      {text(
+                        "Matched {count} accounts. Skipped {skipped} rows. Matches will be checked again on import.",
+                        {
+                          count: form.count,
+                          skipped: form.skipped ?? 0,
+                        },
+                      )}
+                    </Text>
+                  ) : null}
+                </>
+              ) : null}
+            </View>
+          ) : null
+        }
+        renderItem={({ item: f }) => (
+          <View style={{ gap: 5, marginBottom: 12 }}>
             {f.type === "toggle" ? (
               <View style={{ ...space, minHeight: 44 }}>
                 <Text className="flex-1">{f.label}</Text>
@@ -170,33 +187,37 @@ export function GuardSheet({
               </>
             )}
           </View>
-        ))}
-        {state.error ? (
-          <Text
-            accessibilityRole="alert"
-            accessibilityLiveRegion="assertive"
-            className="text-danger-foreground"
-          >
-            {state.error}
-          </Text>
-        ) : null}
-        <Button
-          fullWidth
-          label={
-            form.kind === "importLogins"
-              ? text("Confirm import")
-              : form.kind === "remove"
-                ? text("Confirm deletion")
-                : form.kind === "saveLogin"
-                  ? text("Save")
-                  : text("Confirm")
-          }
-          loading={state.busy}
-          disabled={form.kind === "importLogins" && !form.count}
-          tone={form.kind === "remove" ? "danger" : "primary"}
-          onPress={() => c.submit(fields, backup)}
-        />
-      </ScrollView>
+        )}
+        ListFooterComponent={
+          <View style={{ gap: 12 }}>
+            {state.error ? (
+              <Text
+                accessibilityRole="alert"
+                accessibilityLiveRegion="assertive"
+                className="text-danger-foreground"
+              >
+                {state.error}
+              </Text>
+            ) : null}
+            <Button
+              fullWidth
+              label={
+                form.kind === "importLogins"
+                  ? text("Confirm import")
+                  : form.kind === "remove"
+                    ? text("Confirm deletion")
+                    : form.kind === "saveLogin"
+                      ? text("Save")
+                      : text("Confirm")
+              }
+              loading={state.busy}
+              disabled={form.kind === "importLogins" && !form.count}
+              tone={form.kind === "remove" ? "danger" : "primary"}
+              onPress={() => c.submit(fields, backup)}
+            />
+          </View>
+        }
+      />
     </Sheet>
   );
 }

@@ -14,7 +14,6 @@ import { useUiText } from "../../i18n/useUiText";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
 import { useQuietThreadShell } from "../../state/entities";
-import { useConnectedEnvironmentIds } from "../../state/environments";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { readUiLocale, uiText as copy } from "~/i18n";
 import { useCodexSwitchText } from "../../custom/i18n/codexSwitchText";
@@ -27,11 +26,8 @@ import {
   QUOTA_PREFERENCES_KEY,
   QuotaPreferencesSchema,
   QUOTA_TOPBAR_FRESH_MS,
-  QUOTA_TOPBAR_REFRESH_MS,
   SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT,
   buildSidebarHttpQuotaCards,
-  buildSidebarQuotaCards,
-  buildSidebarQuotaSummaryRows,
   codexQuotaPool,
   collectCustomApiBalanceProviders,
   createQuotaTopbarSelector,
@@ -62,7 +58,6 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useIsMobile } from "../../hooks/useMediaQuery";
 import { KeepAliveHiddenContext } from "../chat/backgroundThread";
 import { useQuotaRefresh } from "./useQuotaRefresh";
-import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import {
   quotaPlanLabel,
@@ -127,29 +122,6 @@ function stateLabel(state: ReturnType<typeof quotaState>["state"]) {
       : state === "stale"
         ? copy("Cached")
         : "";
-}
-
-function latestCheckedTimestamp(accounts: readonly QuotaAccount[]): number {
-  return Math.max(...accounts.map((a) => Date.parse(a.limits?.checkedAt ?? "") || 0), 0);
-}
-
-function formatRelativeRefreshLabel(
-  checkedMs: number,
-  now: number,
-  gt: ReturnType<typeof useGT>,
-): string {
-  if (!checkedMs || !Number.isFinite(checkedMs)) return "";
-  const ageMs = Math.max(0, now - checkedMs);
-  if (ageMs < 90_000) return gt("Just updated");
-  if (ageMs < 60 * 60_000) {
-    return gt("Updated {minutes}m ago", { minutes: Math.max(1, Math.floor(ageMs / 60_000)) });
-  }
-  const time = new Date(checkedMs).toLocaleTimeString(readUiLocale(), {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-  return gt("Updated {time}", { time });
 }
 
 function QuotaRingGauge({
@@ -898,134 +870,5 @@ export function SidebarQuotaSummaryCardView({
         ) : null}
       </Popover>
     </div>
-  );
-}
-
-export function ShellQuotaSummary() {
-  useLocale();
-  const gt = useGT();
-  const [selectTopbar, setSelectTopbar] = useState(() => createQuotaTopbarSelector());
-  const { accounts, presentations } = useAtomValue(
-    environmentPresentations.presentationsWithProvidersAtom,
-    selectTopbar,
-  );
-  const { preferences, setPreferences } = useQuotaPreferences(accounts, setSelectTopbar);
-  const [now, setNow] = useState(() => Date.now());
-  const [open, setOpen] = useState(false);
-  const navigate = useNavigate();
-  const params = useParams({ strict: false });
-  const routeThread = resolveThreadRouteRef(params);
-  const threadShell = useQuietThreadShell(routeThread);
-  const activeInstanceId =
-    routeThread && threadShell ? resolveThreadProviderStack(threadShell).at(-1) : undefined;
-  const current =
-    routeThread && activeInstanceId
-      ? { environmentId: routeThread.environmentId, instanceId: activeInstanceId }
-      : null;
-  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const preferredEnvironmentId = routeThread?.environmentId ?? primaryEnvironmentId;
-  const codexPool = codexQuotaPool(presentations, preferredEnvironmentId, activeInstanceId, now);
-  const customApiBalanceProviders = collectCustomApiBalanceProviders(
-    presentations,
-    preferredEnvironmentId,
-  );
-
-  const httpCards = buildSidebarHttpQuotaCards(presentations, now);
-  useQuotaClock(open, now, setNow, accounts, codexPool, httpCards);
-  const { refresh, refreshing, failed } = useQuotaRefresh(() => setNow(Date.now()));
-  const autoRefresh = useStableCallback(() => refresh(true));
-  const connectedEnvironments = useConnectedEnvironmentIds();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the visible-only periodic quota refresh timer so sidebar readings stay current without opening the popover.
-  useEffect(() => {
-    if (!connectedEnvironments.length) return;
-    const tick = () => {
-      if (!document.hidden) void autoRefresh();
-    };
-    tick();
-    const timer = window.setInterval(tick, QUOTA_TOPBAR_REFRESH_MS);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [autoRefresh, connectedEnvironments]);
-
-  const visibleAccounts = codexPool
-    ? [
-        codexPool.account,
-        ...accounts.filter((account) => !isCodexPoolMemberAccount(account, codexPool)),
-      ]
-    : accounts;
-  const effectivePreferences = codexPool
-    ? mergeCodexQuotaPins(preferences, accounts, codexPool)
-    : preferences;
-  const rawCards = buildSidebarQuotaCards({ accounts, codexPool, now });
-  const cards = rawCards.map((card) => {
-    const preferredWindowKey = effectivePreferences.windows[card.id];
-    if (!preferredWindowKey) return card;
-    const preferred = card.windows.find(
-      (entry) => `${entry.kind}:${entry.id}` === preferredWindowKey,
-    );
-    if (!preferred) return card;
-    return {
-      ...card,
-      windows: [preferred, ...card.windows.filter((entry) => entry !== preferred)],
-    };
-  });
-  const allRows = buildSidebarQuotaSummaryRows({ accounts, codexPool, httpCards, now });
-  const shown = quotaShownIds(
-    effectivePreferences,
-    visibleAccounts.map((account) => pinnedQuotaIdentity(account, effectivePreferences)),
-    current,
-  );
-  const shownIdSet = new Set(shown.ids);
-  const rows = effectivePreferences.pinsEdited
-    ? allRows.filter((row) => row.provider === "custom" || shownIdSet.has(row.id))
-    : allRows;
-  const loading =
-    rows.length === 0 &&
-    [...presentations.values()].some(
-      (presentation) =>
-        presentation.serverConfig === null && presentation.connection.phase !== "disconnected",
-    );
-  const updatedLabel = httpCards.some((card) => card.stale || card.error)
-    ? undefined
-    : formatRelativeRefreshLabel(
-        Math.max(
-          latestCheckedTimestamp(accounts),
-          ...httpCards
-            .filter((card) => card.windows.length)
-            .map((card) => Date.parse(card.checkedAt)),
-        ),
-        now,
-        gt,
-      );
-
-  return (
-    <SidebarQuotaSummaryCardView
-      rows={rows}
-      cards={cards}
-      httpCards={httpCards}
-      customApiBalanceProviders={customApiBalanceProviders}
-      accounts={visibleAccounts}
-      preferences={effectivePreferences}
-      onPreferences={setPreferences}
-      current={current}
-      now={now}
-      loading={loading}
-      variant="shell"
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) setNow(Date.now());
-      }}
-      onRefresh={(automatic) => void refresh(automatic)}
-      refreshing={refreshing}
-      refreshFailed={failed}
-      onOpenUsage={() => void navigate({ to: "/usage" })}
-      updatedLabel={updatedLabel || undefined}
-      side="top"
-      align="start"
-    />
   );
 }

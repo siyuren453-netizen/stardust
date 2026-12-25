@@ -13,6 +13,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { useLocation, useParams, useRouter, type AnyRouter } from "@tanstack/react-router";
@@ -56,6 +57,7 @@ import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { SidebarChromeHeader } from "./sidebar/SidebarChromeHeader";
 
 const LegacyThreadSidebar = lazy(() => import("./LegacySidebar"));
+import { ShellFloatingNav } from "./shell/ShellFloatingNav";
 import { ShellSecondaryNav, showsThreadList } from "./shell/ShellSecondaryNav";
 import { ShellStatusBar } from "./shell/ShellStatusBar";
 import { PrimaryActivityRail } from "../custom/PrimaryActivityRail";
@@ -436,12 +438,39 @@ function NarrowViewportRightPanelSidebarGuard({
   return null;
 }
 
+function isSidebarPinToggleShortcut(event: KeyboardEvent, platform: string): boolean {
+  if (event.repeat || event.isComposing || event.altKey || !event.shiftKey) return false;
+  const modPressed = isMacPlatform(platform)
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+  if (!modPressed) return false;
+  return event.key.toLowerCase() === "b" || event.code === "KeyB";
+}
+
+function FloatingSidebarAutoClose() {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const { isMobile, open, pinned, setOpen } = useSidebar();
+  const previousPathnameRef = useRef(pathname);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-closes the unpinned floating session drawer after route navigation completes
+  useEffect(() => {
+    if (previousPathnameRef.current !== pathname) {
+      previousPathnameRef.current = pathname;
+      if (!isMobile && !pinned && open) {
+        setOpen(false);
+      }
+    }
+  }, [isMobile, open, pathname, pinned, setOpen]);
+
+  return null;
+}
+
 function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { isMobile, toggleSidebar } = useSidebar();
+  const { isMobile, open, pinned, setOpen, togglePinned, toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -450,7 +479,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
     context: { usagePageOpen },
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener that toggles the sidebar on its shortcut
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener for sidebar drawer toggle (Mod+B), pin toggle (Shift+Mod+B), and Escape dismissal
   useEffect(() => {
     // A hidden sidebar would still save the toggle, so the shortcut does nothing without one.
     if (!showSidebar) return;
@@ -460,6 +489,40 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         event.target instanceof HTMLElement &&
         event.target.closest("[data-keybinding-capture]")
       ) {
+        return;
+      }
+      if (
+        event.key === "Escape" &&
+        !event.repeat &&
+        !event.isComposing &&
+        !isMobile &&
+        !pinned &&
+        open &&
+        !isCommandPaletteOpen() &&
+        !isModelPickerOpen()
+      ) {
+        const insidePopup =
+          event.target instanceof HTMLElement &&
+          Boolean(
+            event.target.closest(
+              '[data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="menu-popup"], [data-slot="popover-popup"]',
+            ),
+          );
+        if (!insidePopup) {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(false);
+          return;
+        }
+      }
+      if (
+        isSidebarPinToggleShortcut(event, platformProfile.platform) &&
+        !isTerminalFocused() &&
+        !isEditableFocused(event.target)
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        togglePinned();
         return;
       }
       if (
@@ -498,7 +561,18 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
+  }, [
+    isMobile,
+    keybindings,
+    open,
+    pinned,
+    router,
+    setOpen,
+    showSidebar,
+    togglePinned,
+    toggleSidebar,
+    usagePageOpen,
+  ]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.
@@ -541,6 +615,46 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         />
       ) : null}
     </div>
+  );
+}
+
+function AppSidebarDrawerContent({
+  pathname,
+  sidebarRouteReveal,
+}: {
+  readonly pathname: string;
+  readonly sidebarRouteReveal: SidebarRouteReveal;
+}) {
+  const { isMobile, open, pinned, setOpen } = useSidebar();
+  const handleDrawerBodyClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (isMobile || pinned || !open) return;
+    if (!(event.target instanceof HTMLElement)) return;
+    const interactive = event.target.closest(
+      '[data-shell-thread], [data-thread-item] a, [data-thread-item] [role="button"]',
+    );
+    if (!interactive) return;
+    if (
+      event.target.closest(
+        '[data-row-action], [aria-haspopup], [data-slot="menu-trigger"], [data-slot="popover-trigger"], [data-slot="checkbox"]',
+      )
+    ) {
+      return;
+    }
+    setOpen(false);
+  };
+
+  return (
+    <PrimaryActivityRail compactDesktop>
+      <div className="shell-sidebar-body" onClick={handleDrawerBodyClick}>
+        <div className="shell-sidebar-column">
+          <ShellSecondaryNav pathname={pathname}>
+            <Suspense fallback={null}>
+              <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
+            </Suspense>
+          </ShellSecondaryNav>
+        </div>
+      </div>
+    </PrimaryActivityRail>
   );
 }
 
@@ -629,6 +743,8 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
+        defaultOpen={false}
+        defaultPinned={false}
         suspended={focusSuspended}
         onResume={() => {
           if (focusSuspended) {
@@ -643,10 +759,12 @@ export function AppSidebarLayout({
         data-macos-native-fullscreen={isMacosDesktop && isWindowFullscreen ? "" : undefined}
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         storageKey="chat_thread_sidebar_open"
+        pinStorageKey="chat_thread_sidebar_pinned"
         style={sidebarProviderStyle}
       >
         {showSidebar ? (
           <>
+            <FloatingSidebarAutoClose />
             <NarrowViewportRightPanelSidebarGuard viewportWidth={viewportWidth} />
             <Sidebar
               side="left"
@@ -668,17 +786,10 @@ export function AppSidebarLayout({
               style={{ ...windowControlsInsetStyle, ...sidebarHeaderInsetStyle }}
             >
               <SidebarChromeHeader isElectron={isElectron} showBrandMark={false} />
-              <PrimaryActivityRail>
-                <div className="shell-sidebar-body">
-                  <div className="shell-sidebar-column">
-                    <ShellSecondaryNav pathname={pathname}>
-                      <Suspense fallback={null}>
-                        <LegacyThreadSidebar routeReveal={sidebarRouteReveal} />
-                      </Suspense>
-                    </ShellSecondaryNav>
-                  </div>
-                </div>
-              </PrimaryActivityRail>
+              <AppSidebarDrawerContent
+                pathname={pathname}
+                sidebarRouteReveal={sidebarRouteReveal}
+              />
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>
@@ -695,6 +806,7 @@ export function AppSidebarLayout({
             {children}
           </div>
         </div>
+        {showSidebar ? <ShellFloatingNav /> : null}
         {showSidebar ? <ShellStatusBar /> : null}
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />

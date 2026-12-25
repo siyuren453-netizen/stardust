@@ -20,8 +20,8 @@ export function renderVisibleWhitespace(value: string): string {
 }
 
 export function changeTone(change: ReviewRenderableLineRow["change"]): string {
-  if (change === "add") return "bg-emerald-500/10";
-  if (change === "delete") return "bg-rose-500/10";
+  if (change === "add") return "bg-emerald-500/14";
+  if (change === "delete") return "bg-rose-500/14";
   return "bg-card";
 }
 
@@ -32,8 +32,8 @@ function changeBarTone(change: ReviewRenderableLineRow["change"]): string {
 }
 
 function diffHighlightColor(change: ReviewRenderableLineRow["change"]): string | undefined {
-  if (change === "add") return "rgba(16, 185, 129, 0.24)";
-  if (change === "delete") return "rgba(244, 63, 94, 0.24)";
+  if (change === "add") return "rgba(16, 185, 129, 0.28)";
+  if (change === "delete") return "rgba(244, 63, 94, 0.28)";
   return undefined;
 }
 

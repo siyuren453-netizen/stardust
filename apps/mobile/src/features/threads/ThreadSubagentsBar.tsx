@@ -161,11 +161,11 @@ function ThreadSubagentStaticAvatar(props: {
       <View
         style={{
           position: "absolute",
-          right: -1.5,
+          right: -2,
           bottom: -1.5,
-          width: 8,
-          height: 8,
-          borderRadius: 999,
+          width: 10,
+          height: 6,
+          borderRadius: 3,
           backgroundColor: dotColor,
           borderWidth: 1.5,
           borderColor: surfaceColor,

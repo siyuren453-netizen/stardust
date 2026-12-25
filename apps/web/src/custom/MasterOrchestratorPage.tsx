@@ -778,7 +778,7 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
                                       <span
                                         aria-hidden
                                         className={cn(
-                                          "mt-1.5 size-1.5 shrink-0 rounded-full",
+                                          "mt-1 h-2.5 w-[2.5px] shrink-0 rounded-full",
                                           statusDotClassName(status?.kind ?? "idle"),
                                         )}
                                       />
@@ -819,13 +819,6 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
                 <div className="flex flex-col gap-3 rounded-lg border border-border/60 bg-background/80 p-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "size-2 shrink-0 rounded-full",
-                          statusDotClassName(pinnedStatusKind),
-                        )}
-                      />
                       <span className="min-w-0 truncate text-sm font-semibold text-foreground">
                         {pinnedThread?.title.trim() || pinnedBinding.title || t("Untitled thread")}
                       </span>
@@ -1005,7 +998,7 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
                         aria-hidden
                         data-situation-dot={metric.count > 0 ? metric.key : "neutral"}
                         className={cn(
-                          "size-2 shrink-0 rounded-full",
+                          "h-2.5 w-[2.5px] shrink-0 rounded-full",
                           metric.count > 0 ? metric.activeDot : "bg-muted-foreground/35",
                         )}
                       />
@@ -1043,13 +1036,6 @@ export function MasterOrchestratorPage({ embedded = false }: { embedded?: boolea
                           className="flex flex-col gap-2 rounded-lg border border-border/60 bg-background/80 px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-2">
-                            <span
-                              aria-hidden
-                              className={cn(
-                                "size-2 shrink-0 rounded-full",
-                                statusDotClassName(status.kind),
-                              )}
-                            />
                             <Badge size="sm" variant={statusBadgeVariant(status.kind)}>
                               {statusTextForKind(status.kind)}
                             </Badge>

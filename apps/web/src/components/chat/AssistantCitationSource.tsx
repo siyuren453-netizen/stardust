@@ -370,7 +370,7 @@ export function AssistantCitationSource({
     <div
       ref={rootRef}
       tabIndex={-1}
-      className="outline-none"
+      className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       data-assistant-citation-source={messageId}
       data-assistant-citation-environment={threadRef?.environmentId}
       data-assistant-citation-thread={threadRef?.threadId}

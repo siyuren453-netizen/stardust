@@ -48,7 +48,9 @@ export const ComposerStashBadge = memo(function ComposerStashBadge(props: {
           // The button keeps its identity (focus, hover) across stashes. Swapping between two
           // identical keyframes restarts the row's animation instead.
           pulsed &&
-            (props.pulseKey % 2 === 0 ? "animate-stash-pulse-row-alt" : "animate-stash-pulse-row"),
+            (props.pulseKey % 2 === 0
+              ? "animate-stash-pulse-row-alt motion-reduce:animate-none"
+              : "animate-stash-pulse-row motion-reduce:animate-none"),
         )}
         onPointerDown={(event) => event.preventDefault()}
         onClick={props.onToggleMenu}

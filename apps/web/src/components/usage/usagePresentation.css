@@ -189,7 +189,6 @@ button.quota-account-row {
 
 button.quota-account-row:hover {
   background: color-mix(in srgb, var(--foreground) 5%, transparent);
-  transform: translateY(-1px);
 
   @variant dark {
     background: color-mix(in srgb, var(--foreground) 7%, transparent);
@@ -738,9 +737,9 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
   }
   .usage-limit-windows i,
   .usage-reset-week i {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
+    width: 3px;
+    height: 10px;
+    border-radius: 999px;
     flex-shrink: 0;
     background: var(--primary);
   }
@@ -1147,9 +1146,9 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     align-items: center;
   }
   .usage-capacity-legend i {
-    width: 8px;
-    height: 8px;
-    border-radius: 4px;
+    width: 10px;
+    height: 3px;
+    border-radius: 999px;
   }
   .usage-clean-row {
     display: flex;
@@ -1405,9 +1404,9 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
     opacity: 0.5;
   }
   .usage-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
+    width: 3px;
+    height: 12px;
+    border-radius: 999px;
   }
   .usage-provider-name,
   .usage-provider-value {
@@ -2462,10 +2461,11 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) {
 }
 
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .usage-heat-row i {
-  transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
+  transition: opacity 160ms ease;
 }
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .usage-heat-row i:hover {
-  transform: scale(1.35);
+  outline: 1.5px solid var(--primary);
+  outline-offset: 1px;
 }
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .usage-model-price-entry button {
   flex-shrink: 0;
@@ -2920,14 +2920,13 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 }
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .usage-limit-ring-card {
   transition:
-    transform 240ms cubic-bezier(0.32, 0.72, 0, 1),
-    box-shadow 240ms ease;
+    border-color 200ms ease,
+    box-shadow 200ms ease;
 }
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"]) .usage-limit-ring-card:hover {
-  transform: translateY(-2px);
   box-shadow:
-    0 0 0 0.5px color-mix(in srgb, var(--foreground) 12%, transparent),
-    0 12px 30px -8px rgba(0, 0, 0, 0.12);
+    0 0 0 0.5px color-mix(in srgb, var(--foreground) 14%, transparent),
+    0 10px 26px -10px rgba(0, 0, 0, 0.12);
 }
 html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   .usage-limit-ring-card[data-highlighted] {
@@ -2952,21 +2951,18 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   font-size: 12px;
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
   color: var(--foreground);
-  transition:
-    transform 180ms cubic-bezier(0.32, 0.72, 0, 1),
-    background 180ms ease;
+  transition: background-color 180ms ease;
 }
 .usage-risk-chip:hover {
-  transform: translateY(-1px);
   background: color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 .usage-risk-chip[data-active] {
   background: color-mix(in srgb, var(--foreground) 13%, transparent);
 }
 .usage-risk-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  width: 2.5px;
+  height: 10px;
+  border-radius: 999px;
   background: var(--success-foreground, #1d8a3f);
 }
 .usage-risk-chip[data-state="early"] .usage-risk-dot {
@@ -3411,9 +3407,9 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   color: var(--card);
 }
 .usage-rc-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
+  width: 2.5px;
+  height: 9px;
+  border-radius: 999px;
   background: currentColor;
 }
 .usage-rc-tray-shell {
@@ -3471,14 +3467,15 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
   padding: 11px 13px;
   border-radius: 13px;
   background: var(--background);
-  border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--foreground) 10%, transparent);
   transition:
-    transform 180ms cubic-bezier(0.32, 0.72, 0, 1),
     border-color 160ms ease,
+    background-color 160ms ease,
     box-shadow 160ms ease;
 }
 .usage-rc-card:hover {
-  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--foreground) 20%, transparent);
+  background: color-mix(in srgb, var(--foreground) 3%, var(--background));
 }
 .usage-rc-card[data-selected] {
   border-color: color-mix(in srgb, var(--foreground) 34%, transparent);
@@ -3656,12 +3653,12 @@ html:root:is([data-theme-id="apple"], [data-theme-id="stardust"])
 button.usage-card-pool-item {
   cursor: pointer;
   transition:
-    transform 160ms ease,
+    background-color 160ms ease,
     box-shadow 160ms ease;
 }
 button.usage-card-pool-item:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 3px 8px rgb(0 0 0 / 12%);
+  background: color-mix(in srgb, var(--foreground) 5%, var(--background));
+  box-shadow: 0 2px 6px rgb(0 0 0 / 10%);
 }
 .usage-card-pool-provider {
   font-weight: 600;
@@ -3974,11 +3971,11 @@ button.usage-card-pool-item:hover {
 }
 .usage-timeline-detail-event i {
   flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  width: 2.5px;
+  height: 10px;
+  border-radius: 999px;
   background: var(--v9-green, var(--success, #34c759));
-  transform: translateY(-1px);
+  transform: translateY(1px);
 }
 .usage-timeline-detail-event i[data-gap] {
   background: var(--v9-red, var(--destructive));

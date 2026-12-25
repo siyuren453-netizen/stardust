@@ -416,14 +416,14 @@ function SplitTreeDivider({
         setSplitBranchRatio(divider.splitId, nextRatio);
       }}
       className={cn(
-        "group absolute z-30 touch-none select-none focus-visible:outline-none [-webkit-app-region:no-drag]",
+        "group absolute z-30 touch-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
         isHorizontalSplit ? "cursor-col-resize" : "cursor-row-resize",
       )}
     >
       <span
         aria-hidden
         className={cn(
-          "pointer-events-none absolute bg-border/75 transition-all duration-150 group-hover:bg-primary group-focus-visible:bg-primary group-active:bg-primary",
+          "pointer-events-none absolute bg-border/75 transition-colors duration-150 group-hover:bg-primary group-focus-visible:bg-primary group-active:bg-primary",
           isHorizontalSplit
             ? "inset-y-0 left-1/2 w-px -translate-x-1/2 group-hover:w-0.5 group-active:w-0.5"
             : "inset-x-0 top-1/2 h-px -translate-y-1/2 group-hover:h-0.5 group-active:h-0.5",
@@ -1184,7 +1184,7 @@ export function SplitWorkbenchHost({
               data-pane-focus-root={PRIMARY_PANE_ID}
               inert={primaryHiddenByMaximize}
               onFocusCapture={isSplitActive ? () => setActiveSplitPane(null) : undefined}
-              className="relative flex min-h-0 min-w-0 flex-1 flex-col outline-none [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
+              className="relative flex min-h-0 min-w-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&>[data-slot=sidebar-inset]]:h-full! md:[&>[data-slot=sidebar-inset]]:h-full!"
             >
               <SplitManagedHeaderContext value={showWorkbenchChrome}>
                 <SplitPaneToolbarTargetContext

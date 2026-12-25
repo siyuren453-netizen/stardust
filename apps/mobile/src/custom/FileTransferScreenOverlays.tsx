@@ -63,7 +63,13 @@ export function DownloadedImagePreviewModal(props: {
             accessibilityLabel={gt("Close image preview")}
             onPress={props.onClose}
             hitSlop={10}
-            className="h-11 w-11 items-center justify-center rounded-full bg-white/15 active:opacity-70"
+            className="items-center justify-center active:opacity-70"
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 22,
+              backgroundColor: "rgba(255, 255, 255, 0.22)",
+            }}
           >
             <SymbolView name="xmark" size={16} tintColor="#ffffff" />
           </Pressable>

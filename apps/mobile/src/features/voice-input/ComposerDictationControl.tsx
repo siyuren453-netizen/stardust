@@ -16,6 +16,7 @@ import Animated, {
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { GlimmerPressable } from "../../components/ui/GlimmerPressable";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
@@ -273,11 +274,13 @@ function VoiceActionButton(props: {
   }));
 
   return (
-    <Pressable
+    <GlimmerPressable
+      haptic={variant === "primary" ? "light" : "selection"}
+      pressScale={0.93}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ busy: props.loading, disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
+      className="size-[44px] shrink-0 items-center justify-center android:size-[48px]"
       disabled={props.disabled}
       onPress={props.onPress}
       style={{
@@ -316,7 +319,7 @@ function VoiceActionButton(props: {
           )}
         </View>
       </View>
-    </Pressable>
+    </GlimmerPressable>
   );
 }
 

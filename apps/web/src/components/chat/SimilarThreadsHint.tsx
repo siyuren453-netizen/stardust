@@ -120,7 +120,7 @@ export function SimilarThreadsHint({
             <span
               role="img"
               aria-label={settled ? uiText("Completed") : uiText("Active.")}
-              className={`size-1.5 shrink-0 rounded-full ${settled ? "bg-muted-foreground/50" : "bg-success"}`}
+              className={`h-2.5 w-[2.5px] shrink-0 rounded-full ${settled ? "bg-muted-foreground/50" : "bg-success"}`}
             />
             <div className="min-w-0 flex-1">
               <div className="truncate">{displayThreadTitle(thread.title)}</div>

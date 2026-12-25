@@ -99,6 +99,7 @@ import {
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
 import { buildHomeDisplayListItems, resolveHomeProjectLabel } from "./glimmerHomeHero";
+import { HomeGlimmerBentoRow } from "./HomeGlimmerBentoRow";
 import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
 import { disconnectedHomeComputer, type HomeDeviceEnvironment } from "./home-list-machine-labels";
 import { HomePhoneLocalQuickBar } from "./HomePhoneLocalQuickBar";
@@ -144,6 +145,7 @@ interface HomeScreenProps {
   readonly onAddConnection: () => void;
   readonly onOpenEnvironments?: () => void;
   readonly onOpenUsage?: (environmentId: EnvironmentId) => void;
+  readonly onOpenFileTransfer?: () => void;
   readonly onOpenAssistants?: () => void;
   readonly onOpenPhoneLocalControl?: () => void;
   readonly onStartPhoneLocalChat?: () => void;
@@ -1020,37 +1022,71 @@ export function HomeScreen(props: HomeScreenProps) {
       ? [props.selectedEnvironmentId]
       : props.environments.map((environment) => environment.environmentId);
   const disconnected = showGlimmerHero ? disconnectedHomeComputer(props.environments) : null;
+  const activeHeroEnvironment =
+    (props.selectedEnvironmentId === null
+      ? undefined
+      : props.environments.find(
+          (environment) => environment.environmentId === props.selectedEnvironmentId,
+        )) ??
+    props.environments.find((environment) => environment.connectionState === "connected") ??
+    props.environments[0];
+  const activeHeroHostLabel = activeHeroEnvironment?.label.trim() || null;
+  const handleViewAllSessions = () => {
+    if (displayListItems.length > 0) {
+      void listRef.current?.scrollToIndex({ index: 0, animated: true, viewPosition: 0 });
+    } else if (props.onOpenArchive) {
+      props.onOpenArchive();
+    }
+  };
   const v2ListHeader = (
     <>
-      {disconnected && props.onOpenEnvironments ? (
-        <Pressable
-          onPress={props.onOpenEnvironments}
-          accessibilityRole="button"
-          className="mx-4 mt-2 min-h-[48px] flex-row items-center gap-2 rounded-[16px] bg-card px-4 py-2 active:opacity-70"
-        >
-          <SymbolView name="wifi.slash" size={20} tintColorClassName="accent-icon-muted" />
-          <AppText className="flex-1 text-sm text-foreground">
-            {gt("{host} is disconnected", { host: disconnected })}
-          </AppText>
-          <AppText className="max-w-[50%] text-sm font-t3-medium text-primary-text">
-            {gt("Reconnect")}
-          </AppText>
-        </Pressable>
-      ) : null}
-      {showGlimmerHero && !props.searchActive && disconnected === null ? (
+      {showGlimmerHero && !props.searchActive ? (
         <HomeGlimmerStatusBar
           visible={props.visible}
           environments={props.environments}
           selectedEnvironmentId={props.selectedEnvironmentId}
           appearance={themeAppearance}
           isRainyWindow={isRainyWindow}
+          runningCount={heroPartition.runningThreads.length}
+          attentionCount={heroPartition.attentionThreads.length}
           onOpenEnvironments={props.onOpenEnvironments}
           onOpenUsage={props.onOpenUsage}
         />
       ) : null}
+      {disconnected && props.onOpenEnvironments ? (
+        <Pressable
+          onPress={props.onOpenEnvironments}
+          accessibilityRole="button"
+          className="mx-4 mt-2.5 min-h-[46px] flex-row items-center gap-2 rounded-[16px] border border-warning-foreground/20 bg-warning px-3.5 py-2 active:opacity-70"
+        >
+          <SymbolView name="wifi.slash" size={18} tintColorClassName="accent-warning-foreground" />
+          <AppText className="flex-1 text-sm font-t3-medium text-warning-foreground">
+            {gt("{host} is disconnected", { host: disconnected })}
+          </AppText>
+          <AppText className="max-w-[50%] text-sm font-t3-semibold text-warning-foreground">
+            {gt("Reconnect")}
+          </AppText>
+        </Pressable>
+      ) : null}
       {showGlimmerHero ? (
         <HomeGlimmerHeroSection
           nowMs={nowMs}
+          appearance={themeAppearance}
+          hostLabel={activeHeroHostLabel}
+          bentoSlot={
+            !props.searchActive ? (
+              <HomeGlimmerBentoRow
+                visible={props.visible}
+                appearance={themeAppearance}
+                isRainyWindow={isRainyWindow}
+                environments={props.environments}
+                selectedEnvironmentId={props.selectedEnvironmentId}
+                onOpenUsage={props.onOpenUsage}
+                onOpenFileTransfer={props.onOpenFileTransfer}
+                onOpenEnvironments={props.onOpenEnvironments}
+              />
+            ) : null
+          }
           getModel={(thread) =>
             formatModelChoiceLabel(
               formatMobileModelDisplayName(thread.modelSelection.model) ??
@@ -1068,6 +1104,8 @@ export function HomeScreen(props: HomeScreenProps) {
           }
           getMachineLabel={(thread) => listMachineLabel(thread.environmentId) ?? ""}
           onSelectThread={selectThread}
+          onStartNewTask={props.onStartNewTask}
+          onViewAllSessions={displayListItems.length > 0 ? handleViewAllSessions : undefined}
           onQuickReplyThread={props.onQuickReplyThread}
         />
       ) : null}

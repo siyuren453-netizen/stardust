@@ -60,8 +60,11 @@ export function ThreadCommandOutput(props: {
   const outputText = (
     <Text
       selectable
-      className="font-mono text-xs leading-normal text-foreground-secondary"
-      style={!wrapped ? { flexShrink: 0 } : undefined}
+      className="font-mono text-xs leading-normal"
+      style={[
+        { color: props.themeAppearance === "dark" ? "#CBD5E1" : undefined },
+        !wrapped ? { flexShrink: 0 } : undefined,
+      ]}
     >
       {spans.map((span, index) =>
         span.style === null ? (

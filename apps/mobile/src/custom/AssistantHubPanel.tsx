@@ -191,7 +191,13 @@ function renderAssistantInlineStatus(input: {
 }) {
   const { mood, appearance, tokens, resolve } = input;
   if (mood === "unread") {
-    return <View className="size-2 rounded-full bg-primary" />;
+    return (
+      <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: tokens.accentSoft }}>
+        <AppText className="font-t3-semibold text-[11px]" style={{ color: tokens.accentText }}>
+          {resolve(ASSISTANT_STATUS_UNREAD)}
+        </AppText>
+      </View>
+    );
   }
   const waiting = mood === "waiting" || mood === "error";
   if (!waiting && mood !== "working") return null;
@@ -540,7 +546,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       <View className="gap-4 px-4">
         {butlers.length > 0 ? (
           <View className="gap-1.5">
-            <AppText className="px-1 text-xs font-t3-medium uppercase tracking-wide text-foreground-muted">
+            <AppText className="px-1 text-xs font-t3-semibold text-foreground-muted">
               {gt("Built-in")}
             </AppText>
             <ListSection>{butlers.map(renderRow)}</ListSection>
@@ -548,7 +554,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         ) : null}
         {specialists.length > 0 ? (
           <View className="gap-1.5">
-            <AppText className="px-1 text-xs font-t3-medium uppercase tracking-wide text-foreground-muted">
+            <AppText className="px-1 text-xs font-t3-semibold text-foreground-muted">
               {gt("Specialists")} · {specialists.length}
             </AppText>
             <ListSection>{specialists.map(renderRow)}</ListSection>

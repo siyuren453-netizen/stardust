@@ -37,7 +37,7 @@ export function ConversationTitleButton(props: {
       {subtitle ? (
         <View className="min-w-0 flex-row items-center gap-1">
           {!props.connected ? (
-            <View className="size-2 rounded-full" style={{ backgroundColor: tokens.warn }} />
+            <SymbolView name="wifi.slash" size={11} tintColor={tokens.warn} />
           ) : null}
           <AppText
             className="shrink text-xs text-foreground-secondary"

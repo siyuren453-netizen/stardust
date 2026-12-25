@@ -114,7 +114,7 @@ export function SwarmBoardEmptyActiveView({
                     >
                       <span
                         aria-hidden
-                        className="size-1.5 shrink-0 rounded-full bg-(--glimmer-t4)"
+                        className="h-2.5 w-[2px] shrink-0 rounded-full bg-(--glimmer-t4)"
                       />
                       <span className="min-w-0 flex-1 truncate text-xs font-medium text-(--glimmer-t1)">
                         {board.title}
@@ -213,7 +213,10 @@ export function SwarmBoardSidebarHistory({
                     : "border-transparent text-(--glimmer-t2) hover:border-(--glimmer-line) hover:bg-(--glimmer-hover) hover:text-(--glimmer-t1)",
                 )}
               >
-                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-(--glimmer-t4)" />
+                <span
+                  aria-hidden
+                  className="h-2.5 w-[2px] shrink-0 rounded-full bg-(--glimmer-t4)"
+                />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-xs text-(--glimmer-t1)">{board.title}</span>
                   {projectTitle ? (

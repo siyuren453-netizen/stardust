@@ -23,6 +23,8 @@ import {
 import type { ScaledTextRole } from "../features/settings/appearance/useScaledTextRole";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { MOBILE_SHAPE } from "../lib/designTokens";
+import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { GlassSurface } from "./ui/GlassSurface";
 
@@ -175,6 +177,9 @@ export function ComposerSurface(props: {
   readonly animateLayout?: boolean;
 }) {
   const colors = useUniwindTheme();
+  const depthTokens = useGlimmerDepthTokens();
+  const fallback = getGlimmerDepthTokens(depthTokens.isDark ? "dark" : "light");
+  const topHighlight = depthTokens.composerTopHighlight ?? fallback.composerTopHighlight;
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
   const shouldAnimate = props.animateLayout !== false && Platform.OS !== "android";
@@ -193,22 +198,35 @@ export function ComposerSurface(props: {
   }));
   const layoutTransition = shouldAnimate ? COMPOSER_LAYOUT_TRANSITION : undefined;
 
+  // On Android, render an honest elevated Material 3 tonal surface container (no fake blur).
+  if (Platform.OS === "android") {
+    return (
+      <Animated.View
+        style={[
+          animatedShapeStyle,
+          {
+            backgroundColor: colors["--color-composer-surface"],
+            borderWidth: 1,
+            borderColor: colors["--color-composer-border"],
+            elevation: 3,
+            shadowColor: colors["--color-primary-shadow"],
+            overflow: "hidden",
+          },
+        ]}
+      >
+        <Animated.View collapsable={false} style={[props.style, animatedShapeStyle]}>
+          {props.children}
+        </Animated.View>
+      </Animated.View>
+    );
+  }
+
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
     <Animated.View
-      className="shadow-[0_2px_10px] shadow-adaptive-black-a10-a25"
+      className="shadow-[0_4px_16px] shadow-adaptive-black-a10-a25"
       layout={layoutTransition}
-      style={[
-        animatedShapeStyle,
-        { backgroundColor: colors["--color-composer-surface"] },
-        Platform.OS === "android"
-          ? {
-              elevation: 2,
-              shadowColor: colors["--color-primary-shadow"],
-              backgroundColor: colors["--color-composer-surface"],
-            }
-          : null,
-      ]}
+      style={[animatedShapeStyle, { backgroundColor: colors["--color-composer-surface"] }]}
     >
       <Animated.View layout={layoutTransition} style={[animatedShapeStyle, { overflow: "hidden" }]}>
         <AnimatedGlassSurface
@@ -223,6 +241,18 @@ export function ComposerSurface(props: {
         >
           {null}
         </AnimatedGlassSurface>
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            left: Math.max(12, targetBorderRadius * 0.55),
+            right: Math.max(12, targetBorderRadius * 0.55),
+            height: 0.5,
+            backgroundColor: topHighlight,
+            zIndex: 2,
+          }}
+        />
         <Animated.View
           collapsable={false}
           layout={layoutTransition}

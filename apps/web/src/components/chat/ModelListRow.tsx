@@ -123,7 +123,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
         ) : null}
         {props.showNewBadge ? (
           <span
-            className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
+            className="shrink-0 rounded bg-update/15 px-1 py-px text-3xs leading-none font-semibold text-update-foreground ring-1 ring-inset ring-update/30"
             aria-label={gt("New model")}
           >
             {gt("New", { $context: "badge on a newly added model" })}

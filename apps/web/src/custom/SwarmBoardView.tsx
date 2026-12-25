@@ -923,11 +923,11 @@ export function SwarmBoardView({
                             </span>
                           ) : null}
                           <div className="glimmer-num flex items-center gap-1.5 text-2xs tabular-nums text-(--glimmer-t3)">
-                            <span className="inline-flex items-center gap-1">
+                            <span className="inline-flex items-center gap-1.5">
                               <span
                                 aria-hidden
                                 className={cn(
-                                  "size-1.5 rounded-full",
+                                  "h-2.5 w-[2px] rounded-full",
                                   board.counts.runningMembers > 0
                                     ? "bg-(--glimmer-ok)"
                                     : "bg-(--glimmer-lamp)",
@@ -1165,7 +1165,7 @@ export function SwarmBoardView({
                                 <span
                                   aria-hidden
                                   className={cn(
-                                    "size-1.5 shrink-0 rounded-full",
+                                    "h-2.5 w-[2.5px] shrink-0 rounded-full",
                                     memberPhaseDotClass(member),
                                   )}
                                 />

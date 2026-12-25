@@ -116,9 +116,9 @@ export function SwarmMemberCard(props: {
         <View className="flex-row items-center gap-1.5">
           <View
             style={{
-              width: 7,
-              height: 7,
-              borderRadius: 999,
+              width: 3,
+              height: 11,
+              borderRadius: 1.5,
               backgroundColor: badgeColor,
             }}
           />
@@ -204,9 +204,9 @@ export function SwarmSubagentEntryCard(props: {
         <View className="flex-row items-center gap-1.5">
           <View
             style={{
-              width: 7,
-              height: 7,
-              borderRadius: 999,
+              width: 3,
+              height: 11,
+              borderRadius: 1.5,
               backgroundColor: statusColor,
             }}
           />
@@ -360,9 +360,9 @@ export function SwarmHistoryBoardRow(props: {
       <View className="min-w-0 flex-1 flex-row items-center gap-2">
         <View
           style={{
-            width: 6,
-            height: 6,
-            borderRadius: 999,
+            width: 3,
+            height: 11,
+            borderRadius: 1.5,
             backgroundColor: mutedDotColor,
           }}
         />

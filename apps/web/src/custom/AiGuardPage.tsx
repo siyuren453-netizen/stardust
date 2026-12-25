@@ -165,7 +165,7 @@ function Meter({
         )}
       </span>
       {n !== null ? (
-        <span className="relative h-1 rounded-full bg-foreground/8">
+        <span className="relative h-[3px] rounded-full bg-foreground/10">
           <span
             className={
               "block h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-(--glimmer-ok)")
@@ -409,7 +409,7 @@ function Accounts({ c, data, state }: Controls) {
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="text-lg font-semibold tracking-tight">{text("Remaining quota")}</h2>
           {state.updatedAt ? (
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs tabular-nums text-muted-foreground">
               {text("Synced {time}", {
                 time: new Date(state.updatedAt).toTimeString().slice(0, 5),
               })}
@@ -947,8 +947,8 @@ function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: st
   return (
     <>
       <ScrollArea className="min-h-0 flex-1" observeContent>
-        <WorkspacePageContainer width="wide" className="@container/guard gap-3 px-3 pt-3 @lg:pt-4">
-          <div className={line + " min-w-0 flex-wrap border-b border-border/70 pb-3"}>
+        <WorkspacePageContainer width="wide" className="@container/guard gap-4 px-4 pt-4 @lg:pt-5">
+          <div className={line + " min-w-0 flex-wrap border-b border-(--glimmer-line)/55 pb-3"}>
             <ToggleGroup
               aria-label={text("Guard tools")}
               variant="segmented"
@@ -1019,6 +1019,7 @@ export function AiGuardPage() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <PageTopBar
+        className="border-(--glimmer-line)/55 bg-transparent"
         title={t("AI Guard")}
         actions={
           allTargets.length > 1 ? (

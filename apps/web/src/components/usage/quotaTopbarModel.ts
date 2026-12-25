@@ -64,7 +64,6 @@ export const SIDEBAR_QUOTA_WARNING_REMAINING_PERCENT = 30;
 export const SIDEBAR_QUOTA_CRITICAL_REMAINING_PERCENT = 15;
 /** The top bar refreshes readings every 10 minutes while visible, so a reading this young still counts as current. */
 export const QUOTA_TOPBAR_FRESH_MS = 30 * 60_000;
-export const QUOTA_TOPBAR_REFRESH_MS = 10 * 60_000;
 export const CODEX_QUOTA_POOL_ID = "codex-pool";
 
 type QuotaPresentation = NonNullable<ReturnType<Parameters<typeof quotaAccounts>[0]["get"]>>;

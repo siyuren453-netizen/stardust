@@ -293,21 +293,23 @@ function ChangedFilesRow({ message }: { message: ChatMessage }) {
     <button
       type="button"
       data-turn-changes=""
-      className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-xl bg-muted px-4 text-sm font-semibold tabular-nums hover:bg-accent"
+      className="mt-3 flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-xl bg-(--glimmer-raise)/60 px-3.5 text-sm font-medium ring-1 ring-inset ring-(--glimmer-line)/75 transition-colors hover:bg-(--glimmer-hover) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       onClick={() => {
         useDiffPanelStore.getState().selectTurn(threadRef, summary.runId);
         useRightPanelStore.getState().open(threadRef, "diff");
       }}
     >
-      <FilesIcon className="size-4 shrink-0" />
+      <FilesIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       <span className="me-auto truncate">
         {gt("{count, plural, one {Changed {count} file} other {Changed {count} files}}", {
           count: totals.count,
         })}
       </span>
-      <span className="text-diff-addition-foreground">+{totals.additions}</span>
-      <span className="text-diff-deletion-foreground">−{totals.deletions}</span>
-      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+      <span className="inline-flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums">
+        <span className="text-diff-addition-foreground">+{totals.additions}</span>
+        <span className="text-diff-deletion-foreground">−{totals.deletions}</span>
+      </span>
+      <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
     </button>
   );
 }

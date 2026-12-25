@@ -110,7 +110,7 @@ function BotWorkItem({
         >
           <span
             aria-hidden
-            className={cn("mt-1.5 size-2 shrink-0 rounded-full", statusDotClass[item.status])}
+            className={cn("mt-1 h-3 w-[2.5px] shrink-0 rounded-full", statusDotClass[item.status])}
           />
           <span className="min-w-0 flex-1">
             <span
@@ -464,9 +464,8 @@ export function BotItems({
         return (
           <section key={status} className="grid gap-1.5">
             <h3 className="flex items-center gap-1.5 px-0.5 text-2xs font-semibold text-muted-foreground">
-              <span aria-hidden className={cn("size-1.5 rounded-full", statusDotClass[status])} />
               <span>
-                {t(labels[status])} · {items.length}
+                {t(labels[status])} · <span className="tabular-nums">{items.length}</span>
               </span>
             </h3>
             {items.map((item) => (

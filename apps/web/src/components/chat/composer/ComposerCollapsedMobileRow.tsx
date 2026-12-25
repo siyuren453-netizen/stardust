@@ -62,7 +62,7 @@ export function ComposerCollapsedMobileRow(props: ComposerCollapsedMobileRowProp
         type="button"
         data-chat-composer-transition-prompt="true"
         className={cn(
-          "min-w-0 flex-1 truncate bg-transparent p-0 text-left text-sm focus:outline-none",
+          "min-w-0 flex-1 truncate rounded-md bg-transparent p-0 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           props.prompt.trim() ? "text-foreground" : "text-placeholder",
         )}
         onPointerDown={(event) => event.preventDefault()}

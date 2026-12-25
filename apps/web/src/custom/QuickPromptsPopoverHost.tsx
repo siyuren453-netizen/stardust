@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ReactElement } from "react";
+import { cloneElement, lazy, Suspense, useState, type MouseEvent, type ReactElement } from "react";
 
 const LazyQuickPromptsPopover = lazy(() =>
   import("./QuickPromptsPopover").then((module) => ({
@@ -11,18 +11,20 @@ export function QuickPromptsPopoverHost({
   side = "right",
   align = "start",
 }: {
-  readonly trigger: ReactElement<Record<string, unknown>>;
+  readonly trigger: ReactElement<{ readonly onClick?: (event: MouseEvent) => void }>;
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly align?: "start" | "center" | "end";
 }) {
   const [hasInteracted, setHasInteracted] = useState(false);
 
   if (!hasInteracted) {
-    return (
-      <span className="contents" onClick={() => setHasInteracted(true)}>
-        {trigger}
-      </span>
-    );
+    const existingOnClick = trigger.props.onClick;
+    return cloneElement(trigger, {
+      onClick: (event: MouseEvent) => {
+        existingOnClick?.(event);
+        setHasInteracted(true);
+      },
+    });
   }
 
   return (

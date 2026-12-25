@@ -1,12 +1,13 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
+import { GlimmerPressable } from "../../components/ui/GlimmerPressable";
+import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../../lib/mobileTheme";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
-import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
 import type { HomeDeviceEnvironment } from "./home-list-machine-labels";
 
 export function HomeGlimmerStatusBar(props: {
@@ -15,11 +16,14 @@ export function HomeGlimmerStatusBar(props: {
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly appearance: MobileThemeAppearance;
   readonly isRainyWindow?: boolean;
+  readonly runningCount?: number | undefined;
+  readonly attentionCount?: number | undefined;
   readonly onOpenEnvironments?: (() => void) | undefined;
   readonly onOpenUsage?: ((environmentId: EnvironmentId) => void) | undefined;
 }) {
   const gt = useGT();
   const tokens = useGlimmerDepthTokens(props.appearance);
+  const fallback = getGlimmerDepthTokens(props.appearance);
   const activeEnvironment =
     (props.selectedEnvironmentId === null
       ? undefined
@@ -43,50 +47,129 @@ export function HomeGlimmerStatusBar(props: {
     : isReconnecting
       ? gt("Reconnecting…")
       : gt("Offline");
-  const dotColor = isConnected ? tokens.ok : isReconnecting ? tokens.warn : tokens.bad;
-  const statusTextColor = isConnected ? tokens.ok : isReconnecting ? tokens.warn : tokens.t2;
+  const indicatorColor = isConnected
+    ? (tokens.ok ?? fallback.ok)
+    : isReconnecting
+      ? (tokens.warn ?? fallback.warn)
+      : (tokens.bad ?? fallback.bad);
+  const statusTextColor = isConnected
+    ? (tokens.ok ?? fallback.ok)
+    : isReconnecting
+      ? (tokens.warn ?? fallback.warn)
+      : (tokens.t2 ?? fallback.t2);
+
+  const runningCount = props.runningCount ?? 0;
+  const attentionCount = props.attentionCount ?? 0;
+  const subtitle =
+    attentionCount > 0 && runningCount > 0
+      ? gt("{running} active · {attention} waiting", {
+          running: runningCount,
+          attention: attentionCount,
+        })
+      : attentionCount > 0
+        ? gt(
+            "{count, plural, one {{count} item needs attention} other {{count} items need attention}}",
+            {
+              count: attentionCount,
+            },
+          )
+        : runningCount > 0
+          ? gt("{count, plural, one {{count} agent running} other {{count} agents running}}", {
+              count: runningCount,
+            })
+          : isConnected
+            ? gt("Command center · Ready")
+            : statusLabel;
+
+  const pillBg = tokens.silkPillBg ?? fallback.silkPillBg;
+  const pillBorder = tokens.silkPillBorder ?? fallback.silkPillBorder;
+  const t1 = tokens.t1 ?? fallback.t1;
+  const t2 = tokens.t2 ?? fallback.t2;
+  const t3 = tokens.t3 ?? fallback.t3;
 
   return (
-    <View className="mx-4 mt-2 overflow-hidden rounded-[16px] bg-card">
-      <Pressable
+    <View className="mx-4 mt-2 flex-row items-center justify-between gap-3">
+      <View className="min-w-0 flex-1 gap-0.5">
+        <AppText
+          accessibilityRole="header"
+          numberOfLines={1}
+          maxFontSizeMultiplier={1.3}
+          style={{
+            fontSize: 28,
+            lineHeight: 33,
+            fontWeight: "700",
+            letterSpacing: -0.4,
+            color: t1,
+            includeFontPadding: false,
+          }}
+        >
+          {gt("Overview", { $context: "home command center heading" })}
+        </AppText>
+        <AppText
+          numberOfLines={1}
+          className="text-xs font-t3-medium"
+          style={[GLIMMER_TABULAR_NUM_STYLE, { color: t2 }]}
+        >
+          {subtitle}
+        </AppText>
+      </View>
+
+      <GlimmerPressable
+        haptic="selection"
+        pressScale={0.96}
         accessibilityRole="button"
         accessibilityLabel={`${host}, ${statusLabel}`}
         onPress={props.onOpenEnvironments}
-        className="min-h-11 flex-row items-center gap-2 px-3 active:opacity-70"
+        hitSlop={6}
+        style={{
+          minHeight: 44,
+          maxWidth: 206,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 7,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+          borderRadius: 999,
+          borderCurve: "continuous",
+          backgroundColor: pillBg,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: pillBorder,
+          ...(Platform.OS === "ios"
+            ? {
+                shadowColor: "#0F172A",
+                shadowOpacity: props.appearance === "dark" ? 0.24 : 0.06,
+                shadowRadius: 10,
+                shadowOffset: { width: 0, height: 3 },
+              }
+            : {
+                elevation: 1,
+              }),
+        }}
       >
-        <View className="size-2 rounded-full" style={{ backgroundColor: dotColor }} />
+        <View
+          style={{
+            width: 4,
+            height: 11,
+            borderRadius: 2,
+            backgroundColor: indicatorColor,
+          }}
+        />
         <AppText
           numberOfLines={1}
-          className="min-w-0 flex-1 text-sm font-t3-medium text-foreground"
+          className="min-w-0 shrink text-xs font-t3-semibold"
+          style={{ color: t1 }}
         >
           {host}
         </AppText>
-        <AppText className="text-xs font-t3-medium" style={{ color: statusTextColor }}>
+        <AppText
+          numberOfLines={1}
+          className="shrink-0 text-xs font-t3-medium"
+          style={{ color: statusTextColor }}
+        >
           {statusLabel}
         </AppText>
-        <SymbolView name="chevron.right" size={13} tintColor={tokens.t3} />
-      </Pressable>
-      <View className="mx-3 h-[0.5px]" style={{ backgroundColor: tokens.line }} />
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={gt("Usage")}
-        onPress={() => activeEnvironment && props.onOpenUsage?.(activeEnvironment.environmentId)}
-        disabled={!activeEnvironment || !props.onOpenUsage}
-        className="min-h-11 flex-row items-center gap-2 px-3 active:opacity-70"
-      >
-        <AppText className="text-sm text-foreground-secondary">{gt("Remaining quota")}</AppText>
-        <View className="min-w-0 flex-1 items-end">
-          <HomeGlimmerQuotaSummary
-            compactAlert
-            fallbackLabel={gt("Details")}
-            visible={props.visible}
-            appearance={props.appearance}
-            isRainyWindow={props.isRainyWindow}
-            selectedEnvironmentId={props.selectedEnvironmentId}
-            onOpenUsage={undefined}
-          />
-        </View>
-      </Pressable>
+        <SymbolView name="chevron.right" size={11} tintColor={t3} />
+      </GlimmerPressable>
     </View>
   );
 }

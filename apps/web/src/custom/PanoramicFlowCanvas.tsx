@@ -125,7 +125,7 @@ function subscribeSharedSecondTick(listener: (nowMs: number) => void): () => voi
   };
 }
 
-function RunningElapsedText({
+export function RunningElapsedText({
   startedAt,
   fallbackNowMs,
   fallbackLabel,
@@ -746,7 +746,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
             size="sm"
             className="size-7"
           />
-          <span className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full border border-(--glimmer-line-strong) bg-(--glimmer-desk) shadow-xs">
+          <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-md border border-(--glimmer-line-strong) bg-(--glimmer-desk) shadow-xs">
             <ProviderInstanceIcon
               driverKind={providerDisplay.driverKind}
               displayName={providerDisplay.displayName}

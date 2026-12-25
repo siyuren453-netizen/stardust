@@ -65,7 +65,7 @@ function BotDocument({
         <span className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-foreground">
           {name}
         </span>
-        {dirty && <span className="size-1.5 shrink-0 rounded-full bg-primary" />}
+        {dirty && <span className="h-2.5 w-[2.5px] shrink-0 rounded-full bg-primary" />}
       </button>
       {open && (
         <form

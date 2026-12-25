@@ -2,7 +2,7 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
+import { deriveDualArcQuotaMetrics, HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
 import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
 import { HomeAttentionCard } from "./HomeAttentionCard";
 import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
@@ -90,12 +90,39 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
-vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("expo-haptics", () => ({
+  selectionAsync: vi.fn().mockResolvedValue(undefined),
+  impactAsync: vi.fn().mockResolvedValue(undefined),
+  ImpactFeedbackStyle: { Light: "light" },
+}));
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  },
+  ReduceMotion: { System: "system" },
+  useSharedValue: (initial: number) => ({ value: initial, set: () => {} }),
+  useAnimatedStyle: () => ({}),
+  withSpring: (value: number) => value,
+}));
+vi.mock("react-native-svg", () => ({
+  default: ({ children }: { children?: ReactNode }) => <svg>{children}</svg>,
+  Defs: ({ children }: { children?: ReactNode }) => <defs>{children}</defs>,
+  LinearGradient: ({ children }: { children?: ReactNode }) => (
+    <linearGradient>{children}</linearGradient>
+  ),
+  RadialGradient: ({ children }: { children?: ReactNode }) => (
+    <radialGradient>{children}</radialGradient>
+  ),
+  Rect: () => <rect />,
+  Circle: () => <circle />,
+  Stop: () => <stop />,
+}));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("@tabler/icons-react-native/IconActivity", () => ({ default: () => null }));
+vi.mock("@tabler/icons-react-native/IconSunrise", () => ({ default: () => null }));
 vi.mock("@t3tools/client-runtime/clock", () => ({
   toServerClock: (_id: unknown, now: number) => now,
 }));
@@ -514,4 +541,104 @@ describe("HomeGlimmerStatusBar connection honesty", () => {
       expect(dot?.style.backgroundColor).toBe("rgb(245, 158, 11)");
     },
   );
+});
+
+describe("Liquid Obsidian hero focal and standby states", () => {
+  it("opens quick reply via the primary Quick reply action and renders standby CTA when idle", () => {
+    using screen = setup();
+    const onStartNewTask = vi.fn();
+    const onViewAllSessions = vi.fn();
+    const thread = makeThreadShellFixture({ title: "Refactor mobile overview" });
+
+    act(() =>
+      screen.root.render(
+        <HomeGlimmerHeroSection
+          nowMs={Date.parse("2026-06-01T00:04:00.000Z")}
+          appearance="light"
+          getModel={() => "GPT 6.3"}
+          attentionThreads={[]}
+          runningThreads={[thread]}
+          getProject={() => "Stardust"}
+          getMachineLabel={() => "Mac Studio"}
+          onSelectThread={vi.fn()}
+          onViewAllSessions={onViewAllSessions}
+          onQuickReplyThread={harness.quickReply}
+        />,
+      ),
+    );
+    const quickReplyBtn = screen.container.querySelector(
+      'button[aria-label="Quick reply"]',
+    ) as HTMLButtonElement | null;
+    expect(quickReplyBtn).not.toBeNull();
+    act(() => quickReplyBtn!.click());
+    expect(screen.container.querySelector('input[aria-label="Add a note"]')).not.toBeNull();
+
+    const allSessionsBtn = screen.container.querySelector(
+      'button[aria-label="All sessions"]',
+    ) as HTMLButtonElement | null;
+    expect(allSessionsBtn).not.toBeNull();
+    act(() => allSessionsBtn!.click());
+    expect(onViewAllSessions).toHaveBeenCalledOnce();
+
+    act(() =>
+      screen.root.render(
+        <HomeGlimmerHeroSection
+          nowMs={Date.parse("2026-06-01T00:04:00.000Z")}
+          appearance="dark"
+          hostLabel="Mac Studio"
+          getModel={() => "GPT 6.3"}
+          attentionThreads={[]}
+          runningThreads={[]}
+          getProject={() => "Stardust"}
+          getMachineLabel={() => "Mac Studio"}
+          onSelectThread={vi.fn()}
+          onStartNewTask={onStartNewTask}
+        />,
+      ),
+    );
+    expect(screen.container.textContent).toContain("Ready for your next task");
+    const newTaskBtn = screen.container.querySelector(
+      'button[aria-label="New task"]',
+    ) as HTMLButtonElement | null;
+    expect(newTaskBtn).not.toBeNull();
+    act(() => newTaskBtn!.click());
+    expect(onStartNewTask).toHaveBeenCalledOnce();
+  });
+
+  it("extracts weekly and 5h dual-arc quota metrics with pool account summary", () => {
+    const metrics = deriveDualArcQuotaMetrics({
+      cards: [
+        {
+          id: "codex-pool",
+          providerKey: "codex",
+          driver: "codex",
+          instanceIds: [],
+          title: "Codex",
+          shortLabel: "Codex",
+          accountCount: 3,
+          usableCount: 2,
+          isPooled: true,
+          isActive: true,
+          headlinePercent: 64,
+          tone: "healthy",
+          soonestResetMs: null,
+          statusText: null,
+          primaryWindows: [
+            { key: "weekly:7d", label: "7d", percent: 82, resetsInMs: null },
+            { key: "session:5h", label: "5h", percent: 64, resetsInMs: null },
+          ],
+          secondaryWindows: [],
+        },
+      ],
+    });
+    expect(metrics).toMatchObject({
+      outerLabel: "7d",
+      outerPercent: 82,
+      innerLabel: "5h",
+      innerPercent: 64,
+      headlinePercent: 64,
+      poolSummary: "2/3",
+      activeProviderLabel: "Codex",
+    });
+  });
 });

@@ -11,10 +11,11 @@ import {
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
-import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { GlimmerPressable } from "../../components/ui/GlimmerPressable";
+import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import { relativeTime } from "../../lib/time";
 import { formatHomeProjectMachineLabel } from "./glimmerHomeHero";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
@@ -84,6 +85,13 @@ function RequestCard(
   const gt = useGT();
   const m = useMessages();
   const tokens = useGlimmerDepthTokens();
+  const fallback = getGlimmerDepthTokens(tokens.isDark ? "dark" : "light");
+  const cardBg = tokens.silkCardBg ?? fallback.silkCardBg;
+  const cardBorder = tokens.silkCardBorder ?? fallback.silkCardBorder;
+  const accentStrip = tokens.warn ?? fallback.warn;
+  const codeBg = tokens.codeCardBg ?? fallback.codeCardBg;
+  const codeText = tokens.codeCardText ?? fallback.codeCardText;
+  const codeBorder = tokens.codeCardBorder ?? fallback.codeCardBorder;
   const { thread, target, approval, input, model, onOpen } = props;
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
@@ -198,98 +206,140 @@ function RequestCard(
   );
   if (openQuestion) {
     return (
-      <Pressable
+      <GlimmerPressable
+        haptic="selection"
         accessibilityRole="button"
         onPress={onOpen}
-        className="gap-1 rounded-[16px] bg-card p-4 active:opacity-70"
+        className="overflow-hidden rounded-[20px]"
+        style={{
+          backgroundColor: cardBg,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: cardBorder,
+          borderCurve: "continuous",
+        }}
       >
-        {header}
-      </Pressable>
+        <View className="flex-row">
+          <View style={{ width: 3.5, backgroundColor: accentStrip }} />
+          <View className="min-w-0 flex-1 gap-1 p-4">{header}</View>
+        </View>
+      </GlimmerPressable>
     );
   }
   return (
-    <View className="gap-3 rounded-[16px] bg-card p-4">
-      {header}
-      {summary ? (
-        <View className="flex-row flex-wrap items-center gap-1">
-          <AppText className="max-w-full text-base">{summary}</AppText>
-          {detail ? (
-            <View className="max-w-full rounded-lg bg-subtle px-2 py-1">
-              <AppText className={command ? "font-mono text-sm" : "text-sm"}>
-                {detail.parts.map((part) => part.text).join("")}
-                {detail.hiddenLength ? "…" + detail.tail.map((part) => part.text).join("") : null}
+    <View
+      className="overflow-hidden rounded-[20px]"
+      style={{
+        backgroundColor: cardBg,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: cardBorder,
+        borderCurve: "continuous",
+      }}
+    >
+      <View className="flex-row">
+        <View style={{ width: 3.5, backgroundColor: accentStrip }} />
+        <View className="min-w-0 flex-1 gap-3 p-4">
+          {header}
+          {summary ? (
+            <View className="gap-2">
+              <AppText className="max-w-full text-sm font-t3-medium text-foreground">
+                {summary}
               </AppText>
+              {detail ? (
+                <View
+                  className="max-w-full rounded-xl px-3 py-2"
+                  style={{
+                    backgroundColor: command ? codeBg : undefined,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: command ? codeBorder : cardBorder,
+                  }}
+                >
+                  <AppText
+                    className={command ? "font-mono text-xs" : "text-sm"}
+                    style={command ? { color: codeText, lineHeight: 18 } : undefined}
+                  >
+                    {detail.parts.map((part) => part.text).join("")}
+                    {detail.hiddenLength
+                      ? "…" + detail.tail.map((part) => part.text).join("")
+                      : null}
+                  </AppText>
+                </View>
+              ) : null}
             </View>
           ) : null}
-        </View>
-      ) : null}
-      {approval?.reason ? (
-        <AppText className="text-sm text-foreground-secondary">{approval.reason}</AppText>
-      ) : null}
-      {canAnswerDirectly ? (
-        <View className="gap-2">
-          {directQuestion.options.map((option) => {
-            const value = option.value ?? option.label.trim();
-            return (
-              <Pressable
-                key={value}
+          {approval?.reason ? (
+            <AppText className="text-sm text-foreground-secondary">{approval.reason}</AppText>
+          ) : null}
+          {canAnswerDirectly ? (
+            <View className="gap-2">
+              {directQuestion.options.map((option) => {
+                const value = option.value ?? option.label.trim();
+                return (
+                  <GlimmerPressable
+                    key={value}
+                    haptic="selection"
+                    accessibilityRole="button"
+                    disabled={busy}
+                    accessibilityState={{ busy, disabled: busy }}
+                    onPress={() => void answerOption(directQuestion, value)}
+                    className="min-h-[48px] rounded-2xl border border-border bg-subtle px-3 py-2 disabled:opacity-50"
+                  >
+                    <AppText className="text-base font-t3-medium">{option.label}</AppText>
+                    {option.description && option.description !== option.label ? (
+                      <AppText className="text-sm text-foreground-secondary">
+                        {option.description}
+                      </AppText>
+                    ) : null}
+                  </GlimmerPressable>
+                );
+              })}
+            </View>
+          ) : null}
+          <View className="flex-row gap-2.5">
+            {canApprove || asking ? (
+              <GlimmerPressable
+                haptic="light"
                 accessibilityRole="button"
                 disabled={busy}
-                accessibilityState={{ busy, disabled: busy }}
-                onPress={() => void answerOption(directQuestion, value)}
-                className="min-h-[48px] rounded-2xl border border-border bg-subtle px-3 py-2 active:opacity-70 disabled:opacity-50"
+                accessibilityState={{ busy }}
+                onPress={asking ? onOpen : approve}
+                containerStyle={{ flex: 1 }}
+                className="min-h-[46px] flex-1 items-center justify-center rounded-2xl bg-primary px-3 py-2 disabled:opacity-50"
               >
-                <AppText className="text-base font-t3-medium">{option.label}</AppText>
-                {option.description && option.description !== option.label ? (
-                  <AppText className="text-sm text-foreground-secondary">
-                    {option.description}
-                  </AppText>
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
-      <View className="flex-row gap-3">
-        {canApprove || asking ? (
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy}
-            accessibilityState={{ busy }}
-            onPress={asking ? onOpen : approve}
-            className="min-h-[48px] flex-1 items-center justify-center rounded-2xl bg-primary px-3 py-2 active:opacity-70 disabled:opacity-50"
-          >
-            <AppText
-              className="text-center text-base font-t3-medium"
-              style={{ color: tokens.accentFg }}
+                <AppText
+                  className="text-center text-sm font-t3-semibold"
+                  style={{ color: tokens.accentFg ?? fallback.accentFg }}
+                >
+                  {asking
+                    ? gt("Answer", { $context: "answer a question" })
+                    : gt("Approve", { $context: "allow this action once" })}
+                </AppText>
+              </GlimmerPressable>
+            ) : null}
+            <GlimmerPressable
+              haptic="selection"
+              accessibilityRole="button"
+              onPress={onOpen}
+              containerStyle={{ flex: 1 }}
+              className="min-h-[46px] flex-1 items-center justify-center rounded-2xl bg-subtle px-3 py-2"
             >
-              {asking
-                ? gt("Answer", { $context: "answer a question" })
-                : gt("Approve", { $context: "allow this action once" })}
+              <AppText className="text-center text-sm font-t3-medium">
+                {gt("View", { $context: "open conversation to review a request" })}
+              </AppText>
+            </GlimmerPressable>
+          </View>
+          {state === "failed" ? (
+            <AppText
+              accessibilityRole="alert"
+              accessibilityLiveRegion="polite"
+              className="text-sm text-danger-foreground"
+            >
+              {approval
+                ? gt("Failed to submit approval decision.")
+                : gt("Could not send your answer. Try again.")}
             </AppText>
-          </Pressable>
-        ) : null}
-        <Pressable
-          accessibilityRole="button"
-          onPress={onOpen}
-          className="min-h-[48px] flex-1 items-center justify-center rounded-2xl bg-subtle px-3 py-2 active:opacity-70"
-        >
-          <AppText className="text-center text-base font-t3-medium">
-            {gt("View", { $context: "open conversation to review a request" })}
-          </AppText>
-        </Pressable>
+          ) : null}
+        </View>
       </View>
-      {state === "failed" ? (
-        <AppText
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          className="text-sm text-danger-foreground"
-        >
-          {approval
-            ? gt("Failed to submit approval decision.")
-            : gt("Could not send your answer. Try again.")}
-        </AppText>
-      ) : null}
     </View>
   );
 }

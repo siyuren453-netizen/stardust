@@ -40,7 +40,7 @@ export function feedbackBannerItem(
               toastManager.add({
                 type: "error",
                 title: m(msg("Could not copy thread ID")),
-                description: error instanceof Error ? error.message : m(msg("An error occurred.")),
+                description: error instanceof Error ? error.message : m(msg("Try again.")),
               });
             });
           }}

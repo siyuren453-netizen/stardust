@@ -320,14 +320,14 @@ export function DraftWorkspaceNotice({
                 <ChevronRightIcon className="size-3.5 text-muted-foreground" />
               </button>
               <div className="mx-2 my-1 h-px bg-border" />
-              <label className="mx-1 mb-1 flex items-center gap-2 rounded-lg bg-muted px-2 py-1.5 text-muted-foreground">
+              <label className="mx-1 mb-1 flex items-center gap-2 rounded-lg bg-muted px-2 py-1.5 text-muted-foreground focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring">
                 <SearchIcon className="size-3.5" />
                 <input
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={uiText("Search folders")}
                   aria-label={uiText("Search folders")}
-                  className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+                  className="min-w-0 flex-1 rounded-sm bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               </label>
               <div

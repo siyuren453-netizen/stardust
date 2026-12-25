@@ -203,7 +203,7 @@ export function QueuedRunsControl({
         description:
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
-            : m(msg("An error occurred.")),
+            : m(msg("Could not reach this environment. Try again.")),
       });
     }
   };

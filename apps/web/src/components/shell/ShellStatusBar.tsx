@@ -34,10 +34,15 @@ export function useHasShellStatusBar(): boolean {
 
 export function ShellStatusBar() {
   return (
-    <footer ref={attachShellStatusBar} className="shell-status-bar">
+    <aside
+      ref={attachShellStatusBar}
+      aria-live="polite"
+      data-shell-status-capsule-host=""
+      className="shell-status-capsule-host"
+    >
       <Suspense fallback={null}>
         <LazyShellStatusBarContent />
       </Suspense>
-    </footer>
+    </aside>
   );
 }

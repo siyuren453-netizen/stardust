@@ -94,13 +94,10 @@ export function GuardQuotaOverview({
             onPress={onGuards}
             style={{ ...row, flexShrink: 1, minHeight: 36 }}
           >
-            <View
-              style={{
-                width: 7,
-                height: 7,
-                borderRadius: 4,
-                backgroundColor: summary.ok ? t.ok : t.warn,
-              }}
+            <SymbolView
+              name={summary.ok ? "checkmark.shield" : "exclamationmark.triangle"}
+              size={13}
+              tintColor={summary.ok ? t.ok : t.warn}
             />
             <Text
               style={{ flexShrink: 1, color: summary.ok ? t.t2 : t.statusWarnColor, fontSize: 13 }}

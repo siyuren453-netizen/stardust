@@ -13,7 +13,7 @@ export const line = "flex items-center justify-between gap-3";
 export const title = "text-stardust-card font-semibold tracking-tight";
 export function Card({ children }: { children: ReactNode }) {
   return (
-    <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card text-card-foreground">
+    <div className="divide-y divide-(--glimmer-line)/55 overflow-hidden rounded-2xl bg-(--glimmer-raise)/55 text-card-foreground ring-1 ring-inset ring-(--glimmer-line)/70">
       {children}
     </div>
   );

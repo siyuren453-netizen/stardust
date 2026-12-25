@@ -20,13 +20,13 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { BotIcon, PlusIcon } from "lucide-react";
+import { ArrowUpRightIcon, BotIcon, PlusIcon } from "lucide-react";
 import { use, useState } from "react";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
 import { ComposerPendingApprovalActions } from "../components/chat/ComposerPendingApprovalActions";
 import { AgentStatusMark } from "../components/shell/AgentStatusMark";
 import { PageTopBar } from "../components/shell/PageTopBar";
-import { WorkspaceList, WorkspaceRow, WorkspaceTag } from "../components/shell/WorkspaceList";
+import { WorkspaceTag } from "../components/shell/WorkspaceList";
 import { Button } from "../components/ui/button";
 import { SidebarInset } from "../components/ui/sidebar";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -46,7 +46,7 @@ import {
   buildWebFailureRetryTurnInput,
   findWebRetrySourceUserMessage,
 } from "./FailureDiagnosticCard";
-import type { PanoramicProviderDisplay } from "./PanoramicFlowCanvas";
+import { RunningElapsedText, type PanoramicProviderDisplay } from "./PanoramicFlowCanvas";
 import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { buildOverviewTaskGroups, type OverviewGroup } from "./overviewTaskList.logic";
 import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
@@ -108,6 +108,7 @@ function OverviewTaskRow({
   const respond = useAtomCommand(threadEnvironment.respondToApproval);
   const start = useAtomCommand(threadEnvironment.startTurn);
   const [busy, setBusy] = useState(false);
+  const [mountNowMs] = useState(() => Date.now());
   const open = () =>
     navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   const failure =
@@ -171,93 +172,161 @@ function OverviewTaskRow({
     setBusy(false);
   }
 
+  const metaLine = [project, hostLabel, modelLabel, detail].filter(Boolean).join(" · ");
+
+  if (status.column === "running") {
+    const startedAt =
+      thread.latestRun?.startedAt ?? thread.runtime?.updatedAt ?? thread.updatedAt ?? null;
+    return (
+      <article
+        data-overview-running-card=""
+        className="group/running relative flex min-w-0 flex-col justify-between gap-4 overflow-hidden rounded-2xl bg-(--glimmer-inv) px-5 py-4.5 text-(--glimmer-inv-ink) shadow-xl ring-1 ring-inset ring-white/12 transition-colors duration-150 hover:bg-(--glimmer-inv)/92 dark:bg-linear-to-br dark:from-(--glimmer-elev) dark:to-(--glimmer-bg) dark:text-foreground dark:shadow-2xl dark:ring-white/15 dark:hover:ring-white/25"
+      >
+        <div className="flex items-start gap-3.5">
+          <div className="mt-0.5 shrink-0">
+            <AgentStatusMark
+              driverKind={provider.driverKind}
+              displayName={provider.displayName}
+              status="running"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => void open()}
+                className="min-w-0 flex-1 cursor-pointer rounded-sm text-start text-stardust-section leading-snug font-semibold tracking-tight text-(--glimmer-inv-ink) hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(--glimmer-accent) dark:text-foreground after:absolute after:inset-0"
+              >
+                <span className="line-clamp-2">{displayThreadTitle(thread.title)}</span>
+              </button>
+              <span className="inline-flex shrink-0 items-center rounded-full bg-(--glimmer-inv-tint) px-2.5 py-0.5 font-mono text-xs tabular-nums text-(--glimmer-inv-ink) ring-1 ring-inset ring-white/12 dark:bg-white/10 dark:text-foreground">
+                <RunningElapsedText
+                  startedAt={startedAt}
+                  fallbackNowMs={mountNowMs}
+                  fallbackLabel={t("Running")}
+                  className="text-(--glimmer-inv-ink) dark:text-foreground"
+                />
+              </span>
+            </div>
+            {metaLine ? (
+              <p className="mt-1.5 line-clamp-1 text-xs text-(--glimmer-inv-ink2) dark:text-muted-foreground">
+                {metaLine}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className="relative z-10 flex items-center gap-3">
+          <div
+            aria-hidden
+            className="h-[2px] min-w-0 flex-1 overflow-hidden rounded-full bg-(--glimmer-inv-tint) dark:bg-white/12"
+          >
+            <div className="h-full w-2/3 rounded-full bg-linear-to-r from-(--glimmer-accent)/70 via-(--glimmer-accent) to-white/90" />
+          </div>
+          <button
+            type="button"
+            onClick={() => void open()}
+            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-(--glimmer-inv-tint) px-2.5 text-xs font-medium text-(--glimmer-inv-ink) transition-colors hover:bg-(--fable-inv-tint-hover) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-(--glimmer-accent) dark:bg-white/12 dark:text-foreground dark:hover:bg-white/20"
+          >
+            <span>{text("Enter thread")}</span>
+            <ArrowUpRightIcon className="size-3.5" aria-hidden />
+          </button>
+        </div>
+      </article>
+    );
+  }
+
   return (
-    <WorkspaceRow
-      icon={
-        <AgentStatusMark
-          driverKind={provider.driverKind}
-          displayName={provider.displayName}
-          status={
-            status.column === "needs_you"
-              ? "waiting"
-              : status.column === "done"
-                ? "idle"
-                : status.column
-          }
-        />
-      }
-      title={
-        <button
-          type="button"
-          onClick={() => void open()}
-          className={cn(
-            "block max-w-full cursor-pointer truncate text-start text-sm font-medium hover:underline focus-visible:outline-ring",
-            status.column === "done" && "after:absolute after:inset-0 hover:after:bg-foreground/3",
-          )}
-        >
-          {displayThreadTitle(thread.title)}
-        </button>
-      }
-      detail={
-        <p className="line-clamp-2">
+    <div
+      className={cn(
+        "group/row relative flex flex-wrap items-center gap-x-3.5 gap-y-2 rounded-xl px-3.5 py-3 transition-colors duration-150 hover:bg-(--glimmer-hover)",
+        status.column === "needs_you" &&
+          "before:pointer-events-none before:absolute before:inset-y-2.5 before:left-0 before:w-[2px] before:rounded-full before:bg-(--glimmer-warn)",
+        status.column === "error" &&
+          "before:pointer-events-none before:absolute before:inset-y-2.5 before:left-0 before:w-[2px] before:rounded-full before:bg-(--glimmer-bad)",
+      )}
+    >
+      <AgentStatusMark
+        driverKind={provider.driverKind}
+        displayName={provider.displayName}
+        status={
+          status.column === "needs_you"
+            ? "waiting"
+            : status.column === "done"
+              ? "idle"
+              : status.column
+        }
+      />
+      <div className="min-w-0 flex-1 basis-36">
+        <div className="min-w-0">
+          <button
+            type="button"
+            onClick={() => void open()}
+            className={cn(
+              "block max-w-full cursor-pointer truncate rounded-sm text-start text-sm font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              status.column === "done" && "after:absolute after:inset-0",
+            )}
+          >
+            {displayThreadTitle(thread.title)}
+          </button>
+        </div>
+        <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
           {statusLabel ? (
             <>
               <span
                 className={cn(
+                  "font-medium",
                   status.column === "needs_you" && "text-warning-foreground",
                   status.column === "error" && "text-destructive",
                 )}
               >
                 {statusLabel}
               </span>
-              {" · "}
+              {metaLine ? " · " : null}
             </>
           ) : null}
-          {[project, hostLabel, modelLabel, detail].filter(Boolean).join(" · ")}
+          {metaLine}
         </p>
-      }
-      actions={
-        <>
-          {status.column !== "done" ? (
-            <Button size="compact" variant="ghost-muted" onClick={() => void open()}>
-              {status.column === "error"
-                ? text("View logs")
-                : status.column === "needs_you"
-                  ? text("Review")
-                  : text("Enter thread")}
-            </Button>
-          ) : null}
-          {approval ? (
-            <ComposerPendingApprovalActions
-              requestId={approval.requestId}
-              isResponding={busy}
-              canRespond={approval.responseCapability === "live"}
-              disabled={!canOperate}
-              options={approval.options}
-              onRespondToApproval={async (requestId, decision) => {
-                setBusy(true);
-                const result = await respond({
-                  environmentId: thread.environmentId,
-                  input: { threadId: thread.id, requestId, decision },
-                });
-                setBusy(false);
-                return result;
-              }}
-            />
-          ) : null}
-          {status.column === "error" ? (
-            <Button
-              size="compact"
-              variant="outline"
-              disabled={!canOperate || busy}
-              onClick={() => void retry()}
-            >
-              {text("Retry task")}
-            </Button>
-          ) : null}
-        </>
-      }
-    />
+      </div>
+      <div className="relative z-10 ml-auto flex flex-wrap items-center gap-1.5">
+        {status.column !== "done" ? (
+          <Button size="compact" variant="ghost-muted" onClick={() => void open()}>
+            {status.column === "error"
+              ? text("View logs")
+              : status.column === "needs_you"
+                ? text("Review")
+                : text("Enter thread")}
+          </Button>
+        ) : null}
+        {approval ? (
+          <ComposerPendingApprovalActions
+            requestId={approval.requestId}
+            isResponding={busy}
+            canRespond={approval.responseCapability === "live"}
+            disabled={!canOperate}
+            options={approval.options}
+            onRespondToApproval={async (requestId, decision) => {
+              setBusy(true);
+              const result = await respond({
+                environmentId: thread.environmentId,
+                input: { threadId: thread.id, requestId, decision },
+              });
+              setBusy(false);
+              return result;
+            }}
+          />
+        ) : null}
+        {status.column === "error" ? (
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!canOperate || busy}
+            onClick={() => void retry()}
+          >
+            {text("Retry task")}
+          </Button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -365,6 +434,11 @@ export function OverviewTaskList({
 
   const sections = [
     {
+      id: "running" as const,
+      title: text("In progress"),
+      rows: groups.running,
+    },
+    {
       id: "error" as const,
       title: text("Needs a fix"),
       rows: groups.error,
@@ -375,20 +449,25 @@ export function OverviewTaskList({
       rows: groups.needs_you,
     },
     {
-      id: "running" as const,
-      title: text("In progress"),
-      rows: groups.running,
-    },
-    {
       id: "done" as const,
       title: text("Recently completed"),
       rows: groups.done.slice(0, doneVisibleCount),
       totalCount: groups.done.length,
     },
   ];
+  const totalTaskCount =
+    groups.running.length + groups.error.length + groups.needs_you.length + groups.done.length;
+  const barSegments = [
+    { id: "running", count: groups.running.length, color: "bg-(--glimmer-accent)" },
+    { id: "needs_you", count: groups.needs_you.length, color: "bg-(--glimmer-warn)" },
+    { id: "error", count: groups.error.length, color: "bg-(--glimmer-bad)" },
+    { id: "done", count: groups.done.length, color: "bg-foreground/18" },
+  ] as const;
+
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <PageTopBar
+        className="border-(--glimmer-line)/55 bg-transparent"
         title={text("Overview workspace")}
         tags={<WorkspaceTag>{onlineHostLabel}</WorkspaceTag>}
         actions={
@@ -403,8 +482,8 @@ export function OverviewTaskList({
               <span className="max-sm:sr-only">{text("Ask the butler for a summary")}</span>
             </Button>
             <Button
-              size="compact"
-              variant="ghost-muted"
+              size="sm-pill"
+              variant="default"
               disabled={!defaultProjectRef}
               onClick={() => {
                 if (defaultProjectRef) void handleNewThread(defaultProjectRef);
@@ -416,81 +495,164 @@ export function OverviewTaskList({
           </>
         }
       />
-      <div
-        role="tablist"
-        aria-label={overviewText("Filter by status")}
-        className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border px-4 py-1.5"
-      >
-        {[
-          {
-            id: "all" as const,
-            title: text("All tasks"),
-            count: sections.reduce(
-              (sum, section) => sum + (section.totalCount ?? section.rows.length),
-              0,
-            ),
-          },
-          ...sections.map(({ id, title, rows, totalCount }) => ({
-            id,
-            title,
-            count: totalCount ?? rows.length,
-          })),
-        ].map(({ id, title, count }) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={view === id}
-            onClick={() => selectView(id)}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:bg-muted aria-selected:bg-(--glimmer-accent-soft) aria-selected:text-(--glimmer-lamp-text)"
-          >
-            {title}
-            <span className="tabular-nums">{count}</span>
-          </button>
-        ))}
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4.5 py-4">
-        {sections
-          .filter((section) => (view === "all" ? section.rows.length > 0 : view === section.id))
-          .map((section) => (
-            <WorkspaceList key={section.id} title={view === "all" ? section.title : null}>
-              {section.rows.length ? (
-                <>
-                  {section.rows.map(({ thread, status }) => (
-                    <OverviewTaskRow
-                      key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
-                      thread={thread}
-                      project={projectNames.get(projectKey(thread))}
-                      hostLabel={
-                        showHostTag
-                          ? (labelById.get(thread.environmentId) ?? thread.environmentId)
-                          : undefined
-                      }
-                      provider={providerFor(thread)}
-                      status={status}
-                    />
-                  ))}
-                  {section.totalCount !== undefined && section.totalCount > section.rows.length ? (
-                    <div className="flex justify-end px-3.5 py-2">
-                      <Button
-                        size="compact"
-                        variant="ghost-muted"
-                        onClick={() => setDoneVisibleCount((count) => count + DONE_PAGE_SIZE)}
-                      >
-                        {overviewText("Show {count} more", {
-                          count: section.totalCount - section.rows.length,
-                        })}
-                      </Button>
-                    </div>
+      <div className="@container/overview min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-7 px-5 py-6 sm:px-8 sm:py-8">
+          <div className="flex flex-col gap-3">
+            <div
+              role="tablist"
+              aria-label={overviewText("Filter by status")}
+              className="flex items-baseline gap-1 overflow-x-auto pb-1 [scrollbar-width:none] sm:gap-2 [&::-webkit-scrollbar]:hidden"
+            >
+              {[
+                {
+                  id: "all" as const,
+                  title: text("All tasks"),
+                  count: totalTaskCount,
+                  tone: "default" as const,
+                },
+                {
+                  id: "error" as const,
+                  title: text("Needs a fix"),
+                  count: groups.error.length,
+                  tone: "error" as const,
+                },
+                {
+                  id: "needs_you" as const,
+                  title: text("Needs your attention"),
+                  count: groups.needs_you.length,
+                  tone: "needs_you" as const,
+                },
+                {
+                  id: "running" as const,
+                  title: text("In progress"),
+                  count: groups.running.length,
+                  tone: "running" as const,
+                },
+                {
+                  id: "done" as const,
+                  title: text("Recently completed"),
+                  count: groups.done.length,
+                  tone: "default" as const,
+                },
+              ].map(({ id, title, count, tone }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === id}
+                  onClick={() => selectView(id)}
+                  className="inline-flex h-9 shrink-0 cursor-pointer items-baseline gap-2 rounded-full px-3 text-xs font-medium text-muted-foreground transition-colors duration-150 hover:bg-(--glimmer-hover) hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-selected:bg-(--glimmer-accent-soft) aria-selected:text-(--glimmer-lamp-text)"
+                >
+                  <span>{title}</span>
+                  <span
+                    className={cn(
+                      "font-mono text-sm font-semibold tabular-nums",
+                      count > 0 && tone === "running" && "text-(--glimmer-lamp-text)",
+                      count > 0 && tone === "needs_you" && "text-warning-foreground",
+                      count > 0 && tone === "error" && "text-destructive",
+                    )}
+                  >
+                    {count}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div
+              aria-hidden
+              className="flex h-[2px] w-full overflow-hidden rounded-full bg-(--glimmer-line)/60"
+            >
+              {totalTaskCount > 0
+                ? barSegments.map((segment) =>
+                    segment.count > 0 ? (
+                      <span
+                        key={segment.id}
+                        className={cn("h-full", segment.color)}
+                        style={{ width: `${(segment.count / totalTaskCount) * 100}%` }}
+                      />
+                    ) : null,
+                  )
+                : null}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-8">
+            {sections
+              .filter((section) => (view === "all" ? section.rows.length > 0 : view === section.id))
+              .map((section) => (
+                <section key={section.id} className="min-w-0">
+                  {view === "all" ? (
+                    <h2 className="mb-3 px-1 text-sm font-semibold tracking-tight text-foreground">
+                      {section.title}
+                    </h2>
                   ) : null}
-                </>
-              ) : (
-                <p className="px-3.5 py-2.5 text-xs text-muted-foreground">
-                  {text("No tasks in this group")}
-                </p>
-              )}
-            </WorkspaceList>
-          ))}
+                  {section.rows.length ? (
+                    section.id === "running" ? (
+                      <div
+                        className={cn(
+                          "grid gap-3.5",
+                          section.rows.length > 1 && "@2xl/overview:grid-cols-2",
+                        )}
+                      >
+                        {section.rows.map(({ thread, status }) => (
+                          <OverviewTaskRow
+                            key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
+                            thread={thread}
+                            project={projectNames.get(projectKey(thread))}
+                            hostLabel={
+                              showHostTag
+                                ? (labelById.get(thread.environmentId) ?? thread.environmentId)
+                                : undefined
+                            }
+                            provider={providerFor(thread)}
+                            status={status}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex flex-col divide-y divide-(--glimmer-line)/45">
+                        {section.rows.map(({ thread, status }) => (
+                          <div
+                            key={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
+                            className="py-0.5 first:pt-0 last:pb-0"
+                          >
+                            <OverviewTaskRow
+                              thread={thread}
+                              project={projectNames.get(projectKey(thread))}
+                              hostLabel={
+                                showHostTag
+                                  ? (labelById.get(thread.environmentId) ?? thread.environmentId)
+                                  : undefined
+                              }
+                              provider={providerFor(thread)}
+                              status={status}
+                            />
+                          </div>
+                        ))}
+                        {section.totalCount !== undefined &&
+                        section.totalCount > section.rows.length ? (
+                          <div className="flex justify-end pt-2.5">
+                            <Button
+                              size="compact"
+                              variant="ghost-muted"
+                              onClick={() => setDoneVisibleCount((count) => count + DONE_PAGE_SIZE)}
+                            >
+                              {overviewText("Show {count} more", {
+                                count: section.totalCount - section.rows.length,
+                              })}
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                    )
+                  ) : (
+                    <p className="px-1 py-3 text-xs text-muted-foreground">
+                      {text("No tasks in this group")}
+                    </p>
+                  )}
+                </section>
+              ))}
+          </div>
+        </div>
       </div>
     </SidebarInset>
   );

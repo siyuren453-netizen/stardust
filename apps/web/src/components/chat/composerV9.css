@@ -774,13 +774,16 @@ html:root[data-theme-id="stardust"].dark
   min-width: 36px;
   padding: 0;
   border-radius: 50%;
-  background: var(--v9-ac);
-  color: var(--v9-ac-fg);
-  box-shadow: none;
+  background: var(--glimmer-accent, var(--v9-ac));
+  color: var(--glimmer-accent-fg, var(--v9-ac-fg));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 8px -2px rgba(0, 0, 0, 0.24);
   transition:
     transform 150ms var(--v9-spring),
     filter 140ms ease,
-    opacity 120ms ease;
+    opacity 120ms ease,
+    box-shadow 140ms ease;
 }
 
 html:root[data-theme-id="stardust"]
@@ -830,7 +833,11 @@ html:root [data-context-handoff] {
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  transition: all 280ms var(--v9-spring);
+  transition:
+    background-color 180ms var(--v9-spring),
+    color 180ms var(--v9-spring),
+    transform 180ms var(--v9-spring),
+    box-shadow 180ms var(--v9-spring);
 }
 
 html:root [data-context-handoff]:hover {

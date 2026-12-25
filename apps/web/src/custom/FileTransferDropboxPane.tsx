@@ -10,7 +10,6 @@ import {
   SelectItem,
   SelectValue,
 } from "../components/ui/select";
-import { WorkspaceList } from "../components/shell/WorkspaceList";
 import { useUiText } from "../i18n/useUiText";
 import { cn } from "../lib/utils";
 import {
@@ -180,7 +179,7 @@ export function FileTransferDropboxPane({
       onDragLeave={handleZoneDragLeave("dropbox")}
       onDrop={handleZoneDrop("dropbox")}
       className={cn(
-        "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line) px-4.5 py-4 @min-[900px]/transfer:block @min-[900px]/transfer:border-l",
+        "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line)/65 px-5 py-4 @min-[900px]/transfer:block @min-[900px]/transfer:border-l",
         !dropboxPaneVisible && "hidden",
       )}
     >
@@ -209,26 +208,26 @@ export function FileTransferDropboxPane({
         <div
           data-dropbox-upload-zone=""
           className={cn(
-            "rounded-rail-item border border-dashed border-input transition-colors duration-120",
+            "rounded-2xl transition-colors duration-120 ring-1 ring-inset",
             draggingZone === "dropbox"
-              ? "bg-(--glimmer-lamp-ring) ring-1 ring-(--glimmer-lamp)"
-              : "bg-(--glimmer-seg) hover:bg-(--glimmer-seg-on)",
+              ? "bg-(--glimmer-lamp-ring) ring-(--glimmer-lamp)"
+              : "bg-(--glimmer-raise)/60 ring-(--glimmer-line)/80 hover:bg-(--glimmer-hover)",
           )}
         >
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-rail-item px-4 py-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-2xl px-4 py-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <span className="inline-grid size-7 shrink-0 place-items-center rounded-composer-control bg-foreground/6 text-muted-foreground">
-              <UploadIcon aria-hidden className="size-3.5" />
-            </span>
+            <UploadIcon aria-hidden className="size-4 shrink-0 text-(--glimmer-lamp-text)" />
             <span className="text-stardust-body text-muted-foreground">
               <strong className="font-medium text-foreground">
                 {t(isTouch ? "Upload title touch" : "Upload title")}
               </strong>
               {" · "}
-              {t(isTouch ? "Upload subtitle touch" : "Upload subtitle", { limit: maxLimitLabel })}
+              <span className="tabular-nums">
+                {t(isTouch ? "Upload subtitle touch" : "Upload subtitle", { limit: maxLimitLabel })}
+              </span>
             </span>
           </button>
         </div>
@@ -236,7 +235,7 @@ export function FileTransferDropboxPane({
         {/* Quick text snippet composer */}
         <div
           data-dropbox-text-composer=""
-          className="flex flex-col gap-2 rounded-rail-item border border-border/70 bg-(--glimmer-seg) p-2.5"
+          className="flex flex-col gap-2 rounded-2xl bg-(--glimmer-raise)/55 p-3 ring-1 ring-inset ring-(--glimmer-line)/75"
         >
           <Textarea
             ref={textInputRef}
@@ -285,9 +284,9 @@ export function FileTransferDropboxPane({
         <div className="mt-1">
           <div
             data-dropbox-list-toolbar=""
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2 mb-3"
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line)/55 pb-2"
           >
-            <p className="glimmer-num text-xs text-muted-foreground">
+            <p className="glimmer-num tabular-nums text-xs text-muted-foreground">
               {t("Retention policy", { days: retentionDays })}
             </p>
             <div className="flex items-center gap-1.5">
@@ -428,16 +427,18 @@ export function FileTransferDropboxPane({
                   kind === "text" ? item.kind === "text" : item.kind !== "text",
                 );
                 if (group.length === 0) return null;
+                const totalInKind = filtered.filter((item) =>
+                  kind === "text" ? item.kind === "text" : item.kind !== "text",
+                ).length;
                 return (
-                  <div key={kind} className="mb-3.5">
-                    <WorkspaceList
-                      title={kind === "text" ? text("Text snippets") : text("Installers and files")}
-                      count={
-                        filtered.filter((item) =>
-                          kind === "text" ? item.kind === "text" : item.kind !== "text",
-                        ).length
-                      }
-                    >
+                  <section key={kind} className="mb-5 min-w-0">
+                    <h3 className="mb-2 flex items-baseline gap-2 px-1 text-xs font-semibold text-muted-foreground">
+                      <span>
+                        {kind === "text" ? text("Text snippets") : text("Installers and files")}
+                      </span>
+                      <span className="tabular-nums font-normal">{totalInKind}</span>
+                    </h3>
+                    <div className="divide-y divide-(--glimmer-line)/50">
                       {group.map((item) => {
                         const isText = item.kind === "text";
                         const resolvedFullText = isText
@@ -477,7 +478,7 @@ export function FileTransferDropboxPane({
                         return (
                           <article
                             key={item.id}
-                            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5"
+                            className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-2.5 py-2.5 transition-colors duration-120 hover:bg-(--glimmer-hover)"
                           >
                             <Checkbox
                               aria-label={gt("Select {name}", { name: item.name })}
@@ -500,7 +501,7 @@ export function FileTransferDropboxPane({
                                 }
                               />
                             ) : (
-                              <span className="inline-grid size-8 shrink-0 place-items-center rounded-lg bg-(--glimmer-seg)">
+                              <span className="inline-flex size-5 shrink-0 items-center justify-center text-muted-foreground">
                                 {renderFileTypeIcon(item)}
                               </span>
                             )}
@@ -541,19 +542,22 @@ export function FileTransferDropboxPane({
                                 </p>
                               )}
 
-                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4 text-muted-foreground [&>*+*]:before:me-1.5 [&>*+*]:before:content-['·']">
-                                <span className="glimmer-num">
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-4 tabular-nums text-muted-foreground [&>*+*]:before:me-1.5 [&>*+*]:before:content-['·']">
+                                <span className="glimmer-num tabular-nums">
                                   {isText
                                     ? resolvedFullText !== undefined
                                       ? `${t("Text badge")} ${t("{count} chars", { count: resolvedFullText.length })}`
                                       : `${t("Text badge")} ${formatFileTransferBytes(item.textSizeBytes ?? item.sizeBytes)}`
                                     : formatFileTransferBytes(item.sizeBytes)}
                                 </span>
-                                {createdLabel ? <span>{createdLabel}</span> : null}
+                                {createdLabel ? (
+                                  <span className="tabular-nums">{createdLabel}</span>
+                                ) : null}
                                 <span>{sourceLabel}</span>
                                 {expiry.label ? (
                                   <span
                                     className={cn(
+                                      "tabular-nums",
                                       expiry.expired
                                         ? "text-(--glimmer-bad)"
                                         : expiry.soon
@@ -627,8 +631,8 @@ export function FileTransferDropboxPane({
                           </article>
                         );
                       })}
-                    </WorkspaceList>
-                  </div>
+                    </div>
+                  </section>
                 );
               })}
 

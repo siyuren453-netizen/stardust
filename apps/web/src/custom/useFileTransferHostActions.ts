@@ -107,7 +107,6 @@ export function useFileTransferHostActions({
   hostSort,
   hostRenderWindow,
   hostEntries,
-  hostRoots,
   items,
   dropboxVisibleLimit,
   setHostRenderWindow,
@@ -179,7 +178,6 @@ export function useFileTransferHostActions({
   | "hostSort"
   | "hostRenderWindow"
   | "hostEntries"
-  | "hostRoots"
   | "items"
   | "dropboxVisibleLimit"
   | "setHostRenderWindow"
@@ -789,14 +787,7 @@ export function useFileTransferHostActions({
   const effectiveVisibleHostLimit =
     hostRenderWindow.key === hostListKey ? hostRenderWindow.count : HOST_ENTRIES_INITIAL_LIMIT;
   const visibleHostEntries = hostEntries.slice(0, effectiveVisibleHostLimit);
-  const visibleBreadcrumbs = hostBreadcrumbs.filter(
-    (crumb, index) =>
-      index !== 0 ||
-      !/^[a-z]:[\\/]?$/i.test(crumb.name) ||
-      !hostRoots.some(
-        (root) => normalizePathForCompare(root.path) === normalizePathForCompare(crumb.path),
-      ),
-  );
+  const visibleBreadcrumbs = hostBreadcrumbs;
   const visibleDropboxItems =
     items.length > dropboxVisibleLimit ? items.slice(0, dropboxVisibleLimit) : items;
 

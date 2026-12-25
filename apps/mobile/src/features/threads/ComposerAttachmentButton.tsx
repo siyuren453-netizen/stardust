@@ -1,9 +1,9 @@
-import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { Keyboard, Pressable, View } from "react-native";
+import { Keyboard, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { GlimmerPressable } from "../../components/ui/GlimmerPressable";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import type { RecentPhotoItem } from "../../lib/recentPhotos";
 import { ComposerAttachmentSheet } from "./ComposerAttachmentSheet";
@@ -27,19 +27,23 @@ export function ComposerAttachmentButton(props: {
 
   return (
     <>
-      <Pressable
+      <GlimmerPressable
+        haptic="selection"
+        pressScale={0.93}
         accessibilityLabel={gt("Add attachment")}
         accessibilityRole="button"
         accessibilityState={{ disabled: props.disabled, expanded: sheetOpen }}
-        className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50 android:size-[48px]"
+        className="size-[44px] shrink-0 items-center justify-center rounded-full disabled:opacity-50 android:size-[48px]"
         disabled={props.disabled}
         onPress={() => {
           Keyboard.dismiss();
-          void Haptics.selectionAsync();
           setSheetOpen(true);
         }}
       >
-        <View className="size-9 items-center justify-center rounded-full bg-subtle">
+        <View
+          className="size-9 items-center justify-center rounded-full border border-border-subtle bg-subtle"
+          style={{ borderWidth: StyleSheet.hairlineWidth }}
+        >
           <SymbolView
             name="plus"
             size={plusIconSize}
@@ -48,7 +52,7 @@ export function ComposerAttachmentButton(props: {
             type="monochrome"
           />
         </View>
-      </Pressable>
+      </GlimmerPressable>
       <ComposerAttachmentSheet
         open={sheetOpen}
         supportsFiles={props.supportsFiles}

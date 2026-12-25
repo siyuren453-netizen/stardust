@@ -314,7 +314,7 @@ function SplitThreadPickerList({
           <span
             aria-hidden
             className={cn(
-              "mt-1.5 size-1.5 shrink-0 rounded-full",
+              "mt-1 h-2.5 w-[2.5px] shrink-0 rounded-full",
               statusDotClassName(choice.status),
             )}
           />
@@ -675,7 +675,7 @@ export function SplitPaneCard({
         inert={hidden}
         onPointerDownCapture={() => onFocusPane(group.id)}
         onFocusCapture={() => onFocusPane(group.id)}
-        className="@container relative flex min-h-0 flex-1 flex-col bg-background outline-none"
+        className="@container relative flex min-h-0 flex-1 flex-col bg-background outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <SplitPaneTabBarWithShells
           paneId={group.id}

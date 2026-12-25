@@ -4011,14 +4011,12 @@
   "7d49da3c635828ce": "La API del portapapeles no está disponible al copiar el plan.",
   "ef0e4fcee07194f4": "No se pudo copiar el plan al portapapeles.",
   "7e2c4488f8ea9b23": "No se pudo copiar el plan",
-  "153d830090848f92": "Se produjo un error al copiar.",
   "5469bba2f5569925": "Plan propuesto",
   "aa008ea6bf164d63": "La ruta del espacio de trabajo no está disponible",
   "b1c1e4712776088c": "Este hilo no tiene una ruta de espacio de trabajo en la que guardar.",
   "d201af23193100b9": "Introduce una ruta del espacio de trabajo",
   "042c9c88de8cd95c": "Plan guardado en el espacio de trabajo",
   "979cece449deec58": "No se pudo guardar el plan",
-  "6f04fb17a308322d": "Se produjo un error al guardar.",
   "f2c5bb584187afc0": "Plan",
   "22cb24de4fe3c298": "Acciones del plan",
   "efd9775f35548e44": "¡Copiado!",
@@ -12809,5 +12807,6 @@
   "fd47ebcfb8b5daf5": "Por estado",
   "5b9264438cf5dae2": "The preview could not be opened.",
   "3ab6691a024c5d4d": "Unknown error removing project.",
-  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?"
+  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?",
+  "876e7a8c229f3d07": "Desfijar"
 }

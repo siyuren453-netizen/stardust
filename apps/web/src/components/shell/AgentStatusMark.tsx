@@ -6,7 +6,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 export type AgentStatus = "running" | "waiting" | "error" | "unread" | "idle";
 
 const RING_CLASS: Record<Exclude<AgentStatus, "idle">, string> = {
-  running: "stroke-primary",
+  running: "stroke-(--glimmer-ok,var(--success))",
   waiting: "stroke-warning",
   error: "stroke-destructive",
   unread: "stroke-primary [stroke-dasharray:3_3.4]",
@@ -63,6 +63,9 @@ export function AgentStatusRing({ status }: { status: AgentStatus }) {
         isRunning && "rounded-full shadow-running",
       )}
     >
+      {isRunning ? (
+        <circle cx="11" cy="11" r="10.1" className="stroke-(--glimmer-ok,var(--success))/22" />
+      ) : null}
       <circle
         cx="11"
         cy="11"

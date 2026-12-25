@@ -697,12 +697,9 @@ export function ThreadSwarmBoardDrawer({
             aria-hidden
             className="relative inline-flex size-2 shrink-0 items-center justify-center"
           >
-            {!authBlocked && runningCount > 0 ? (
-              <span className="panoramic-dot-ping absolute inline-flex size-full rounded-full bg-success/75" />
-            ) : null}
             <span
               className={cn(
-                "relative inline-flex size-2 rounded-full",
+                "relative inline-flex h-2.5 w-[2.5px] rounded-full",
                 authBlocked
                   ? "bg-destructive"
                   : runningCount > 0
@@ -736,7 +733,7 @@ export function ThreadSwarmBoardDrawer({
         >
           <span
             aria-hidden
-            className="relative inline-flex size-2 shrink-0 rounded-full bg-destructive"
+            className="relative inline-flex h-2.5 w-[2.5px] shrink-0 rounded-full bg-destructive"
           />
           <span>{pollingBlocked ? t("Refresh board") : t("Swarm access unavailable")}</span>
         </button>
@@ -765,12 +762,9 @@ export function ThreadSwarmBoardDrawer({
                   aria-hidden
                   className="relative inline-flex size-2.5 shrink-0 items-center justify-center"
                 >
-                  {!authBlocked && drawerRunningCount > 0 ? (
-                    <span className="panoramic-dot-ping absolute inline-flex size-full rounded-full bg-success/75" />
-                  ) : null}
                   <span
                     className={cn(
-                      "relative inline-flex size-2.5 rounded-full",
+                      "relative inline-flex h-3 w-[2.5px] rounded-full",
                       authBlocked
                         ? "bg-destructive"
                         : drawerRunningCount > 0

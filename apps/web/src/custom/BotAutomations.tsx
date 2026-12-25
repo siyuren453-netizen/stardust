@@ -122,7 +122,7 @@ export function BotAutomations({
             <span
               aria-hidden
               className={cn(
-                "size-2 shrink-0 rounded-full",
+                "h-3 w-[2.5px] shrink-0 rounded-full",
                 task.enabled ? "bg-success" : "bg-muted-foreground/40",
               )}
             />

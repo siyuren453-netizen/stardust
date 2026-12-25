@@ -403,7 +403,11 @@ export function HeavyLoadQueueSettingsCard(props: HeavyLoadQueueSettingsCardProp
                       >
                         <View className="min-w-0 flex-1 gap-0.5">
                           <View className="flex-row items-center gap-1.5">
-                            <View className="size-2 shrink-0 rounded-full bg-primary" />
+                            <SymbolView
+                              name="bolt.circle"
+                              size={12}
+                              tintColorClassName="accent-primary"
+                            />
                             <AppText
                               textRole="caption"
                               numberOfLines={1}

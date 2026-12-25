@@ -156,7 +156,7 @@ export function GroupRoomParticipantList({
                 <span
                   aria-hidden
                   className={cn(
-                    "size-1.5 shrink-0 rounded-full",
+                    "h-2.5 w-[2.5px] shrink-0 rounded-full",
                     activeStatus?.kind === "running"
                       ? "bg-sidebar-running-dot"
                       : activeStatus?.kind === "error"

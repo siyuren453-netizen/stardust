@@ -2,6 +2,7 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
+import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -792,9 +793,11 @@ function CommandCodeText({
 function HighlightedCodeText({
   code,
   lines,
+  textColor,
 }: {
   readonly code: string;
   readonly lines: HighlightedLines | null;
+  readonly textColor?: string | undefined;
 }) {
   const highlighted = (lines ? withTokenStarts(lines) : undefined)?.flatMap((line, lineIndex) => {
     const separator = lineIndex > 0 ? "\n" : "";
@@ -811,9 +814,71 @@ function HighlightedCodeText({
     ];
   });
   return (
-    <Text selectable className="font-mono text-xs leading-normal text-foreground">
+    <Text
+      selectable
+      className="font-mono text-xs leading-normal text-foreground"
+      style={textColor ? { color: textColor } : undefined}
+    >
       {highlighted ?? code}
     </Text>
+  );
+}
+
+function ToolCallDetailBody(props: {
+  readonly call: NonNullable<ReturnType<typeof toolCallLines>>;
+  readonly isReplTool: boolean;
+  readonly textColor: string;
+  readonly mutedColor: string;
+}) {
+  const { call, isReplTool, textColor, mutedColor } = props;
+  const entries = [
+    call.command ? <CommandCodeText key="command" command={call.command} theme="dark" /> : null,
+    ...(call.args ?? []).map(([key, value]) => {
+      const language =
+        key === "html"
+          ? "html"
+          : key === "code" && isReplTool
+            ? "typescript"
+            : isJsonToolText(value)
+              ? "json"
+              : null;
+      return language ? (
+        <View key={key} className="mt-1">
+          <Text className="font-mono text-[11px] leading-normal" style={{ color: mutedColor }}>
+            {key}
+          </Text>
+          <ToolCodeText code={value} language={language} theme="dark" />
+        </View>
+      ) : (
+        `${key} ${value}`
+      );
+    }),
+    call.argsText,
+  ].filter((line) => Boolean(line));
+
+  return (
+    <>
+      {entries.map(
+        (line, index) =>
+          /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
+          "string" ? (
+            <Text
+              key={`${index}:${line}`}
+              selectable
+              className="font-mono text-xs leading-normal"
+              style={{ color: textColor }}
+            >
+              {isJsonToolText(line) ? (
+                <ToolCodeText code={line} language="json" theme="dark" />
+              ) : (
+                line
+              )}
+            </Text>
+          ) : (
+            line
+          ) /* oxlint-enable react/no-array-index-key */,
+      )}
+    </>
   );
 }
 
@@ -1034,11 +1099,27 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 ? gt("Output is no longer available.")
                 : gt("Loading output…")
               : null;
+  const fallbackTokens = getGlimmerDepthTokens(props.themeAppearance);
+  const codeCardBg = tokens.codeCardBg ?? fallbackTokens.codeCardBg;
+  const codeCardBorder = tokens.codeCardBorder ?? fallbackTokens.codeCardBorder;
+  const codeCardText = tokens.codeCardText ?? fallbackTokens.codeCardText;
+  const codeCardMuted = tokens.codeCardMuted ?? fallbackTokens.codeCardMuted;
+  const diffDelBg = tokens.diffDelBg ?? fallbackTokens.diffDelBg;
+  const diffDelText = tokens.diffDelText ?? fallbackTokens.diffDelText;
+  const isCodeTracePanel = !reasoning && !row.workEntry.questionAnswer;
   const exitLine =
     failedExitCode === null ? null : (
-      <Text className="mt-1.5 font-mono text-xs leading-normal text-danger-foreground">
-        exit {failedExitCode}
-      </Text>
+      <View
+        className="mt-2 self-start rounded-md px-2 py-0.5"
+        style={{ backgroundColor: diffDelBg }}
+      >
+        <Text
+          className="font-mono text-xs font-t3-semibold leading-normal"
+          style={[GLIMMER_TABULAR_NUM_STYLE, { color: diffDelText }]}
+        >
+          {`exit ${failedExitCode}`}
+        </Text>
+      </View>
     );
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry, undefined, messages);
   const previewText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, false, messages);
@@ -1352,11 +1433,24 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
           exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
           layout={WORK_LOG_LAYOUT_TRANSITION}
-          className="my-1 ml-3.5 py-1 pl-4"
-          style={{
-            borderLeftWidth: StyleSheet.hairlineWidth,
-            borderLeftColor: tokens.hairlineStrong,
-          }}
+          className={
+            isCodeTracePanel
+              ? "my-1.5 ml-3 overflow-hidden rounded-[14px] px-3 py-2.5"
+              : "my-1 ml-3.5 py-1 pl-4"
+          }
+          style={
+            isCodeTracePanel
+              ? {
+                  backgroundColor: codeCardBg,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: codeCardBorder,
+                  borderCurve: "continuous",
+                }
+              : {
+                  borderLeftWidth: StyleSheet.hairlineWidth,
+                  borderLeftColor: tokens.hairlineStrong,
+                }
+          }
         >
           {row.workEntry.questionAnswer ? (
             <QuestionAnswerHistory
@@ -1403,66 +1497,22 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 onPressSourcePath={props.onPressSourcePath}
               />
             ) : call ? (
-              [
-                call.command ? (
-                  <CommandCodeText
-                    key="command"
-                    command={call.command}
-                    theme={props.themeAppearance}
-                  />
-                ) : null,
-                ...(call.args ?? []).map(([key, value]) => {
-                  const language =
-                    key === "html"
-                      ? "html"
-                      : key === "code" &&
-                          shownItem.type === "dynamic_tool" &&
-                          isJavaScriptReplTool(shownItem.toolName)
-                        ? "typescript"
-                        : isJsonToolText(value)
-                          ? "json"
-                          : null;
-                  return language ? (
-                    <View key={key}>
-                      <Text className="font-mono text-xs leading-normal text-foreground-muted">
-                        {key}
-                      </Text>
-                      <ToolCodeText
-                        code={value}
-                        language={language}
-                        theme={props.themeAppearance}
-                      />
-                    </View>
-                  ) : (
-                    `${key} ${value}`
-                  );
-                }),
-                call.argsText,
-              ]
-                .filter((line) => Boolean(line))
-                .map(
-                  (line, index) =>
-                    /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
-                    "string" ? (
-                      <Text
-                        key={`${index}:${line}`}
-                        selectable
-                        className="font-mono text-xs leading-normal text-foreground"
-                      >
-                        {isJsonToolText(line) ? (
-                          <ToolCodeText code={line} language="json" theme={props.themeAppearance} />
-                        ) : (
-                          line
-                        )}
-                      </Text>
-                    ) : (
-                      line
-                    ) /* oxlint-enable react/no-array-index-key */,
-                )
+              <ToolCallDetailBody
+                call={call}
+                isReplTool={
+                  shownItem.type === "dynamic_tool" && isJavaScriptReplTool(shownItem.toolName)
+                }
+                textColor={codeCardText}
+                mutedColor={codeCardMuted}
+              />
             ) : fullDetail ? (
-              <Text selectable className="font-mono text-xs leading-normal text-foreground-muted">
+              <Text
+                selectable
+                className="font-mono text-xs leading-normal"
+                style={{ color: codeCardText }}
+              >
                 {isJsonToolText(fullDetail) ? (
-                  <ToolCodeText code={fullDetail} language="json" theme={props.themeAppearance} />
+                  <ToolCodeText code={fullDetail} language="json" theme="dark" />
                 ) : (
                   fullDetail
                 )}
@@ -1472,16 +1522,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               <Text
                 selectable
                 className={cn(
-                  "font-mono text-xs leading-normal text-foreground-muted",
+                  "font-mono text-xs leading-normal",
                   (!call || call.command || call.args || call.argsText) && "mt-1.5",
                 )}
+                style={{ color: codeCardMuted }}
               >
                 {isJsonToolText(fetchedOutput) ? (
-                  <ToolCodeText
-                    code={fetchedOutput}
-                    language="json"
-                    theme={props.themeAppearance}
-                  />
+                  <ToolCodeText code={fetchedOutput} language="json" theme="dark" />
                 ) : (
                   fetchedOutput
                 )}
@@ -1495,7 +1542,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 environmentId={props.environmentId}
                 threadId={row.projectedItem.sourceThreadId}
                 itemId={row.projectedItem.sourceItemId}
-                themeAppearance={props.themeAppearance}
+                themeAppearance="dark"
               />
               {exitLine}
             </>

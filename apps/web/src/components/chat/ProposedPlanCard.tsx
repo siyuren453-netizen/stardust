@@ -75,8 +75,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         stackedThreadToast({
           type: "error",
           title: gt("Could not copy plan"),
-          description:
-            error instanceof Error ? error.message : gt("An error occurred while copying."),
+          description: error instanceof Error ? error.message : gt("Try again."),
         }),
       );
     },
@@ -158,8 +157,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           stackedThreadToast({
             type: "error",
             title: gt("Could not save plan"),
-            description:
-              error instanceof Error ? error.message : gt("An error occurred while saving."),
+            description: error instanceof Error ? error.message : gt("Could not save. Try again."),
           }),
         );
       }
@@ -167,7 +165,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   };
 
   return (
-    <div className="rounded-2xl border border-border/80 bg-card/70 p-4 sm:p-5">
+    <div className="rounded-2xl bg-(--glimmer-raise)/60 p-4 ring-1 ring-inset ring-(--glimmer-line)/75 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <Badge variant="secondary">{gt("Plan", { $context: "badge, noun" })}</Badge>

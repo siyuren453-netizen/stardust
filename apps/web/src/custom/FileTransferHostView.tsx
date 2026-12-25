@@ -311,6 +311,7 @@ export function FileTransferHostView({
         className="@container/transfer relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent"
       >
         <PageTopBar
+          className="border-(--glimmer-line)/55 bg-transparent"
           title={t("File transfer")}
           tags={
             <WorkspaceTag>
@@ -433,7 +434,7 @@ export function FileTransferHostView({
                   {t("Tab host files")}
                 </h2>
                 {hostTotalCount > 0 && !hostListError ? (
-                  <span className="glimmer-num text-xs text-muted-foreground">
+                  <span className="glimmer-num tabular-nums text-xs text-muted-foreground">
                     {hostSkippedCount > 0
                       ? t("Host summary skipped", {
                           count: hostTotalCount,
@@ -652,10 +653,10 @@ export function FileTransferHostView({
                       aria-label={t("Recursive search")}
                       onClick={handleToggleRecursiveSearch}
                       className={cn(
-                        "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:self-auto",
+                        "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-lg px-2.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:self-auto",
                         hostRecursiveSearch
-                          ? "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) text-foreground"
-                          : "border-(--glimmer-line) bg-transparent text-muted-foreground hover:bg-(--glimmer-hover) hover:text-foreground",
+                          ? "bg-(--glimmer-pick-desk) text-foreground ring-(--glimmer-line-strong)"
+                          : "bg-transparent text-muted-foreground ring-(--glimmer-line)/80 hover:bg-(--glimmer-hover) hover:text-foreground",
                       )}
                     >
                       <FolderSearchIcon aria-hidden className="size-3.5" />

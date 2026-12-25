@@ -1506,7 +1506,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   statusText: { flexDirection: "row", alignItems: "center", gap: 6 },
-  statusDot: { width: 7, height: 7, borderRadius: 4 },
+  statusDot: { width: 3, height: 11, borderRadius: 1.5 },
   listHeaderWrap: { gap: 12 },
   groupTop: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -1537,7 +1537,7 @@ const styles = StyleSheet.create({
   row: { minHeight: 76, flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
   unreadSlot: { width: 12, paddingTop: 7 },
   selectionSlot: { width: 24, paddingTop: 2, alignItems: "center" },
-  unreadDot: { width: 8, height: 8, borderRadius: 4 },
+  unreadDot: { width: 3.5, height: 14, borderRadius: 2 },
   swipeActionsRow: { flexDirection: "row", alignItems: "stretch" },
   swipeActionButton: {
     width: 72,

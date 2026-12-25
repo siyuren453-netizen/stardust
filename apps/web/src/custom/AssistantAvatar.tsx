@@ -104,11 +104,11 @@ export function AssistantAvatar({
           aria-hidden
           data-bot-status={mood}
           className={cn(
-            "pointer-events-none absolute -right-0.5 -bottom-0.5 grid size-2.5 place-items-center rounded-full border border-current bg-background",
+            "pointer-events-none absolute -right-0.5 -bottom-0.5 grid h-2.5 w-2.5 place-items-center rounded-sm border border-current bg-background",
             statusTone,
           )}
         >
-          <span className="size-1 rounded-full bg-current" />
+          <span className="h-1 w-1 rounded-xs bg-current" />
         </span>
       ) : null}
     </span>

@@ -140,7 +140,84 @@ type HomeQuotaSourceProps = Pick<
   "visible" | "appearance" | "isRainyWindow" | "selectedEnvironmentId"
 >;
 
-function useHomeQuotaSource(props: HomeQuotaSourceProps) {
+export interface DualArcQuotaMetric {
+  readonly outerLabel: string;
+  readonly outerPercent: number | null;
+  readonly innerLabel: string;
+  readonly innerPercent: number | null;
+  readonly headlinePercent: number | null;
+  readonly poolSummary: string | null;
+  readonly activeProviderLabel: string | null;
+}
+
+export function deriveDualArcQuotaMetrics(overview: {
+  readonly cards: ReadonlyArray<ThreadQuotaProviderCard>;
+}): DualArcQuotaMetric {
+  const rings = selectHomeQuotaRings(overview.cards);
+  const validCards = overview.cards.filter((card) => card.headlinePercent !== null);
+  const pooledCard =
+    overview.cards.find((card) => card.codexPoolSummary !== undefined) ??
+    overview.cards.find((card) => card.accountCount > 1) ??
+    validCards[0] ??
+    overview.cards[0] ??
+    null;
+
+  let weeklyWindow: { label: string; percent: number } | null = null;
+  let sessionWindow: { label: string; percent: number } | null = null;
+  if (pooledCard) {
+    for (const win of [...pooledCard.primaryWindows, ...pooledCard.secondaryWindows]) {
+      if (win.percent === null) continue;
+      if (!weeklyWindow && (win.key.startsWith("weekly:") || /7d|week|周/iu.test(win.label))) {
+        weeklyWindow = { label: win.label, percent: win.percent };
+      } else if (
+        !sessionWindow &&
+        (win.key.startsWith("session:") || /5h|session|小时|会话/iu.test(win.label))
+      ) {
+        sessionWindow = { label: win.label, percent: win.percent };
+      }
+    }
+  }
+
+  let outerLabel = weeklyWindow?.label ?? rings[0]?.label ?? "7d";
+  let outerPercent: number | null = weeklyWindow?.percent ?? rings[0]?.percent ?? null;
+  let innerLabel = sessionWindow?.label ?? rings[1]?.label ?? "5h";
+  let innerPercent: number | null = sessionWindow?.percent ?? rings[1]?.percent ?? null;
+
+  if (outerPercent === null && innerPercent !== null) {
+    outerLabel = innerLabel;
+    outerPercent = innerPercent;
+    innerPercent = null;
+  }
+
+  const validPercents = [outerPercent, innerPercent].filter(
+    (value): value is number => value !== null,
+  );
+  const headlinePercent =
+    validPercents.length > 0
+      ? Math.min(...validPercents)
+      : (selectCompactHomeQuotaRing(rings)?.ring.percent ?? null);
+
+  let poolSummary: string | null = null;
+  if (pooledCard?.codexPoolSummary) {
+    const usable = pooledCard.codexPoolSummary.accounts.filter((a) => a.usable).length;
+    const total = pooledCard.codexPoolSummary.accounts.length;
+    poolSummary = `${usable}/${total}`;
+  } else if (pooledCard && pooledCard.accountCount > 1) {
+    poolSummary = `${pooledCard.usableCount}/${pooledCard.accountCount}`;
+  }
+
+  return {
+    outerLabel,
+    outerPercent,
+    innerLabel,
+    innerPercent,
+    headlinePercent,
+    poolSummary,
+    activeProviderLabel: pooledCard?.shortLabel ?? rings[0]?.label ?? null,
+  };
+}
+
+export function useHomeQuotaSource(props: HomeQuotaSourceProps) {
   const tPool = useCodexQuotaPoolText();
   const appActive = useAppActive();
   const nowMs = useNowMinuteMs(props.visible && appActive);
@@ -633,25 +710,15 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
   }
   if (props.compactAlert) {
     const compactChoice = selectCompactHomeQuotaRing(summaryRings);
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={[
-          label,
-          ...summaryRings.map((item) => `${item.label} ${item.percent}%`),
-        ].join(", ")}
-        disabled={openLimits === undefined}
-        onPress={() => {
-          void Haptics.selectionAsync().catch(() => undefined);
-          openLimits?.();
-        }}
-        className="min-h-[44px] shrink-0 flex-row items-center justify-end gap-1.5 active:opacity-70"
-      >
+    const alertContent = (
+      <>
         {compactChoice ? (
-          <View className="shrink-0 flex-row items-center gap-1">
+          <View className="shrink-0 flex-row items-center gap-1.5">
             <View
-              className="size-1.5 shrink-0 rounded-full"
               style={{
+                width: 3,
+                height: 10,
+                borderRadius: 1.5,
                 backgroundColor: resolveRingStrokeColor(compactChoice.ring, tokens),
               }}
             />
@@ -677,6 +744,29 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
           </RNText>
         )}
         <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+      </>
+    );
+    if (openLimits === undefined) {
+      return (
+        <View className="min-h-[44px] shrink-0 flex-row items-center justify-end gap-1.5">
+          {alertContent}
+        </View>
+      );
+    }
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[
+          label,
+          ...summaryRings.map((item) => `${item.label} ${item.percent}%`),
+        ].join(", ")}
+        onPress={() => {
+          void Haptics.selectionAsync().catch(() => undefined);
+          openLimits();
+        }}
+        className="min-h-[44px] shrink-0 flex-row items-center justify-end gap-1.5 active:opacity-70"
+      >
+        {alertContent}
       </Pressable>
     );
   }
@@ -699,8 +789,12 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
         summaryRings.map((item) => (
           <View key={item.id} className="shrink-0 flex-row items-center gap-1">
             <View
-              className="size-1.5 shrink-0 rounded-full"
-              style={{ backgroundColor: resolveRingStrokeColor(item, tokens) }}
+              style={{
+                width: 2.5,
+                height: 9,
+                borderRadius: 1.25,
+                backgroundColor: resolveRingStrokeColor(item, tokens),
+              }}
             />
             <RNText
               numberOfLines={1}

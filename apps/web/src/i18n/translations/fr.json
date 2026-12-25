@@ -4012,14 +4012,12 @@
   "7d49da3c635828ce": "L’API Presse-papiers n’est pas disponible pour copier le plan.",
   "ef0e4fcee07194f4": "Impossible de copier le plan dans le presse-papiers.",
   "7e2c4488f8ea9b23": "Impossible de copier le plan",
-  "153d830090848f92": "Une erreur s’est produite lors de la copie.",
   "5469bba2f5569925": "Plan proposé",
   "aa008ea6bf164d63": "Le chemin de l’espace de travail est indisponible",
   "b1c1e4712776088c": "Ce fil n’a pas de chemin d’espace de travail où enregistrer.",
   "d201af23193100b9": "Saisissez un chemin d’espace de travail",
   "042c9c88de8cd95c": "Plan enregistré dans l’espace de travail",
   "979cece449deec58": "Impossible d’enregistrer le plan",
-  "6f04fb17a308322d": "Une erreur s’est produite lors de l’enregistrement.",
   "f2c5bb584187afc0": "Plan",
   "22cb24de4fe3c298": "Actions du plan",
   "efd9775f35548e44": "Copié !",
@@ -12814,5 +12812,6 @@
   "fd47ebcfb8b5daf5": "Par statut",
   "5b9264438cf5dae2": "The preview could not be opened.",
   "3ab6691a024c5d4d": "Unknown error removing project.",
-  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?"
+  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?",
+  "876e7a8c229f3d07": "Désépingler"
 }

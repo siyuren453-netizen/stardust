@@ -9,9 +9,13 @@ import {
   type MobileThemeVariables,
 } from "../../../lib/mobileTheme";
 
-// A dark page swallows the native shadow, so the fill alone has to lift the pill off the page
-// and off the cards it floats over.
-function floatingContainerColor(colors: MobileThemeVariables, preferCardLight = false) {
+// A dark page swallows the native shadow, so the solid Material 3 fill has to lift the pill
+// cleanly off both the canvas and grouped cards without fake blur.
+function floatingContainerColor(
+  colors: MobileThemeVariables,
+  preferCardLight = false,
+  minDarkContrast = 1.25,
+) {
   const screen = colors["--color-screen"];
   const fill = flattenThemeColor(
     preferCardLight ? colors["--color-card"] : colors["--color-secondary"],
@@ -21,7 +25,7 @@ function floatingContainerColor(colors: MobileThemeVariables, preferCardLight = 
   return themeColorWithContrast(
     fill,
     [screen, flattenThemeColor(colors["--color-grouped-card"], screen)],
-    1.25,
+    minDarkContrast,
   );
 }
 
@@ -37,12 +41,15 @@ export function androidWorkspaceNavigationColors(
     themeId !== undefined && (isGlimmerPalette(themeId) || isDesktopSkinMobileThemeId(themeId));
   const header = flattenThemeColor(colors["--color-header"], screen);
   const cardSurface = flattenThemeColor(colors["--color-card"], screen);
+  const glimmerDockSurface = dark
+    ? themeColorWithContrast(cardSurface, [screen], 1.15)
+    : cardSurface;
   const containerColor = isGlimmerTheme
     ? rail
       ? flattenThemeColor(colors["--color-drawer"], screen)
       : floating
-        ? floatingContainerColor(colors, true)
-        : cardSurface
+        ? floatingContainerColor(colors, true, 1.32)
+        : glimmerDockSurface
     : rail
       ? header
       : floating
@@ -53,7 +60,11 @@ export function androidWorkspaceNavigationColors(
     floating && dark
       ? containerColor
       : flattenThemeColor(colors["--color-thread-selected"], containerColor);
-  const indicatorColor = themeColorWithContrast(indicatorBase, containerColor, 1.5);
+  const indicatorColor = themeColorWithContrast(
+    indicatorBase,
+    containerColor,
+    isGlimmerTheme ? 1.6 : 1.5,
+  );
   return {
     containerColor,
     indicatorColor,

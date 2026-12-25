@@ -48,12 +48,15 @@ export function GuardStatus({ c, data, state }: Controls) {
           <span className="grid min-w-0 gap-1 text-xs wrap-anywhere">
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 font-medium">
               {multi && <span>{text("Slot {id}", { id: s.id })}</span>}
-              <span className={"inline-flex items-center gap-1.5 " + tone}>
-                <span className="size-1.5 rounded-full bg-current" />
+              <span className={"inline-flex items-center font-semibold " + tone}>
                 {display.label}
               </span>
-              {display.time && <span className="text-muted-foreground">{display.time}</span>}
-              {display.expiry && <span className="text-(--glimmer-warn)">{display.expiry}</span>}
+              {display.time && (
+                <span className="tabular-nums text-muted-foreground">{display.time}</span>
+              )}
+              {display.expiry && (
+                <span className="tabular-nums text-(--glimmer-warn)">{display.expiry}</span>
+              )}
               {!stale && !!s.browserGrants?.length && (
                 <span className="text-(--glimmer-warn)">{text("Check permissions")}</span>
               )}
@@ -103,7 +106,7 @@ export function GuardStatus({ c, data, state }: Controls) {
           />
         </button>
         {open ? (
-          <div className="space-y-4 border-t border-border/60 bg-muted/20 p-4 @lg/guard:p-5">
+          <div className="space-y-4 border-t border-(--glimmer-line)/50 bg-(--glimmer-seg)/45 p-4 @lg/guard:p-5">
             <Pairs rows={slotDetails(s, stale)} />
             <div className="flex flex-wrap gap-2">
               <Button
@@ -162,7 +165,7 @@ export function GuardStatus({ c, data, state }: Controls) {
             {text("Refresh checks")}
           </Button>
         </div>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 bg-muted/10 px-4 py-2 text-sm @lg/guard:px-5">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 bg-(--glimmer-seg)/35 px-4 py-2 text-sm @lg/guard:px-5">
           <strong
             role="status"
             className={summary.ok ? "text-(--glimmer-ok-text)" : "text-(--glimmer-warn)"}
@@ -170,7 +173,7 @@ export function GuardStatus({ c, data, state }: Controls) {
             {summary.text}
           </strong>
           {!state.statusStale ? (
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs tabular-nums text-muted-foreground">
               {[
                 data.gateway ? text("Gateway online") : text("Gateway offline"),
                 online === 1
@@ -188,7 +191,7 @@ export function GuardStatus({ c, data, state }: Controls) {
           </p>
         ) : null}
         {multi && guard?.slots[0] && !stale && (
-          <div className="flex items-center justify-between bg-muted/15 px-4 py-2 text-xs text-muted-foreground @lg/guard:px-5">
+          <div className="flex items-center justify-between bg-(--glimmer-seg)/40 px-4 py-2 text-xs tabular-nums text-muted-foreground @lg/guard:px-5">
             <span>
               {guard.blocked == null
                 ? text("Blocked count unknown")
@@ -262,7 +265,7 @@ function GuardLogs({ state, c }: Pick<Controls, "state" | "c">) {
       )}
       {state.logs.length ? (
         <table className="w-full table-fixed text-left text-xs tabular-nums">
-          <thead className="border-b text-muted-foreground">
+          <thead className="border-b border-(--glimmer-line)/65 text-muted-foreground">
             <tr className="[&>th]:pb-2 [&>th]:font-normal">
               <th className="w-16 @lg/guard:w-28">{text("Time")}</th>
               {showSlot && <th className="w-10">{text("Slot")}</th>}
@@ -275,7 +278,7 @@ function GuardLogs({ state, c }: Pick<Controls, "state" | "c">) {
               {showTime && <th className="w-16 text-right @lg/guard:w-24">{text("Duration")}</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-border/60">
+          <tbody className="divide-y divide-(--glimmer-line)/45">
             {state.logs.map((log, index) => {
               const blocked =
                 state.channel === "blocked" || log.result === "block" || log.result === "blocked";

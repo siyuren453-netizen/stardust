@@ -39,7 +39,7 @@ const PET_ZH_CN = {
   "Bubble handoff": "{name}来当班！",
   "Bubble approval": "等你确认一下~",
   "Bubble celebrate": "大功告成！",
-  "Bubble error": "呜，出错啦…",
+  "Bubble error": "任务遇到异常，点开会话查看。",
 
   // Poke reactions (1..4+)
   "Bubble poke 1 fox": "呜咿？找我呀~",
@@ -85,7 +85,7 @@ const PET_EN_OVERRIDES: Partial<Record<PetCopyKey, string>> = {
   "Bubble handoff": "{name} on duty!",
   "Bubble approval": "Needs your input!",
   "Bubble celebrate": "All done!",
-  "Bubble error": "Oops, hit a snag...",
+  "Bubble error": "Task hit an error. Open the thread to check.",
   "Bubble poke 1 fox": "Yip! Need a hand?",
   "Bubble poke 1 cat": "Meow? Calling me?",
   "Bubble poke 1 owl": "Hoo? What is up?",

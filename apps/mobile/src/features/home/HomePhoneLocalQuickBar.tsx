@@ -1,10 +1,10 @@
-import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useSyncExternalStore } from "react";
-import { Pressable, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
+import { GlimmerPressable } from "../../components/ui/GlimmerPressable";
 import {
   getPhoneControlBridgeStatus,
   subscribePhoneControlBridgeStatus,
@@ -17,13 +17,16 @@ import {
   getLocalProvidersSnapshot,
   subscribeLocalProviders,
 } from "../../custom/phoneLocal/phoneLocalDb";
-import { cn } from "../../lib/cn";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 
 export function HomePhoneLocalQuickBar(props: {
   readonly onOpenSetup: () => void;
   readonly onStartLocalChat?: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const tokens = useGlimmerDepthTokens();
+  const fallback = getGlimmerDepthTokens(tokens.isDark ? "dark" : "light");
   const settings = useSyncExternalStore(
     subscribePhoneControlSettings,
     getPhoneControlSettings,
@@ -60,38 +63,40 @@ export function HomePhoneLocalQuickBar(props: {
             ? gt("{count} local provider(s) · Waiting for PC", { count: readyProviderCount })
             : gt("{count} local provider(s) · No PC needed", { count: readyProviderCount });
 
-  const dotClass = settings.emergencyStopped
-    ? "bg-danger-foreground"
+  const iconTint = settings.emergencyStopped
+    ? (tokens.bad ?? fallback.bad)
     : localReady || remoteConnected
-      ? "bg-adaptive-emerald-600-400"
-      : "bg-foreground-muted";
+      ? (tokens.ok ?? fallback.ok)
+      : (tokens.t2 ?? fallback.t2);
 
   const startChat = hasConfiguredModels ? props.onStartLocalChat : undefined;
   const canStartLocalChat = startChat !== undefined;
 
   return (
-    <View className="mt-3 rounded-[16px] bg-card px-4 py-3">
+    <View
+      className="mt-3 rounded-[20px] px-4 py-3"
+      style={{
+        backgroundColor: tokens.silkCardBg ?? fallback.silkCardBg,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: tokens.silkCardBorder ?? fallback.silkCardBorder,
+        borderCurve: "continuous",
+      }}
+    >
       <View className="flex-row flex-wrap items-center gap-2.5">
-        <Pressable
+        <GlimmerPressable
+          haptic="selection"
           accessibilityRole="button"
           accessibilityLabel={gt("On-Device & Phone Control")}
           accessibilityValue={{ text: subtitle }}
-          onPress={() => {
-            void Haptics.selectionAsync().catch(() => undefined);
-            props.onOpenSetup();
-          }}
-          className="min-h-[48px] basis-48 grow shrink flex-row items-center gap-2.5 active:opacity-75"
+          onPress={props.onOpenSetup}
+          containerStyle={{ flexGrow: 1, flexShrink: 1, flexBasis: 192 }}
+          className="min-h-[48px] flex-row items-center gap-2.5"
         >
-          <View className="size-8 shrink-0 items-center justify-center rounded-[10px] bg-subtle">
-            <SymbolView name="iphone" size={18} tintColorClassName="accent-icon-muted" />
-          </View>
+          <SymbolView name="iphone" size={20} tintColor={iconTint} />
           <View className="min-w-0 flex-1 gap-0.5">
-            <View className="flex-row items-center gap-1.5">
-              <View className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
-              <AppText className="min-w-0 shrink text-sm font-t3-medium text-foreground">
-                {gt("On-Device & Phone Control")}
-              </AppText>
-            </View>
+            <AppText className="min-w-0 shrink text-sm font-t3-medium text-foreground">
+              {gt("On-Device & Phone Control")}
+            </AppText>
             <AppText textRole="caption" className="text-foreground-muted">
               {subtitle}
             </AppText>
@@ -99,22 +104,20 @@ export function HomePhoneLocalQuickBar(props: {
           {!canStartLocalChat ? (
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
           ) : null}
-        </Pressable>
+        </GlimmerPressable>
 
         {canStartLocalChat ? (
-          <Pressable
+          <GlimmerPressable
+            haptic="selection"
             accessibilityRole="button"
             accessibilityLabel={gt("Chat locally")}
-            onPress={() => {
-              void Haptics.selectionAsync().catch(() => undefined);
-              props.onStartLocalChat?.();
-            }}
-            className="min-h-[44px] max-w-full items-center justify-center rounded-[12px] bg-primary/10 px-3 py-1.5 active:opacity-80"
+            onPress={() => props.onStartLocalChat?.()}
+            className="min-h-[44px] max-w-full items-center justify-center rounded-full bg-primary/12 px-3.5 py-1.5"
           >
             <AppText className="text-center text-sm font-t3-medium text-primary-text">
               {gt("Chat locally")}
             </AppText>
-          </Pressable>
+          </GlimmerPressable>
         ) : null}
       </View>
     </View>

@@ -84,8 +84,16 @@ export function StardustOrbitMeter({
   return (
     <section data-usage-orbit-meter data-lv9="v4-orbit-compare-box">
       <div data-lv9="holo-scene">
-        <div data-lv9="holo-card" data-flipped={flipped || undefined} onClick={toggleFlip}>
+        <div data-lv9="holo-card" data-flipped={flipped || undefined}>
           <div data-lv9="holo-face liquid-front" aria-hidden={flipped || undefined}>
+            {!flipped ? (
+              <button
+                type="button"
+                aria-label={qt("View account quotas")}
+                onClick={toggleFlip}
+                className="absolute inset-0 z-10 cursor-pointer rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            ) : null}
             <div data-lv9="liquid-specular" aria-hidden="true" />
             <div data-lv9="holo-row">
               <span data-lv9="badge ac">{qt("Average remaining quota")}</span>

@@ -266,11 +266,16 @@ export function HomeRouteScreen() {
       selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
     );
   };
-  const handleOpenFileTransfer = () =>
+  const handleOpenFileTransfer = () => {
+    if (workspace !== null && primaryTabs.includes("fileTransfer")) {
+      selectTab("fileTransfer");
+      return;
+    }
     navigation.navigate(
       "FileTransfer",
       selectedEnvironmentId ? { environmentId: String(selectedEnvironmentId) } : undefined,
     );
+  };
   const handleOpenPhoneLocalControl = () => pushSettings(navigation, "SettingsPhoneLocalControl");
   const handleStartPhoneLocalChat = () => {
     void preparePhoneLocalChatReady({
@@ -346,6 +351,7 @@ export function HomeRouteScreen() {
             pushSettings(navigation, "SettingsUsage", { tab: "limits", environmentId });
           }
         }}
+        onOpenFileTransfer={handleOpenFileTransfer}
         onOpenAssistants={handleOpenAssistants}
         onOpenPhoneLocalControl={handleOpenPhoneLocalControl}
         onStartPhoneLocalChat={handleStartPhoneLocalChat}

@@ -853,9 +853,9 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 }
 
 [data-ctv9-root] [data-ctv9="beui-insight-dot"] {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  width: 2.5px;
+  height: 11px;
+  border-radius: 999px;
   background: var(--ok);
   flex-shrink: 0;
 }
@@ -967,13 +967,14 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   display: block;
   width: 12px;
   height: 12px;
-  border-radius: 50%;
-  transition: transform calc(180ms * var(--motion-scale)) var(--spring);
+  border-radius: 3px;
+  transition: opacity calc(160ms * var(--motion-scale)) ease;
 }
 
 [data-ctv9-root] [data-ctv9="hm-dot"]:hover::before,
 [data-ctv9-root] [data-ctv9="hm-dot"]:focus-visible::before {
-  transform: scale(1.32);
+  outline: 1.5px solid var(--ac);
+  outline-offset: 1px;
 }
 
 [data-ctv9-root] [data-ctv9="hm-dot"]:focus-visible {

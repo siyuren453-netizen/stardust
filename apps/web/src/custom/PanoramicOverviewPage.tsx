@@ -156,7 +156,7 @@ function TallyFilterButton({
       data-kpi-filter={filterKey}
       data-kpi-tone={tone}
       onClick={onClick}
-      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs whitespace-nowrap text-muted-foreground hover:bg-foreground/5 hover:text-foreground focus-visible:outline-ring aria-pressed:bg-(--glimmer-accent-soft) aria-pressed:font-medium aria-pressed:text-(--glimmer-lamp-text)"
+      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-(--glimmer-accent-soft) aria-pressed:font-medium aria-pressed:text-(--glimmer-lamp-text)"
     >
       {label}
       <span

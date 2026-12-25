@@ -4012,14 +4012,12 @@
   "7d49da3c635828ce": "A API da área de transferência não está disponível ao copiar o plano.",
   "ef0e4fcee07194f4": "Falha ao copiar o plano para a área de transferência.",
   "7e2c4488f8ea9b23": "Não foi possível copiar o plano",
-  "153d830090848f92": "Ocorreu um erro ao copiar.",
   "5469bba2f5569925": "Plano proposto",
   "aa008ea6bf164d63": "O caminho do workspace não está disponível",
   "b1c1e4712776088c": "Esta thread não tem um caminho de workspace onde salvar.",
   "d201af23193100b9": "Informe um caminho do workspace",
   "042c9c88de8cd95c": "Plano salvo no workspace",
   "979cece449deec58": "Não foi possível salvar o plano",
-  "6f04fb17a308322d": "Ocorreu um erro ao salvar.",
   "f2c5bb584187afc0": "Plano",
   "22cb24de4fe3c298": "Ações do plano",
   "efd9775f35548e44": "Copiado!",
@@ -12814,5 +12812,6 @@
   "fd47ebcfb8b5daf5": "Por status",
   "5b9264438cf5dae2": "The preview could not be opened.",
   "3ab6691a024c5d4d": "Unknown error removing project.",
-  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?"
+  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?",
+  "876e7a8c229f3d07": "Desafixar"
 }

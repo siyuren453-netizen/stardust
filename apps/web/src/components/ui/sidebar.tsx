@@ -40,6 +40,9 @@ type SidebarContextProps = {
   state: ResponsiveSidebarState;
   open: boolean;
   setOpen: (open: boolean) => void;
+  pinned: boolean;
+  setPinned: (pinned: boolean) => void;
+  togglePinned: () => void;
   openMobile: boolean;
   mobileSheetMounted: boolean;
   setMobileSheetMounted: (mounted: boolean) => void;
@@ -145,13 +148,28 @@ function moveFocusOutOfCollapsingSidebar() {
 interface SidebarOpenState {
   readonly open: boolean;
   readonly openMobile: boolean;
+  readonly pinned: boolean;
 }
 
 /** Per-provider open state, kept outside React so shortcuts can toggle it at event time. */
-function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undefined) {
+function createSidebarOpenStore(
+  defaultOpen: boolean,
+  storageKey: string | undefined,
+  defaultPinned: boolean,
+  pinStorageKey: string | undefined,
+) {
+  const initialPinned = pinStorageKey
+    ? (readStoredSidebarOpen(pinStorageKey) ?? defaultPinned)
+    : defaultPinned;
+  const initialOpen = pinStorageKey
+    ? initialPinned
+      ? (readStoredSidebarOpen(storageKey) ?? true)
+      : false
+    : (readStoredSidebarOpen(storageKey) ?? defaultOpen);
   let state: SidebarOpenState = {
-    open: readStoredSidebarOpen(storageKey) ?? defaultOpen,
+    open: initialOpen,
     openMobile: false,
+    pinned: initialPinned,
   };
   const listeners = new Set<() => void>();
   const collapseListeners = new Set<() => void>();
@@ -171,7 +189,29 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
       if (!isMobileViewport()) announceSidebarVisibility(open);
       publish({ ...state, open });
     }
-    if (storageKey) writeLocalStorageValue(storageKey, open, defaultOpen, Schema.Boolean);
+    if (storageKey && (!pinStorageKey || state.pinned)) {
+      writeLocalStorageValue(storageKey, open, defaultOpen, Schema.Boolean);
+    }
+  };
+  const setPinned = (pinned: boolean) => {
+    const nextOpen = pinned ? true : state.open;
+    if (pinned !== state.pinned || nextOpen !== state.open) {
+      if (nextOpen !== state.open && !isMobileViewport()) {
+        announceSidebarVisibility(nextOpen);
+      }
+      publish({ ...state, pinned, open: nextOpen });
+    }
+    if (pinStorageKey) {
+      writeLocalStorageValue(pinStorageKey, pinned, defaultPinned, Schema.Boolean);
+    }
+    if (storageKey) {
+      writeLocalStorageValue(
+        storageKey,
+        pinned ? nextOpen : defaultOpen,
+        defaultOpen,
+        Schema.Boolean,
+      );
+    }
   };
   const setOpenMobile = (openMobile: boolean) => {
     if (openMobile !== state.openMobile) publish({ ...state, openMobile });
@@ -185,6 +225,8 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     },
     getSnapshot: () => state,
     setOpen,
+    setPinned,
+    togglePinned: () => setPinned(!state.pinned),
     setOpenMobile,
     toggle: () => (isMobileViewport() ? setOpenMobile(!state.openMobile) : setOpen(!state.open)),
     onCollapse: (listener: () => void) => {
@@ -198,25 +240,32 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
 
 function SidebarProvider({
   defaultOpen = true,
+  defaultPinned = true,
   suspended = false,
   allowMobileSheetWhenSuspended = false,
   onResume,
   storageKey,
+  pinStorageKey,
   className,
   style,
   children,
   ...props
 }: React.ComponentProps<"div"> & {
   defaultOpen?: boolean;
+  defaultPinned?: boolean;
   suspended?: boolean;
   allowMobileSheetWhenSuspended?: boolean;
   onResume?: () => void;
   storageKey?: string;
+  pinStorageKey?: string;
 }) {
   const isMobile = useMediaQuery(SIDEBAR_MOBILE_QUERY);
-  const [store] = React.useState(() => createSidebarOpenStore(defaultOpen, storageKey));
+  const [store] = React.useState(() =>
+    createSidebarOpenStore(defaultOpen, storageKey, defaultPinned, pinStorageKey),
+  );
   const stored = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const open = !suspended && stored.open;
+  const pinned = stored.pinned;
   const openMobile = (!suspended || allowMobileSheetWhenSuspended) && stored.openMobile;
   const [mobileSheetMounted, setMobileSheetMounted] = React.useState(false);
   if (openMobile && !mobileSheetMounted) {
@@ -228,14 +277,18 @@ function SidebarProvider({
   }
 
   const state = resolveSidebarState({ isMobile, open, openMobile });
+  const presentation = !isMobile && !pinned ? "floating" : "docked";
 
   const contextValue: SidebarContextProps = {
     isMobile,
     open,
+    pinned,
     openMobile,
     mobileSheetMounted,
     setMobileSheetMounted,
     setOpen: store.setOpen,
+    setPinned: store.setPinned,
+    togglePinned: store.togglePinned,
     setOpenMobile: store.setOpenMobile,
     state,
     suspended,
@@ -270,6 +323,8 @@ function SidebarProvider({
           SIDEBAR_TITLEBAR_CONTROL_SIZE,
           className,
         )}
+        data-sidebar-pinned={pinned ? "true" : "false"}
+        data-sidebar-presentation={presentation}
         data-sidebar-state={state}
         data-slot="sidebar-wrapper"
         style={
@@ -327,8 +382,16 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none";
   resizable?: boolean | SidebarResizableOptions;
 }) {
-  const { isMobile, state, openMobile, setOpenMobile, setMobileSheetMounted, suspended } =
-    useSidebar();
+  const {
+    isMobile,
+    state,
+    pinned,
+    setOpen,
+    openMobile,
+    setOpenMobile,
+    setMobileSheetMounted,
+    suspended,
+  } = useSidebar();
   const gt = useGT();
   // Not usePanelAnimationSettings: its navigation suppression would snap the sheet shut mid-exit when an item navigates.
   const panelAnimationDurationMs = useClientSettings(
@@ -337,8 +400,13 @@ function Sidebar({
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const panelAnimationsActive = panelAnimationDurationMs > 0 && !prefersReducedMotion;
   const offcanvasCollapsed = !isMobile && collapsible === "offcanvas" && state === "collapsed";
+  const isFloatingDrawer = !isMobile && collapsible === "offcanvas" && !pinned;
 
-  const resolvedResizable = resolveSidebarResizable({ collapsible, isMobile, resizable });
+  const resolvedResizable = resolveSidebarResizable({
+    collapsible,
+    isMobile: isMobile || isFloatingDrawer,
+    resizable,
+  });
   const instanceContextValue: SidebarInstanceContextProps = { side, resizable: resolvedResizable };
 
   if (collapsible === "none") {
@@ -411,10 +479,19 @@ function Sidebar({
 
   return (
     <SidebarInstanceContext value={instanceContextValue}>
+      {isFloatingDrawer && state === "expanded" ? (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-39 bg-black/14 transition-opacity duration-150 dark:bg-black/32 motion-reduce:transition-none [-webkit-app-region:no-drag]"
+          data-slot="sidebar-floating-backdrop"
+          onClick={() => setOpen(false)}
+        />
+      ) : null}
       <div
         className="group peer hidden text-sidebar-foreground md:block"
         data-collapsible={state === "collapsed" ? collapsible : ""}
         data-collapsible-mode={collapsible}
+        data-floating-drawer={isFloatingDrawer ? "true" : undefined}
         inert={offcanvasCollapsed}
         data-side={side}
         data-slot="sidebar"
@@ -423,7 +500,8 @@ function Sidebar({
       >
         <div
           className={cn(
-            "relative w-(--sidebar-width) bg-transparent",
+            "relative bg-transparent",
+            isFloatingDrawer ? "w-0" : "w-(--sidebar-width)",
             "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             "[[data-utility-sidebar-hidden=true]_&]:transition-none!",
             "group-data-[collapsible=offcanvas]:w-0",
@@ -436,22 +514,34 @@ function Sidebar({
         />
         <div
           className={cn(
-            "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) md:flex",
-            "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
+            "fixed inset-y-0 hidden h-svh w-(--sidebar-width) md:flex",
+            isFloatingDrawer ? "z-45" : "z-10",
+            isFloatingDrawer
+              ? "transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
+              : "[[data-panel-animations=true]_&]:transition-[left,right,width] [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
             "[[data-utility-sidebar-hidden=true]_&]:transition-none! [[data-utility-sidebar-hidden=true]_&]:invisible [[data-utility-sidebar-hidden=true]_&]:pointer-events-none",
             side === "left"
-              ? "left-0 [[data-has-activity-rail=true]_&]:left-12 group-data-[collapsible=offcanvas]:z-0 group-data-[collapsible=offcanvas]:pointer-events-none group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] [[data-has-activity-rail=true]_[data-collapsible=offcanvas]_&]:left-[calc(var(--sidebar-width)*-1)] [[data-has-activity-rail=true]:not([data-sidebar-drag-state=expanded])_[data-collapsible=offcanvas]_&]:invisible"
+              ? isFloatingDrawer
+                ? "left-0 p-2.5 group-data-[collapsible=offcanvas]:pointer-events-none group-data-[collapsible=offcanvas]:-translate-x-[calc(100%+16px)] group-data-[collapsible=offcanvas]:opacity-0"
+                : "left-0 [[data-has-activity-rail=true]_&]:left-12 group-data-[collapsible=offcanvas]:z-0 group-data-[collapsible=offcanvas]:pointer-events-none group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] [[data-has-activity-rail=true]_[data-collapsible=offcanvas]_&]:left-[calc(var(--sidebar-width)*-1)] [[data-has-activity-rail=true]:not([data-sidebar-drag-state=expanded])_[data-collapsible=offcanvas]_&]:invisible"
               : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
-            variant === "floating" || variant === "inset"
-              ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
-              : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
+            !isFloatingDrawer &&
+              (variant === "floating" || variant === "inset"
+                ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
+                : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l"),
             className,
           )}
+          data-floating-drawer={isFloatingDrawer ? "true" : undefined}
           data-slot="sidebar-container"
           {...props}
         >
           <div
-            className="flex h-full w-full flex-col bg-sidebar surface-grain group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
+            className={cn(
+              "flex h-full w-full flex-col bg-sidebar surface-grain",
+              isFloatingDrawer && "overflow-hidden rounded-[18px]",
+              "group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5",
+            )}
+            data-floating-drawer={isFloatingDrawer ? "true" : undefined}
             data-sidebar="sidebar"
             data-slot="sidebar-inner"
           >
@@ -460,6 +550,7 @@ function Sidebar({
         </div>
       </div>
       {!suspended &&
+        pinned &&
         offcanvasCollapsed &&
         side === "left" &&
         resolvedResizable?.collapseOnResize && <SidebarRestoreHandle options={resolvedResizable} />}

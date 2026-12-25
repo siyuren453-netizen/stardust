@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import { CircleAlertIcon } from "lucide-react";
 import { cn } from "../lib/utils";
 import { formatFileTransferBytes } from "./fileTransferClient";
 import { useFileTransferText } from "./i18n/fileTransferText";
@@ -38,7 +39,7 @@ function ActiveTransferBar({
     <div className="grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2.5 py-1.5 text-stardust-body leading-4.5">
       <span aria-hidden className="inline-grid h-[18px] w-[14px] place-items-center">
         {isError ? (
-          <span className="size-[7px] rounded-full bg-(--glimmer-bad)" />
+          <CircleAlertIcon className="size-3.5 text-(--glimmer-bad)" />
         ) : (
           <span className="glimmer-lamp" />
         )}
@@ -52,7 +53,7 @@ function ActiveTransferBar({
       <div className="flex shrink-0 items-center gap-2">
         <span
           className={cn(
-            "glimmer-num text-xs font-medium whitespace-nowrap",
+            "glimmer-num tabular-nums text-xs font-medium whitespace-nowrap",
             isError ? "text-(--glimmer-bad)" : "text-(--glimmer-lamp-text)",
           )}
         >

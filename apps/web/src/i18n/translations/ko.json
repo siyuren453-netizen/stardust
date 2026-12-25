@@ -4003,14 +4003,12 @@
   "7d49da3c635828ce": "계획을 복사하는 중 클립보드 API를 사용할 수 없습니다.",
   "ef0e4fcee07194f4": "계획을 클립보드에 복사하지 못했습니다.",
   "7e2c4488f8ea9b23": "계획을 복사할 수 없습니다",
-  "153d830090848f92": "복사하는 중 오류가 발생했습니다.",
   "5469bba2f5569925": "제안된 계획",
   "aa008ea6bf164d63": "작업 영역 경로를 사용할 수 없습니다",
   "b1c1e4712776088c": "이 스레드에는 저장할 작업 영역 경로가 없습니다.",
   "d201af23193100b9": "작업 영역 경로를 입력하세요",
   "042c9c88de8cd95c": "계획을 작업 영역에 저장함",
   "979cece449deec58": "계획을 저장할 수 없습니다",
-  "6f04fb17a308322d": "저장하는 중 오류가 발생했습니다.",
   "f2c5bb584187afc0": "계획",
   "22cb24de4fe3c298": "계획 작업",
   "efd9775f35548e44": "복사됨!",
@@ -12747,5 +12745,6 @@
   "fd47ebcfb8b5daf5": "상태별",
   "5b9264438cf5dae2": "The preview could not be opened.",
   "3ab6691a024c5d4d": "Unknown error removing project.",
-  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?"
+  "52885bf84ff35cec": "Archive {count, plural, one {{count} thread} other {{count} threads}}?",
+  "876e7a8c229f3d07": "고정 해제"
 }

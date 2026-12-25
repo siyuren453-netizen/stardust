@@ -245,7 +245,6 @@ const chinese = {
   "Update the environment to enable assistant settings and new conversations.":
     "更新此环境后即可编辑助手设置和新开对话。",
   Save: "保存",
-  "Hi, I'm {name}. Here's what I can help with: {role}": "你好，我是{name}。我会负责{role}。",
   Running: "运行中",
   Waiting: "待确认",
   Error: "报错",

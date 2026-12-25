@@ -1249,7 +1249,6 @@ html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-bar {
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-bar:hover {
   background: var(--apple-glass-strong, rgba(255, 255, 255, 0.95));
-  transform: translateY(-1px);
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-ring,
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-chevron {
@@ -1278,11 +1277,13 @@ html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-segments {
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-segments i {
   flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
+  width: 6px;
+  height: 3px;
+  border-radius: 999px;
   background: var(--apple-fill-hover, rgba(118, 118, 128, 0.155));
-  transition: all 300ms var(--apple-spring, cubic-bezier(0.3, 0.7, 0.2, 1));
+  transition:
+    width 240ms var(--apple-spring, cubic-bezier(0.3, 0.7, 0.2, 1)),
+    background-color 200ms ease;
 }
 html:is([data-theme-id="apple"], [data-theme-id="stardust"]) .plan-segments i[data-status="done"] {
   background: var(--foreground);

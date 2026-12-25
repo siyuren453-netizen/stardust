@@ -4,13 +4,14 @@ import { describe, expect, it } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { AgentStatusMark } from "./AgentStatusMark";
 import { PageTopBar } from "./PageTopBar";
+import { ShellStatusBar, useHasShellStatusBar } from "./ShellStatusBar";
 
 import "~/index.css";
 
 const claude = ProviderDriverKind.make("claudeAgent");
 
 describe("AgentStatusMark", () => {
-  it("spins a green ring only when running and keeps other non-idle states still", async () => {
+  it("renders a static emerald running ring with zero persistent CSS animations", async () => {
     document.documentElement.setAttribute("data-theme-id", "stardust");
     await using screen = await render(
       <>
@@ -30,13 +31,11 @@ describe("AgentStatusMark", () => {
       ["idle", false],
     ]);
     const runningMark = screen.container.querySelector('[data-agent-status="running"]')!;
-    const runningSvg =
-      runningMark.querySelector("svg.visible-animate-spin") ??
-      runningMark.querySelector("svg[class*='visible-animate-spin']")!;
-    expect(runningSvg).not.toBeNull();
-    const runningStroke = getComputedStyle(runningMark.querySelectorAll("circle")[1]!).stroke;
+    const runningCircles = runningMark.querySelectorAll("circle");
+    expect(runningCircles).toHaveLength(2);
+    const runningStroke = getComputedStyle(runningCircles[1]!).stroke;
     expect(runningStroke).not.toBe("rgb(128, 132, 141)");
-    for (const status of ["waiting", "error", "unread"] as const) {
+    for (const status of ["running", "waiting", "error", "unread"] as const) {
       const mark = screen.container.querySelector(`[data-agent-status="${status}"]`)!;
       for (const circle of mark.querySelectorAll("circle")) {
         expect(circle.getAnimations()).toHaveLength(0);
@@ -46,6 +45,25 @@ describe("AgentStatusMark", () => {
       }
     }
     document.documentElement.removeAttribute("data-theme-id");
+  });
+});
+
+function ShellStatusBarProbe() {
+  const hasBar = useHasShellStatusBar();
+  return <output data-testid="has-shell-status-bar">{String(hasBar)}</output>;
+}
+
+describe("ShellStatusBar", () => {
+  it("keeps useHasShellStatusBar active while hiding the floating capsule when idle", async () => {
+    await using screen = await render(
+      <>
+        <ShellStatusBarProbe />
+        <ShellStatusBar />
+      </>,
+    );
+    expect(screen.getByTestId("has-shell-status-bar").element().textContent).toBe("true");
+    expect(screen.container.querySelector("[data-shell-status-capsule-host]")).not.toBeNull();
+    expect(screen.container.querySelector('[data-shell-status-pill="visible"]')).toBeNull();
   });
 });
 

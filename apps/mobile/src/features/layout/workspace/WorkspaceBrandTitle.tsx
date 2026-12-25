@@ -15,7 +15,8 @@ export function WorkspaceBrandTitle(props: { readonly onOpenEnvironments?: () =>
       <AppText
         numberOfLines={1}
         adjustsFontSizeToFit
-        maxFontSizeMultiplier={1}
+        minimumFontScale={0.78}
+        maxFontSizeMultiplier={1.35}
         className="shrink text-3xl font-t3-bold text-foreground"
       >
         {gt("Glimmer", { $context: "app brand name" })}

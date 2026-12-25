@@ -222,10 +222,10 @@ export function ThoughtTranslationBlock({
   const showOriginal = config.view === "bilingual" || peekOriginal || resolvedText === null;
 
   return (
-    <div className="space-y-2" onClick={(event) => event.stopPropagation()}>
+    <div className="space-y-2">
       {showOriginal ? originalNode : null}
 
-      <div className="rounded-lg border border-border/70 bg-muted/25 px-3 py-2">
+      <div className="rounded-xl bg-(--glimmer-raise)/55 px-3 py-2 ring-1 ring-inset ring-(--glimmer-line)/70">
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
             <LanguagesIcon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />

@@ -67,6 +67,42 @@ export interface GlimmerDepthTokens {
   readonly bad: string;
   readonly heroGradient: readonly [string, string];
   readonly skyStops: readonly [string, string, string, string];
+  // Liquid Obsidian & Silk layered surface tokens
+  readonly obsidianSurfaceStart: string;
+  readonly obsidianSurfaceEnd: string;
+  readonly obsidianSheenColor: string;
+  readonly obsidianTopHighlight: string;
+  readonly obsidianBorder: string;
+  readonly obsidianText: string;
+  readonly obsidianTextSecondary: string;
+  readonly obsidianTextMuted: string;
+  readonly obsidianAccent: string;
+  readonly obsidianAccentSoft: string;
+  readonly obsidianBeamStart: string;
+  readonly obsidianBeamEnd: string;
+  readonly obsidianTrack: string;
+  readonly obsidianActionPrimaryBg: string;
+  readonly obsidianActionPrimaryFg: string;
+  readonly obsidianActionSecondaryBg: string;
+  readonly obsidianActionSecondaryBorder: string;
+  readonly obsidianInputBg: string;
+  readonly silkCardBg: string;
+  readonly silkCardBorder: string;
+  readonly silkCardTopHighlight: string;
+  readonly silkPillBg: string;
+  readonly silkPillBorder: string;
+  readonly composerTopHighlight: string;
+  readonly codeCardBg: string;
+  readonly codeCardHeaderBg: string;
+  readonly codeCardBorder: string;
+  readonly codeCardText: string;
+  readonly codeCardMuted: string;
+  readonly diffAddBg: string;
+  readonly diffAddBar: string;
+  readonly diffAddText: string;
+  readonly diffDelBg: string;
+  readonly diffDelBar: string;
+  readonly diffDelText: string;
   readonly avatarEye: string;
   readonly avatarPalette: {
     readonly violet: string;
@@ -160,8 +196,43 @@ const DARK_TEAL_GLIMMER: GlimmerDepthTokens = {
   invInk: "#0B0E14",
   invInk2: "rgba(0, 0, 0, 0.68)",
   bad: "#FB7185",
-  heroGradient: ["#161B24", "#161B24"],
+  heroGradient: ["#182338", "#0B0F19"],
   skyStops: ["#0B0E14", "#0B0E14", "#0B0E14", "#0B0E14"],
+  obsidianSurfaceStart: "#182338",
+  obsidianSurfaceEnd: "#0B0F19",
+  obsidianSheenColor: "rgba(96, 165, 250, 0.22)",
+  obsidianTopHighlight: "rgba(147, 197, 253, 0.30)",
+  obsidianBorder: "rgba(147, 197, 253, 0.16)",
+  obsidianText: "#F8FAFC",
+  obsidianTextSecondary: "rgba(226, 232, 240, 0.82)",
+  obsidianTextMuted: "rgba(148, 163, 184, 0.84)",
+  obsidianAccent: "#7DD3FC",
+  obsidianAccentSoft: "rgba(56, 189, 248, 0.18)",
+  obsidianBeamStart: "#38BDF8",
+  obsidianBeamEnd: "#93C5FD",
+  obsidianTrack: "rgba(255, 255, 255, 0.12)",
+  obsidianActionPrimaryBg: "#F8FAFC",
+  obsidianActionPrimaryFg: "#0B0F19",
+  obsidianActionSecondaryBg: "rgba(255, 255, 255, 0.09)",
+  obsidianActionSecondaryBorder: "rgba(255, 255, 255, 0.16)",
+  obsidianInputBg: "rgba(255, 255, 255, 0.09)",
+  silkCardBg: "#161B24",
+  silkCardBorder: "rgba(148, 163, 184, 0.18)",
+  silkCardTopHighlight: "rgba(191, 219, 254, 0.12)",
+  silkPillBg: "rgba(22, 29, 43, 0.94)",
+  silkPillBorder: "rgba(148, 163, 184, 0.22)",
+  composerTopHighlight: "rgba(191, 219, 254, 0.22)",
+  codeCardBg: "#0C111C",
+  codeCardHeaderBg: "#131B2C",
+  codeCardBorder: "rgba(148, 163, 184, 0.18)",
+  codeCardText: "#E5ECF6",
+  codeCardMuted: "#94A3B8",
+  diffAddBg: "rgba(16, 185, 129, 0.18)",
+  diffAddBar: "#34D399",
+  diffAddText: "#6EE7B7",
+  diffDelBg: "rgba(244, 63, 94, 0.18)",
+  diffDelBar: "#FB7185",
+  diffDelText: "#FDA4AF",
   avatarEye: "#161B24",
   avatarPalette: {
     violet: "#958BCE",
@@ -260,8 +331,43 @@ const LIGHT_TEAL_GLIMMER: GlimmerDepthTokens = {
   invInk: "#FFFFFF",
   invInk2: "rgba(255, 255, 255, 0.78)",
   bad: "#D70015",
-  heroGradient: ["#FFFFFF", "#FFFFFF"],
+  heroGradient: ["#171B24", "#0B0D12"],
   skyStops: ["#F2F4F7", "#F2F4F7", "#F2F4F7", "#F2F4F7"],
+  obsidianSurfaceStart: "#171B24",
+  obsidianSurfaceEnd: "#0B0D12",
+  obsidianSheenColor: "rgba(96, 165, 250, 0.18)",
+  obsidianTopHighlight: "rgba(255, 255, 255, 0.24)",
+  obsidianBorder: "rgba(255, 255, 255, 0.10)",
+  obsidianText: "#F8FAFC",
+  obsidianTextSecondary: "rgba(226, 232, 240, 0.80)",
+  obsidianTextMuted: "rgba(148, 163, 184, 0.82)",
+  obsidianAccent: "#60A5FA",
+  obsidianAccentSoft: "rgba(96, 165, 250, 0.18)",
+  obsidianBeamStart: "#38BDF8",
+  obsidianBeamEnd: "#60A5FA",
+  obsidianTrack: "rgba(255, 255, 255, 0.13)",
+  obsidianActionPrimaryBg: "#F8FAFC",
+  obsidianActionPrimaryFg: "#0B0D12",
+  obsidianActionSecondaryBg: "rgba(255, 255, 255, 0.10)",
+  obsidianActionSecondaryBorder: "rgba(255, 255, 255, 0.18)",
+  obsidianInputBg: "rgba(255, 255, 255, 0.09)",
+  silkCardBg: "#FFFFFF",
+  silkCardBorder: "rgba(15, 23, 42, 0.08)",
+  silkCardTopHighlight: "rgba(255, 255, 255, 0.92)",
+  silkPillBg: "rgba(255, 255, 255, 0.94)",
+  silkPillBorder: "rgba(15, 23, 42, 0.09)",
+  composerTopHighlight: "rgba(255, 255, 255, 0.84)",
+  codeCardBg: "#111622",
+  codeCardHeaderBg: "#182032",
+  codeCardBorder: "rgba(255, 255, 255, 0.11)",
+  codeCardText: "#E5ECF6",
+  codeCardMuted: "#94A3B8",
+  diffAddBg: "rgba(16, 185, 129, 0.18)",
+  diffAddBar: "#34D399",
+  diffAddText: "#6EE7B7",
+  diffDelBg: "rgba(244, 63, 94, 0.18)",
+  diffDelBar: "#FB7185",
+  diffDelText: "#FDA4AF",
   avatarEye: "#FFFFFF",
   avatarPalette: {
     violet: "#8378C4",
@@ -387,8 +493,12 @@ export function getGlimmerDepthTokens(
     invInk: bg,
     invInk2: themeColorWithAlpha(bg, 0.8),
     bad,
-    heroGradient: [sheet, sheet],
+    heroGradient: base.heroGradient,
     skyStops: [bg, bg, bg, bg],
+    silkCardBg: sheet,
+    silkCardBorder: line,
+    silkPillBg: color("--color-glass-fallback", base.silkPillBg),
+    silkPillBorder: line,
     avatarEye: sheet,
     activeCardBg: sheet,
     activeCardTopHighlight: line,

@@ -95,7 +95,7 @@ import { classifyPanoramicThreadStatus } from "./panoramicDashboard.logic";
 
 const EMPTY_TASK_ROOTS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 
-const ATTENTION_DOT_CLASS = "inline-block size-[7px] shrink-0 rounded-full bg-warning";
+const ATTENTION_DOT_CLASS = "inline-block h-2.5 w-[2.5px] shrink-0 rounded-full bg-warning";
 
 const ATTENTION_PILL_CLASS =
   "inline-flex h-5 shrink-0 items-center rounded-md bg-warning/15 px-1.5 text-xs leading-5 font-medium whitespace-nowrap text-warning-foreground";
@@ -446,7 +446,7 @@ function SidebarDelegatedTaskRow({
         ) : status.column === "needs_you" ? (
           <span className={ATTENTION_DOT_CLASS} />
         ) : status.column === "error" ? (
-          <span className="size-[7px] rounded-full bg-(--glimmer-bad)" />
+          <span className="h-2.5 w-[2.5px] rounded-full bg-(--glimmer-bad)" />
         ) : (
           <CheckIcon className="size-3.5 stroke-2 text-muted-foreground/75" />
         )}
@@ -459,7 +459,7 @@ function SidebarDelegatedTaskRow({
           </span>
           {unread ? (
             <span
-              className="size-1.5 shrink-0 rounded-full bg-foreground"
+              className="h-2.5 w-[2.5px] shrink-0 rounded-full bg-foreground"
               role="img"
               aria-label={assistantText("Unread")}
             />
@@ -528,7 +528,7 @@ function DelegatedTaskFeedRow({
         ) : status.column === "needs_you" ? (
           <span className={ATTENTION_DOT_CLASS} />
         ) : status.column === "error" ? (
-          <span className="size-[7px] rounded-full bg-(--glimmer-bad)" />
+          <span className="h-2.5 w-[2.5px] rounded-full bg-(--glimmer-bad)" />
         ) : (
           <CheckIcon className="size-3.5 stroke-2 text-muted-foreground/75" />
         )}
@@ -541,7 +541,7 @@ function DelegatedTaskFeedRow({
           </span>
           {unread ? (
             <span
-              className="size-1.5 shrink-0 rounded-full bg-foreground"
+              className="h-2.5 w-[2.5px] shrink-0 rounded-full bg-foreground"
               role="img"
               aria-label={assistantText("Unread")}
             />
@@ -893,8 +893,8 @@ const AssistantHubContent = memo(function AssistantHubContent({
                       delegatedAlertTone === "warning"
                         ? ATTENTION_DOT_CLASS
                         : delegatedAlertTone === "error"
-                          ? "size-1.5 rounded-full bg-(--glimmer-bad)"
-                          : "size-1.5 rounded-full bg-foreground",
+                          ? "h-2.5 w-[2.5px] rounded-full bg-(--glimmer-bad)"
+                          : "h-2.5 w-[2.5px] rounded-full bg-foreground",
                     )}
                   />
                 )

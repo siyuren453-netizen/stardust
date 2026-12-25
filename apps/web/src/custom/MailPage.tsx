@@ -501,6 +501,7 @@ export function MailPage() {
   return (
     <MailShell>
       <PageTopBar
+        className="border-(--glimmer-line)/55 bg-transparent"
         title={text("Mail")}
         tags={
           <div className="flex min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
@@ -560,7 +561,7 @@ export function MailPage() {
             </div>
             <Button
               size="sm-pill"
-              variant="default"
+              variant="secondary"
               disabled={syncing}
               onClick={() => void sync()}
               data-testid="mail-sync"
@@ -571,8 +572,8 @@ export function MailPage() {
           </>
         }
       />
-      <div className="flex items-center gap-2 overflow-x-auto px-3 pt-2">
-        <div className="hidden items-center gap-2 lg:flex" data-testid="mail-desktop-filters">
+      <div className="flex items-center gap-2 overflow-x-auto border-b border-(--glimmer-line)/50 px-4 py-2">
+        <div className="hidden items-center gap-1.5 lg:flex" data-testid="mail-desktop-filters">
           <FilterButton
             active={unreadOnly}
             onClick={() => {
@@ -652,16 +653,16 @@ export function MailPage() {
           </button>
         </div>
       ) : null}
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background p-3 md:gap-3 md:p-4">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent lg:divide-x lg:divide-(--glimmer-line)/65">
         <aside
-          className="hidden w-52 shrink-0 flex-col overflow-y-auto rounded-group bg-card lg:flex"
+          className="hidden w-52 shrink-0 flex-col overflow-y-auto bg-(--glimmer-raise)/30 lg:flex"
           aria-label={text("Mail folders")}
           data-testid="mail-folder-sidebar"
         >
-          <div className="border-b border-border px-4 py-3 text-sm font-semibold">
+          <div className="border-b border-(--glimmer-line)/50 px-4 py-3 text-xs font-medium text-muted-foreground">
             {text("Folders")}
           </div>
-          <nav className="p-2">
+          <nav className="space-y-0.5 p-2">
             {FOLDER_KEYS.map((key) => (
               <FolderRow
                 key={key}
@@ -678,10 +679,10 @@ export function MailPage() {
           </nav>
         </aside>
         <section
-          className={`${selectedMessageKey ? "hidden lg:flex" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-group bg-card`}
+          className={`${selectedMessageKey ? "hidden lg:flex" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent lg:w-[23rem] lg:flex-none xl:w-[25rem]`}
           data-testid="mail-list"
         >
-          <div className="flex items-center justify-between border-b border-border px-4 py-3 text-sm text-muted-foreground">
+          <div className="flex items-center justify-between border-b border-(--glimmer-line)/50 px-4 py-2.5 text-xs text-muted-foreground">
             <Checkbox
               aria-label={gt("Select all messages")}
               checked={messages.length > 0 && selectedRows.length === messages.length}
@@ -692,12 +693,12 @@ export function MailPage() {
             />
             {selectedRows.length ? (
               <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
-                <span>{selectedRows.length}</span>
+                <span className="tabular-nums">{selectedRows.length}</span>
                 <MailQuickActions rows={selectedRows} runAction={runAction} busy={acting} />
               </div>
             ) : (
               <>
-                <span>
+                <span className="tabular-nums">
                   {loadingMessages ? text("Updating") : `${messages.length} / ${messagesTotal}`}
                 </span>
                 <span className="tabular-nums">
@@ -706,7 +707,7 @@ export function MailPage() {
               </>
             )}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+          <div className="min-h-0 flex-1 divide-y divide-(--glimmer-line)/45 overflow-y-auto scrollbar-gutter-both">
             {messages.length === 0 ? (
               <div className="p-8 text-center text-sm text-muted-foreground">
                 {text("No messages found")}
@@ -716,7 +717,11 @@ export function MailPage() {
                 const current = selectedMessageKey === messageKey(message);
                 return (
                   <div
-                    className={`group relative flex items-center gap-2 border-b border-border px-4 last:border-b-0 ${current ? "bg-(--shell-selected-row)" : "hover:bg-secondary"}`}
+                    className={`group relative flex items-center gap-2.5 px-4 transition-colors duration-120 ${
+                      !message.isRead
+                        ? "before:pointer-events-none before:absolute before:inset-y-3 before:left-0 before:w-[2px] before:rounded-full before:bg-(--glimmer-accent)"
+                        : ""
+                    } ${current ? "bg-(--shell-selected-row)" : "hover:bg-(--glimmer-hover)"}`}
                     key={messageKey(message)}
                   >
                     <Checkbox
@@ -732,57 +737,58 @@ export function MailPage() {
                     <button
                       type="button"
                       onClick={() => void openMessage(message)}
-                      className="flex min-h-18 min-w-0 flex-1 gap-2 py-3 text-left"
+                      className="flex min-h-18 min-w-0 flex-1 cursor-pointer gap-2 py-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       data-testid="mail-row"
                     >
-                      <div className="pt-1">
-                        {!message.isRead ? (
-                          <span
-                            className="block size-2 rounded-full bg-primary"
-                            aria-label={text("Unread")}
-                          />
-                        ) : (
-                          <span className="block size-2" aria-hidden="true" />
-                        )}
-                      </div>
                       <div className="min-w-0 flex-1">
-                        <div
-                          className={`truncate text-sm ${message.isRead ? "font-normal" : "font-bold"}`}
-                        >
-                          {message.fromName || maskEmail(message.fromEmail)}
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div
+                            className={`min-w-0 truncate text-sm ${message.isRead ? "font-normal text-foreground/85" : "font-semibold text-foreground"}`}
+                          >
+                            {!message.isRead ? (
+                              <span className="sr-only">{text("Unread")} </span>
+                            ) : null}
+                            {message.fromName || maskEmail(message.fromEmail)}
+                          </div>
+                          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                            {formatDate(message.date)}
+                          </span>
                         </div>
-                        <div className="truncate text-sm">
+                        <div
+                          className={`mt-0.5 truncate text-sm ${message.isRead ? "text-foreground/85" : "font-medium text-foreground"}`}
+                        >
                           {message.subject || text("No subject")}
                         </div>
-                        <div className="truncate text-xs text-muted-foreground">
+                        <div className="mt-0.5 truncate text-xs text-muted-foreground">
                           {message.snippet}
                         </div>
-                        <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                          <span className="tabular-nums">{formatDate(message.date)}</span>
-                          {folder === "all" || accountId ? (
-                            <span className="truncate">
-                              {message.accountLabel || maskEmail(message.accountEmail)} ·{" "}
-                              {message.folderLabel}
-                            </span>
-                          ) : null}
-                          {message.hasAttachments ? (
-                            <PaperclipIcon
-                              className="size-3.5"
-                              aria-label={text("Has attachments")}
-                            />
-                          ) : null}
-                        </div>
+                        {folder === "all" || accountId || message.hasAttachments ? (
+                          <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                            {folder === "all" || accountId ? (
+                              <span className="truncate">
+                                {message.accountLabel || maskEmail(message.accountEmail)} ·{" "}
+                                {message.folderLabel}
+                              </span>
+                            ) : null}
+                            {message.hasAttachments ? (
+                              <PaperclipIcon
+                                className="size-3.5 shrink-0"
+                                aria-label={text("Has attachments")}
+                              />
+                            ) : null}
+                          </div>
+                        ) : null}
                       </div>
-                      <span className="pt-1">
-                        {message.isFlagged ? (
+                      {message.isFlagged ? (
+                        <span className="pt-0.5">
                           <StarIcon
                             className="size-4 fill-primary text-(--glimmer-lamp-text)"
                             aria-label={text("Starred")}
                           />
-                        ) : null}
-                      </span>
+                        </span>
+                      ) : null}
                     </button>
-                    <div className="absolute top-1 right-2 hidden items-center rounded-full bg-card shadow-sm group-focus-within:flex group-hover:flex">
+                    <div className="absolute top-1.5 right-2 hidden items-center rounded-full bg-(--glimmer-elev) shadow-xs ring-1 ring-(--glimmer-line) group-focus-within:flex group-hover:flex">
                       <MailQuickActions rows={[message]} runAction={runAction} busy={acting} />
                     </div>
                   </div>
@@ -790,7 +796,7 @@ export function MailPage() {
               })
             )}
             {hasMore ? (
-              <div className="flex justify-center border-t border-border p-3">
+              <div className="flex justify-center border-t border-(--glimmer-line)/50 p-3">
                 <Button variant="secondary" size="sm-pill" onClick={() => void loadMore()}>
                   {text("Load more")}
                 </Button>
@@ -799,7 +805,7 @@ export function MailPage() {
           </div>
         </section>
         <section
-          className={`${selected || loadingDetail ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both rounded-group bg-card`}
+          className={`${selected || loadingDetail ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both bg-(--glimmer-raise)/25`}
           data-testid="mail-detail"
         >
           {loadingDetail ? (
@@ -1024,7 +1030,7 @@ function FilterButton({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${active ? "bg-(--shell-selected-row) font-semibold text-(--glimmer-lamp-text)" : "bg-secondary text-muted-foreground"}`}
+      className={`shrink-0 cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${active ? "bg-(--shell-selected-row) text-(--glimmer-lamp-text)" : "bg-(--glimmer-seg) text-muted-foreground hover:text-foreground"}`}
     >
       {children}
     </button>
@@ -1092,7 +1098,7 @@ function FolderRow(props: {
       type="button"
       onClick={() => setFolder(folderKey)}
       aria-current={selected ? "page" : undefined}
-      className={`flex min-h-11 w-full items-center justify-between rounded-lg px-3 text-left text-sm ${selected ? "bg-(--shell-selected-row) font-semibold text-(--glimmer-lamp-text)" : "text-foreground hover:bg-secondary"}`}
+      className={`flex min-h-10 w-full cursor-pointer items-center justify-between rounded-lg px-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected ? "bg-(--shell-selected-row) font-semibold text-(--glimmer-lamp-text)" : "text-foreground/90 hover:bg-(--glimmer-hover)"}`}
     >
       <span>{item?.label ?? text(folderLabelKey(folderKey))}</span>
       <span className="tabular-nums text-xs text-muted-foreground">
@@ -1172,7 +1178,7 @@ function MailDetailView(props: {
   return (
     <article className="flex min-h-full min-w-0 flex-col" data-testid="mail-detail-content">
       <div
-        className={`sticky top-0 z-1 border-b border-border bg-card/95 px-4 py-3 ${warning ? "" : "lg:hidden"}`}
+        className={`sticky top-0 z-1 border-b border-(--glimmer-line)/55 bg-(--glimmer-desk)/90 px-4 py-3 backdrop-blur-md ${warning ? "" : "lg:hidden"}`}
       >
         <Button
           variant="ghost"
@@ -1186,7 +1192,7 @@ function MailDetailView(props: {
         </Button>
         {warning ? (
           <div
-            className="flex items-start gap-2 rounded-xl border border-(--glimmer-warn)/25 bg-(--glimmer-warn-soft) px-3 py-2 text-sm text-(--glimmer-warn) max-lg:mt-2"
+            className="mx-auto flex max-w-[68ch] items-start gap-2 rounded-xl bg-(--glimmer-warn-soft) px-3.5 py-2.5 text-sm text-(--glimmer-warn) ring-1 ring-inset ring-(--glimmer-warn)/25 max-lg:mt-2"
             role="note"
             data-testid="claude-warning"
           >
@@ -1197,10 +1203,10 @@ function MailDetailView(props: {
           </div>
         ) : null}
       </div>
-      <div className="p-5 md:p-7">
+      <div className="mx-auto w-full max-w-[68ch] px-5 py-6 md:px-9 md:py-9">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
-            <h2 className="break-words text-xl font-bold">
+            <h2 className="break-words text-xl leading-snug font-semibold tracking-tight text-foreground">
               {detail.subject || text("No subject")}
             </h2>
             {translation && translationView !== "original" && translation.subject ? (
@@ -1208,13 +1214,13 @@ function MailDetailView(props: {
                 {translation.subject}
               </p>
             ) : null}
-            <div className="mt-3 space-y-1 text-sm">
-              <div>
-                <span className="text-muted-foreground">{detail.fromName || text("From")} </span>
-                &lt;{detail.fromEmail}&gt;
+            <div className="mt-3.5 space-y-1 text-xs leading-5">
+              <div className="text-sm text-foreground">
+                <span className="font-medium">{detail.fromName || text("From")}</span>{" "}
+                <span className="text-muted-foreground">&lt;{detail.fromEmail}&gt;</span>
               </div>
               <div className="text-muted-foreground">
-                {text("Account")} <span className="text-foreground">{detail.accountEmail}</span>
+                {text("Account")} <span className="text-foreground/90">{detail.accountEmail}</span>
               </div>
               <div className="text-muted-foreground">
                 {text("To")} {detail.to.join(", ") || ""}
@@ -1241,14 +1247,9 @@ function MailDetailView(props: {
             />
           </Button>
         </div>
-        <div className="mt-5 flex flex-wrap items-center gap-2 border-y border-border py-3">
-          <Button
-            variant="secondary"
-            size="sm-pill"
-            onClick={() => void runAction(detail.isRead ? "unread" : "read")}
-          >
-            <CheckIcon className="size-4" />
-            {detail.isRead ? text("Mark unread") : text("Mark read")}
+        <div className="mt-5 flex flex-wrap items-center gap-2 border-y border-(--glimmer-line)/60 py-3.5">
+          <Button variant="default" size="sm-pill" onClick={() => void handToButler()}>
+            {text("Give to Mail Butler")}
           </Button>
           <Button
             variant="secondary"
@@ -1260,9 +1261,17 @@ function MailDetailView(props: {
             <LanguagesIcon className="size-4" aria-hidden="true" />
             {translating ? text("Translating") : text("Translate")}
           </Button>
+          <Button
+            variant="ghost-muted"
+            size="sm-pill"
+            onClick={() => void runAction(detail.isRead ? "unread" : "read")}
+          >
+            <CheckIcon className="size-4" />
+            {detail.isRead ? text("Mark unread") : text("Mark read")}
+          </Button>
           {translation ? (
             <div
-              className="flex items-center gap-1 rounded-full bg-secondary p-1"
+              className="flex items-center gap-1 rounded-full bg-(--glimmer-seg) p-1"
               role="group"
               aria-label={text("Translation view")}
             >
@@ -1272,7 +1281,7 @@ function MailDetailView(props: {
                   type="button"
                   onClick={() => setTranslationView(view)}
                   aria-pressed={translationView === view}
-                  className={`rounded-full px-3 py-1 text-sm ${translationView === view ? "bg-(--shell-selected-row) font-semibold text-(--glimmer-lamp-text)" : "text-muted-foreground"}`}
+                  className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${translationView === view ? "bg-(--shell-selected-row) text-(--glimmer-lamp-text)" : "text-muted-foreground hover:text-foreground"}`}
                 >
                   {text(
                     view === "original"
@@ -1303,7 +1312,7 @@ function MailDetailView(props: {
             </SelectPopup>
           </Select>
           <Button
-            variant="secondary"
+            variant="ghost-muted"
             size="sm-pill"
             onClick={() => void runAction("archive", archiveFolder)}
             aria-label={text("Archive")}
@@ -1313,7 +1322,7 @@ function MailDetailView(props: {
           </Button>
           {detail.folder !== "inbox" ? (
             <Button
-              variant="secondary"
+              variant="ghost-muted"
               size="sm-pill"
               onClick={() => void runAction("move_to_inbox")}
             >
@@ -1321,18 +1330,15 @@ function MailDetailView(props: {
               {text("Move to inbox")}
             </Button>
           ) : null}
-          <Button variant="ghost" size="sm-pill" onClick={() => void copyReference()}>
+          <Button variant="ghost-muted" size="sm-pill" onClick={() => void copyReference()}>
             <CopyIcon className="size-4" />
             {copied ? text("Copied") : text("Copy mail reference")}
-          </Button>
-          <Button variant="secondary" size="sm-pill" onClick={() => void handToButler()}>
-            {text("Give to Mail Butler")}
           </Button>
         </div>
         {detail.attachments.length ? (
           <div className="mt-5">
-            <h3 className="text-sm font-semibold">{text("Attachments")}</h3>
-            <ul className="mt-2 divide-y divide-border rounded-lg bg-secondary px-3">
+            <h3 className="text-xs font-medium text-muted-foreground">{text("Attachments")}</h3>
+            <ul className="mt-2 divide-y divide-(--glimmer-line)/55 rounded-xl bg-(--glimmer-raise)/55 px-3.5 ring-1 ring-inset ring-(--glimmer-line)/70">
               {detail.attachments.map((attachment, index) => {
                 let duplicateCount = 0;
                 for (let prior = 0; prior < index; prior += 1) {
@@ -1356,16 +1362,16 @@ function MailDetailView(props: {
           </div>
         ) : null}
         <div className="mt-6">
-          <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-sm font-semibold">{text("Message")}</h3>
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-xs font-medium text-muted-foreground">{text("Message")}</h3>
             {detail.htmlBody ? (
-              <Button variant="ghost" size="sm-pill" onClick={() => setPlainText(!plainText)}>
+              <Button variant="ghost-muted" size="sm-pill" onClick={() => setPlainText(!plainText)}>
                 {plainText ? text("HTML view") : text("Plain text view")}
               </Button>
             ) : null}
           </div>
           {translationError ? (
-            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive ring-1 ring-inset ring-destructive/25">
               <span>{translationError}</span>
               <Button variant="ghost" size="sm-pill" onClick={() => void translate()}>
                 {text("Retry translation")}
@@ -1375,22 +1381,22 @@ function MailDetailView(props: {
           {showOriginal ? (
             detail.htmlBody && !plainText ? (
               <div
-                className="w-full overflow-x-auto break-words rounded-lg border border-border bg-card px-4 py-3 text-sm leading-6 [&_a]:text-(--glimmer-lamp-text) [&_a]:underline [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_code]:rounded [&_code]:bg-secondary [&_code]:px-1 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-bold [&_h2]:mb-3 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_li]:ml-5 [&_ol]:my-3 [&_p]:my-3 [&_pre]:my-3 [&_pre]:overflow-x-auto [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:p-2 [&_th]:border [&_th]:border-border [&_th]:bg-secondary [&_th]:p-2 [&_ul]:my-3"
+                className="w-full overflow-x-auto break-words rounded-2xl bg-(--glimmer-elev)/75 px-5 py-4 text-stardust-section leading-7 ring-1 ring-inset ring-(--glimmer-line)/65 [&_a]:text-(--glimmer-lamp-text) [&_a]:underline [&_blockquote]:my-3.5 [&_blockquote]:border-l-2 [&_blockquote]:border-(--glimmer-line-strong) [&_blockquote]:pl-3.5 [&_code]:rounded [&_code]:bg-(--glimmer-seg) [&_code]:px-1.5 [&_code]:py-0.5 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_li]:ml-5 [&_ol]:my-3 [&_p]:my-3.5 [&_pre]:my-3.5 [&_pre]:overflow-x-auto [&_table]:my-3.5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-(--glimmer-line) [&_td]:p-2 [&_th]:border [&_th]:border-(--glimmer-line) [&_th]:bg-(--glimmer-seg) [&_th]:p-2 [&_ul]:my-3"
                 dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
               />
             ) : (
-              <pre className="whitespace-pre-wrap break-words rounded-lg bg-secondary p-4 font-sans text-sm leading-6">
+              <pre className="whitespace-pre-wrap break-words rounded-2xl bg-(--glimmer-raise)/55 p-5 font-sans text-stardust-section leading-7 ring-1 ring-inset ring-(--glimmer-line)/65">
                 {readableText}
               </pre>
             )
           ) : (
-            <div className="space-y-4 rounded-lg border border-border bg-card px-4 py-3 text-sm leading-6">
+            <div className="space-y-4 rounded-2xl bg-(--glimmer-elev)/75 px-5 py-4 text-stardust-section leading-7 ring-1 ring-inset ring-(--glimmer-line)/65">
               {translation?.paragraphs.map((paragraph) => (
                 <div key={paragraph.id ?? paragraph.original}>
                   {translationView === "bilingual" ? (
                     <>
                       <p className="whitespace-pre-wrap break-words">{paragraph.original}</p>
-                      <p className="mt-3 whitespace-pre-wrap break-words border-t border-border pt-3 text-(--glimmer-lamp-text)">
+                      <p className="mt-3 whitespace-pre-wrap break-words border-t border-(--glimmer-line)/55 pt-3 text-(--glimmer-lamp-text)">
                         {paragraph.translated}
                       </p>
                     </>

@@ -299,10 +299,10 @@ html:root[data-theme-id="stardust"] [data-lv9-root] {
   font-weight: 560;
   background: var(--fill);
   color: var(--fg);
-  transition: transform 160ms var(--spring);
+  transition: background-color 160ms ease;
 }
 [data-lv9-root] [data-lv9~="risk-chip"]:hover {
-  transform: translateY(-1px);
+  background: var(--fill-hover);
 }
 [data-lv9-root] [data-lv9~="risk-chip"][data-lv9~="bad"] {
   background: var(--bad-bg);
@@ -735,7 +735,9 @@ html:root[data-theme-id]
   font-weight: 600;
   background: var(--fill);
   color: var(--fg-2);
-  transition: all 160ms;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
   white-space: nowrap;
 }
 [data-lv9-root] [data-lv9~="flip-icon-btn"]:hover {
@@ -985,9 +987,9 @@ html:root[data-theme-id]
   box-shadow: none;
 }
 [data-lv9-root] [data-lv9~="rc-pill"] [data-lv9~="rc-dot"] {
-  width: 5.5px;
-  height: 5.5px;
-  border-radius: 50%;
+  width: 2.5px;
+  height: 10px;
+  border-radius: 999px;
   background: currentColor;
 }
 
@@ -1086,16 +1088,15 @@ html:root[data-theme-id]
   padding: 11px 13px;
   border-radius: 14px;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 0.5px solid var(--line);
   transition:
-    transform 180ms var(--spring),
-    box-shadow 180ms,
-    background 160ms,
-    border-color 160ms;
+    box-shadow 180ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease;
 }
 [data-lv9-root] [data-lv9~="rc-card"]:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-card);
+  background: var(--surface-2);
+  border-color: var(--line-strong, var(--line));
 }
 [data-lv9-root] [data-lv9~="rc-card"][data-lv9~="sel"] {
   background: var(--sel-surface);
