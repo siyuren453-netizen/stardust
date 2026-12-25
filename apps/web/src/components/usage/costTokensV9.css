@@ -269,7 +269,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   gap: 5px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 999px;
+  border-radius: 7px;
   font-size: 12px;
   font-weight: 500;
   background: var(--fill);
@@ -293,7 +293,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 [data-ctv9-root] [data-ctv9="card"][data-usage-card] {
   background: var(--surface);
   border: 0.5px solid var(--hair);
-  border-radius: 16px;
+  border-radius: 10px;
   box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 5%, transparent);
   padding: 16px 18px;
 }
@@ -383,7 +383,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 [data-ctv9-root] [data-ctv9="hero-chart-card"][data-usage-card] {
   background: var(--surface);
   border: 0.5px solid var(--hair);
-  border-radius: 16px;
+  border-radius: 10px;
   box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 5%, transparent);
   padding: 18px 20px 14px;
   margin-bottom: 14px;
@@ -437,7 +437,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
   align-items: center;
   gap: 8px;
   padding: 6px 11px;
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--surface-2);
   border: 0.5px solid var(--hair);
   font-size: 12px;
@@ -828,7 +828,7 @@ html:root[data-theme-id="stardust"] [data-ctv9-root] {
 
 [data-ctv9-root] [data-ctv9="beui-insight"] {
   margin-top: 12px;
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--surface-2);
   border: 0.5px solid var(--hair);
   overflow: hidden;

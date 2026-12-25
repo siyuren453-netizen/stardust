@@ -308,10 +308,10 @@ export function FileTransferHostView({
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div
         ref={workspaceRef}
-        className="@container/transfer relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent"
+        className="@container/transfer relative flex min-h-0 min-w-0 flex-1 flex-col bg-(--glimmer-desk) tabular-nums"
       >
         <PageTopBar
-          className="border-(--glimmer-line)/55 bg-transparent"
+          className="border-border bg-(--glimmer-raise)"
           title={t("File transfer")}
           tags={
             <WorkspaceTag>
@@ -371,6 +371,7 @@ export function FileTransferHostView({
               </Button>
               <Button
                 size="compact"
+                variant="annotation-send"
                 aria-label={text("Upload file")}
                 onClick={() =>
                   (isWideSplit || activeTab === "dropbox"
@@ -424,13 +425,13 @@ export function FileTransferHostView({
             onDragLeave={handleZoneDragLeave("host-fs")}
             onDrop={handleZoneDrop("host-fs")}
             className={cn(
-              "relative min-h-0 min-w-0 overflow-y-auto px-4.5 py-4 @min-[900px]/transfer:block",
+              "relative min-h-0 min-w-0 overflow-y-auto bg-(--glimmer-raise) px-5 py-4 @min-[900px]/transfer:block",
               !hostPaneVisible && "hidden",
             )}
           >
             <div className="flex flex-col gap-2 pb-6 @min-[900px]/transfer:gap-3">
               <div className="hidden items-baseline gap-2.5 @min-[900px]/transfer:flex">
-                <h2 className="text-stardust-card leading-5.5 font-semibold text-foreground">
+                <h2 className="text-sm leading-5 font-semibold text-foreground">
                   {t("Tab host files")}
                 </h2>
                 {hostTotalCount > 0 && !hostListError ? (
@@ -451,7 +452,7 @@ export function FileTransferHostView({
                   <span>{t("Host roots loading")}</span>
                 </div>
               ) : hostRootsError && hostRoots.length === 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-2.5 text-xs text-(--glimmer-bad)">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5 text-xs text-(--glimmer-bad)">
                   <span className="min-w-0 flex-1 break-words">{hostRootsError}</span>
                   <Button size="xs" variant="ghost-muted" onClick={() => void loadHostRoots(true)}>
                     {t("Retry")}
@@ -656,7 +657,7 @@ export function FileTransferHostView({
                         "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-lg px-2.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:self-auto",
                         hostRecursiveSearch
                           ? "bg-(--glimmer-pick-desk) text-foreground ring-(--glimmer-line-strong)"
-                          : "bg-transparent text-muted-foreground ring-(--glimmer-line)/80 hover:bg-(--glimmer-hover) hover:text-foreground",
+                          : "bg-transparent text-muted-foreground ring-border hover:bg-(--glimmer-hover) hover:text-foreground",
                       )}
                     >
                       <FolderSearchIcon aria-hidden className="size-3.5" />
@@ -689,7 +690,7 @@ export function FileTransferHostView({
               <HostTransferActivitySection environmentId={effectiveEnvironmentId} />
 
               {hostListError ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-2.5 text-xs text-(--glimmer-bad)">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5 text-xs text-(--glimmer-bad)">
                   <span className="min-w-0 flex-1 break-words">{hostListError}</span>
                   {hostPath ? (
                     <Button
@@ -713,7 +714,7 @@ export function FileTransferHostView({
                 </p>
               ) : null}
 
-              {/* Frameless 34px table */}
+              {/* Frameless 40px table */}
               {hostListLoading && hostEntries.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-14 text-muted-foreground">
                   <Spinner size="md" tone="muted" />
@@ -782,7 +783,7 @@ export function FileTransferHostView({
             </div>
 
             {draggingZone === "host-fs" ? (
-              <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border border-(--glimmer-lamp) bg-background/92">
+              <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-lg border border-dashed border-(--glimmer-accent) bg-(--glimmer-raise)/95">
                 <div className="text-center">
                   <p className="text-sm font-semibold text-foreground">{t("Host drop title")}</p>
                   <p className="mt-1 text-xs text-muted-foreground">

@@ -15,7 +15,9 @@ import { FilePreviewModal, type FilePreviewSource } from "../components/ui/FileP
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar";
 import { useWorkspaceScrollInsets } from "../features/layout/workspace/useWorkspaceScrollInsets";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { themeColorWithAlpha } from "../lib/mobileTheme";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import type { GlimmerPaletteColors } from "../lib/glimmerPalettes";
 import { openOrShareTransferLocalFileAsync } from "./fileTransferScreenPlatform";
 import {
@@ -221,6 +223,7 @@ export function MailDetailView(props: MailDetailViewProps) {
   const gt = useGT();
   const locale = useLocale();
   const copy = mailCopy(locale);
+  const tokens = useGlimmerDepthTokens(props.appearance);
   const scrollInsets = useWorkspaceScrollInsets();
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [headersExpanded, setHeadersExpanded] = useState(false);
@@ -621,14 +624,14 @@ export function MailDetailView(props: MailDetailViewProps) {
             <CompactActionPill
               label={props.detail.isRead ? copy("markUnread") : copy("markRead")}
               icon="envelope.badge"
-              palette={props.palette}
+              tokens={tokens}
               onPress={() => void action(props.detail.isRead ? "unread" : "read")}
               disabled={props.actionBusy}
             />
             <CompactActionPill
               label={copy("archive")}
               icon="archivebox"
-              palette={props.palette}
+              tokens={tokens}
               selected={archiveOpen}
               onPress={() => setArchiveOpen((value) => !value)}
               disabled={props.actionBusy}
@@ -637,7 +640,7 @@ export function MailDetailView(props: MailDetailViewProps) {
               <CompactActionPill
                 label={copy("moveInbox")}
                 icon="tray.and.arrow.down"
-                palette={props.palette}
+                tokens={tokens}
                 onPress={() => void action("move_to_inbox")}
                 disabled={props.actionBusy}
               />
@@ -645,13 +648,13 @@ export function MailDetailView(props: MailDetailViewProps) {
             <CompactActionPill
               label={copy("butler")}
               icon="person.crop.circle"
-              palette={props.palette}
+              tokens={tokens}
               onPress={() => void copyReference(true)}
             />
             <CompactActionPill
               label={copied ? copy("copied") : copy("copy")}
               icon="doc.on.doc"
-              palette={props.palette}
+              tokens={tokens}
               onPress={() => void copyReference(false)}
             />
           </ScrollView>
@@ -746,33 +749,35 @@ export function MailDetailView(props: MailDetailViewProps) {
                   style={({ pressed }) => [
                     styles.attachmentRow,
                     {
-                      borderTopColor: props.palette.border,
+                      borderTopColor: tokens.insetDividerColor,
                       opacity: pressed ? 0.65 : loadingAttachmentIndex !== null && !busy ? 0.5 : 1,
                     },
                   ]}
                 >
-                  {busy ? (
-                    <AppActivityIndicator size="small" color={accentForeground(props.palette)} />
-                  ) : (
-                    <SymbolView
-                      name={iconName}
-                      size={18}
-                      tintColor={accentForeground(props.palette)}
-                    />
-                  )}
-                  <View style={{ flex: 1, minWidth: 0 }}>
+                  <View
+                    style={[
+                      styles.attachmentBadge,
+                      {
+                        backgroundColor: tokens.surfaceSubtle,
+                        borderColor: tokens.hairline,
+                      },
+                    ]}
+                  >
+                    {busy ? (
+                      <AppActivityIndicator size="small" color={tokens.t1} />
+                    ) : (
+                      <SymbolView name={iconName} size={16} tintColor={tokens.t2} />
+                    )}
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <AppText
-                      style={{ color: props.palette.text, fontSize: 15, fontWeight: "500" }}
+                      style={{ color: tokens.t1, fontSize: 14, fontWeight: "500" }}
                       numberOfLines={1}
                     >
                       {attachment.filename}
                     </AppText>
                     <AppText
-                      style={{
-                        color: props.palette["text-muted"],
-                        fontSize: 12,
-                        fontVariant: ["tabular-nums"],
-                      }}
+                      style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3, fontSize: 12 }]}
                     >
                       {formatSize(attachment.size, copy)} ·{" "}
                       {previewKind === "other" ? gt("Download / Share") : gt("Preview")}
@@ -780,8 +785,8 @@ export function MailDetailView(props: MailDetailViewProps) {
                   </View>
                   <SymbolView
                     name={previewKind === "other" ? "square.and.arrow.up" : "chevron.right"}
-                    size={15}
-                    tintColor={props.palette["text-muted"]}
+                    size={13}
+                    tintColor={tokens.t3}
                   />
                 </Pressable>
               );
@@ -879,7 +884,7 @@ export function MailDetailView(props: MailDetailViewProps) {
             </View>
           ) : null}
           {translation ? (
-            <View style={styles.translationModes}>
+            <View style={[styles.translationModes, { backgroundColor: tokens.seg }]}>
               {(["original", "translated", "bilingual"] as const).map((mode) => (
                 <Pressable
                   key={mode}
@@ -889,18 +894,14 @@ export function MailDetailView(props: MailDetailViewProps) {
                   style={[
                     styles.translationMode,
                     {
-                      backgroundColor:
-                        translationMode === mode ? props.palette["accent-bg"] : "transparent",
+                      backgroundColor: translationMode === mode ? tokens.segOn : "transparent",
                     },
                   ]}
                 >
                   <AppText
                     style={{
-                      color:
-                        translationMode === mode
-                          ? accentForeground(props.palette)
-                          : props.palette["text-muted"],
-                      fontSize: 14,
+                      color: translationMode === mode ? tokens.t1 : tokens.t2,
+                      fontSize: 13,
                       fontWeight: translationMode === mode ? "600" : "400",
                     }}
                   >
@@ -911,7 +912,7 @@ export function MailDetailView(props: MailDetailViewProps) {
             </View>
           ) : null}
           {translation && translationMode !== "original" && translation.subject ? (
-            <AppText style={[styles.translatedSubject, { color: accentForeground(props.palette) }]}>
+            <AppText style={[styles.translatedSubject, { color: tokens.t1 }]}>
               {translation.subject}
             </AppText>
           ) : null}
@@ -924,26 +925,17 @@ export function MailDetailView(props: MailDetailViewProps) {
                     key={`${index}:${paragraph.original.slice(0, 24)}`}
                     style={styles.bilingualParagraph}
                   >
-                    <AppText
-                      selectable
-                      style={{ color: props.palette["text-muted"], fontSize: 16, lineHeight: 23 }}
-                    >
+                    <AppText selectable style={{ color: tokens.t3, fontSize: 15, lineHeight: 23 }}>
                       {paragraph.original}
                     </AppText>
-                    <AppText
-                      selectable
-                      style={{ color: props.palette.text, fontSize: 17, lineHeight: 24 }}
-                    >
+                    <AppText selectable style={{ color: tokens.t1, fontSize: 16, lineHeight: 25 }}>
                       {paragraph.translated}
                     </AppText>
                   </View>
                 ))}
               </View>
             ) : (
-              <AppText
-                selectable
-                style={{ color: props.palette.text, fontSize: 17, lineHeight: 24 }}
-              >
+              <AppText selectable style={{ color: tokens.t1, fontSize: 16, lineHeight: 25 }}>
                 {translation.fullTranslated}
               </AppText>
             )
@@ -1000,7 +992,7 @@ export function MailDetailView(props: MailDetailViewProps) {
               ]}
             />
           ) : (
-            <AppText selectable style={{ color: props.palette.text, fontSize: 17, lineHeight: 24 }}>
+            <AppText selectable style={{ color: tokens.t1, fontSize: 16, lineHeight: 25 }}>
               {readableTextFromDetail(props.detail)}
             </AppText>
           )}
@@ -1024,13 +1016,13 @@ function DetailLine({
 }) {
   return (
     <View style={styles.detailLine}>
-      <AppText style={{ width: 72, color: palette["text-muted"], fontSize: 13 }}>{label}</AppText>
+      <AppText style={{ width: 68, color: palette["text-muted"], fontSize: 12.5 }}>{label}</AppText>
       <AppText
         selectable
         style={{
           flex: 1,
           color: palette.text,
-          fontSize: 14,
+          fontSize: 13.5,
           ...(tabular ? { fontVariant: ["tabular-nums"] } : null),
         }}
       >
@@ -1043,14 +1035,14 @@ function DetailLine({
 function CompactActionPill({
   label,
   icon,
-  palette,
+  tokens,
   onPress,
   disabled,
   selected,
 }: {
   label: string;
   icon: AppSymbolName;
-  palette: GlimmerPaletteColors;
+  tokens: GlimmerDepthTokens;
   onPress: () => void;
   disabled?: boolean;
   selected?: boolean;
@@ -1059,25 +1051,22 @@ function CompactActionPill({
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected, disabled }}
+      hitSlop={{ top: 4, bottom: 4 }}
       onPress={onPress}
       disabled={disabled}
       style={({ pressed }) => [
         styles.actionPill,
         {
-          backgroundColor: selected ? palette["accent-bg"] : palette.fill,
-          borderColor: selected ? palette.accent : palette.border,
+          backgroundColor: selected ? tokens.inv : tokens.surfaceSubtle,
+          borderColor: selected ? tokens.inv : tokens.hairline,
           opacity: disabled ? 0.45 : pressed ? 0.65 : 1,
         },
       ]}
     >
-      <SymbolView
-        name={icon}
-        size={15}
-        tintColor={selected ? accentForeground(palette) : palette.text}
-      />
+      <SymbolView name={icon} size={14} tintColor={selected ? tokens.invInk : tokens.t1} />
       <AppText
         style={{
-          color: selected ? accentForeground(palette) : palette.text,
+          color: selected ? tokens.invInk : tokens.t1,
           fontSize: 13,
           fontWeight: "600",
         }}
@@ -1094,12 +1083,13 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   group: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 20,
+    borderRadius: 16,
+    borderCurve: "continuous",
     overflow: "hidden",
     padding: 16,
-    gap: 10,
+    gap: 11,
   },
-  subject: { fontSize: 20, lineHeight: 26, fontWeight: "700" },
+  subject: { fontSize: 20, lineHeight: 27, fontWeight: "700", letterSpacing: -0.3 },
   compactMetaRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1111,8 +1101,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 8,
-    borderRadius: 16,
-    borderWidth: 1,
+    borderRadius: 14,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
     padding: 12,
   },
   compactActionBar: {
@@ -1123,7 +1114,8 @@ const styles = StyleSheet.create({
   },
   actionPill: {
     minHeight: 36,
-    borderRadius: 18,
+    borderRadius: 999,
+    borderCurve: "continuous",
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     flexDirection: "row",
@@ -1134,26 +1126,37 @@ const styles = StyleSheet.create({
     marginHorizontal: -16,
     marginBottom: -16,
     borderTopWidth: StyleSheet.hairlineWidth,
-    padding: 16,
+    padding: 14,
     gap: 8,
   },
   archiveButton: {
     minHeight: 44,
     borderRadius: 12,
+    borderCurve: "continuous",
     paddingHorizontal: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
   cancelButton: { minHeight: 44, alignItems: "center", justifyContent: "center" },
-  groupTitle: { fontSize: 13, lineHeight: 18 },
+  groupTitle: { fontSize: 12, lineHeight: 16, fontWeight: "600", letterSpacing: 0.2 },
   attachmentRow: {
-    minHeight: 52,
+    minHeight: 54,
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 10,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 11,
+  },
+  attachmentBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   bodyHeader: {
     flexDirection: "row",
@@ -1168,7 +1171,8 @@ const styles = StyleSheet.create({
   },
   inlineTogglePill: {
     minHeight: 32,
-    borderRadius: 16,
+    borderRadius: 999,
+    borderCurve: "continuous",
     paddingHorizontal: 10,
     flexDirection: "row",
     alignItems: "center",
@@ -1183,17 +1187,22 @@ const styles = StyleSheet.create({
   translationModes: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 4,
+    padding: 3,
+    borderRadius: 12,
+    borderCurve: "continuous",
   },
   translationMode: {
+    flex: 1,
     minHeight: 34,
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    borderRadius: 9,
+    borderCurve: "continuous",
+    paddingHorizontal: 10,
     alignItems: "center",
     justifyContent: "center",
   },
-  translatedSubject: { fontSize: 18, lineHeight: 24, fontWeight: "700" },
+  translatedSubject: { fontSize: 18, lineHeight: 24, fontWeight: "700", letterSpacing: -0.2 },
   bilingualBody: { gap: 16 },
-  bilingualParagraph: { gap: 4 },
+  bilingualParagraph: { gap: 5 },
   webView: { width: "100%", opacity: 0.99 },
 });

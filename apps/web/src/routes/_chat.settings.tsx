@@ -6,20 +6,21 @@ import { RotateCcwIcon, XIcon } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
-import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
+import {
+  SettingsBreadcrumb,
+  useSettingsPageTitle,
+} from "../components/settings/SettingsBreadcrumb";
 import { SettingsTopBarContext } from "../components/settings/SettingsTopBarContext";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { PageTopBar } from "../components/shell/PageTopBar";
 import { useCloseSettings } from "../components/sidebar/mainAppLocation";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { useUiText } from "../i18n/useUiText";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { SidebarInset } from "../components/ui/sidebar";
 
-import { SETTINGS_SECTION_LABELS } from "../components/settings/settingsSearch";
 import {
   SettingsScopeProvider,
   useSettingsScope,
@@ -178,8 +179,6 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
 function SettingsContentLayout() {
   const gt = useGT();
   const contentArea = workspaceAreaProps("settings", 1, gt("Settings content"));
-  const text = useUiText();
-  const messages = useMessages();
   const pathname = useRenderedSettingsPathname();
   const { search, environment } = useSettingsScope();
   const contentScopeKey =
@@ -236,23 +235,19 @@ function SettingsContentLayout() {
     );
   }, [handleEscapeClose]);
 
-  const section = Object.entries(SETTINGS_SECTION_LABELS).find(([path]) => path === pathname)?.[1];
-  const sectionTitle =
-    pathname === "/settings/appearance"
-      ? text("Appearance")
-      : section
-        ? text(messages(section))
-        : text("Settings");
+  const sectionTitle = useSettingsPageTitle(pathname);
+  const accounts = pathname === "/settings/accounts";
   const topBarOverride = {
-    title: <SettingsBreadcrumb pathname={pathname} />,
+    title: <SettingsBreadcrumb title={sectionTitle} heading={accounts} />,
     trailingAction: <CloseSettingsButton />,
   };
 
   return (
     <SidebarInset {...contentArea} className="min-h-0 overflow-hidden">
       <SettingsTopBarContext value={topBarOverride}>
-        {pathname === "/settings/accounts" ? null : (
+        {accounts ? null : (
           <PageTopBar
+            className="h-11 border-border/70 bg-background [[data-glimmer-shell]_&]:pl-4!"
             title={sectionTitle}
             actions={
               pathname === "/settings/general" ? (
@@ -263,8 +258,11 @@ function SettingsContentLayout() {
             }
           />
         )}
-        <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
-          {pathname === "/settings/accounts" ? (
+        <div
+          key={`${contentScopeKey}:${restoreSignal}`}
+          className="flex min-h-0 flex-1 flex-col bg-background [&_[data-settings-accounts-shell]_[data-page-top-bar]+div>*]:max-w-[720px]! [&_[data-settings-accounts-shell]_[data-page-top-bar]]:h-11 [&_[data-settings-accounts-shell]_[data-page-top-bar]]:border-border/70"
+        >
+          {accounts ? (
             <Outlet />
           ) : (
             <SettingsScopeBoundary pathname={pathname}>

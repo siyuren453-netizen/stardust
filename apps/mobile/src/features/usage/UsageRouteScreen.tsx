@@ -55,7 +55,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
-import type { GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import type { MessageResolver } from "../../i18n/messages";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -429,12 +429,12 @@ function UsageScreen(props: {
         style={({ pressed }) => ({
           minHeight: 44,
           flexShrink: 0,
-          paddingHorizontal: 2,
+          paddingHorizontal: 4,
           justifyContent: "center",
           opacity: pressed ? 0.65 : 1,
         })}
       >
-        <Text numberOfLines={1} className="text-sm font-t3-medium text-primary-text">
+        <Text numberOfLines={1} className="text-sm font-t3-medium" style={{ color: tokens.t2 }}>
           {gt("Manage accounts")}
         </Text>
       </Pressable>
@@ -597,8 +597,17 @@ function UsageScreen(props: {
                           !progress.label &&
                           sourceMessages.length === 0 &&
                           report.issues.length === 0 ? (
-                            <View className="items-center rounded-2xl bg-grouped-card px-4 py-6">
-                              <Text className="text-sm text-foreground-muted">
+                            <View
+                              className="items-center px-4 py-6"
+                              style={{
+                                borderRadius: 16,
+                                borderCurve: "continuous",
+                                backgroundColor: tokens.surfaceCard,
+                                borderWidth: StyleSheet.hairlineWidth,
+                                borderColor: tokens.hairline,
+                              }}
+                            >
+                              <Text className="text-sm" style={{ color: tokens.t3 }}>
                                 <T>No activity in this window.</T>
                               </Text>
                             </View>
@@ -608,7 +617,16 @@ function UsageScreen(props: {
                             {wide && hasChart ? (
                               <View className="flex-row gap-3">
                                 <View className="w-64 gap-3">
-                                  <View className="rounded-2xl bg-grouped-card p-4">
+                                  <View
+                                    className="p-4"
+                                    style={{
+                                      borderRadius: 16,
+                                      borderCurve: "continuous",
+                                      backgroundColor: tokens.surfaceCard,
+                                      borderWidth: StyleSheet.hairlineWidth,
+                                      borderColor: tokens.hairline,
+                                    }}
+                                  >
                                     <UsageSummary merged={merged} metric={metric} />
                                   </View>
                                   {providers}
@@ -635,7 +653,16 @@ function UsageScreen(props: {
                                 {hasChart ? (
                                   <ChartCard {...chart} height={CHART_HEIGHT} />
                                 ) : (
-                                  <View className="rounded-2xl bg-grouped-card p-4">
+                                  <View
+                                    className="p-4"
+                                    style={{
+                                      borderRadius: 16,
+                                      borderCurve: "continuous",
+                                      backgroundColor: tokens.surfaceCard,
+                                      borderWidth: StyleSheet.hairlineWidth,
+                                      borderColor: tokens.hairline,
+                                    }}
+                                  >
                                     <UsageSummary merged={merged} metric={metric} />
                                   </View>
                                 )}
@@ -686,7 +713,7 @@ function UsageFilterMenu(props: {
   readonly onSelect: (id: string) => void;
 }) {
   const { tokens, active } = props;
-  const color = active ? tokens.chipActiveFg : tokens.t1;
+  const color = active ? tokens.invInk : tokens.t1;
   return (
     <Menu
       accessible
@@ -704,10 +731,13 @@ function UsageFilterMenu(props: {
       <View
         style={{
           minHeight: 34,
-          paddingHorizontal: 10,
+          paddingHorizontal: 11,
           paddingVertical: 6,
           borderRadius: 999,
-          backgroundColor: active ? tokens.chipActiveBg : tokens.surfaceCard,
+          borderCurve: "continuous",
+          backgroundColor: active ? tokens.inv : tokens.surfaceCard,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: active ? tokens.inv : tokens.hairline,
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
@@ -717,7 +747,7 @@ function UsageFilterMenu(props: {
         <Text
           numberOfLines={1}
           ellipsizeMode="middle"
-          className={props.shrinkable ? "shrink text-xs" : "text-xs"}
+          className={props.shrinkable ? "shrink text-xs font-t3-medium" : "text-xs font-t3-medium"}
           style={{ color }}
         >
           {props.label}
@@ -799,6 +829,7 @@ function ChartCard(props: {
 }) {
   const { merged, metric } = props;
   const colors = useProviderColors();
+  const tokens = useGlimmerDepthTokens();
   const locale = useFormattingLocale();
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
@@ -818,19 +849,34 @@ function ChartCard(props: {
   );
 
   return (
-    <View className={cn("gap-2 rounded-2xl bg-grouped-card p-4", props.fill && "flex-1")}>
+    <View
+      className={cn("gap-2 p-4", props.fill && "flex-1")}
+      style={{
+        borderRadius: 16,
+        borderCurve: "continuous",
+        backgroundColor: tokens.surfaceCard,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: tokens.hairline,
+      }}
+    >
       {props.title ? (
-        <Text className="text-sm font-t3-semibold text-foreground">{props.title}</Text>
+        <Text className="text-sm font-t3-semibold" style={{ color: tokens.t1 }}>
+          {props.title}
+        </Text>
       ) : (
         <UsageSummary merged={merged} metric={metric} />
       )}
 
       <View className="flex-row items-center gap-2">
-        <View className="h-px flex-1 bg-border-subtle" />
+        <View
+          className="flex-1"
+          style={{ height: StyleSheet.hairlineWidth, backgroundColor: tokens.insetDividerColor }}
+        />
         <Text
           numberOfLines={1}
           adjustsFontSizeToFit
-          className="shrink text-xs tabular-nums text-foreground-muted"
+          className="shrink text-xs"
+          style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }]}
         >
           {metric === "cost" ? displayUsd(peak, locale) : formatTokensCompact(peak, locale)}
         </Text>
@@ -849,16 +895,25 @@ function ChartCard(props: {
       )}
 
       <View
-        className="gap-2 border-border-subtle pt-1.5"
-        style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+        className="gap-2 pt-2"
+        style={{
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: tokens.insetDividerColor,
+        }}
       >
         <View className="flex-row items-center justify-between">
-          <Text className="shrink text-xs tabular-nums text-foreground-muted">
+          <Text
+            className="shrink text-xs"
+            style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }]}
+          >
             {props.isPast24Hours
               ? usageAxisHourLabel(props.days[0] ?? "", locale, props.timeZone)
               : usageAxisDayLabel(props.sinceDay, locale)}
           </Text>
-          <Text className="shrink text-xs tabular-nums text-foreground-muted">
+          <Text
+            className="shrink text-xs"
+            style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }]}
+          >
             {props.isPast24Hours
               ? usageAxisHourLabel(props.days[props.days.length - 1] ?? "", locale, props.timeZone)
               : usageAxisDayLabel(props.untilDay, locale)}
@@ -868,10 +923,14 @@ function ChartCard(props: {
           {merged.providers.map((provider) => (
             <View key={provider.provider} className="flex-row items-center gap-1.5">
               <View
-                className="size-2 rounded-full"
-                style={{ backgroundColor: colors[provider.provider] }}
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: colors[provider.provider],
+                }}
               />
-              <Text className="text-xs text-foreground-muted">
+              <Text className="text-xs" style={{ color: tokens.t2 }}>
                 {PROVIDER_LABEL[provider.provider]}
               </Text>
             </View>
@@ -885,21 +944,23 @@ function ChartCard(props: {
 function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: UsageChartMetric }) {
   const { merged, metric } = props;
   const gt = useGT();
+  const tokens = useGlimmerDepthTokens();
   const formattingLocale = useFormattingLocale();
   const formatUsageTokens = (value: number) => formatTokensCompact(value, formattingLocale);
   const unpriced = metric === "cost" && merged.costQuality.unpricedShare >= 1;
   return (
-    <View className="gap-0.5">
-      <Text className="text-sm font-t3-medium text-foreground-muted">
+    <View className="gap-1">
+      <Text className="text-xs font-t3-medium" style={{ color: tokens.t3 }}>
         {metric === "cost" ? gt("Raw token cost") : gt("Processed tokens")}
       </Text>
       <Text
         numberOfLines={1}
         adjustsFontSizeToFit
-        className={cn(
-          "text-3xl font-t3-bold tabular-nums",
-          unpriced ? "text-foreground-muted" : "text-primary-text",
-        )}
+        className="text-[32px] leading-[38px] font-t3-bold"
+        style={[
+          GLIMMER_TABULAR_NUM_STYLE,
+          { color: unpriced ? tokens.t3 : tokens.numColor, letterSpacing: -0.8 },
+        ]}
       >
         {metric === "tokens"
           ? formatUsageTokens(merged.totalTokens)
@@ -908,7 +969,7 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
             : `${displayUsd(merged.costUsd, formattingLocale)}*`}
       </Text>
       {!unpriced ? (
-        <Text className="text-xs text-foreground-muted">
+        <Text className="text-xs" style={{ color: tokens.t3 }}>
           {metric === "cost"
             ? gt("* if billed at full API rate")
             : gt(
@@ -993,8 +1054,12 @@ function BreakdownSection(props: {
               <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <View className="max-w-full flex-row items-center gap-2">
                   <View
-                    className="size-2 rounded-full"
-                    style={{ backgroundColor: colors[row.provider] }}
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 3,
+                      backgroundColor: colors[row.provider],
+                    }}
                   />
                   <Text className="shrink text-sm font-t3-medium text-foreground">{title}</Text>
                 </View>
@@ -1002,18 +1067,24 @@ function BreakdownSection(props: {
                   numberOfLines={1}
                   adjustsFontSizeToFit
                   className={cn(
-                    "ml-auto max-w-full text-base font-t3-medium tabular-nums",
+                    "ml-auto max-w-full text-base font-t3-semibold",
                     unknown && metric === "cost" ? "text-foreground-muted" : "text-foreground",
                   )}
+                  style={GLIMMER_TABULAR_NUM_STYLE}
                 >
                   {row.records === 0 ? "–" : metric === "tokens" ? tokens : cost}
                 </Text>
               </View>
               {row.records > 0 ? (
-                <Text className="pl-4 text-xs tabular-nums text-foreground-muted">{detail}</Text>
+                <Text
+                  className="pl-3.5 text-xs text-foreground-muted"
+                  style={GLIMMER_TABULAR_NUM_STYLE}
+                >
+                  {detail}
+                </Text>
               ) : null}
               {group === "provider" && !props.compact && hasShare && row.records > 0 ? (
-                <View className="mt-1 h-1 overflow-hidden rounded-full bg-subtle">
+                <View className="mt-1 overflow-hidden rounded-full bg-subtle" style={{ height: 4 }}>
                   <View
                     className="h-full rounded-full"
                     style={{ width: `${share * 100}%`, backgroundColor: colors[row.provider] }}
@@ -1201,7 +1272,7 @@ function ShareBar(props: {
           <Text className="shrink text-xs tabular-nums text-foreground-muted">{props.aside}</Text>
         ) : null}
       </View>
-      <View className="h-2 flex-row gap-0.5 overflow-hidden rounded-full">
+      <View className="flex-row gap-0.5 overflow-hidden rounded-full" style={{ height: 4 }}>
         {visible.map((segment) => (
           <View
             key={segment.label}
@@ -1212,12 +1283,20 @@ function ShareBar(props: {
       <View className="gap-1.5">
         {visible.map((segment) => (
           <View key={segment.label} className="flex-row flex-wrap items-center gap-x-2">
-            <View className="size-2 rounded-full" style={{ backgroundColor: segment.color }} />
+            <View
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: segment.color,
+              }}
+            />
             <Text className="shrink text-sm text-foreground-muted">{segment.label}</Text>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
-              className="ml-auto max-w-full text-sm font-t3-semibold tabular-nums text-foreground"
+              className="ml-auto max-w-full text-sm font-t3-semibold text-foreground"
+              style={GLIMMER_TABULAR_NUM_STYLE}
             >
               {displayUsd(segment.value, locale)}
             </Text>
@@ -1235,12 +1314,13 @@ function MetricCell(props: {
   readonly columns: number;
 }) {
   return (
-    <View className="gap-0.5 px-2 py-2.5" style={{ width: `${100 / props.columns}%` }}>
+    <View className="gap-0.5 px-2.5 py-2.5" style={{ width: `${100 / props.columns}%` }}>
       <Text className="text-xs text-foreground-muted">{props.label}</Text>
       <Text
         numberOfLines={1}
         adjustsFontSizeToFit
-        className="text-xl font-t3-bold tabular-nums text-foreground"
+        className="text-[22px] leading-7 font-t3-bold text-foreground"
+        style={[GLIMMER_TABULAR_NUM_STYLE, { letterSpacing: -0.4 }]}
       >
         {props.value}
       </Text>

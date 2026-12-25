@@ -410,7 +410,10 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
     : "grid grid-cols-[168px_minmax(0,1fr)] gap-x-6";
 
   return (
-    <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
+    <div
+      ref={containerRef}
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-(--glimmer-desk) tabular-nums"
+    >
       {showMobileList ? (
         <div
           data-slot="panoramic-flow-canvas"
@@ -518,7 +521,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
             >
               <div
                 className={cn(
-                  "sticky top-0 z-20 h-7 items-center border-b border-(--glimmer-line) bg-background/95 px-3.5 text-2xs font-semibold text-muted-foreground select-none sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80",
+                  "sticky top-0 z-20 h-8 items-center border-b border-(--glimmer-line) bg-(--glimmer-desk) px-3.5 text-2xs font-semibold text-muted-foreground select-none sm:px-4 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80",
                   outerGridClassName,
                 )}
               >
@@ -531,7 +534,7 @@ function SessionsCanvasBody(props: SessionsCanvasProps) {
                 {hasSubagents ? <span className="pl-0.5">{t("Col subagents")}</span> : null}
               </div>
 
-              <div ref={stageRef} className="relative flex-1 px-3.5 py-3 sm:px-4">
+              <div ref={stageRef} className="relative flex-1 px-3.5 py-4 sm:px-4">
                 <FlowSvgOverlay
                   measured={measured}
                   hasHover={effectiveHoveredId !== null}
@@ -736,7 +739,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
         onFocus={() => setHoveredNodeId(row.nodeId)}
         onBlur={() => setHoveredNodeId(null)}
         className={cn(
-          "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md border px-3 py-2.5 text-left outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
           cardSurfaceClassName(highlighted, dimmed, isRunning),
         )}
       >
@@ -781,7 +784,10 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
   const mobileSummary = t("Col sessions {count}", { count: props.data.visibleSessionCount });
 
   return (
-    <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
+    <div
+      ref={containerRef}
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-(--glimmer-desk) tabular-nums"
+    >
       {showMobileList ? (
         <div
           data-slot="panoramic-flow-canvas"
@@ -855,7 +861,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
             )}
           >
             <div className="relative flex min-h-full w-full min-w-[660px] flex-1 flex-col">
-              <div className="sticky top-0 z-20 grid h-7 grid-cols-[156px_204px_minmax(0,1fr)] items-center gap-x-5 border-b border-(--glimmer-line) bg-background/95 px-3.5 text-2xs font-semibold text-muted-foreground select-none sm:px-4 lg:grid-cols-[176px_232px_minmax(0,1fr)] lg:gap-x-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80">
+              <div className="sticky top-0 z-20 grid h-7 grid-cols-[156px_204px_minmax(0,1fr)] items-center gap-x-5 border-b border-(--glimmer-line) bg-(--glimmer-desk) px-3.5 text-2xs font-semibold text-muted-foreground select-none sm:px-4 lg:grid-cols-[176px_232px_minmax(0,1fr)] lg:gap-x-6 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-bg)/80">
                 <span>{t("Col initiator")}</span>
                 <span className="pl-0.5">{t("Col assistants")}</span>
                 <span className="glimmer-num tabular-nums pl-0.5">
@@ -863,7 +869,7 @@ function AssistantsCanvasBody(props: AssistantsCanvasProps) {
                 </span>
               </div>
 
-              <div ref={stageRef} className="relative flex-1 px-3.5 py-3 sm:px-4">
+              <div ref={stageRef} className="relative flex-1 px-3.5 py-4 sm:px-4">
                 <FlowSvgOverlay
                   measured={measured}
                   hasHover={effectiveHoveredId !== null}

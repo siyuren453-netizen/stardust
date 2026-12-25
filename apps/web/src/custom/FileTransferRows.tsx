@@ -58,8 +58,8 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
   if (entry.kind === "directory") {
     return (
       <div
-        style={{ contentVisibility: "auto", containIntrinsicSize: "auto 34px" }}
-        className="group grid min-h-[34px] w-full grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 rounded-lg px-2 text-left text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) @max-[528px]/host-files:grid-cols-[16px_minmax(0,1fr)_auto] @max-[528px]/host-files:gap-x-2 @max-[528px]/host-files:py-1"
+        style={{ contentVisibility: "auto", containIntrinsicSize: "auto 40px" }}
+        className="group grid min-h-[40px] w-full grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 border-b border-border/55 px-2 text-left text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) @max-[528px]/host-files:grid-cols-[16px_minmax(0,1fr)_auto] @max-[528px]/host-files:gap-x-2 @max-[528px]/host-files:py-1"
       >
         {renderHostFsEntryIcon(entry)}
         <button
@@ -89,7 +89,7 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
             type="button"
             aria-label={`${sendToChatLabel} ${entry.name}`}
             onClick={() => onSendToComposer(entry)}
-            className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+            className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
           >
             <SendIcon aria-hidden className="size-3.5" />
           </button>
@@ -97,7 +97,7 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
             type="button"
             aria-label={`${renameLabel} ${entry.name}`}
             onClick={() => onRenameEntry(entry)}
-            className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+            className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
           >
             <PencilIcon aria-hidden className="size-3.5" />
           </button>
@@ -116,8 +116,8 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
 
   return (
     <div
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 34px" }}
-      className="group grid min-h-[34px] grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 rounded-lg px-2 text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) @max-[528px]/host-files:grid-cols-[16px_minmax(0,1fr)_auto] @max-[528px]/host-files:gap-x-2 @max-[528px]/host-files:py-1"
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 40px" }}
+      className="group grid min-h-[40px] grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 border-b border-border/55 px-2 text-stardust-body leading-4.5 text-foreground transition-colors duration-120 hover:bg-(--glimmer-hover) @max-[528px]/host-files:grid-cols-[16px_minmax(0,1fr)_auto] @max-[528px]/host-files:gap-x-2 @max-[528px]/host-files:py-1"
     >
       {renderHostFsEntryIcon(entry)}
       <div className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap @max-[528px]/host-files:col-span-2 @max-[528px]/host-files:whitespace-normal @max-[528px]/host-files:break-words">
@@ -139,7 +139,7 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
           type="button"
           aria-label={`${previewLabel} ${entry.name}`}
           onClick={() => onPreviewFile(entry)}
-          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
         >
           <EyeIcon aria-hidden className="size-3.5" />
         </button>
@@ -147,7 +147,7 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
           type="button"
           aria-label={`${sendToChatLabel} ${entry.name}`}
           onClick={() => onSendToComposer(entry)}
-          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
         >
           <SendIcon aria-hidden className="size-3.5" />
         </button>
@@ -155,7 +155,7 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
           type="button"
           aria-label={`${renameLabel} ${entry.name}`}
           onClick={() => onRenameEntry(entry)}
-          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
+          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100"
         >
           <PencilIcon aria-hidden className="size-3.5" />
         </button>
@@ -164,7 +164,7 @@ const HostFsEntryRow = memo(function HostFsEntryRow({
           disabled={isDownloading}
           aria-label={`${downloadLabel} ${entry.name}`}
           onClick={() => onDownloadFile(entry)}
-          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color] duration-120 hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 group-hover:opacity-100"
+          className="inline-grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-(--glimmer-seg) hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 group-hover:opacity-100"
         >
           {isDownloading ? (
             <Spinner size="xs" />
@@ -232,7 +232,7 @@ export function IncrementalLoadFooter({
   return (
     <div
       ref={sentinelRef}
-      className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-(--glimmer-line) pt-2.5 text-xs text-muted-foreground"
+      className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground"
     >
       <span className="glimmer-num">
         {formatSegmentedProgressCopy(locale, shownCount, totalCount)}
@@ -306,7 +306,7 @@ export function HostFsEntriesTable({
   const cols = formatTableHeaders(locale);
   return (
     <div ref={attachTable} className="@container/host-files -mx-2">
-      <div className="grid h-7 @max-[528px]/host-files:hidden grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 border-b border-(--glimmer-line)/65 px-2 text-xs font-medium text-muted-foreground select-none">
+      <div className="grid h-8 @max-[528px]/host-files:hidden grid-cols-[16px_minmax(0,1fr)_72px_88px_112px] items-center gap-x-2.5 border-b border-border px-2 text-xs font-medium text-muted-foreground select-none">
         <span />
         <span>{cols.name}</span>
         <span className="text-right">{cols.size}</span>
@@ -319,7 +319,7 @@ export function HostFsEntriesTable({
           keyExtractor={(entry) => entry.path}
           extraData={activeDownloadPaths}
           scrollElement={scrollElement}
-          estimatedItemSize={34}
+          estimatedItemSize={40}
           renderItem={({ item }) => (
             <HostFsEntryRow
               entry={item}

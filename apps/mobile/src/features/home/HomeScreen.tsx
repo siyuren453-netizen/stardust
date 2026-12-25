@@ -326,11 +326,11 @@ function HomeGlimmerThreadsSectionHeader(
     .join(" ｜ ");
   if (props.searching && !filterActions.length) return null;
   return (
-    <View className="mx-4 mt-3 flex-row flex-wrap items-center justify-between gap-x-2">
+    <View className="mx-4 mt-4 flex-row flex-wrap items-center justify-between gap-x-2">
       {!props.searching ? (
         <AppText
           accessibilityRole="header"
-          className="max-w-full py-2 text-lg font-t3-medium text-foreground"
+          className="max-w-full py-1.5 text-[15px] font-t3-semibold text-foreground-secondary"
         >
           {props.startsWithPending
             ? gt("Unsent", { $context: "section of tasks not yet sent" })
@@ -1057,7 +1057,8 @@ export function HomeScreen(props: HomeScreenProps) {
         <Pressable
           onPress={props.onOpenEnvironments}
           accessibilityRole="button"
-          className="mx-4 mt-2.5 min-h-[46px] flex-row items-center gap-2 rounded-[16px] border border-warning-foreground/20 bg-warning px-3.5 py-2 active:opacity-70"
+          className="mx-4 mt-2.5 min-h-[44px] flex-row items-center gap-2 rounded-[16px] border border-warning-border bg-warning px-3.5 py-2 active:opacity-70"
+          style={{ borderCurve: "continuous" }}
         >
           <SymbolView name="wifi.slash" size={18} tintColorClassName="accent-warning-foreground" />
           <AppText className="flex-1 text-sm font-t3-medium text-warning-foreground">
@@ -1149,7 +1150,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     ) : !hasAnyThreads ||
       (selectedEnvironment && (emptyState.action === "manage" || emptyState.loading)) ? (
-      <View className="mt-2 items-center gap-3 px-4">
+      <View className="mt-2 w-full items-center gap-3 px-4 pb-24">
         <EmptyState
           title={emptyState.title}
           detail={emptyState.detail}

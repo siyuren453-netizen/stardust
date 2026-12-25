@@ -488,7 +488,7 @@ export function AssistantConversation({
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-0.5 border-t border-(--glimmer-line) pt-1.5">
+                <div className="flex flex-col gap-0.5 border-t border-border pt-1.5">
                   {canOperate && active.id !== assistant.id ? (
                     <button
                       type="button"
@@ -546,7 +546,7 @@ export function AssistantConversation({
                 />
                 {showMenu &&
                 (history.length > 1 || familyStatus === "pending" || familyStatus === "failed") ? (
-                  <div className="space-y-1 border-t border-(--glimmer-line) pt-1.5">
+                  <div className="space-y-1 border-t border-border pt-1.5">
                     <div className="flex items-center gap-1.5 px-2 py-0.5 text-2xs font-medium text-(--glimmer-t3)">
                       <HistoryIcon className="size-3 shrink-0" aria-hidden />
                       <span>{t("Conversation history")}</span>

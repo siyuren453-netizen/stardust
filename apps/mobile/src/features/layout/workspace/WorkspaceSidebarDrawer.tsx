@@ -253,7 +253,7 @@ function WorkspaceSidebarDrawerOverlay(props: {
                 borderTopRightRadius: 28,
                 borderBottomRightRadius: 28,
                 overflow: "hidden",
-                shadowColor: "#0F1724",
+                shadowColor: "#141413",
                 shadowOpacity: tokens.isDark ? 0.52 : 0.16,
                 shadowRadius: 24,
                 shadowOffset: { width: 10, height: 0 },

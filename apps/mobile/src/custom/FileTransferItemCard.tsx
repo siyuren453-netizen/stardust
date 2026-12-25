@@ -317,24 +317,30 @@ export function TransferItemCard(props: {
   return (
     <View
       style={{
-        backgroundColor: props.selected ? tokens.accentSoft : tokens.surfaceCard,
-        paddingHorizontal: 13,
-        borderTopLeftRadius: props.isFirst ? 18 : 0,
-        borderTopRightRadius: props.isFirst ? 18 : 0,
-        borderBottomLeftRadius: props.isLast ? 18 : 0,
-        borderBottomRightRadius: props.isLast ? 18 : 0,
+        backgroundColor: props.selected ? tokens.selectedBg : tokens.surfaceCard,
+        paddingHorizontal: 14,
+        borderTopLeftRadius: props.isFirst ? 16 : 0,
+        borderTopRightRadius: props.isFirst ? 16 : 0,
+        borderBottomLeftRadius: props.isLast ? 16 : 0,
+        borderBottomRightRadius: props.isLast ? 16 : 0,
+        borderCurve: "continuous",
+        borderLeftWidth: StyleSheet.hairlineWidth,
+        borderRightWidth: StyleSheet.hairlineWidth,
+        borderTopWidth: props.isFirst ? StyleSheet.hairlineWidth : 0,
+        borderBottomWidth: props.isLast ? StyleSheet.hairlineWidth : 0,
+        borderColor: tokens.hairline,
       }}
     >
       <View
         style={{
-          minHeight: 54,
-          paddingVertical: 8,
+          minHeight: 58,
+          paddingVertical: 10,
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
+          gap: 10,
           borderTopWidth: props.isFirst ? 0 : StyleSheet.hairlineWidth,
-          borderTopColor: tokens.line,
+          borderTopColor: tokens.insetDividerColor,
         }}
       >
         <Menu
@@ -364,7 +370,7 @@ export function TransferItemCard(props: {
               minHeight: 44,
               flexDirection: "row",
               alignItems: "center",
-              gap: 9,
+              gap: 10,
               minWidth: 0,
             }}
           >
@@ -372,16 +378,19 @@ export function TransferItemCard(props: {
               <SymbolView
                 name={props.selected ? "checkmark.circle.fill" : "circle"}
                 size={20}
-                tintColor={props.selected ? tokens.accentText : tokens.t3}
+                tintColor={props.selected ? tokens.inv : tokens.t3}
               />
             ) : null}
             {props.previewing ? (
               <View
                 style={{
-                  width: item.isImage ? 52 : 34,
-                  height: item.isImage ? 52 : 34,
-                  borderRadius: item.isImage ? 12 : 9,
+                  width: item.isImage ? 48 : 36,
+                  height: item.isImage ? 48 : 36,
+                  borderRadius: item.isImage ? 11 : 10,
+                  borderCurve: "continuous",
                   backgroundColor: tokens.surfaceSubtle,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: tokens.hairline,
                   alignItems: "center",
                   justifyContent: "center",
                   flexShrink: 0,
@@ -398,10 +407,13 @@ export function TransferItemCard(props: {
             ) : (
               <View
                 style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 9,
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  borderCurve: "continuous",
                   backgroundColor: tokens.surfaceSubtle,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: tokens.hairline,
                   alignItems: "center",
                   justifyContent: "center",
                   flexShrink: 0,
@@ -410,11 +422,17 @@ export function TransferItemCard(props: {
                 <FileKindIcon item={item} color={tokens.t2} />
               </View>
             )}
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <View style={{ flex: 1, minWidth: 0, gap: 2.5 }}>
               <AppText
                 numberOfLines={text ? 2 : 1}
                 ellipsizeMode={text ? "tail" : "middle"}
-                style={{ fontSize: 17, fontWeight: "500", color: tokens.t1, lineHeight: 22 }}
+                style={{
+                  fontSize: 15,
+                  fontWeight: "500",
+                  color: tokens.t1,
+                  lineHeight: 20,
+                  letterSpacing: -0.15,
+                }}
               >
                 {titleText}
               </AppText>
@@ -423,7 +441,7 @@ export function TransferItemCard(props: {
                   flexDirection: "row",
                   flexWrap: "wrap",
                   alignItems: "center",
-                  columnGap: 5,
+                  columnGap: 6,
                 }}
               >
                 <AppText
@@ -458,15 +476,18 @@ export function TransferItemCard(props: {
               busy: props.loadingText || props.downloading,
             }}
             onPress={() => (text ? props.onCopyText(item) : props.onDownloadFile(item))}
-            hitSlop={4}
+            hitSlop={6}
             style={({ pressed }) => ({
-              minHeight: 44,
-              paddingHorizontal: 11,
+              minHeight: 34,
+              paddingHorizontal: 12,
               borderRadius: 9999,
-              backgroundColor: tokens.surfaceSubtle,
+              borderCurve: "continuous",
+              backgroundColor: props.copied ? tokens.selectedBg : tokens.surfaceSubtle,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: tokens.hairline,
               alignItems: "center",
               justifyContent: "center",
-              maxWidth: "42%",
+              maxWidth: "40%",
               opacity:
                 (props.deleting || actionBusy) && !props.downloading && !props.loadingText
                   ? 0.5
@@ -476,7 +497,12 @@ export function TransferItemCard(props: {
             })}
           >
             <AppText
-              style={{ fontSize: 15, fontWeight: "500", color: tokens.t1, textAlign: "center" }}
+              style={{
+                fontSize: 13,
+                fontWeight: "600",
+                color: tokens.t1,
+                textAlign: "center",
+              }}
             >
               {action}
             </AppText>

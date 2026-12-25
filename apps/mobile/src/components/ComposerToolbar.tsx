@@ -4,6 +4,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   View,
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -16,6 +17,7 @@ import {
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
 import { cn } from "../lib/cn";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { GlimmerPressable } from "./ui/GlimmerPressable";
@@ -310,6 +312,7 @@ export function ComposerActionButton(props: {
   readonly onTouchStart?: PressableProps["onTouchStart"];
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
+  const tokens = useGlimmerDepthTokens();
   const circleSize = Math.round((props.size === "large" ? 44 : 36) * scale);
   const fadeIcon = props.disabled === true && props.variant !== "danger";
   const isActivePrimary = props.variant !== "danger" && !props.disabled;
@@ -331,52 +334,52 @@ export function ComposerActionButton(props: {
         style={{
           width: circleSize,
           height: circleSize,
-          ...(isActivePrimary && Platform.OS === "ios"
+          ...(isActivePrimary
             ? {
-                shadowColor: "#000000",
-                shadowOpacity: 0.18,
-                shadowRadius: 6,
-                shadowOffset: { width: 0, height: 2 },
+                backgroundColor: tokens.inv,
+                ...(Platform.OS === "ios" && !tokens.isDark
+                  ? {
+                      shadowColor: tokens.cardShadow.shadowColor,
+                      shadowOpacity: 0.16,
+                      shadowRadius: 5,
+                      shadowOffset: { width: 0, height: 2 },
+                    }
+                  : null),
               }
-            : null),
+            : props.disabled && props.variant !== "danger"
+              ? { backgroundColor: tokens.surfaceSubtle }
+              : null),
         }}
         className={cn(
           "items-center justify-center overflow-hidden rounded-full",
-          props.variant === "danger" ? "bg-danger" : props.disabled ? "bg-subtle" : "bg-primary",
+          props.variant === "danger" && "bg-danger",
         )}
       >
-        {isActivePrimary ? (
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              top: 0,
-              left: 6,
-              right: 6,
-              height: 0.5,
-              backgroundColor: "rgba(255, 255, 255, 0.42)",
-            }}
-          />
-        ) : null}
         {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
             copies it onto every path), stacks where the SVG strokes overlap. */}
         <View
           className={fadeIcon ? "opacity-38" : undefined}
           needsOffscreenAlphaCompositing={fadeIcon}
         >
-          <SymbolView
-            name={props.icon}
-            size={Math.max(20, smallIconSize)}
-            weight="semibold"
-            tintColorClassName={
-              props.variant === "danger"
-                ? "accent-danger-foreground"
-                : props.disabled
-                  ? "accent-foreground"
-                  : "accent-primary-foreground"
-            }
-            type="monochrome"
-          />
+          {isActivePrimary ? (
+            <SymbolView
+              name={props.icon}
+              size={Math.max(20, smallIconSize)}
+              weight="semibold"
+              tintColor={tokens.invInk}
+              type="monochrome"
+            />
+          ) : (
+            <SymbolView
+              name={props.icon}
+              size={Math.max(20, smallIconSize)}
+              weight="semibold"
+              tintColorClassName={
+                props.variant === "danger" ? "accent-danger-foreground" : "accent-foreground"
+              }
+              type="monochrome"
+            />
+          )}
         </View>
       </View>
     </GlimmerPressable>
@@ -399,16 +402,18 @@ export function ComposerToolbarButton(props: {
   readonly className?: string;
   readonly style?: StyleProp<ViewStyle>;
 }) {
+  const tokens = useGlimmerDepthTokens();
   const variant = props.variant ?? "default";
   const isCircle = !props.label && props.showChevron === false;
+  const inked =
+    (variant === "primary" && !props.disabled) || (variant === "default" && props.active);
   const iconTintClassName =
-    variant === "primary"
-      ? props.disabled
-        ? "accent-icon-subtle"
-        : "accent-primary-foreground"
+    variant === "primary" && props.disabled
+      ? "accent-icon-subtle"
       : variant === "danger"
         ? "accent-danger-foreground"
         : "accent-icon";
+  const iconTint = inked ? { tintColor: tokens.invInk } : { tintColorClassName: iconTintClassName };
 
   return (
     <Pressable
@@ -418,31 +423,25 @@ export function ComposerToolbarButton(props: {
       disabled={props.disabled}
       onPress={props.onPress}
       className={cn(
-        "h-[44px] max-w-[172px] flex-row items-center justify-center rounded-full border active:opacity-70 android:h-[48px]",
-        variant === "primary" && "shadow-lg shadow-adaptive-black-a10-a25 disabled:shadow-none",
+        "h-[44px] max-w-[172px] flex-row items-center justify-center rounded-full active:opacity-70 android:h-[48px]",
         isCircle ? "w-[44px] android:w-[48px]" : "gap-2 px-3.5 android:min-w-[48px]",
-        variant === "primary"
-          ? props.disabled
+        !inked &&
+          (variant === "primary"
             ? "bg-subtle-strong"
-            : "bg-primary"
-          : variant === "danger"
-            ? "bg-danger"
-            : props.active
-              ? "bg-primary"
-              : "bg-subtle",
-        variant === "default"
-          ? props.active
-            ? "border-primary"
-            : "border-border-subtle"
-          : variant === "danger"
-            ? "border-danger-border"
-            : props.disabled
-              ? "border-border-subtle"
-              : "border-primary-foreground/20",
+            : variant === "danger"
+              ? "bg-danger"
+              : "bg-subtle"),
         props.className,
       )}
       style={({ pressed }) => [
         {
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: inked
+            ? tokens.inv
+            : variant === "danger"
+              ? tokens.statusErrorBg
+              : tokens.hairline,
+          ...(inked ? { backgroundColor: tokens.inv } : null),
           maxWidth: props.maxWidth,
           minWidth:
             Platform.OS === "android" && props.minWidth !== undefined
@@ -456,39 +455,29 @@ export function ComposerToolbarButton(props: {
       {props.iconNode ? (
         <View className="h-4 w-4 items-center justify-center">{props.iconNode}</View>
       ) : props.icon ? (
-        <SymbolView
-          name={props.icon}
-          size={16}
-          tintColorClassName={iconTintClassName}
-          type="monochrome"
-        />
+        <SymbolView name={props.icon} size={16} {...iconTint} type="monochrome" />
       ) : null}
       {props.label ? (
         <Text
           className={cn(
-            "shrink text-center text-sm font-t3-bold",
-            variant === "primary"
-              ? props.disabled
+            "shrink text-center text-sm font-t3-semibold",
+            !inked &&
+              (variant === "primary" && props.disabled
                 ? "text-foreground-muted"
-                : "text-primary-foreground"
-              : props.active
-                ? "text-primary-foreground"
-                : "text-foreground",
+                : "text-foreground"),
           )}
           ellipsizeMode="tail"
           numberOfLines={1}
-          style={{ textTransform: props.textTransform ?? "none" }}
+          style={{
+            textTransform: props.textTransform ?? "none",
+            ...(inked ? { color: tokens.invInk } : null),
+          }}
         >
           {props.label}
         </Text>
       ) : null}
       {props.showChevron === false ? null : (
-        <SymbolView
-          name="chevron.down"
-          size={11}
-          tintColorClassName={iconTintClassName}
-          type="monochrome"
-        />
+        <SymbolView name="chevron.down" size={11} {...iconTint} type="monochrome" />
       )}
     </Pressable>
   );

@@ -658,8 +658,8 @@ describe("context chip colors", () => {
 
   it("reads at 5:1 on the default Glimmer surfaces including message bubbles", () => {
     const painted = {
-      light: ["#f2f4f7", "#ffffff", "#ebf0f7"],
-      dark: ["#0b0e14", "#161b24", "#1e222a"],
+      light: ["#f7f7f5", "#ffffff", "#f0f0ec"],
+      dark: ["#0c0c0e", "#141417", "#1c1c22"],
     } as const;
     const properties = new Map<string, string>();
     vi.stubGlobal("window", { localStorage: { getItem: () => null } });

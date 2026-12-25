@@ -317,10 +317,10 @@ describe("ThreadQuotaBar", () => {
       const bar = container.querySelector('[data-testid="thread-quota-bar"]')!;
       expect(bar.textContent).toContain("22%");
       expect(bar.textContent).toContain("58%");
-      // Check over-pace red text (#D70015 -> rgb(215, 0, 21) in jsdom)
+      // Check over-pace red text (#B91C1C -> rgb(185, 28, 28) in jsdom)
       const spans = Array.from(bar.querySelectorAll("span"));
       const claudePctSpan = spans.find((s) => s.textContent?.includes("22%"));
-      expect(claudePctSpan?.style.color).toBe("rgb(215, 0, 21)");
+      expect(claudePctSpan?.style.color).toBe("rgb(185, 28, 28)");
 
       act(() => (bar as HTMLButtonElement).click());
       const sheet = container.querySelector('[data-testid="quota-detail-sheet"]');

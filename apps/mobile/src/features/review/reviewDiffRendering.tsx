@@ -1,7 +1,9 @@
 import { Platform, Text as NativeText, View } from "react-native";
 
 import { cn } from "../../lib/cn";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { MOBILE_CODE_SURFACE } from "../../lib/typography";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 
 import type { ReviewRenderableLineRow } from "./reviewModel";
 import type { ReviewHighlightedToken } from "./reviewHighlightedToken.types";
@@ -20,46 +22,34 @@ export function renderVisibleWhitespace(value: string): string {
 }
 
 export function changeTone(change: ReviewRenderableLineRow["change"]): string {
-  if (change === "add") return "bg-emerald-500/14";
-  if (change === "delete") return "bg-rose-500/14";
+  if (change === "add") return "bg-emerald-500/10";
+  if (change === "delete") return "bg-rose-500/10";
   return "bg-card";
-}
-
-function changeBarTone(change: ReviewRenderableLineRow["change"]): string {
-  if (change === "add") return "bg-emerald-400";
-  if (change === "delete") return "bg-rose-400";
-  return "bg-border/50";
-}
-
-function diffHighlightColor(change: ReviewRenderableLineRow["change"]): string | undefined {
-  if (change === "add") return "rgba(16, 185, 129, 0.28)";
-  if (change === "delete") return "rgba(244, 63, 94, 0.28)";
-  return undefined;
 }
 
 export function ReviewChangeBar(props: {
   readonly change: ReviewRenderableLineRow["change"];
   readonly height?: number;
 }) {
+  const tokens = useGlimmerDepthTokens();
   const height = props.height ?? REVIEW_DIFF_LINE_HEIGHT;
-  if (props.change === "delete") {
-    return (
-      <View className="w-[5px] overflow-hidden" style={{ height }}>
-        <View>
-          {Array.from({ length: Math.ceil(height / 2) }, (_, index) => (
-            <View key={index}>
-              <View className="h-px w-[5px] bg-rose-400" />
-              <View className="h-px" />
-            </View>
-          ))}
-        </View>
-      </View>
-    );
-  }
+  const barColor =
+    props.change === "add"
+      ? tokens.diffAddBar
+      : props.change === "delete"
+        ? tokens.diffDelBar
+        : tokens.hairline;
 
   return (
-    <View className="w-[5px] overflow-hidden" style={{ height }}>
-      <View className={cn("h-full w-[5px] flex-1", changeBarTone(props.change))} />
+    <View className="w-[3px] overflow-hidden" style={{ height }}>
+      <View
+        style={{
+          flex: 1,
+          width: 3,
+          backgroundColor: barColor,
+          opacity: props.change === "context" ? 0.45 : 0.88,
+        }}
+      />
     </View>
   );
 }
@@ -72,8 +62,16 @@ export function DiffTokenText(props: {
   readonly fontSize?: number;
   readonly lineHeight?: number;
 }) {
+  const depthTokens = useGlimmerDepthTokens();
   const fontSize = props.fontSize ?? MOBILE_CODE_SURFACE.fontSize;
   const lineHeight = props.lineHeight ?? MOBILE_CODE_SURFACE.rowHeight;
+  const highlightColor =
+    props.change === "add"
+      ? themeColorWithAlpha(depthTokens.diffAddBar, depthTokens.isDark ? 0.24 : 0.18)
+      : props.change === "delete"
+        ? themeColorWithAlpha(depthTokens.diffDelBar, depthTokens.isDark ? 0.24 : 0.18)
+        : undefined;
+
   if (!props.tokens || props.tokens.length === 0) {
     return (
       <NativeText
@@ -126,11 +124,8 @@ export function DiffTokenText(props: {
                 fontFamily: REVIEW_MONO_FONT_FAMILY,
                 fontWeight,
                 fontStyle,
-                backgroundColor:
-                  token.diffHighlight && props.change
-                    ? diffHighlightColor(props.change)
-                    : undefined,
-                borderRadius: token.diffHighlight ? 4 : undefined,
+                backgroundColor: token.diffHighlight ? highlightColor : undefined,
+                borderRadius: token.diffHighlight ? 3 : undefined,
               }}
             >
               {token.content.length > 0 ? renderVisibleWhitespace(token.content) : " "}

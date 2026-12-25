@@ -16,6 +16,9 @@ export function HomeNewTaskBar(props: { readonly onStartNewTask: () => void }) {
   const topHighlight = tokens.composerTopHighlight ?? fallback.composerTopHighlight;
   const cardBg = tokens.silkCardBg ?? fallback.silkCardBg;
   const cardBorder = tokens.silkCardBorder ?? fallback.silkCardBorder;
+  const inkBg = tokens.obsidianActionPrimaryBg ?? fallback.obsidianActionPrimaryBg;
+  const inkFg = tokens.obsidianActionPrimaryFg ?? fallback.obsidianActionPrimaryFg;
+  const mutedText = tokens.t2 ?? fallback.t2;
 
   const buttonBody = (
     <GlimmerPressable
@@ -24,15 +27,15 @@ export function HomeNewTaskBar(props: { readonly onStartNewTask: () => void }) {
       accessibilityRole="button"
       accessibilityLabel={prompt}
       onPress={props.onStartNewTask}
-      className="min-h-[54px] flex-row items-center gap-3 px-4 py-3"
+      className="min-h-[52px] flex-row items-center gap-3 px-3.5 py-2.5"
     >
       <View
         className="size-8 items-center justify-center rounded-full"
-        style={{ backgroundColor: tokens.accentSoft ?? fallback.accentSoft }}
+        style={{ backgroundColor: inkBg }}
       >
-        <SymbolView name="plus" size={18} weight="semibold" tintColorClassName="accent-primary" />
+        <SymbolView name="plus" size={16} weight="semibold" tintColor={inkFg} />
       </View>
-      <AppText numberOfLines={1} className="flex-1 text-base text-foreground-muted">
+      <AppText numberOfLines={1} className="flex-1 text-[15px]" style={{ color: mutedText }}>
         {prompt}
       </AppText>
     </GlimmerPressable>
@@ -43,12 +46,12 @@ export function HomeNewTaskBar(props: { readonly onStartNewTask: () => void }) {
       <View className="mx-4">
         <View
           style={{
-            borderRadius: 20,
+            borderRadius: 18,
             borderCurve: "continuous",
             backgroundColor: cardBg,
             borderWidth: StyleSheet.hairlineWidth,
             borderColor: cardBorder,
-            elevation: 3,
+            elevation: 2,
           }}
         >
           {buttonBody}
@@ -59,7 +62,14 @@ export function HomeNewTaskBar(props: { readonly onStartNewTask: () => void }) {
 
   return (
     <View className="mx-4">
-      <GlassSurface style={{ borderRadius: 20, borderCurve: "continuous" }}>
+      <GlassSurface
+        style={{
+          borderRadius: 18,
+          borderCurve: "continuous",
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: cardBorder,
+        }}
+      >
         <View
           pointerEvents="none"
           style={{

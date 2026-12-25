@@ -61,14 +61,14 @@ export const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
 export const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
 export const RAINY_WINDOW_BUBBLE_PALETTE = {
   light: {
-    userBackground: "#E6EDF6",
+    userBackground: "#ECECE8",
     userBorder: "transparent",
-    userFadeColor: "#E6EDF6",
+    userFadeColor: "#ECECE8",
   },
   dark: {
-    userBackground: "#1E283A",
+    userBackground: "#1C1C21",
     userBorder: "transparent",
-    userFadeColor: "#1E283A",
+    userFadeColor: "#1C1C21",
   },
 } as const;
 // Virtualization remounts old rows; only newly created content should replay an entrance.

@@ -676,11 +676,15 @@ export function getMobileThemeVariables(
     mobileColors,
     appearance,
     groupedCard,
-    themeId === "t3-chat" && appearance === "dark"
-      ? [colors.messageActionForeground, colors.messageAction]
-      : themeId !== "t3-code" && !isGlimmerTheme && !isDesktopSkin && themeId !== "t3-chat"
-        ? [colors.messageAction, colors.messageActionForeground]
-        : undefined,
+    themeId === "rainy-window"
+      ? appearance === "dark"
+        ? ["#F4F4F6", "#0C0C0E"]
+        : ["#18181B", "#FFFFFF"]
+      : themeId === "t3-chat" && appearance === "dark"
+        ? [colors.messageActionForeground, colors.messageAction]
+        : themeId !== "t3-code" && !isGlimmerTheme && !isDesktopSkin && themeId !== "t3-chat"
+          ? [colors.messageAction, colors.messageActionForeground]
+          : undefined,
   );
 
   return overrides ? ({ ...baseVariables, ...overrides } as MobileThemeVariables) : baseVariables;
@@ -695,8 +699,8 @@ const CURATED_THEME_SWATCHES: Readonly<
   >
 > = {
   "rainy-window": {
-    light: ["#F2F4F7", "#FFFFFF", "#007AFF"],
-    dark: ["#0B0E14", "#161B24", "#3B82F6"],
+    light: ["#F7F7F5", "#FFFFFF", "#2563EB"],
+    dark: ["#0C0C0E", "#141417", "#60A5FA"],
   },
   ink: {
     light: ["#FFFFFF", "#ECECEA", "#111111"],

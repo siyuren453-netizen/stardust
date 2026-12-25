@@ -179,15 +179,13 @@ export function FileTransferDropboxPane({
       onDragLeave={handleZoneDragLeave("dropbox")}
       onDrop={handleZoneDrop("dropbox")}
       className={cn(
-        "relative min-h-0 min-w-0 overflow-y-auto border-(--glimmer-line)/65 px-5 py-4 @min-[900px]/transfer:block @min-[900px]/transfer:border-l",
+        "relative min-h-0 min-w-0 overflow-y-auto border-border px-5 py-4 @min-[900px]/transfer:block @min-[900px]/transfer:border-l",
         !dropboxPaneVisible && "hidden",
       )}
     >
       <div className="flex flex-col gap-3.5 pb-6">
         <div className="hidden items-baseline gap-2.5 @min-[900px]/transfer:flex">
-          <h2 className="text-stardust-card leading-5.5 font-semibold text-foreground">
-            {t("Tab dropbox")}
-          </h2>
+          <h2 className="text-sm leading-5 font-semibold text-foreground">{t("Tab dropbox")}</h2>
         </div>
 
         <input
@@ -208,18 +206,18 @@ export function FileTransferDropboxPane({
         <div
           data-dropbox-upload-zone=""
           className={cn(
-            "rounded-2xl transition-colors duration-120 ring-1 ring-inset",
+            "rounded-lg border border-dashed transition-colors",
             draggingZone === "dropbox"
-              ? "bg-(--glimmer-lamp-ring) ring-(--glimmer-lamp)"
-              : "bg-(--glimmer-raise)/60 ring-(--glimmer-line)/80 hover:bg-(--glimmer-hover)",
+              ? "bg-(--glimmer-accent-soft) border-(--glimmer-accent)"
+              : "border-foreground/20 bg-(--glimmer-raise) hover:border-foreground/35",
           )}
         >
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-2xl px-4 py-3 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-4 py-5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <UploadIcon aria-hidden className="size-4 shrink-0 text-(--glimmer-lamp-text)" />
+            <UploadIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
             <span className="text-stardust-body text-muted-foreground">
               <strong className="font-medium text-foreground">
                 {t(isTouch ? "Upload title touch" : "Upload title")}
@@ -235,7 +233,7 @@ export function FileTransferDropboxPane({
         {/* Quick text snippet composer */}
         <div
           data-dropbox-text-composer=""
-          className="flex flex-col gap-2 rounded-2xl bg-(--glimmer-raise)/55 p-3 ring-1 ring-inset ring-(--glimmer-line)/75"
+          className="flex flex-col gap-2 border-b border-border pb-3"
         >
           <Textarea
             ref={textInputRef}
@@ -256,7 +254,7 @@ export function FileTransferDropboxPane({
               disabled={sendingText || textDraft.trim().length === 0}
               onClick={() => void handleSendText()}
               className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-64",
+                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-64",
                 textDraft.trim().length > 0
                   ? "bg-(--glimmer-inv) text-(--glimmer-inv-ink)"
                   : "border border-border/70 bg-secondary text-secondary-foreground",
@@ -272,7 +270,7 @@ export function FileTransferDropboxPane({
         <DropboxUploadQueueSection environmentId={effectiveEnvironmentId} />
 
         {loadError ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-2.5 text-xs text-(--glimmer-bad)">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5 text-xs text-(--glimmer-bad)">
             <span className="min-w-0 flex-1 break-words">{loadError}</span>
             <Button size="xs" variant="ghost-muted" onClick={() => void fetchItems("manual")}>
               {t("Retry")}
@@ -284,7 +282,7 @@ export function FileTransferDropboxPane({
         <div className="mt-1">
           <div
             data-dropbox-list-toolbar=""
-            className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line)/55 pb-2"
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2"
           >
             <p className="glimmer-num tabular-nums text-xs text-muted-foreground">
               {t("Retention policy", { days: retentionDays })}
@@ -438,7 +436,7 @@ export function FileTransferDropboxPane({
                       </span>
                       <span className="tabular-nums font-normal">{totalInKind}</span>
                     </h3>
-                    <div className="divide-y divide-(--glimmer-line)/50">
+                    <div className="divide-y divide-border">
                       {group.map((item) => {
                         const isText = item.kind === "text";
                         const resolvedFullText = isText
@@ -478,7 +476,7 @@ export function FileTransferDropboxPane({
                         return (
                           <article
                             key={item.id}
-                            className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-2.5 py-2.5 transition-colors duration-120 hover:bg-(--glimmer-hover)"
+                            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1.5 py-2 transition-colors duration-120 hover:bg-(--glimmer-hover)"
                           >
                             <Checkbox
                               aria-label={gt("Select {name}", { name: item.name })}
@@ -652,7 +650,7 @@ export function FileTransferDropboxPane({
       </div>
 
       {draggingZone === "dropbox" ? (
-        <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border border-(--glimmer-lamp) bg-background/92">
+        <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-lg border border-dashed border-(--glimmer-accent) bg-(--glimmer-raise)/95">
           <div className="text-center">
             <p className="text-sm font-semibold text-foreground">{t("Drop overlay title")}</p>
             <p className="mt-1 text-xs text-muted-foreground">{t("Drop overlay subtitle")}</p>

@@ -29,16 +29,16 @@ export function MobileCanvasModeBar({
       <div
         role="group"
         aria-label={t("Panoramic board")}
-        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-(--glimmer-seg) p-0.5"
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-foreground/5 p-0.5"
       >
         <button
           type="button"
           aria-pressed={viewMode === "list"}
           onClick={() => onChange("list")}
           className={cn(
-            "inline-flex h-5.5 min-w-0 cursor-pointer items-center gap-1 rounded-composer-control px-2 text-2xs leading-none font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+            "inline-flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-sm px-2 text-2xs leading-none font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
             viewMode === "list"
-              ? "bg-(--glimmer-seg-on) text-foreground"
+              ? "bg-(--glimmer-raise) text-foreground"
               : "text-muted-foreground hover:text-foreground",
           )}
         >
@@ -50,9 +50,9 @@ export function MobileCanvasModeBar({
           aria-pressed={viewMode === "canvas"}
           onClick={() => onChange("canvas")}
           className={cn(
-            "inline-flex h-5.5 min-w-0 cursor-pointer items-center gap-1 rounded-composer-control px-2 text-2xs leading-none font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+            "inline-flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-sm px-2 text-2xs leading-none font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
             viewMode === "canvas"
-              ? "bg-(--glimmer-seg-on) text-foreground"
+              ? "bg-(--glimmer-raise) text-foreground"
               : "text-muted-foreground hover:text-foreground",
           )}
         >

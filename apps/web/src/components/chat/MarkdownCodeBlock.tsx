@@ -153,14 +153,14 @@ export function MarkdownCodeBlockFrame({
   return (
     <Wrapper
       dir="ltr"
-      className="chat-markdown-codeblock my-[0.65rem] text-start overflow-x-clip rounded-lg border border-border/70 bg-secondary leading-snug dark:border-transparent dark:bg-input/32"
+      className="chat-markdown-codeblock my-3 text-start overflow-x-clip rounded-xl border border-border/70 bg-code leading-snug shadow-xs dark:border-border/60 dark:bg-code"
       data-language={language}
       data-wrap={wrapped ? "true" : "false"}
     >
       <div
         {...headerProps}
         className={cn(
-          "chat-markdown-codeblock-header sticky top-0 z-10 flex items-center justify-between gap-2 rounded-t-lg border-b border-border/45 bg-secondary py-1.5 pr-1.5 pl-3 select-none",
+          "chat-markdown-codeblock-header sticky top-0 z-10 flex items-center justify-between gap-2 rounded-t-xl border-b border-border/60 bg-background/60 py-1.5 pr-1.5 pl-3 select-none",
           headerProps?.className,
         )}
       >

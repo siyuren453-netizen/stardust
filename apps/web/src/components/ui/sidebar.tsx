@@ -482,7 +482,7 @@ function Sidebar({
       {isFloatingDrawer && state === "expanded" ? (
         <div
           aria-hidden="true"
-          className="fixed inset-0 z-39 bg-black/14 transition-opacity duration-150 dark:bg-black/32 motion-reduce:transition-none [-webkit-app-region:no-drag]"
+          className="fixed inset-x-0 bottom-0 top-[calc(var(--workspace-fixed-controls-top,0px)+var(--workspace-shell-bar-height,0px))] z-39 bg-black/14 transition-opacity duration-150 dark:bg-black/32 motion-reduce:transition-none [-webkit-app-region:no-drag]"
           data-slot="sidebar-floating-backdrop"
           onClick={() => setOpen(false)}
         />
@@ -522,7 +522,7 @@ function Sidebar({
             "[[data-utility-sidebar-hidden=true]_&]:transition-none! [[data-utility-sidebar-hidden=true]_&]:invisible [[data-utility-sidebar-hidden=true]_&]:pointer-events-none",
             side === "left"
               ? isFloatingDrawer
-                ? "left-0 p-2.5 group-data-[collapsible=offcanvas]:pointer-events-none group-data-[collapsible=offcanvas]:-translate-x-[calc(100%+16px)] group-data-[collapsible=offcanvas]:opacity-0"
+                ? "left-2 group-data-[collapsible=offcanvas]:pointer-events-none group-data-[collapsible=offcanvas]:-translate-x-[calc(100%+16px)] group-data-[collapsible=offcanvas]:opacity-0"
                 : "left-0 [[data-has-activity-rail=true]_&]:left-12 group-data-[collapsible=offcanvas]:z-0 group-data-[collapsible=offcanvas]:pointer-events-none group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] [[data-has-activity-rail=true]_[data-collapsible=offcanvas]_&]:left-[calc(var(--sidebar-width)*-1)] [[data-has-activity-rail=true]:not([data-sidebar-drag-state=expanded])_[data-collapsible=offcanvas]_&]:invisible"
               : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
             !isFloatingDrawer &&
@@ -538,7 +538,7 @@ function Sidebar({
           <div
             className={cn(
               "flex h-full w-full flex-col bg-sidebar surface-grain",
-              isFloatingDrawer && "overflow-hidden rounded-[18px]",
+              isFloatingDrawer && "overflow-hidden rounded-[14px]",
               "group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5",
             )}
             data-floating-drawer={isFloatingDrawer ? "true" : undefined}

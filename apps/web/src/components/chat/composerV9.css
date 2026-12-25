@@ -522,7 +522,7 @@ html:root [data-slot="composer-host"] {
 }
 
 html:root [data-chat-composer-footer="true"] {
-  padding: 4px 12px 12px;
+  padding: 4px 10px 10px;
   gap: 8px;
 }
 
@@ -545,10 +545,10 @@ html:root [data-chat-provider-model-picker="true"][data-v9-unified-model-btn="tr
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
+  height: 28px;
   padding: 0 9px 0 6px;
   border-radius: 999px;
-  background: var(--v9-fill);
+  background: transparent;
   color: var(--v9-fg);
   font-size: 12px;
   font-weight: 560;
@@ -579,11 +579,10 @@ html:root [data-chat-provider-model-picker="true"][data-v9-unified-model-btn="tr
   padding: 2px 6px;
   border-radius: 999px;
   flex-shrink: 0;
-  background: var(--v9-surface);
-  border: 0.5px solid var(--v9-hair);
+  background: var(--v9-fill);
   font-size: 12px;
   line-height: 1.25;
-  font-weight: 650;
+  font-weight: 500;
   color: var(--v9-fg-2);
 }
 
@@ -618,17 +617,15 @@ html:root [data-composer-perm-mode] svg {
 
 html:root [data-composer-perm-mode="auto"],
 html:root [data-composer-perm-mode="auto-accept-edits"] {
-  border-radius: 999px;
-  background: var(--v9-ac-soft);
-  color: var(--v9-ac-text, var(--v9-ac));
+  background: transparent;
+  color: var(--v9-fg-2);
   box-shadow: none;
 }
 
 html:root [data-composer-perm-mode="auto"]:hover,
 html:root [data-composer-perm-mode="auto-accept-edits"]:hover {
-  background: color-mix(in srgb, var(--v9-ac) 16%, transparent);
-  color: var(--v9-ac-text, var(--v9-ac));
-  box-shadow: inset 0 0 0 0.5px var(--v9-ac-ring);
+  background: var(--v9-fill);
+  color: var(--v9-fg);
 }
 
 html:root [data-composer-perm-mode="approval-required"] {
@@ -760,58 +757,6 @@ html:root [data-slot="voice-input-pill"] [data-v9-voice-recording-pill] {
 
 [data-v9-voice-bars] i:nth-child(4) {
   height: 11px;
-}
-
-/* Primary circular send button (stardust theme only; apple owns its submit styling in apple.css). */
-html:root[data-theme-id="stardust"]
-  [data-chat-composer-form]
-  button[type="submit"][data-composer-send],
-html:root[data-theme-id="stardust"].dark
-  [data-chat-composer-form]
-  button[type="submit"][data-composer-send] {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  padding: 0;
-  border-radius: 50%;
-  background: var(--glimmer-accent, var(--v9-ac));
-  color: var(--glimmer-accent-fg, var(--v9-ac-fg));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 2px 8px -2px rgba(0, 0, 0, 0.24);
-  transition:
-    transform 150ms var(--v9-spring),
-    filter 140ms ease,
-    opacity 120ms ease,
-    box-shadow 140ms ease;
-}
-
-html:root[data-theme-id="stardust"]
-  [data-chat-composer-form]
-  button[type="submit"][data-composer-send]:hover:not(:disabled),
-html:root[data-theme-id="stardust"].dark
-  [data-chat-composer-form]
-  button[type="submit"][data-composer-send]:hover:not(:disabled) {
-  filter: brightness(1.06);
-  opacity: 1;
-}
-
-html:root[data-theme-id="stardust"]
-  [data-chat-composer-form]
-  button[type="submit"][data-composer-send]:disabled,
-html:root[data-theme-id="stardust"].dark
-  [data-chat-composer-form]
-  button[type="submit"][data-composer-send]:disabled {
-  background: var(--v9-fill);
-  color: var(--v9-fg-3);
-  opacity: 0.7;
-  box-shadow: none;
-}
-
-html:root[data-theme-id="stardust"]
-  [data-chat-composer-form]
-  button[type="submit"][data-composer-send]:active:not(:disabled) {
-  transform: scale(0.93);
 }
 
 /* V9 Context Ring Capsule (.ctx-pill / .ctx-ring / .ctx-pill.compact-ring) */
@@ -1049,11 +994,4 @@ html:root [data-context-handoff][data-v9-ctx-tone="bad"]:hover {
 }
 [data-v10-home-chips] [data-draft-workspace-notice] button:active {
   transform: scale(0.97);
-}
-
-/* Cobalt B asymmetric user message bubble corner (16px 16px 4px 16px). */
-html:root[data-theme-id="stardust"]
-  [data-message-role="user"]
-  [data-user-message-bubble].bg-message {
-  border-radius: 16px 16px 4px 16px;
 }

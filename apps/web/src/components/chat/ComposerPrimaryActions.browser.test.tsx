@@ -9,7 +9,6 @@ vi.mock("~/hooks/useSettings", () => ({
   useClientSettings: () => false,
 }));
 vi.mock("../SidebarStageBackdrop", () => ({
-  StageBackdropButtonArt: () => null,
   useSidebarStageBackdropVariant: () => null,
 }));
 

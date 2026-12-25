@@ -22,7 +22,7 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { useRef, useState, type ComponentProps } from "react";
-import { Pressable, View, type ViewInstance } from "react-native";
+import { Pressable, StyleSheet, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -50,7 +50,7 @@ import {
 } from "../../custom/codexQuotaPool";
 import { normalizeEffectiveQuotaWindows } from "../../custom/threadQuota";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
-import { type GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { environmentPresentations } from "../../state/presentation";
@@ -82,7 +82,7 @@ function clampRemainingPercent(remainingPercentValue: number | null): number | n
 function resolveQuotaToneColor(tone: QuotaRemainingTone, tokens: GlimmerDepthTokens): string {
   switch (tone) {
     case "healthy":
-      return tokens.accent;
+      return tokens.quotaFill;
     case "warning":
       return tokens.warn;
     case "critical":
@@ -187,14 +187,17 @@ function QuotaMeterRow(props: {
             </Text>
           ) : null}
         </View>
-        <Text className="text-base font-t3-semibold tabular-nums" style={{ color: valueColor }}>
+        <Text
+          className="text-[17px] font-t3-semibold"
+          style={[GLIMMER_TABULAR_NUM_STYLE, { color: valueColor, letterSpacing: -0.3 }]}
+        >
           {remaining === null ? "–" : `${remaining}%`}
         </Text>
       </View>
       {remaining !== null ? (
         <View
-          className="h-1.5 overflow-hidden rounded-full"
-          style={{ backgroundColor: props.tokens.trackBg }}
+          className="overflow-hidden rounded-full"
+          style={{ height: 4, backgroundColor: props.tokens.trackBg }}
         >
           <View
             className="h-full rounded-full"
@@ -415,7 +418,16 @@ export function UsageLimitsSection({
             onOpenDetail={openDetail}
             onRevealCard={revealCard}
           />
-          <View className="overflow-hidden rounded-[16px] bg-grouped-card">
+          <View
+            className="overflow-hidden"
+            style={{
+              borderRadius: 16,
+              borderCurve: "continuous",
+              backgroundColor: tokens.surfaceCard,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: tokens.hairline,
+            }}
+          >
             {orderedCards.map((card, index) => {
               const host = magpieHosts.get(card.id);
               const props = {
@@ -439,7 +451,15 @@ export function UsageLimitsSection({
                     else cardViews.current.delete(card.id);
                   }}
                 >
-                  {index ? <View className="mx-4 h-[0.5px] bg-border-subtle" /> : null}
+                  {index ? (
+                    <View
+                      style={{
+                        marginHorizontal: 16,
+                        height: StyleSheet.hairlineWidth,
+                        backgroundColor: tokens.insetDividerColor,
+                      }}
+                    />
+                  ) : null}
                   {host ? (
                     <MagpieSection {...props} host={host} now={now} />
                   ) : (
@@ -458,24 +478,31 @@ export function UsageLimitsSection({
           style={{
             backgroundColor: tokens.surfaceCard,
             borderRadius: 16,
+            borderCurve: "continuous",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: tokens.hairline,
             paddingHorizontal: 16,
             paddingVertical: 12,
             gap: 6,
           }}
         >
-          <Text className="text-base font-t3-medium">{link.label}</Text>
-          <Text className="text-sm text-foreground-muted">
+          <Text className="text-base font-t3-medium" style={{ color: tokens.t1 }}>
+            {link.label}
+          </Text>
+          <Text className="text-sm" style={{ color: tokens.t2 }}>
             {link.accounts.map(maskAccountEmail).join(", ")}
           </Text>
           {link.message ? (
-            <Text className="text-xs text-foreground-muted">{link.message}</Text>
+            <Text className="text-xs" style={{ color: tokens.t3 }}>
+              {link.message}
+            </Text>
           ) : null}
           <Pressable
             accessibilityRole="link"
             className="min-h-11 justify-center self-start active:opacity-65"
             onPress={() => void tryOpenExternalUrl(link.url)}
           >
-            <Text className="text-base font-t3-medium text-primary-text">
+            <Text className="text-sm font-t3-semibold" style={{ color: tokens.t1 }}>
               <T>Manage usage</T>
             </Text>
           </Pressable>
@@ -493,6 +520,9 @@ export function UsageLimitsSection({
             gap: 10,
             backgroundColor: tokens.surfaceCard,
             borderRadius: 16,
+            borderCurve: "continuous",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: tokens.hairline,
             paddingHorizontal: 16,
             paddingVertical: 12,
           }}
@@ -653,7 +683,16 @@ function UsageLimitAccountDetail({
                 </Text>
               ) : null}
             </View>
-            <View className="gap-3 rounded-[16px] bg-grouped-card p-4">
+            <View
+              className="gap-3 p-4"
+              style={{
+                borderRadius: 16,
+                borderCurve: "continuous",
+                backgroundColor: tokens.surfaceCard,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: tokens.hairline,
+              }}
+            >
               {orderedWindows.length > 0 ? (
                 <View className="gap-3">
                   {orderedWindows.map((reading) => (
@@ -703,7 +742,16 @@ function UsageLimitAccountDetail({
               ) : null}
             </View>
             {showSignedInComputers || account.sourceLabel ? (
-              <View className="gap-2 rounded-[16px] bg-grouped-card p-4">
+              <View
+                className="gap-2 p-4"
+                style={{
+                  borderRadius: 16,
+                  borderCurve: "continuous",
+                  backgroundColor: tokens.surfaceCard,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: tokens.hairline,
+                }}
+              >
                 <Text className="text-sm font-t3-medium text-foreground">
                   {showSignedInComputers
                     ? gt("Signed in", {
@@ -727,7 +775,16 @@ function UsageLimitAccountDetail({
               </View>
             ) : null}
             {account.redeem && account.limits.resetCredits ? (
-              <View className="gap-2 rounded-[16px] bg-grouped-card p-4">
+              <View
+                className="gap-2 p-4"
+                style={{
+                  borderRadius: 16,
+                  borderCurve: "continuous",
+                  backgroundColor: tokens.surfaceCard,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: tokens.hairline,
+                }}
+              >
                 <Text className="text-sm font-t3-medium text-foreground">
                   <T>Reset credits</T>
                 </Text>

@@ -131,7 +131,7 @@ function BalanceWindowBar({
       ? "bg-destructive"
       : remainingPercent <= 30
         ? "bg-warning"
-        : "bg-primary";
+        : "bg-(--glimmer-accent)";
   const resetText = formatWindowReset(entry.resetAt, t);
   return (
     <div className="flex flex-col gap-1">
@@ -214,8 +214,8 @@ export function CustomApiBalanceResultPanel({
     <div
       data-custom-api-balance-result=""
       className={cn(
-        "flex flex-col gap-2 rounded-xl bg-(--glimmer-raise)/55 text-xs ring-1 ring-inset ring-(--glimmer-line)/70",
-        compact ? "px-3 py-2" : "px-3.5 py-2.5",
+        "flex flex-col gap-2 text-xs tabular-nums",
+        compact ? "gap-1.5" : "rounded-lg border border-border bg-(--glimmer-raise) px-3.5 py-2.5",
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -257,7 +257,7 @@ export function CustomApiBalanceResultPanel({
       ) : null}
 
       {result.windows && result.windows.length > 0 ? (
-        <div className="flex flex-col gap-1.5 border-t border-(--glimmer-line)/55 pt-2">
+        <div className="flex flex-col gap-1.5 border-t border-border pt-2">
           {result.windows.map((entry) => (
             <BalanceWindowBar
               key={`${entry.label}:${entry.limit}`}
@@ -588,12 +588,12 @@ export function CustomApiBalanceList({
     <section
       data-custom-api-balance-section=""
       aria-label={t("Third-party API balances")}
-      className={cn("flex flex-col gap-1.5", bordered && "border-t border-border/60 pt-2.5")}
+      className={cn("flex flex-col gap-1.5", bordered && "border-t border-border pt-2.5")}
     >
       <div className="px-0.5 text-2xs font-medium text-muted-foreground">
         {t("Third-party API balances")}
       </div>
-      <ul className="flex flex-col gap-1.5">
+      <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-(--glimmer-raise)">
         {summarized.sites.map((site) => {
           const entry = site.primaryProvider;
           return (
@@ -601,7 +601,7 @@ export function CustomApiBalanceList({
               key={site.key}
               data-custom-api-balance-item={entry.instanceId}
               data-custom-api-balance-site={site.siteName}
-              className="flex flex-col gap-1.5 rounded-lg border border-border/50 bg-muted/20 px-2.5 py-1.5"
+              className="flex flex-col gap-1.5 px-3 py-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">

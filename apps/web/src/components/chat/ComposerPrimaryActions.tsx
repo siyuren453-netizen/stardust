@@ -15,12 +15,10 @@ import {
   CornerUpRightIcon,
   ListPlusIcon,
 } from "lucide-react";
-import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierState } from "../../shortcutModifierState";
-import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -162,7 +160,7 @@ function StopGenerationButton({
         <button
           type="button"
           className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground/12 text-foreground transition-colors duration-120 hover:bg-foreground/18 disabled:cursor-default disabled:opacity-55 disabled:hover:bg-foreground/12 [&_svg]:pointer-events-none",
+            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground/8 text-foreground transition-colors duration-120 hover:bg-foreground/14 disabled:cursor-default disabled:opacity-55 disabled:hover:bg-foreground/8 [&_svg]:pointer-events-none",
             insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
@@ -182,7 +180,7 @@ function StopGenerationButton({
       }
     >
       <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-        <rect x="2" y="2" width="8" height="8" rx="1.5" />
+        <rect x="1" y="1" width="10" height="10" rx="1.5" />
       </svg>
     </SharedTooltipTrigger>
   );
@@ -268,7 +266,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const shortcutModifiers = useShortcutModifierState();
   const isQueuing =
     !isEditingQueuedMessage &&
@@ -280,7 +277,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
-  const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
     <StopGenerationButton
@@ -440,12 +436,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     <button
       type={showResume ? "button" : "submit"}
       data-composer-send=""
-      className={cn(
-        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full transition-opacity duration-120 enabled:cursor-pointer disabled:pointer-events-none sm:size-[30px] sm:rounded-lg [&_svg]:pointer-events-none",
-        stageBackdropVariant
-          ? "bg-transparent text-white enabled:hover:brightness-110 disabled:opacity-55"
-          : "bg-message-action text-message-action-foreground enabled:hover:opacity-90 disabled:bg-foreground/8 disabled:text-muted-foreground",
-      )}
+      className="flex size-9 shrink-0 items-center justify-center rounded-full enabled:bg-message-action! enabled:text-message-action-foreground! enabled:shadow-none! transition-colors enabled:cursor-pointer enabled:hover:bg-message-action-hover! disabled:pointer-events-none disabled:bg-foreground/8 disabled:text-muted-foreground sm:size-8 [&_svg]:pointer-events-none"
       {...pointerFocusProps}
       onClick={(event) => {
         if (stopPhase === "landed") {
@@ -464,11 +455,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       aria-label={submitStatus ?? submitLabel}
       aria-busy={isBusyOrHeld || undefined}
     >
-      {stageBackdropVariant ? (
-        <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
-          <StageBackdropButtonArt variant={stageBackdropVariant} />
-        </span>
-      ) : null}
       {isBusyOrHeld ? (
         <Spinner size="sm" aria-hidden="true" />
       ) : showResume ? (
@@ -480,7 +466,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       ) : isRunning ? (
         <CornerUpRightIcon className="size-4" aria-hidden="true" />
       ) : (
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 14 14" fill="none" aria-hidden="true">
           <path
             d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
             stroke="currentColor"

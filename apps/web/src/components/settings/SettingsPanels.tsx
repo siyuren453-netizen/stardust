@@ -768,7 +768,7 @@ export function GeneralSettingsPanel() {
               >
                 <SelectTrigger
                   size="sm"
-                  className="w-full sm:w-40"
+                  className="w-full @min-[32rem]/settings-row:w-40"
                   aria-label={gt("Quit shortcut behavior")}
                 >
                   <SelectValue>
@@ -813,7 +813,11 @@ export function GeneralSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Language")}>
+              <SelectTrigger
+                size="sm"
+                className="w-full @min-[32rem]/settings-row:w-40"
+                aria-label={gt("Language")}
+              >
                 <SelectValue>
                   {languageValue === SYSTEM_LANGUAGE
                     ? m(TIMESTAMP_FORMAT_LABELS.locale)
@@ -859,7 +863,7 @@ export function GeneralSettingsPanel() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-full sm:w-40"
+                className="w-full @min-[32rem]/settings-row:w-40"
                 aria-label={gt("Timestamp format")}
               >
                 <SelectValue>{m(TIMESTAMP_FORMAT_LABELS[settings.timestampFormat])}</SelectValue>
@@ -1189,7 +1193,11 @@ function ToolCallVisibilityRow() {
             if (isToolCallVisibility(value)) updateSettings({ toolCallVisibility: value });
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Tool calls in chat")}>
+          <SelectTrigger
+            size="sm"
+            className="w-full @min-[32rem]/settings-row:w-40"
+            aria-label={gt("Tool calls in chat")}
+          >
             <SelectValue>
               {messages(TOOL_CALL_VISIBILITY_LABELS[settings.toolCallVisibility])}
             </SelectValue>
@@ -1325,7 +1333,7 @@ function DiffColorsSettingsRow() {
         ) : null
       }
       control={
-        <div className="w-full sm:w-40">
+        <div className="w-full @min-[32rem]/settings-row:w-40">
           <Select
             value={settings.diffColorScheme}
             onValueChange={(value) => {
@@ -1398,7 +1406,11 @@ export function DiffsSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Diff layout")}>
+              <SelectTrigger
+                size="sm"
+                className="w-full @min-[32rem]/settings-row:w-40"
+                aria-label={gt("Diff layout")}
+              >
                 <SelectValue>{messages(DIFF_LAYOUT_LABELS[settings.diffLayout])}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1465,7 +1477,7 @@ export function DiffsSettingsPanel() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-full sm:w-40"
+                className="w-full @min-[32rem]/settings-row:w-40"
                 aria-label={gt("Default diff file state")}
               >
                 <SelectValue>
@@ -1908,7 +1920,7 @@ export function ThreadsSettingsPanel() {
                 <T>No text generation providers available.</T>
               </span>
             ) : (
-              <div className="flex min-w-0 max-w-full flex-wrap items-center justify-start gap-1.5 @min-[32rem]/settings-row:justify-end">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center justify-start gap-2 @min-[32rem]/settings-row:justify-end">
                 <ProviderModelPicker
                   environmentId={environmentId}
                   activeInstanceId={textGenInstanceId}

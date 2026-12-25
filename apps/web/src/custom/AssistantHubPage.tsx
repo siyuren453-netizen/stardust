@@ -1122,7 +1122,7 @@ const AssistantHubContent = memo(function AssistantHubContent({
               <header
                 data-assistant-delegated-header=""
                 className={cn(
-                  "relative z-20 flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] max-h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-2 border-b border-(--glimmer-line) px-7",
+                  "relative z-20 flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] max-h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-2 border-b border-border px-7",
                   isElectron && !hidden && "drag-region",
                   "wco:pr-(--workspace-native-controls-inset)",
                 )}

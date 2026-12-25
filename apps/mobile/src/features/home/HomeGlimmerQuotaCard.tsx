@@ -716,9 +716,9 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
           <View className="shrink-0 flex-row items-center gap-1.5">
             <View
               style={{
-                width: 3,
-                height: 10,
-                borderRadius: 1.5,
+                width: 6,
+                height: 6,
+                borderRadius: 3,
                 backgroundColor: resolveRingStrokeColor(compactChoice.ring, tokens),
               }}
             />
@@ -790,9 +790,9 @@ export function HomeGlimmerQuotaSummary(props: HomeGlimmerQuotaSummaryProps) {
           <View key={item.id} className="shrink-0 flex-row items-center gap-1">
             <View
               style={{
-                width: 2.5,
-                height: 9,
-                borderRadius: 1.25,
+                width: 6,
+                height: 6,
+                borderRadius: 3,
                 backgroundColor: resolveRingStrokeColor(item, tokens),
               }}
             />

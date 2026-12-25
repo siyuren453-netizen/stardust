@@ -13,11 +13,7 @@ function Shell({
       data-context-row={contextRow || undefined}
       className={cn(
         "@container/composer-surface group/composer-surface relative isolate mx-auto w-full max-w-(--chat-content-max-width)",
-        "[--chat-composer-drawer-inset:1.375rem] [--chat-composer-glass-surface:var(--card)] [--chat-composer-outline:rgb(0_0_0/8%)]",
-        "dark:[--chat-composer-glass-surface:var(--surface-raised)] dark:[--chat-composer-highlight:rgb(255_255_255/3%)] dark:[--chat-composer-outline:color-mix(in_srgb,var(--color-white)_5%,transparent)]",
-        "[html[data-theme-id]_&]:[--chat-composer-glass-surface:var(--app-theme-surface-raised)] [html[data-theme-id]_&]:[--chat-composer-outline:var(--app-theme-toolbar-border)]",
-        "dark:[html[data-theme-id]:not([data-theme-id=t3-chat])_&]:[--chat-composer-highlight:color-mix(in_srgb,var(--app-theme-input)_12%,transparent)] dark:[html[data-theme-id]:not([data-theme-id=t3-chat])_&]:[--chat-composer-outline:color-mix(in_srgb,var(--app-theme-input)_30%,var(--background))]",
-        "dark:[html[data-theme-id=t3-chat]_&]:[--chat-composer-highlight:color-mix(in_srgb,#432d48_12%,transparent)] dark:[html[data-theme-id=t3-chat]_&]:[--chat-composer-outline:#241e28]",
+        "[--chat-composer-drawer-inset:1.375rem] [--chat-composer-glass-surface:var(--card)] [--chat-composer-outline:var(--border)]",
         className,
       )}
       {...props}
@@ -26,16 +22,16 @@ function Shell({
 }
 
 const outlineClasses =
-  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-(--glimmer-line-strong)/65 focus-within:after:border-(--glimmer-accent)/55 motion-safe:after:transition-colors";
+  "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:border after:border-border focus-within:after:border-foreground/20 focus-within:after:inset-ring-1 focus-within:after:inset-ring-foreground/5 motion-safe:after:transition-[border-color,box-shadow]";
 
 function Host({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="composer-host"
       className={cn(
-        "relative z-10 w-full rounded-group bg-(--glimmer-elev)/88 shadow-composer backdrop-blur-xl after:z-1 dark:bg-(--glimmer-elev)/84",
+        "relative z-10 w-full rounded-2xl bg-card shadow-sm after:z-1",
         outlineClasses,
-        "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-transparent group-has-data-[composer-banner-surface=attached]/composer-surface:backdrop-blur-none group-has-data-[composer-banner-surface=attached]/composer-surface:after:hidden",
+        "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-transparent group-has-data-[composer-banner-surface=attached]/composer-surface:after:hidden",
         className,
       )}
       {...props}
@@ -48,9 +44,9 @@ function Main({ className, ...props }: ComponentProps<"div">) {
     <div
       data-chat-composer-main-surface="true"
       className={cn(
-        "group relative z-10 rounded-group p-px",
-        "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-(--chat-composer-glass-surface)/92 group-has-data-[composer-banner-surface=attached]/composer-surface:backdrop-blur-xl",
-        "group-has-data-[composer-banner-surface=attached]/composer-surface:ring-1 group-has-data-[composer-banner-surface=attached]/composer-surface:ring-inset group-has-data-[composer-banner-surface=attached]/composer-surface:ring-(--glimmer-line-strong)/70",
+        "group relative z-10 rounded-2xl p-px",
+        "group-has-data-[composer-banner-surface=attached]/composer-surface:bg-card",
+        "group-has-data-[composer-banner-surface=attached]/composer-surface:ring-1 group-has-data-[composer-banner-surface=attached]/composer-surface:ring-inset group-has-data-[composer-banner-surface=attached]/composer-surface:ring-border group-has-data-[composer-banner-surface=attached]/composer-surface:focus-within:ring-foreground/20",
         "group-has-data-[composer-banner-surface=attached]/composer-surface:**:data-[chat-composer-mobile-collapsed=true]:min-h-[calc(1rem+1px)]",
         className,
       )}

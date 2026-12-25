@@ -9,23 +9,20 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { ProviderDriverKind, type EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  CalendarIcon,
-  LayersIcon,
-  RefreshCwIcon,
-  SearchIcon,
-  ServerIcon,
-  SlidersHorizontalIcon,
-} from "lucide-react";
+import { LayersIcon, RefreshCwIcon, SlidersHorizontalIcon } from "lucide-react";
 import { memo, use, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { PageTopBar } from "../components/shell/PageTopBar";
 import { KeepAliveHiddenContext } from "../components/chat/backgroundThread";
-import { getMainAppHref, useNavigateToMainApp } from "../components/sidebar/mainAppLocation";
-import { Badge } from "../components/ui/badge";
+import {
+  ALL_HOSTS_VALUE,
+  OverviewHostFilter,
+  OverviewMetrics,
+  OverviewToolbar,
+  useOpenOverviewSplit,
+} from "./OverviewControls";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
-import { Input } from "../components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import {
   Select,
@@ -55,7 +52,7 @@ import {
   type SubagentStatusEntryData,
   type SwarmBoardsPayload,
 } from "./SwarmBoardView";
-import { getSwarmAuthErrorKey, useOverviewText, type OverviewCopyKey } from "./i18n/overviewText";
+import { getSwarmAuthErrorKey, useOverviewText } from "./i18n/overviewText";
 import { useMultiHostEnvironments } from "./multiHostEnvironments";
 import { useGroupChatRoomsState } from "./orchestratorRooms";
 import {
@@ -68,7 +65,6 @@ import {
 import {
   buildAssistantsPanoramicData,
   buildSessionsPanoramicData,
-  dispatchOpenInSplitEvent,
   isPanoramicSwarmBoardActive,
   panoramicModelPresentation,
   type PanoramicBucketFilter,
@@ -79,18 +75,7 @@ import {
 } from "./panoramicDashboard.logic";
 
 const ALL_AGENTS_VALUE = "__all__";
-const ALL_HOSTS_VALUE = "__all__";
 const SWARM_POLL_INTERVAL_MS = 8_000;
-
-const TIME_RANGE_ITEMS: readonly {
-  readonly id: PanoramicTimeRange;
-  readonly labelKey: OverviewCopyKey;
-}[] = [
-  { id: "all", labelKey: "Time all" },
-  { id: "today", labelKey: "Time today" },
-  { id: "7d", labelKey: "Time 7d" },
-  { id: "30d", labelKey: "Time 30d" },
-];
 
 function inferFallbackDriverKind(rawId: string): ProviderDriverKind {
   const lower = rawId.toLowerCase();
@@ -132,44 +117,6 @@ function resolveThreadProviderInfo(
     displayName: fallbackName,
     ...modelPresentation,
   };
-}
-
-function TallyFilterButton({
-  count,
-  label,
-  tone = "default",
-  selected,
-  onClick,
-  filterKey,
-}: {
-  readonly count: number;
-  readonly label: string;
-  readonly tone?: "default" | "running" | "needs_you" | "error" | undefined;
-  readonly selected: boolean;
-  readonly onClick: () => void;
-  readonly filterKey?: PanoramicBucketFilter;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      data-kpi-filter={filterKey}
-      data-kpi-tone={tone}
-      onClick={onClick}
-      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-(--glimmer-accent-soft) aria-pressed:font-medium aria-pressed:text-(--glimmer-lamp-text)"
-    >
-      {label}
-      <span
-        className={cn(
-          "text-xs tabular-nums",
-          count > 0 && tone === "error" && "text-destructive",
-          count > 0 && tone === "needs_you" && "text-warning-foreground",
-        )}
-      >
-        {count}
-      </span>
-    </button>
-  );
 }
 
 function FilterCheckbox({
@@ -240,7 +187,6 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
 }: PanoramicOverviewContentProps) {
   const { t } = useOverviewText();
   const navigate = useNavigate();
-  const navigateToMainApp = useNavigateToMainApp();
   const connectedEnvironmentIds = multiHostTargets.map((target) => target.environmentId);
   const { archiveThread, unarchiveThread } = useThreadActions();
 
@@ -628,23 +574,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
     });
   };
 
-  const handleOpenInSplit = (thread: EnvironmentThreadShell) => {
-    dispatchOpenInSplitEvent({
-      environmentId: thread.environmentId,
-      threadId: thread.id,
-      title: thread.title,
-    });
-    const mainHref = getMainAppHref();
-    if (mainHref !== null && mainHref !== "/") {
-      void navigateToMainApp();
-      return;
-    }
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-    });
-  };
-
+  const handleOpenInSplit = useOpenOverviewSplit();
   const handleToggleArchive = async (thread: EnvironmentThreadShell) => {
     const ref = scopeThreadRef(thread.environmentId, thread.id);
     if (thread.archivedAt != null) {
@@ -695,13 +625,13 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
       : (sessionsData?.agentOptions.find((option) => option.id === selectedAgentId)?.label ??
         t("All agents"));
 
-  const sessionRangeLabel = t(
-    TIME_RANGE_ITEMS.find((item) => item.id === sessionTimeRange)?.labelKey ?? "Time all",
-  );
-  const assistantRangeLabel = t(
-    TIME_RANGE_ITEMS.find((item) => item.id === assistantTimeRange)?.labelKey ?? "Time all",
-  );
-
+  const hostFilter = isMultiHost ? (
+    <OverviewHostFilter
+      targets={multiHostTargets}
+      host={effectiveSelectedHostId}
+      onChange={setSelectedHostId}
+    />
+  ) : null;
   const sessionPopoverFilterCount =
     Number(selectedAgentId !== ALL_AGENTS_VALUE) + Number(sessionIncludeArchived);
   const assistantPopoverFilterCount =
@@ -737,9 +667,9 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="@container/panoramic flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
+      <div className="@container/panoramic flex min-h-0 min-w-0 flex-1 flex-col bg-(--glimmer-desk) tabular-nums">
         <PageTopBar
-          className="relative z-20 border-(--glimmer-line) bg-transparent"
+          className="relative z-20 border-border bg-(--glimmer-raise)"
           title={t("Panoramic board")}
           titleClassName="flex-none text-xs leading-4 tracking-tight @max-[36rem]/panoramic:sr-only"
           tagsClassName="h-full"
@@ -782,153 +712,10 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
           actionsClassName="h-full"
           actions={
             <>
-              {isMultiHost ? (
-                <Select
-                  value={effectiveSelectedHostId}
-                  onValueChange={(value) => {
-                    setSelectedHostId(value ?? ALL_HOSTS_VALUE);
-                  }}
-                >
-                  <SelectTrigger size="xs" variant="ghost" aria-label={t("Filter by host")}>
-                    <ServerIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
-                    <SelectValue>
-                      {effectiveSelectedHostId === ALL_HOSTS_VALUE
-                        ? t("All hosts")
-                        : (labelById.get(effectiveSelectedHostId as EnvironmentId) ??
-                          effectiveSelectedHostId)}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value={ALL_HOSTS_VALUE}>{t("All hosts")}</SelectItem>
-                    {multiHostTargets.map((target) => (
-                      <SelectItem key={target.environmentId} value={target.environmentId}>
-                        {target.label}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              ) : null}
-              {activeTab !== "swarm" ? (
+              {activeTab === "swarm" ? (
+                hostFilter
+              ) : (
                 <>
-                  <div className="flex w-24 items-center gap-1.5 @min-[48rem]/panoramic:w-44">
-                    <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                    <Input
-                      size="compact"
-                      type="search"
-                      value={activeTab === "sessions" ? sessionQuery : assistantQuery}
-                      onChange={(event) =>
-                        activeTab === "sessions"
-                          ? setSessionQuery(event.target.value)
-                          : setAssistantQuery(event.target.value)
-                      }
-                      placeholder={
-                        activeTab === "sessions"
-                          ? t("Search sessions placeholder")
-                          : t("Search assistants placeholder")
-                      }
-                      aria-label={
-                        activeTab === "sessions"
-                          ? t("Search sessions placeholder")
-                          : t("Search assistants placeholder")
-                      }
-                    />
-                  </div>
-                  <Popover key={activeTab}>
-                    <PopoverTrigger
-                      render={
-                        <Button
-                          size="icon-sm"
-                          variant={
-                            (activeTab === "sessions" ? hasSessionFilter : hasAssistantFilter)
-                              ? "secondary"
-                              : "ghost-muted"
-                          }
-                          aria-label={t("Filters")}
-                        >
-                          <SlidersHorizontalIcon aria-hidden />
-                        </Button>
-                      }
-                    />
-                    {activeTab === "sessions" && sessionsData ? (
-                      <PopoverPopup align="end" padding="compact" width="sm">
-                        <div className="flex flex-col gap-2.5">
-                          <div className="flex flex-col gap-1">
-                            <span className="px-1 text-2xs font-medium text-muted-foreground">
-                              {t("Filter by agent")}
-                            </span>
-                            <Select
-                              value={selectedAgentId}
-                              onValueChange={(value) =>
-                                setSelectedAgentId(value ?? ALL_AGENTS_VALUE)
-                              }
-                            >
-                              <SelectTrigger size="xs" aria-label={t("Filter by agent")}>
-                                <LayersIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
-                                <SelectValue>{selectedAgentLabel}</SelectValue>
-                              </SelectTrigger>
-                              <SelectPopup>
-                                <SelectItem value={ALL_AGENTS_VALUE}>{t("All agents")}</SelectItem>
-                                {sessionsData.agentOptions.map((option) => (
-                                  <SelectItem key={option.id} value={option.id}>
-                                    {option.label} ({option.count})
-                                  </SelectItem>
-                                ))}
-                              </SelectPopup>
-                            </Select>
-                          </div>
-
-                          <FilterCheckbox
-                            checked={sessionIncludeArchived}
-                            label={t("Include archived")}
-                            onCheckedChange={setSessionIncludeArchived}
-                          />
-
-                          {hasSessionFilter ? (
-                            <div className="border-t border-(--glimmer-line) pt-2">
-                              <Button
-                                size="xs"
-                                variant="ghost-muted"
-                                onClick={handleResetSessionFilters}
-                              >
-                                {t("Clear filters")}
-                              </Button>
-                            </div>
-                          ) : null}
-                        </div>
-                      </PopoverPopup>
-                    ) : (
-                      <PopoverPopup align="end" padding="compact" width="sm">
-                        <div className="flex flex-col gap-1">
-                          <FilterCheckbox
-                            checked={includeAssistantChats}
-                            label={t("Include assistant chats")}
-                            onCheckedChange={setIncludeAssistantChats}
-                          />
-                          <FilterCheckbox
-                            checked={includeIdleAssistants}
-                            label={t("Include idle assistants")}
-                            onCheckedChange={setIncludeIdleAssistants}
-                          />
-                          <FilterCheckbox
-                            checked={assistantIncludeArchived}
-                            label={t("Include archived")}
-                            onCheckedChange={setAssistantIncludeArchived}
-                          />
-                          {hasAssistantFilter ? (
-                            <div className="mt-1 border-t border-(--glimmer-line) pt-2">
-                              <Button
-                                size="xs"
-                                variant="ghost-muted"
-                                onClick={handleResetAssistantFilters}
-                              >
-                                {t("Clear filters")}
-                              </Button>
-                            </div>
-                          ) : null}
-                        </div>
-                      </PopoverPopup>
-                    )}
-                  </Popover>
                   <Button
                     size="icon-sm"
                     variant="ghost-muted"
@@ -939,7 +726,7 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                     <RefreshCwIcon aria-hidden />
                   </Button>
                 </>
-              ) : null}
+              )}
             </>
           }
         />
@@ -950,114 +737,137 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
           </p>
         ) : null}
 
+        {activeTab !== "swarm" && (sessionsData || assistantsData) ? (
+          <>
+            {sessionsData ? (
+              <OverviewMetrics
+                counts={sessionsData.kpi}
+                value={sessionStatusFilter}
+                onChange={handleSessionStatusClick}
+              />
+            ) : assistantsData ? (
+              <OverviewMetrics
+                counts={assistantsData.kpi}
+                value={assistantStatusFilter}
+                onChange={handleAssistantStatusClick}
+              />
+            ) : null}
+            <OverviewToolbar
+              assistants={activeTab === "assistants"}
+              query={activeTab === "sessions" ? sessionQuery : assistantQuery}
+              onQuery={activeTab === "sessions" ? setSessionQuery : setAssistantQuery}
+              timeRange={activeTab === "sessions" ? sessionTimeRange : assistantTimeRange}
+              onTimeRange={(range) => {
+                if (activeTab === "sessions") setSessionTimeRange(range);
+                else setAssistantTimeRange(range);
+                setNowMs(Date.now());
+              }}
+              {...(activeTab === "sessions"
+                ? { groupBy: sessionGroupBy, onGroupBy: setSessionGroupBy }
+                : {})}
+              hostFilter={hostFilter}
+            >
+              <Popover key={activeTab}>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant={
+                        (activeTab === "sessions" ? hasSessionFilter : hasAssistantFilter)
+                          ? "secondary"
+                          : "ghost-muted"
+                      }
+                      aria-label={t("Filters")}
+                    >
+                      <SlidersHorizontalIcon aria-hidden />
+                    </Button>
+                  }
+                />
+                {activeTab === "sessions" && sessionsData ? (
+                  <PopoverPopup align="end" padding="compact" width="sm">
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex flex-col gap-1">
+                        <span className="px-1 text-2xs font-medium text-muted-foreground">
+                          {t("Filter by agent")}
+                        </span>
+                        <Select
+                          value={selectedAgentId}
+                          onValueChange={(value) => setSelectedAgentId(value ?? ALL_AGENTS_VALUE)}
+                        >
+                          <SelectTrigger size="xs" aria-label={t("Filter by agent")}>
+                            <LayersIcon className="size-3.5 shrink-0 opacity-75" aria-hidden />
+                            <SelectValue>{selectedAgentLabel}</SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup>
+                            <SelectItem value={ALL_AGENTS_VALUE}>{t("All agents")}</SelectItem>
+                            {sessionsData.agentOptions.map((option) => (
+                              <SelectItem key={option.id} value={option.id}>
+                                {option.label} ({option.count})
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                      </div>
+
+                      <FilterCheckbox
+                        checked={sessionIncludeArchived}
+                        label={t("Include archived")}
+                        onCheckedChange={setSessionIncludeArchived}
+                      />
+
+                      {hasSessionFilter ? (
+                        <div className="border-t border-(--glimmer-line) pt-2">
+                          <Button
+                            size="xs"
+                            variant="ghost-muted"
+                            onClick={handleResetSessionFilters}
+                          >
+                            {t("Clear filters")}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  </PopoverPopup>
+                ) : (
+                  <PopoverPopup align="end" padding="compact" width="sm">
+                    <div className="flex flex-col gap-1">
+                      <FilterCheckbox
+                        checked={includeAssistantChats}
+                        label={t("Include assistant chats")}
+                        onCheckedChange={setIncludeAssistantChats}
+                      />
+                      <FilterCheckbox
+                        checked={includeIdleAssistants}
+                        label={t("Include idle assistants")}
+                        onCheckedChange={setIncludeIdleAssistants}
+                      />
+                      <FilterCheckbox
+                        checked={assistantIncludeArchived}
+                        label={t("Include archived")}
+                        onCheckedChange={setAssistantIncludeArchived}
+                      />
+                      {hasAssistantFilter ? (
+                        <div className="mt-1 border-t border-(--glimmer-line) pt-2">
+                          <Button
+                            size="xs"
+                            variant="ghost-muted"
+                            onClick={handleResetAssistantFilters}
+                          >
+                            {t("Clear filters")}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  </PopoverPopup>
+                )}
+              </Popover>
+            </OverviewToolbar>
+          </>
+        ) : null}
         {activeTab === "sessions" && sessionsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
-            <div className="shrink-0 border-b border-(--glimmer-line) px-3 py-1.5">
-              <div className="flex items-center justify-between gap-2 overflow-x-auto [scrollbar-width:none]">
-                <div
-                  role="group"
-                  aria-label={t("Filter by status")}
-                  className="flex shrink-0 items-center gap-1.5"
-                >
-                  <TallyFilterButton
-                    filterKey="all"
-                    count={sessionsData.kpi.total}
-                    label={t("All")}
-                    selected={sessionStatusFilter === "all"}
-                    onClick={() => handleSessionStatusClick("all")}
-                  />
-                  <TallyFilterButton
-                    filterKey="running"
-                    count={sessionsData.kpi.running}
-                    label={t("KPI in progress")}
-                    tone="running"
-                    selected={sessionStatusFilter === "running"}
-                    onClick={() => handleSessionStatusClick("running")}
-                  />
-                  <TallyFilterButton
-                    filterKey="needs_you"
-                    count={sessionsData.kpi.needsYou}
-                    label={t("KPI needs you")}
-                    tone="needs_you"
-                    selected={sessionStatusFilter === "needs_you"}
-                    onClick={() => handleSessionStatusClick("needs_you")}
-                  />
-                  <TallyFilterButton
-                    filterKey="error"
-                    count={sessionsData.kpi.error}
-                    label={t("KPI error")}
-                    tone="error"
-                    selected={sessionStatusFilter === "error"}
-                    onClick={() => handleSessionStatusClick("error")}
-                  />
-                  <TallyFilterButton
-                    filterKey="done"
-                    count={sessionsData.kpi.done}
-                    label={t("KPI completed")}
-                    selected={sessionStatusFilter === "done"}
-                    onClick={() => handleSessionStatusClick("done")}
-                  />
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <div
-                    role="group"
-                    aria-label={t("Grouping mode")}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-(--glimmer-seg) p-0.5"
-                  >
-                    {(
-                      [
-                        { id: "project", labelKey: "Group by project" },
-                        { id: "conversation", labelKey: "Group by conversation" },
-                      ] as const
-                    ).map((option) => {
-                      const selected = sessionGroupBy === option.id;
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => setSessionGroupBy(option.id)}
-                          className={cn(
-                            "inline-flex h-5.5 shrink-0 cursor-pointer items-center rounded-composer-control px-2 text-2xs leading-none font-medium whitespace-nowrap transition-colors duration-(--motion-hover) outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                            selected
-                              ? "bg-(--glimmer-seg-on) text-foreground"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          {t(option.labelKey)}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="shrink-0">
-                    <Select
-                      value={sessionTimeRange}
-                      onValueChange={(value) => {
-                        if (value) {
-                          setSessionTimeRange(value as PanoramicTimeRange);
-                          setNowMs(Date.now());
-                        }
-                      }}
-                    >
-                      <SelectTrigger size="xs" variant="ghost" aria-label={t("Time range")}>
-                        <CalendarIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
-                        <SelectValue>{sessionRangeLabel}</SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {TIME_RANGE_ITEMS.map((item) => (
-                          <SelectItem key={item.id} value={item.id}>
-                            {t(item.labelKey)}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
-                  </div>
-                </div>
-              </div>
-
-              <div className="glimmer-num flex flex-wrap items-center gap-x-2 text-2xs leading-4 text-muted-foreground">
+            <div className="shrink-0">
+              <div className="flex items-center gap-x-2 overflow-x-auto px-4 pt-2 whitespace-nowrap tabular-nums text-2xs leading-4 text-muted-foreground">
                 <span>
                   {sessionGroupBy === "project"
                     ? t("{count} projects", { count: sessionsData.totalGroups })
@@ -1080,17 +890,12 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
                 {isMultiHost ? (
                   <>
                     <span aria-hidden>·</span>
-                    <span className="inline-flex flex-wrap items-center gap-1">
+                    <span className="inline-flex items-center gap-1">
                       <span>{t("{count} hosts", { count: activeHostTargets.length })}</span>
                       {activeHostTargets.map((host) => (
-                        <Badge
-                          key={host.environmentId}
-                          size="sm"
-                          variant="outline"
-                          data-host-badge={host.environmentId}
-                        >
+                        <span key={host.environmentId} data-host-badge={host.environmentId}>
                           {host.label}
-                        </Badge>
+                        </span>
                       ))}
                     </span>
                   </>
@@ -1130,81 +935,8 @@ const PanoramicOverviewContent = memo(function PanoramicOverviewContent({
           </div>
         ) : activeTab === "assistants" && assistantsData ? (
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[48rem]/panoramic:overflow-hidden">
-            <div className="shrink-0 border-b border-(--glimmer-line) px-3 py-1.5">
-              <div className="flex items-center justify-between gap-2 overflow-x-auto [scrollbar-width:none]">
-                <div
-                  role="group"
-                  aria-label={t("Filter by status")}
-                  className="flex shrink-0 items-center gap-1.5"
-                >
-                  <TallyFilterButton
-                    filterKey="all"
-                    count={assistantsData.kpi.total}
-                    label={t("All")}
-                    selected={assistantStatusFilter === "all"}
-                    onClick={() => handleAssistantStatusClick("all")}
-                  />
-                  <TallyFilterButton
-                    filterKey="running"
-                    count={assistantsData.kpi.running}
-                    label={t("KPI in progress")}
-                    tone="running"
-                    selected={assistantStatusFilter === "running"}
-                    onClick={() => handleAssistantStatusClick("running")}
-                  />
-                  <TallyFilterButton
-                    filterKey="needs_you"
-                    count={assistantsData.kpi.needsYou}
-                    label={t("KPI needs you")}
-                    tone="needs_you"
-                    selected={assistantStatusFilter === "needs_you"}
-                    onClick={() => handleAssistantStatusClick("needs_you")}
-                  />
-                  <TallyFilterButton
-                    filterKey="error"
-                    count={assistantsData.kpi.error}
-                    label={t("KPI error")}
-                    tone="error"
-                    selected={assistantStatusFilter === "error"}
-                    onClick={() => handleAssistantStatusClick("error")}
-                  />
-                  <TallyFilterButton
-                    filterKey="done"
-                    count={assistantsData.kpi.done}
-                    label={t("KPI completed")}
-                    selected={assistantStatusFilter === "done"}
-                    onClick={() => handleAssistantStatusClick("done")}
-                  />
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <div className="shrink-0">
-                    <Select
-                      value={assistantTimeRange}
-                      onValueChange={(value) => {
-                        if (value) {
-                          setAssistantTimeRange(value as PanoramicTimeRange);
-                          setNowMs(Date.now());
-                        }
-                      }}
-                    >
-                      <SelectTrigger size="xs" variant="ghost" aria-label={t("Time range")}>
-                        <CalendarIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
-                        <SelectValue>{assistantRangeLabel}</SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {TIME_RANGE_ITEMS.map((item) => (
-                          <SelectItem key={item.id} value={item.id}>
-                            {t(item.labelKey)}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
-                  </div>
-                </div>
-              </div>
-
-              <div className="glimmer-num flex flex-wrap items-center gap-x-2 text-2xs leading-4 text-muted-foreground">
+            <div className="shrink-0">
+              <div className="flex items-center gap-x-2 overflow-x-auto px-4 pt-2 whitespace-nowrap tabular-nums text-2xs leading-4 text-muted-foreground">
                 <span>
                   {assistantsData.initiatorCount} {t("KPI people")}
                 </span>

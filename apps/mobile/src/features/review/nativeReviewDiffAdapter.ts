@@ -5,7 +5,12 @@ import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import type { ResolvedMobileCodeSurface } from "../../lib/appearancePreferences";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
-import { type MobileThemeId, type MobileThemeVariables } from "../../lib/mobileTheme";
+import { getGlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import {
+  themeColorWithContrast,
+  type MobileThemeId,
+  type MobileThemeVariables,
+} from "../../lib/mobileTheme";
 import { getMobileTerminalTheme, type TerminalAppearanceScheme } from "../terminal/terminalTheme";
 import { computeWordAltDiffRanges } from "./reviewWordDiffs";
 import {
@@ -206,29 +211,37 @@ export function createNativeReviewDiffTheme(
 ): NativeReviewDiffTheme {
   const terminalTheme = getMobileTerminalTheme(themeId, scheme);
   const [, terminalRed] = terminalTheme.palette;
+  const depthTokens = getGlimmerDepthTokens(scheme, appTheme);
   // Swift and Android disagree on alpha-byte order; flatten to shared opaque #RRGGBB.
   const screen = opaqueNativeHexColor(
     appTheme["--color-screen"],
-    scheme === "dark" ? "#000000" : "#ffffff",
+    scheme === "dark" ? "#0C0C0E" : "#F7F7F5",
   );
-  const background = opaqueNativeHexColor(appTheme["--color-md-code-bg"], screen);
+  const background =
+    scheme === "dark"
+      ? opaqueNativeHexColor(depthTokens.codeCardBg, screen)
+      : opaqueNativeHexColor(appTheme["--color-md-code-bg"], screen);
   const nativeColor = (color: string) => opaqueNativeHexColor(color, background);
+  const addBackground = nativeColor(depthTokens.diffAddBg);
+  const deleteBackground = nativeColor(depthTokens.diffDelBg);
+  const addBar = nativeColor(depthTokens.diffAddBar);
+  const deleteBar = nativeColor(terminalRed ?? depthTokens.diffDelBar);
 
   if (scheme === "dark") {
     return {
-      background: "#0C111C",
-      text: nativeColor("#E5ECF6"),
-      mutedText: nativeColor("#94A3B8"),
-      headerBackground: "#131B2C",
-      border: nativeColor("#243045"),
-      hunkBackground: "#162033",
-      hunkText: "#CBD5E1",
-      addBackground: "#0E2D24",
-      deleteBackground: "#36151C",
-      addBar: "#34D399",
-      deleteBar: terminalRed ?? "#FB7185",
-      addText: "#6EE7B7",
-      deleteText: "#FDA4AF",
+      background,
+      text: nativeColor(depthTokens.codeCardText),
+      mutedText: nativeColor(depthTokens.codeCardMuted),
+      headerBackground: nativeColor(depthTokens.codeCardHeaderBg),
+      border: nativeColor(depthTokens.codeCardBorder),
+      hunkBackground: nativeColor(depthTokens.sheet2),
+      hunkText: nativeColor(depthTokens.codeCardMuted),
+      addBackground,
+      deleteBackground,
+      addBar,
+      deleteBar,
+      addText: themeColorWithContrast(nativeColor(depthTokens.diffAddText), addBackground),
+      deleteText: themeColorWithContrast(nativeColor(depthTokens.diffDelText), deleteBackground),
       warningText: nativeColor(appTheme["--color-warning-foreground"]),
       warningBackground: nativeColor(appTheme["--color-warning"]),
     };
@@ -238,16 +251,16 @@ export function createNativeReviewDiffTheme(
     background,
     text: nativeColor(appTheme["--color-md-code-text"]),
     mutedText: nativeColor(appTheme["--color-foreground-muted"]),
-    headerBackground: background,
+    headerBackground: nativeColor(depthTokens.surfaceCard),
     border: nativeColor(appTheme["--color-border"]),
-    hunkBackground: nativeColor(appTheme["--color-subtle-strong"]),
-    hunkText: nativeColor(appTheme["--color-foreground"]),
-    addBackground: "#E6F7F0",
-    deleteBackground: "#FDECEF",
-    addBar: "#10B981",
-    deleteBar: terminalRed ?? "#E11D48",
-    addText: "#047857",
-    deleteText: "#BE123C",
+    hunkBackground: nativeColor(appTheme["--color-subtle"]),
+    hunkText: nativeColor(appTheme["--color-foreground-secondary"]),
+    addBackground,
+    deleteBackground,
+    addBar,
+    deleteBar,
+    addText: themeColorWithContrast(nativeColor(depthTokens.ok), addBackground),
+    deleteText: themeColorWithContrast(nativeColor(depthTokens.bad), deleteBackground),
     warningText: nativeColor(appTheme["--color-warning-foreground"]),
     warningBackground: nativeColor(appTheme["--color-warning"]),
   };

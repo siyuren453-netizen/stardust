@@ -883,7 +883,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ) : null}
       {expanded && isQuotaSwitchNotice && notice?.type === "system_notice" ? (
         <WorkLogDetails kind="panel">
-          <div className="assistant-hub-enter ms-7 mt-0.5 space-y-1.5 rounded-xl bg-(--glimmer-raise)/55 px-3 py-2 text-xs leading-relaxed text-muted-foreground ring-1 ring-inset ring-(--glimmer-line)/65 motion-reduce:animate-none">
+          <div className="assistant-hub-enter ms-7 mt-0.5 space-y-1.5 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs leading-relaxed text-muted-foreground motion-reduce:animate-none">
             <div className="font-medium text-foreground/85">
               {hintText("Account switch details")}
             </div>

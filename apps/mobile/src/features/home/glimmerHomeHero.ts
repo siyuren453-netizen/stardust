@@ -221,7 +221,7 @@ export function resolveHomeQuotaThemeColors(input: {
       t1: tokens.t1,
       t2: tokens.t2,
       t3: tokens.t3,
-      mutedDot: tokens.isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 36, 0.14)",
+      mutedDot: tokens.isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(20, 20, 19, 0.14)",
     };
   }
   return {

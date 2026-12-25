@@ -1,12 +1,11 @@
 import type { ReactNode } from "react";
 import { useGT } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
-import { cn } from "../../../lib/cn";
-import { ConnectionStatusDot } from "../../connection/ConnectionStatusDot";
+import { useGlimmerDepthTokens } from "../../../lib/useGlimmerDepthTokens";
 
 /**
  * One integration in a settings list: its mark with a status dot, what state it is in, an
@@ -29,28 +28,55 @@ export function SettingsProviderRow(props: {
   };
 }) {
   const gt = useGT();
+  const tokens = useGlimmerDepthTokens();
   const summary = (
     <View className="min-h-11 min-w-0 flex-1 flex-row items-center gap-3">
-      <View className="size-6 items-center justify-center">
+      <View
+        className="size-8 shrink-0 items-center justify-center"
+        style={{
+          borderRadius: 9,
+          borderCurve: "continuous",
+          backgroundColor: tokens.surfaceSubtle,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: tokens.hairline,
+        }}
+      >
         {props.icon}
-        <View className="absolute -right-0.5 -bottom-0.5">
-          <ConnectionStatusDot
-            state={props.ready ? "connected" : "available"}
-            pulse={false}
-            size={7}
-          />
-        </View>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{
+            position: "absolute",
+            right: -2,
+            bottom: -2,
+            width: 8,
+            height: 8,
+            borderRadius: 4,
+            backgroundColor: props.ready ? tokens.ok : tokens.t3,
+            borderWidth: 1.5,
+            borderColor: tokens.groupCardBg,
+          }}
+        />
       </View>
       <View className="min-w-0 flex-1 gap-0.5">
         <View className="flex-row flex-wrap items-baseline gap-x-2">
-          <Text className="shrink font-t3-medium text-base text-foreground">{props.label}</Text>
+          <Text
+            className="shrink font-t3-medium text-[15.5px]"
+            style={{ color: tokens.t1, letterSpacing: -0.1 }}
+          >
+            {props.label}
+          </Text>
           {props.detail ? (
-            <Text className="shrink font-mono text-2xs text-foreground-muted" numberOfLines={1}>
+            <Text
+              className="shrink font-mono text-[11px]"
+              style={{ color: tokens.t3 }}
+              numberOfLines={1}
+            >
               {props.detail}
             </Text>
           ) : null}
         </View>
-        <Text className="text-sm text-foreground-secondary" numberOfLines={2}>
+        <Text className="text-[13px] leading-[18px]" style={{ color: tokens.t2 }} numberOfLines={2}>
           {props.description}
         </Text>
       </View>
@@ -58,11 +84,22 @@ export function SettingsProviderRow(props: {
   );
   return (
     <View
-      className={cn(
-        "min-h-16 flex-row items-center gap-3 bg-grouped-card px-4 py-2.5",
-        props.separated && "border-t border-border-subtle",
-      )}
+      className="min-h-16 flex-row items-center gap-3 px-4 py-2.5"
+      style={{ backgroundColor: tokens.groupCardBg }}
     >
+      {props.separated ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 58,
+            right: 0,
+            height: StyleSheet.hairlineWidth,
+            backgroundColor: tokens.insetDividerColor,
+          }}
+        />
+      ) : null}
       {props.onPress ? (
         <Pressable
           className="min-w-0 flex-1 active:opacity-70"
@@ -94,9 +131,10 @@ export function SettingsProviderRow(props: {
         >
           <SymbolView
             name="chevron.right"
-            size={12}
-            tintColorClassName="accent-icon-subtle"
+            size={13}
+            tintColor={tokens.t3}
             type="monochrome"
+            weight="semibold"
           />
         </Pressable>
       ) : null}

@@ -5,7 +5,11 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { GlimmerPressable } from "../../components/ui/GlimmerPressable";
 import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
-import type { MobileThemeAppearance } from "../../lib/mobileTheme";
+import {
+  themeColorWithAlpha,
+  themeColorWithContrast,
+  type MobileThemeAppearance,
+} from "../../lib/mobileTheme";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 
 export interface ThreadChangesSummaryCardProps {
@@ -25,15 +29,14 @@ export function ThreadChangesSummaryCard(props: ThreadChangesSummaryCardProps) {
     count: props.fileCount,
   });
 
-  const codeBg = tokens.codeCardBg ?? fallback.codeCardBg;
-  const codeBorder = tokens.codeCardBorder ?? fallback.codeCardBorder;
-  const topHighlight = tokens.obsidianTopHighlight ?? fallback.obsidianTopHighlight;
-  const codeText = tokens.codeCardText ?? fallback.codeCardText;
-  const codeMuted = tokens.codeCardMuted ?? fallback.codeCardMuted;
-  const addBg = tokens.diffAddBg ?? fallback.diffAddBg;
-  const addText = tokens.diffAddText ?? fallback.diffAddText;
-  const delBg = tokens.diffDelBg ?? fallback.diffDelBg;
-  const delText = tokens.diffDelText ?? fallback.diffDelText;
+  const surface = tokens.surfaceCard ?? fallback.surfaceCard;
+  const border = tokens.hairline ?? fallback.hairline;
+  const addBar = tokens.diffAddBar ?? fallback.diffAddBar;
+  const delBar = tokens.diffDelBar ?? fallback.diffDelBar;
+  const addBg = themeColorWithAlpha(addBar, tokens.isDark ? 0.16 : 0.11);
+  const delBg = themeColorWithAlpha(delBar, tokens.isDark ? 0.16 : 0.11);
+  const addText = themeColorWithContrast(tokens.ok ?? addBar, surface);
+  const delText = themeColorWithContrast(tokens.bad ?? delBar, surface);
 
   return (
     <GlimmerPressable
@@ -44,40 +47,44 @@ export function ThreadChangesSummaryCard(props: ThreadChangesSummaryCardProps) {
       accessibilityHint={props.onOpenDiff ? gt("View change details") : undefined}
       onPress={props.onOpenDiff}
       onLongPress={props.onMoreActions}
-      className="min-h-[58px] flex-row items-center gap-3 overflow-hidden rounded-[18px] px-4 py-2.5"
+      className="min-h-[54px] flex-row items-center gap-3 overflow-hidden px-3.5 py-2.5"
       style={{
-        backgroundColor: codeBg,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: codeBorder,
+        backgroundColor: surface,
+        borderRadius: 16,
         borderCurve: "continuous",
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: border,
       }}
     >
       <View
-        pointerEvents="none"
+        className="size-7 shrink-0 items-center justify-center"
         style={{
-          position: "absolute",
-          top: 0,
-          left: 16,
-          right: 16,
-          height: 0.5,
-          backgroundColor: topHighlight,
+          borderRadius: 8,
+          borderCurve: "continuous",
+          backgroundColor: tokens.surfaceSubtle,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: border,
         }}
-      />
-      <SymbolView
-        name="doc.on.doc"
-        size={18}
-        tintColor={tokens.obsidianAccent ?? fallback.obsidianAccent}
-      />
+      >
+        <SymbolView name="doc.on.doc" size={15} tintColor={tokens.t2} />
+      </View>
       <Text
         numberOfLines={1}
         className="min-w-0 flex-1 font-t3-semibold text-sm"
-        style={{ color: codeText }}
+        style={{ color: tokens.t1 }}
       >
         {title}
       </Text>
       <View className="max-w-[52%] flex-row flex-wrap items-center justify-end gap-1.5">
         {props.totalInsertions > 0 ? (
-          <View className="rounded-md px-1.5 py-0.5" style={{ backgroundColor: addBg }}>
+          <View
+            className="px-1.5 py-0.5"
+            style={{
+              backgroundColor: addBg,
+              borderRadius: 6,
+              borderCurve: "continuous",
+            }}
+          >
             <Text
               className="font-mono text-xs font-t3-semibold"
               style={[GLIMMER_TABULAR_NUM_STYLE, { color: addText }]}
@@ -87,7 +94,14 @@ export function ThreadChangesSummaryCard(props: ThreadChangesSummaryCardProps) {
           </View>
         ) : null}
         {props.totalDeletions > 0 ? (
-          <View className="rounded-md px-1.5 py-0.5" style={{ backgroundColor: delBg }}>
+          <View
+            className="px-1.5 py-0.5"
+            style={{
+              backgroundColor: delBg,
+              borderRadius: 6,
+              borderCurve: "continuous",
+            }}
+          >
             <Text
               className="font-mono text-xs font-t3-semibold"
               style={[GLIMMER_TABULAR_NUM_STYLE, { color: delText }]}
@@ -98,7 +112,7 @@ export function ThreadChangesSummaryCard(props: ThreadChangesSummaryCardProps) {
         ) : null}
       </View>
       {props.onOpenDiff ? (
-        <SymbolView name="chevron.right" size={13} tintColor={codeMuted} />
+        <SymbolView name="chevron.right" size={12} tintColor={tokens.t3} />
       ) : null}
     </GlimmerPressable>
   );

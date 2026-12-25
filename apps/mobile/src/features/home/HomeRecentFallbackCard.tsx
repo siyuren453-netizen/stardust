@@ -8,9 +8,10 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { relativeTime } from "../../lib/time";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { useArchivedThreadSnapshots } from "../archive/useArchivedThreadSnapshots";
 import { selectHomeFallbackArchivedThreads } from "./glimmerHomeHero";
 
@@ -38,6 +39,11 @@ export interface HomeRecentFallbackCardProps {
 export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const tokens = useGlimmerDepthTokens();
+  const fallback = getGlimmerDepthTokens(tokens.isDark ? "dark" : "light");
+  const cardBg = tokens.silkCardBg ?? fallback.silkCardBg;
+  const cardBorder = tokens.silkCardBorder ?? fallback.silkCardBorder;
+  const dividerColor = tokens.insetDividerColor ?? fallback.insetDividerColor;
   const archivedSnapshots = useArchivedThreadSnapshots(props.environmentIds, true);
   const archivedThreads = useMemo(
     () =>
@@ -63,12 +69,23 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
     ],
   );
   const separator = (
-    <View className="ms-4 bg-border" style={{ height: StyleSheet.hairlineWidth }} />
+    <View
+      className="ms-4"
+      style={{ height: StyleSheet.hairlineWidth, backgroundColor: dividerColor }}
+    />
   );
+  const cardFrameStyle = {
+    borderRadius: 18,
+    borderCurve: "continuous" as const,
+    backgroundColor: cardBg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: cardBorder,
+    overflow: "hidden" as const,
+  };
 
   if (archivedThreads.length > 0) {
     return (
-      <View className="mx-4 overflow-hidden rounded-[16px] bg-card">
+      <View className="mx-4" style={cardFrameStyle}>
         {archivedThreads.map((entry, index) => {
           const subtitle = [
             entry.projectLabel,
@@ -83,9 +100,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
           );
           return (
             <View key={scopedThreadKey(entry.environmentId, entry.threadId)}>
-              {index > 0 ? (
-                <View className="ms-4 bg-border" style={{ height: StyleSheet.hairlineWidth }} />
-              ) : null}
+              {index > 0 ? separator : null}
               <Pressable
                 accessibilityRole="button"
                 accessibilityHint={entry.environmentLabel ?? undefined}
@@ -140,7 +155,7 @@ export function HomeRecentFallbackCard(props: HomeRecentFallbackCardProps) {
   }
 
   return (
-    <View className="mx-4 overflow-hidden rounded-[16px] bg-card">
+    <View className="mx-4" style={cardFrameStyle}>
       {archivedSnapshots.isLoading || archivedSnapshots.error ? (
         <AppText
           accessibilityLiveRegion="polite"

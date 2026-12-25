@@ -30,8 +30,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
-import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance, MobileThemeVariables } from "../../lib/mobileTheme";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { formatMobileModelDisplayName } from "../../lib/modelOptions";
 import { useServerConfigs, useThreadRelationshipShells } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
@@ -54,19 +55,19 @@ const STATUS_TEXT_CLASS: Readonly<Record<ThreadSubagentDisplayStatus, string>> =
 
 function statusDotColor(
   status: ThreadSubagentDisplayStatus,
-  appearance: MobileThemeAppearance,
+  tokens: GlimmerDepthTokens,
   themeVariables: MobileThemeVariables,
 ): string {
   switch (status) {
     case "running":
-      return getGlimmerDepthTokens(appearance).t2;
+      return tokens.ok;
     case "needs_user":
-      return themeVariables["--color-warning-foreground"];
+      return themeVariables["--color-warning-foreground"] ?? tokens.warn;
     case "failed":
-      return themeVariables["--color-danger-foreground"];
+      return themeVariables["--color-danger-foreground"] ?? tokens.bad;
     case "completed":
     case "stopped":
-      return themeVariables["--color-foreground-muted"];
+      return themeVariables["--color-foreground-muted"] ?? tokens.t3;
   }
 }
 
@@ -136,14 +137,15 @@ function ThreadSubagentStaticAvatar(props: {
 }) {
   const { row, appearance } = props;
   const { themeVariables } = useAppearancePreferences();
-  const dotColor = statusDotColor(row.statusKind, appearance, themeVariables);
-  const surfaceColor = themeVariables["--color-card"];
+  const tokens = useGlimmerDepthTokens(appearance);
+  const dotColor = statusDotColor(row.statusKind, tokens, themeVariables);
+  const surfaceColor = themeVariables["--color-card"] ?? tokens.surfaceCard;
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       className="relative h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border-subtle bg-subtle"
-      style={{ borderWidth: StyleSheet.hairlineWidth }}
+      style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: tokens.hairline }}
     >
       {row.showInstanceBadge ? (
         <ProviderInstanceIcon
@@ -161,11 +163,11 @@ function ThreadSubagentStaticAvatar(props: {
       <View
         style={{
           position: "absolute",
-          right: -2,
+          right: -1.5,
           bottom: -1.5,
-          width: 10,
-          height: 6,
-          borderRadius: 3,
+          width: 8,
+          height: 8,
+          borderRadius: 4,
           backgroundColor: dotColor,
           borderWidth: 1.5,
           borderColor: surfaceColor,
@@ -304,11 +306,15 @@ export function ThreadSubagentRowCard(props: {
       testID={`thread-subagent-row-${row.id}`}
       className={cn(
         "min-w-0 flex-row items-center",
-        variant === "sheet" && "rounded-xl border border-border-subtle bg-card",
+        variant === "sheet" && "rounded-[14px] border border-border-subtle bg-card",
       )}
       style={
         variant === "sheet"
-          ? { borderWidth: StyleSheet.hairlineWidth, marginLeft: indentLeft }
+          ? {
+              borderWidth: StyleSheet.hairlineWidth,
+              borderCurve: "continuous",
+              marginLeft: indentLeft,
+            }
           : indentLeft > 0
             ? { marginLeft: indentLeft }
             : undefined
@@ -323,12 +329,14 @@ export function ThreadSubagentRowCard(props: {
           })}
           accessibilityHint={openHint}
           onPress={onOpen}
-          className="min-w-0 flex-1 flex-row items-center gap-2 px-3 py-2 active:opacity-75"
+          className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2.5 px-3 py-2 active:opacity-75"
         >
           {rowBody}
         </Pressable>
       ) : (
-        <View className="min-w-0 flex-1 flex-row items-center gap-2 px-3 py-2">{rowBody}</View>
+        <View className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2.5 px-3 py-2">
+          {rowBody}
+        </View>
       )}
       {showStop ? (
         <View className="shrink-0 pr-2.5 pl-1">
@@ -340,9 +348,9 @@ export function ThreadSubagentRowCard(props: {
             })}
             disabled={isStopping}
             onPress={() => onStop(row)}
-            hitSlop={6}
+            hitSlop={8}
             className={cn(
-              "min-h-[26px] items-center justify-center rounded-md bg-danger px-2 py-1 active:opacity-70",
+              "min-h-[28px] items-center justify-center rounded-full bg-danger px-2.5 py-1 active:opacity-70",
               isStopping && "opacity-50",
             )}
           >
@@ -537,11 +545,19 @@ export interface ThreadSubagentsBarProps {
 
 export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
   const gt = useGT();
-  const tokens = getGlimmerDepthTokens(props.appearance);
+  const tokens = useGlimmerDepthTokens(props.appearance);
   const running = props.rows.filter((row) => row.statusKind === "running");
   const current = running[0] ?? props.rows.find((row) => row.isActive) ?? props.rows[0];
   if (!current) return null;
 
+  const dotColor =
+    current.statusKind === "running"
+      ? tokens.ok
+      : current.statusKind === "needs_user"
+        ? tokens.warn
+        : current.statusKind === "failed"
+          ? tokens.bad
+          : tokens.t3;
   const summary =
     running.length > 0
       ? gt("Subagents {total} · {running} running", {
@@ -560,30 +576,59 @@ export function ThreadSubagentsBar(props: ThreadSubagentsBarProps) {
       }}
       style={({ pressed }) => ({
         alignSelf: "stretch",
-        minHeight: 44,
+        minHeight: 46,
         borderRadius: 16,
+        borderCurve: "continuous",
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: tokens.line,
-        backgroundColor: tokens.dispatchTray,
-        paddingHorizontal: 10,
-        paddingVertical: 7,
+        borderColor: tokens.hairline,
+        backgroundColor: tokens.surfaceCard,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
         flexDirection: "row",
         alignItems: "center",
-        gap: 8,
+        gap: 9,
         opacity: pressed ? 0.78 : 1,
       })}
     >
-      <ProviderIcon
-        provider={current.driver}
-        iconUrl={current.providerIconUrl}
-        displayName={current.providerDisplayName}
-        size={16}
-      />
+      <View
+        style={{
+          width: 26,
+          height: 26,
+          borderRadius: 8,
+          borderCurve: "continuous",
+          backgroundColor: tokens.surfaceSubtle,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <ProviderIcon
+          provider={current.driver}
+          iconUrl={current.providerIconUrl}
+          displayName={current.providerDisplayName}
+          size={15}
+        />
+      </View>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <AppText style={{ fontSize: 13, fontWeight: "600", color: tokens.t1 }}>
-          {current.title}
-        </AppText>
-        <AppText style={{ fontSize: 11, color: tokens.t2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 3,
+              backgroundColor: dotColor,
+              flexShrink: 0,
+            }}
+          />
+          <AppText
+            numberOfLines={1}
+            style={{ flex: 1, fontSize: 13, fontWeight: "600", color: tokens.t1 }}
+          >
+            {current.title}
+          </AppText>
+        </View>
+        <AppText numberOfLines={1} style={{ fontSize: 11, color: tokens.t2 }}>
           {summary}
           {running.length === 0 ? ` · ${current.statusLabel}` : ""}
         </AppText>

@@ -16,10 +16,15 @@ import {
   MailIcon,
   MessagesSquareIcon,
   PaletteIcon,
+  PlusIcon,
   SearchIcon,
   ShieldCheckIcon,
 } from "lucide-react";
-import { memo, useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Button } from "~/components/ui/button";
+import { useHandleNewThread } from "~/hooks/useHandleNewThread";
+import { startNewThreadFromContext } from "~/lib/chatThreadActions";
+import { ShellQuotaCapsule } from "./ShellQuotaCapsule";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { useOptionalFeatureEnabled } from "~/components/optionalFeatures";
@@ -47,7 +52,38 @@ function assistantGlyphStatus(
   return "unread";
 }
 
-export const ShellFloatingNav = memo(function ShellFloatingNav() {
+function NewThreadButton() {
+  const gt = useGT();
+  const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
+    useHandleNewThread();
+  const createThread = async () => {
+    const opened = await startNewThreadFromContext({
+      activeDraftThread,
+      activeThread: activeThread ?? undefined,
+      defaultProjectRef,
+      handleNewThread,
+    });
+    if (!opened) openCommandPalette({ open: "new-thread-in" });
+  };
+  return (
+    <SharedTooltipTrigger
+      side="bottom"
+      label={gt("New thread")}
+      render={
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt("New thread")}
+          onClick={createThread}
+        />
+      }
+    >
+      <PlusIcon />
+    </SharedTooltipTrigger>
+  );
+}
+
+export function WorkspaceShellBar({ sidebarControl }: { sidebarControl: ReactNode }) {
   const gt = useGT();
   const uiText = useUiText();
   const customT = useCustomText();
@@ -79,7 +115,7 @@ export const ShellFloatingNav = memo(function ShellFloatingNav() {
   const mailLabel = customT("Mail");
   const transferLabel = uiText("Transfer box");
   const quotaLabel = gt("Quota");
-  const accountLabel = gt("Me", { $context: "personal settings navigation" });
+  const accountLabel = gt("Settings");
   const guardLabel = customT("Guard");
   const commandLabel = uiText("Command palette");
   const commandShortcut = isMac ? "⌘K" : "Ctrl K";
@@ -91,12 +127,18 @@ export const ShellFloatingNav = memo(function ShellFloatingNav() {
   };
 
   return (
-    <div
+    <header
+      data-workspace-shell-bar=""
       data-shell-floating-nav-host=""
-      className="shell-floating-nav-host pointer-events-none fixed inset-x-0 top-[var(--workspace-fixed-controls-top,var(--workspace-controls-top))] z-38 hidden h-[var(--workspace-topbar-height)] items-center justify-center min-[906px]:flex"
+      className="workspace-shell-bar drag-region"
     >
+      <div className="flex w-fit items-center gap-0.5" data-sidebar-control="">
+        {sidebarControl}
+        <NewThreadButton />
+      </div>
       <nav
         aria-label={uiText("Navigation")}
+        data-shell-module-nav=""
         data-shell-floating-nav="true"
         className="shell-floating-nav pointer-events-auto [-webkit-app-region:no-drag]"
       >
@@ -452,7 +494,9 @@ export const ShellFloatingNav = memo(function ShellFloatingNav() {
             </nav>
           </PopoverPopup>
         </Popover>
-
+      </nav>
+      <div className="flex w-fit items-center justify-self-end gap-1.5 whitespace-nowrap [-webkit-app-region:no-drag]">
+        <ShellQuotaCapsule />
         <SharedTooltipTrigger
           side="bottom"
           label={`${commandLabel} (${commandShortcut})`}
@@ -472,7 +516,7 @@ export const ShellFloatingNav = memo(function ShellFloatingNav() {
           <SearchIcon aria-hidden="true" />
           <kbd className="shell-floating-nav-kbd">{commandShortcut}</kbd>
         </SharedTooltipTrigger>
-      </nav>
-    </div>
+      </div>
+    </header>
   );
-});
+}

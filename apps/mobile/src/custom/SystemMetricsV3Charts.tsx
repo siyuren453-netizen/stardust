@@ -4,7 +4,7 @@ import { View } from "react-native";
 import Svg, { Circle, Line, Path } from "react-native-svg";
 
 import { AppText } from "../components/ui/AppText";
-import type { GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 
 interface ChartPoint {
   readonly x: number;
@@ -119,7 +119,8 @@ export function MetricsChart(props: {
             <AppText
               numberOfLines={1}
               adjustsFontSizeToFit
-              className="text-[22px] leading-7 font-t3-semibold tabular-nums text-foreground"
+              className="text-[22px] leading-7 font-t3-semibold"
+              style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.numColor }]}
             >
               {value}
             </AppText>
@@ -130,7 +131,11 @@ export function MetricsChart(props: {
         {load ? (
           <View style={{ height }} className="items-end justify-between">
             {["100%", "50%", "0%"].map((label) => (
-              <AppText key={label} className="text-xs tabular-nums text-foreground-muted">
+              <AppText
+                key={label}
+                className="text-xs text-foreground-muted"
+                style={GLIMMER_TABULAR_NUM_STYLE}
+              >
                 {label}
               </AppText>
             ))}
@@ -150,7 +155,7 @@ export function MetricsChart(props: {
                 y1={y}
                 x2={316}
                 y2={y}
-                stroke={tokens.hairlineStrong}
+                stroke={tokens.hairline}
                 strokeWidth={1}
                 strokeDasharray={y === height / 2 ? "3 4" : undefined}
               />

@@ -80,7 +80,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
 
   return (
     <>
-      <div className="relative min-w-0 text-stardust-card leading-relaxed [&_.chat-markdown]:text-stardust-card [&_.chat-markdown]:leading-relaxed">
+      <div className="relative min-w-0 text-stardust-body leading-relaxed [&_.chat-markdown]:text-stardust-body [&_.chat-markdown]:leading-relaxed">
         <MessageAuthorHeading>{author}</MessageAuthorHeading>
         {ctx.assistantResponseAvatar ? (
           <div aria-hidden className="mb-1.5 flex items-center gap-2 text-xs text-muted-foreground">

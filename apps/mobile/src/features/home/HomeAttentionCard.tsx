@@ -92,6 +92,13 @@ function RequestCard(
   const codeBg = tokens.codeCardBg ?? fallback.codeCardBg;
   const codeText = tokens.codeCardText ?? fallback.codeCardText;
   const codeBorder = tokens.codeCardBorder ?? fallback.codeCardBorder;
+  const primaryBtnBg = tokens.obsidianActionPrimaryBg ?? fallback.obsidianActionPrimaryBg;
+  const primaryBtnFg = tokens.obsidianActionPrimaryFg ?? fallback.obsidianActionPrimaryFg;
+  const secondaryBtnBg = tokens.obsidianActionSecondaryBg ?? fallback.obsidianActionSecondaryBg;
+  const secondaryBtnBorder =
+    tokens.obsidianActionSecondaryBorder ?? fallback.obsidianActionSecondaryBorder;
+  const t1 = tokens.t1 ?? fallback.t1;
+  const t2 = tokens.t2 ?? fallback.t2;
   const { thread, target, approval, input, model, onOpen } = props;
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
@@ -174,14 +181,47 @@ function RequestCard(
           : gt("Review guest messages");
   const openQuestion = asking && !summary && !canAnswerDirectly;
   const header = (
-    <View className="gap-1">
-      <View className="flex-row items-start gap-2">
-        <AppText className="flex-1 text-base font-t3-medium">
-          {displayThreadTitle(thread.title, m)}
-        </AppText>
+    <View className="gap-1.5">
+      <View className="flex-row items-center justify-between gap-2">
+        <View className="min-w-0 flex-1 flex-row items-center gap-2">
+          <View
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 3.5,
+              backgroundColor: accentStrip,
+            }}
+          />
+          <AppText
+            numberOfLines={1}
+            className="shrink-0 text-xs font-t3-semibold"
+            style={{ color: accentStrip }}
+          >
+            {gt("Waiting")}
+          </AppText>
+          {model ? (
+            <View
+              className="min-w-0 shrink rounded-md px-1.5 py-0.5"
+              style={{
+                backgroundColor: secondaryBtnBg,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: secondaryBtnBorder,
+              }}
+            >
+              <AppText
+                numberOfLines={1}
+                className="text-[11px] font-t3-medium"
+                style={{ color: t2 }}
+              >
+                {model}
+              </AppText>
+            </View>
+          ) : null}
+        </View>
         <AppText
-          className="max-w-[40%] text-sm text-foreground-secondary"
-          style={GLIMMER_TABULAR_NUM_STYLE}
+          numberOfLines={1}
+          className="max-w-[38%] shrink-0 text-right text-xs font-t3-medium"
+          style={[GLIMMER_TABULAR_NUM_STYLE, { color: t2 }]}
         >
           {relativeTime(
             approval?.createdAt ?? input?.createdAt ?? thread.updatedAt,
@@ -190,17 +230,35 @@ function RequestCard(
           )}
         </AppText>
       </View>
-      <View className="flex-row items-center justify-between gap-2">
-        {props.project ? (
-          <AppText className="min-w-0 shrink text-sm text-foreground-secondary" numberOfLines={1}>
-            {formatHomeProjectMachineLabel(props.project, props.machineLabel)}
-          </AppText>
-        ) : null}
-        {openQuestion ? (
-          <AppText className="text-sm font-t3-medium text-primary-text">
-            {gt("Answer", { $context: "answer a question" })}
-          </AppText>
-        ) : null}
+      <View className="gap-0.5">
+        <AppText
+          numberOfLines={2}
+          style={{
+            fontSize: 17,
+            lineHeight: 23,
+            fontWeight: "600",
+            letterSpacing: -0.2,
+            color: t1,
+          }}
+        >
+          {displayThreadTitle(thread.title, m)}
+        </AppText>
+        <View className="flex-row items-center justify-between gap-2">
+          {props.project ? (
+            <AppText
+              className="min-w-0 shrink text-xs font-t3-medium"
+              style={{ color: t2 }}
+              numberOfLines={1}
+            >
+              {formatHomeProjectMachineLabel(props.project, props.machineLabel)}
+            </AppText>
+          ) : null}
+          {openQuestion ? (
+            <AppText className="text-sm font-t3-medium text-primary-text">
+              {gt("Answer", { $context: "answer a question" })}
+            </AppText>
+          ) : null}
+        </View>
       </View>
     </View>
   );
@@ -210,7 +268,7 @@ function RequestCard(
         haptic="selection"
         accessibilityRole="button"
         onPress={onOpen}
-        className="overflow-hidden rounded-[20px]"
+        className="overflow-hidden rounded-[18px]"
         style={{
           backgroundColor: cardBg,
           borderWidth: StyleSheet.hairlineWidth,
@@ -219,7 +277,7 @@ function RequestCard(
         }}
       >
         <View className="flex-row">
-          <View style={{ width: 3.5, backgroundColor: accentStrip }} />
+          <View style={{ width: 3, backgroundColor: accentStrip }} />
           <View className="min-w-0 flex-1 gap-1 p-4">{header}</View>
         </View>
       </GlimmerPressable>
@@ -227,7 +285,7 @@ function RequestCard(
   }
   return (
     <View
-      className="overflow-hidden rounded-[20px]"
+      className="overflow-hidden rounded-[18px]"
       style={{
         backgroundColor: cardBg,
         borderWidth: StyleSheet.hairlineWidth,
@@ -236,7 +294,7 @@ function RequestCard(
       }}
     >
       <View className="flex-row">
-        <View style={{ width: 3.5, backgroundColor: accentStrip }} />
+        <View style={{ width: 3, backgroundColor: accentStrip }} />
         <View className="min-w-0 flex-1 gap-3 p-4">
           {header}
           {summary ? (
@@ -248,14 +306,14 @@ function RequestCard(
                 <View
                   className="max-w-full rounded-xl px-3 py-2"
                   style={{
-                    backgroundColor: command ? codeBg : undefined,
+                    backgroundColor: command ? codeBg : secondaryBtnBg,
                     borderWidth: StyleSheet.hairlineWidth,
-                    borderColor: command ? codeBorder : cardBorder,
+                    borderColor: command ? codeBorder : secondaryBtnBorder,
                   }}
                 >
                   <AppText
                     className={command ? "font-mono text-xs" : "text-sm"}
-                    style={command ? { color: codeText, lineHeight: 18 } : undefined}
+                    style={command ? { color: codeText, lineHeight: 18 } : { color: t1 }}
                   >
                     {detail.parts.map((part) => part.text).join("")}
                     {detail.hiddenLength
@@ -281,11 +339,24 @@ function RequestCard(
                     disabled={busy}
                     accessibilityState={{ busy, disabled: busy }}
                     onPress={() => void answerOption(directQuestion, value)}
-                    className="min-h-[48px] rounded-2xl border border-border bg-subtle px-3 py-2 disabled:opacity-50"
+                    style={{
+                      minHeight: 46,
+                      borderRadius: 14,
+                      borderCurve: "continuous",
+                      backgroundColor: secondaryBtnBg,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderColor: secondaryBtnBorder,
+                      paddingHorizontal: 12,
+                      paddingVertical: 8,
+                      justifyContent: "center",
+                      opacity: busy ? 0.5 : 1,
+                    }}
                   >
-                    <AppText className="text-base font-t3-medium">{option.label}</AppText>
+                    <AppText className="text-sm font-t3-medium" style={{ color: t1 }}>
+                      {option.label}
+                    </AppText>
                     {option.description && option.description !== option.label ? (
-                      <AppText className="text-sm text-foreground-secondary">
+                      <AppText className="text-xs" style={{ color: t2 }}>
                         {option.description}
                       </AppText>
                     ) : null}
@@ -303,11 +374,21 @@ function RequestCard(
                 accessibilityState={{ busy }}
                 onPress={asking ? onOpen : approve}
                 containerStyle={{ flex: 1 }}
-                className="min-h-[46px] flex-1 items-center justify-center rounded-2xl bg-primary px-3 py-2 disabled:opacity-50"
+                style={{
+                  minHeight: 42,
+                  borderRadius: 12,
+                  borderCurve: "continuous",
+                  backgroundColor: primaryBtnBg,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  opacity: busy ? 0.5 : 1,
+                }}
               >
                 <AppText
                   className="text-center text-sm font-t3-semibold"
-                  style={{ color: tokens.accentFg ?? fallback.accentFg }}
+                  style={{ color: primaryBtnFg }}
                 >
                   {asking
                     ? gt("Answer", { $context: "answer a question" })
@@ -320,9 +401,20 @@ function RequestCard(
               accessibilityRole="button"
               onPress={onOpen}
               containerStyle={{ flex: 1 }}
-              className="min-h-[46px] flex-1 items-center justify-center rounded-2xl bg-subtle px-3 py-2"
+              style={{
+                minHeight: 42,
+                borderRadius: 12,
+                borderCurve: "continuous",
+                backgroundColor: secondaryBtnBg,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: secondaryBtnBorder,
+                alignItems: "center",
+                justifyContent: "center",
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+              }}
             >
-              <AppText className="text-center text-sm font-t3-medium">
+              <AppText className="text-center text-sm font-t3-medium" style={{ color: t1 }}>
                 {gt("View", { $context: "open conversation to review a request" })}
               </AppText>
             </GlimmerPressable>

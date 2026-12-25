@@ -1390,12 +1390,12 @@ describe("DesktopWindow", () => {
   it.effect.each([
     {
       shouldUseDarkColors: false,
-      expectedBackground: "#F3F5F9",
+      expectedBackground: "#F7F7F5",
       expectedOverlay: { color: "#00000000", height: 46, symbolColor: "#3A474E" },
     },
     {
       shouldUseDarkColors: true,
-      expectedBackground: "#07090E",
+      expectedBackground: "#0C0C0E",
       expectedOverlay: { color: "#00000000", height: 46, symbolColor: "#C8D8EC" },
     },
   ])(
@@ -2244,7 +2244,7 @@ describe("DesktopWindow", () => {
           assert.equal(createdWindowOptions.length, 1);
           const options = createdWindowOptions[0]!;
           assert.strictEqual(options.transparent, false);
-          assert.strictEqual(options.backgroundColor, "#F3F5F9");
+          assert.strictEqual(options.backgroundColor, "#F7F7F5");
           assert.isUndefined(options.backgroundMaterial);
           assert.isUndefined(options.webPreferences?.additionalArguments);
 

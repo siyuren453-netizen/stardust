@@ -103,7 +103,7 @@ export function isGuardHost() {
   return isElectron;
 }
 const fieldClass =
-  "h-10 w-full min-w-0 rounded-lg border bg-background px-3 text-sm font-normal text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-inset focus:ring-ring/20";
+  "h-9 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm font-normal text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-inset focus:ring-ring/20";
 function DisclosureIcon({ open }: { open: boolean }) {
   return (
     <ChevronDownIcon
@@ -168,7 +168,12 @@ function Meter({
         <span className="relative h-[3px] rounded-full bg-foreground/10">
           <span
             className={
-              "block h-full rounded-full " + (n <= 10 ? "bg-destructive" : "bg-(--glimmer-ok)")
+              "block h-full rounded-full " +
+              (n <= 10
+                ? "bg-destructive"
+                : n <= 25
+                  ? "bg-(--glimmer-warn)"
+                  : "bg-(--glimmer-accent)")
             }
             style={{ width: n + "%" }}
           />
@@ -254,7 +259,7 @@ function AccountRow({ account: a, c, data, state }: Controls & { account: GuardA
     <div>
       <button
         type="button"
-        className="flex min-h-11 w-full cursor-pointer items-center gap-3 px-3 py-2 text-left hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-expanded:bg-muted/35 @lg/guard:px-4"
+        className="flex min-h-12 w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-foreground/4 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-expanded:bg-foreground/[0.03] @lg/guard:px-4"
         aria-expanded={open}
         onClick={() => c.toggleAccount(a.id)}
       >
@@ -298,7 +303,7 @@ function AccountRow({ account: a, c, data, state }: Controls & { account: GuardA
         <DisclosureIcon open={open} />
       </button>
       {open ? (
-        <div className="space-y-3 bg-muted/35 px-3 pt-1 pb-3 @lg/guard:px-4">
+        <div className="space-y-3 border-t border-border bg-foreground/[0.025] px-3 pt-3 pb-3 @lg/guard:px-4">
           {rows.length ? <Pairs rows={rows} /> : null}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 pointer-coarse:gap-y-4">
             {entry ? <LoginActions entry={entry} c={c} state={state} /> : null}
@@ -368,7 +373,7 @@ function ProviderSection({ id, c, data, state }: Controls & { id: GuardAccount["
           <button
             type="button"
             aria-expanded={open}
-            className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md text-base font-semibold hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md text-sm font-semibold transition-colors hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             onClick={() => setOpen(!open)}
           >
             <Provider id={id} />
@@ -407,7 +412,7 @@ function Accounts({ c, data, state }: Controls) {
     <div className="flex min-w-0 flex-col gap-3">
       <div className={line + " flex-wrap gap-y-1"}>
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="text-lg font-semibold tracking-tight">{text("Remaining quota")}</h2>
+          <h2 className="text-base font-semibold tracking-tight">{text("Remaining quota")}</h2>
           {state.updatedAt ? (
             <span className="text-xs tabular-nums text-muted-foreground">
               {text("Synced {time}", {
@@ -450,7 +455,7 @@ function Warm({ c, state, data }: Controls) {
       <Card>
         <div className="space-y-4 p-4 @lg/guard:p-5">
           <div className={line + " flex-wrap"}>
-            <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+            <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
               <Provider id="codex" />
               {guardWarmModel}
             </h2>
@@ -488,7 +493,7 @@ function Warm({ c, state, data }: Controls) {
           type="button"
           className={
             line +
-            " w-full cursor-pointer flex-wrap bg-muted/20 px-4 py-3 text-left text-sm hover:bg-muted/40 @lg/guard:px-5"
+            " w-full cursor-pointer flex-wrap px-4 py-3 text-left text-sm transition-colors hover:bg-foreground/4 @lg/guard:px-5"
           }
           onClick={() => c.form({ kind: "config", settings: data.config })}
         >
@@ -573,7 +578,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
   return (
     <>
       <div className={line + " flex-wrap"}>
-        <h2 className="flex items-baseline gap-2 text-lg font-semibold tracking-tight">
+        <h2 className="flex items-baseline gap-2 text-base font-semibold tracking-tight">
           {text("Saved logins")}
           <span className="text-sm font-normal text-muted-foreground tabular-nums">
             {saved.length}
@@ -664,7 +669,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
           <h2 className={title}>
             <button
               type="button"
-              className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md text-left transition-colors hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               aria-expanded={showAvailable}
               onClick={() => setShowAvailable(!showAvailable)}
             >
@@ -699,7 +704,7 @@ function LoginVault({ c, data, state, computer }: Controls & { computer: string 
           {text("Save your username, password and two-step verification key here.")}
         </p>
       ) : null}
-      <div className={line + " mt-2 flex-wrap border-t pt-4"}>
+      <div className={line + " mt-2 flex-wrap border-t border-border pt-4"}>
         <h2 className={title}>{text("Backup and restore")}</h2>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={() => c.form({ kind: "export" })}>
@@ -750,7 +755,7 @@ function Form({ form, state, c, data }: { form: GuardForm } & Controls) {
           <DialogPanel scrollFade={false}>
             {form.kind === "importLogins" ? (
               <>
-                <label className="grid gap-2 rounded-lg border border-dashed bg-muted/20 p-4 text-sm">
+                <label className="grid gap-2 rounded-md border border-dashed border-border bg-foreground/[0.02] p-4 text-sm">
                   {text("Choose CSV file")}
                   <input
                     type="file"
@@ -948,7 +953,7 @@ function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: st
     <>
       <ScrollArea className="min-h-0 flex-1" observeContent>
         <WorkspacePageContainer width="wide" className="@container/guard gap-4 px-4 pt-4 @lg:pt-5">
-          <div className={line + " min-w-0 flex-wrap border-b border-(--glimmer-line)/55 pb-3"}>
+          <div className={line + " min-w-0 flex-wrap border-b border-border pb-3"}>
             <ToggleGroup
               aria-label={text("Guard tools")}
               variant="segmented"
@@ -995,7 +1000,7 @@ function GuardContent({ id, computer }: { id: EnvironmentId | null; computer: st
       {feedback ? (
         <div
           role={state.error ? "alert" : "status"}
-          className="flex shrink-0 items-center justify-center gap-3 border-t bg-card px-4 py-2.5 text-sm select-text"
+          className="flex shrink-0 items-center justify-center gap-3 border-t border-border bg-(--glimmer-raise) px-4 py-2.5 text-sm select-text"
         >
           <span className={state.error ? "wrap-anywhere text-destructive" : "wrap-anywhere"}>
             {feedback}
@@ -1019,7 +1024,7 @@ export function AiGuardPage() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <PageTopBar
-        className="border-(--glimmer-line)/55 bg-transparent"
+        className="border-border bg-(--glimmer-raise)"
         title={t("AI Guard")}
         actions={
           allTargets.length > 1 ? (

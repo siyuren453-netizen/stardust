@@ -1,12 +1,13 @@
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages } from "gt-react-native";
 
-import { View, ScrollView, Pressable } from "react-native";
+import { View, ScrollView, Pressable, StyleSheet } from "react-native";
+import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Chip } from "../components/ui/Chip";
-import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
-import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { GLIMMER_TABULAR_NUM_STYLE } from "../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { formatFileTransferSize } from "./fileTransfer";
 import { dismissFailedFileTransfer } from "./fileTransferManager";
 import { ActiveTransferProgressCard } from "./FileTransferScreenOverlays";
@@ -31,6 +32,9 @@ export function useFileTransferScreenHeaderContent({
   handleRetryTransfer,
   handleClear,
   handleSendText,
+  canUpload,
+  handlePickDocuments,
+  handlePickMedia,
   transferLifecycle,
   transferBusy,
   pickingUpload,
@@ -57,12 +61,17 @@ export function useFileTransferScreenHeaderContent({
 > &
   Pick<
     ReturnType<typeof createFileTransferScreenActions>,
-    "handleCancelActiveTransfer" | "handleRetryTransfer" | "handleClear" | "handleSendText"
+    | "handleCancelActiveTransfer"
+    | "handleRetryTransfer"
+    | "handleClear"
+    | "handleSendText"
+    | "canUpload"
+    | "handlePickDocuments"
+    | "handlePickMedia"
   >) {
   const gt = useGT();
   const m = useMessages();
-  const { themeVariables } = useAppearancePreferences();
-  const depthTokens = getGlimmerDepthTokens(props.appearance, themeVariables);
+  const depthTokens = useGlimmerDepthTokens(props.appearance);
   const maxSizeCopy = formatFileTransferSize(maxFileBytes);
   const canSendPaste = isConnected && textDraft.trim().length > 0 && !sendingText;
   const computerSelector =
@@ -98,7 +107,10 @@ export function useFileTransferScreenHeaderContent({
           padding: 3,
           gap: 3,
           borderRadius: 13,
-          backgroundColor: depthTokens.surfaceSubtle,
+          borderCurve: "continuous",
+          backgroundColor: depthTokens.seg,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: depthTokens.hairline,
         }}
       >
         {(
@@ -131,20 +143,21 @@ export function useFileTransferScreenHeaderContent({
                 setFeedback(null);
               }}
               style={({ pressed }) => ({
-                minHeight: 44,
+                minHeight: 40,
                 flex: 1,
-                paddingHorizontal: 4,
+                paddingHorizontal: 6,
                 paddingVertical: 6,
                 borderRadius: 10,
+                borderCurve: "continuous",
                 alignItems: "center",
                 justifyContent: "center",
                 opacity: pressed ? 0.78 : 1,
                 backgroundColor: active ? depthTokens.segOn : "transparent",
                 ...(active && !depthTokens.isDark
                   ? {
-                      shadowColor: "#0F1724",
+                      shadowColor: depthTokens.cardShadow.shadowColor,
                       shadowOffset: { width: 0, height: 1 },
-                      shadowOpacity: 0.08,
+                      shadowOpacity: 0.06,
                       shadowRadius: 3,
                       elevation: 1,
                     }
@@ -157,7 +170,7 @@ export function useFileTransferScreenHeaderContent({
                   {
                     fontSize: 13,
                     textAlign: "center",
-                    fontWeight: active ? "600" : "400",
+                    fontWeight: active ? "600" : "500",
                     color: active ? depthTokens.t1 : depthTokens.t2,
                   },
                 ]}
@@ -171,6 +184,78 @@ export function useFileTransferScreenHeaderContent({
 
       {isConnected ? computerSelector : null}
 
+      {isConnected && activeTab !== "downloads" ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Pressable
+            testID="file-transfer-primary-upload"
+            accessibilityRole="button"
+            accessibilityLabel={
+              activeTab === "dropbox" ? gt("Upload to inbox") : gt("Upload to this folder")
+            }
+            disabled={!canUpload}
+            accessibilityState={{ disabled: !canUpload }}
+            onPress={() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+              void handlePickDocuments();
+            }}
+            style={({ pressed }) => ({
+              flex: 1,
+              minHeight: 44,
+              borderRadius: 14,
+              borderCurve: "continuous",
+              backgroundColor: depthTokens.inv,
+              paddingHorizontal: 14,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 7,
+              opacity: !canUpload ? 0.42 : pressed ? 0.78 : 1,
+            })}
+          >
+            <SymbolView name="square.and.arrow.up" size={15} tintColor={depthTokens.invInk} />
+            <AppText
+              numberOfLines={1}
+              style={{ fontSize: 14, fontWeight: "600", color: depthTokens.invInk }}
+            >
+              {gt("Choose files")}
+            </AppText>
+          </Pressable>
+          <Pressable
+            testID="file-transfer-upload-photos"
+            accessibilityRole="button"
+            accessibilityLabel={gt("Choose photos")}
+            disabled={!canUpload}
+            accessibilityState={{ disabled: !canUpload }}
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              void handlePickMedia();
+            }}
+            style={({ pressed }) => ({
+              minHeight: 44,
+              borderRadius: 14,
+              borderCurve: "continuous",
+              backgroundColor: depthTokens.surfaceCard,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: depthTokens.hairline,
+              paddingHorizontal: 14,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              opacity: !canUpload ? 0.42 : pressed ? 0.74 : 1,
+            })}
+          >
+            <SymbolView name="photo" size={15} tintColor={depthTokens.t1} />
+            <AppText
+              numberOfLines={1}
+              style={{ fontSize: 14, fontWeight: "500", color: depthTokens.t1 }}
+            >
+              {gt("Choose photos")}
+            </AppText>
+          </Pressable>
+        </View>
+      ) : null}
+
       {activeTab === "dropbox" && isConnected ? (
         <>
           <View
@@ -178,8 +263,11 @@ export function useFileTransferScreenHeaderContent({
             style={{
               backgroundColor: depthTokens.surfaceCard,
               borderRadius: 16,
+              borderCurve: "continuous",
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: depthTokens.hairline,
               paddingVertical: 5,
-              paddingLeft: 12,
+              paddingLeft: 13,
               paddingRight: 6,
               flexDirection: "row",
               alignItems: "center",
@@ -200,10 +288,10 @@ export function useFileTransferScreenHeaderContent({
                 minHeight: 44,
                 maxHeight: 104,
                 fontSize: 15,
-                lineHeight: 18,
+                lineHeight: 20,
                 textAlignVertical: "top",
                 color: depthTokens.t1,
-                paddingVertical: 8,
+                paddingVertical: 9,
                 borderWidth: 0,
                 backgroundColor: "transparent",
               }}
@@ -219,11 +307,12 @@ export function useFileTransferScreenHeaderContent({
                 void handleSendText();
               }}
               style={({ pressed }) => ({
-                minHeight: 44,
-                paddingHorizontal: 12,
+                minHeight: 38,
+                paddingHorizontal: 14,
                 paddingVertical: 6,
                 borderRadius: 11,
-                backgroundColor: canSendPaste ? depthTokens.accent : depthTokens.surfaceSubtle,
+                borderCurve: "continuous",
+                backgroundColor: canSendPaste ? depthTokens.inv : depthTokens.surfaceSubtle,
                 alignItems: "center",
                 justifyContent: "center",
                 opacity: !canSendPaste ? 0.45 : pressed ? 0.78 : 1,
@@ -231,9 +320,9 @@ export function useFileTransferScreenHeaderContent({
             >
               <AppText
                 style={{
-                  fontSize: 15,
-                  fontWeight: "500",
-                  color: canSendPaste ? depthTokens.accentFg : depthTokens.t1,
+                  fontSize: 14,
+                  fontWeight: "600",
+                  color: canSendPaste ? depthTokens.invInk : depthTokens.t2,
                 }}
               >
                 {m(sendingText ? msg("Sending…") : msg("Send"))}
@@ -249,7 +338,7 @@ export function useFileTransferScreenHeaderContent({
               flexWrap: "wrap",
               columnGap: 8,
               rowGap: 3,
-              paddingHorizontal: 2,
+              paddingHorizontal: 4,
             }}
           >
             <AppText style={[GLIMMER_TABULAR_NUM_STYLE, { fontSize: 12, color: depthTokens.t3 }]}>
@@ -265,13 +354,13 @@ export function useFileTransferScreenHeaderContent({
                 handleClear("expired");
               }}
               style={({ pressed }) => ({
-                minHeight: 44,
+                minHeight: 36,
                 paddingHorizontal: 6,
                 justifyContent: "center",
                 opacity: clearing ? 0.45 : pressed ? 0.65 : 1,
               })}
             >
-              <AppText style={{ fontSize: 13, color: depthTokens.t2 }}>
+              <AppText style={{ fontSize: 12.5, fontWeight: "500", color: depthTokens.t2 }}>
                 {m(msg("Clear expired"))}
               </AppText>
             </Pressable>
@@ -295,8 +384,11 @@ export function useFileTransferScreenHeaderContent({
               style={{
                 backgroundColor: depthTokens.surfaceCard,
                 borderRadius: 16,
-                paddingHorizontal: 13,
-                paddingVertical: 10,
+                borderCurve: "continuous",
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: depthTokens.hairline,
+                paddingHorizontal: 14,
+                paddingVertical: 11,
                 gap: 6,
               }}
             >

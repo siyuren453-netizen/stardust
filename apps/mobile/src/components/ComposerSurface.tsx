@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { I18nManager, Platform, StyleSheet, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
@@ -22,8 +22,6 @@ import {
 } from "../native/native-layout-metrics";
 import type { ScaledTextRole } from "../features/settings/appearance/useScaledTextRole";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
-import { MOBILE_SHAPE } from "../lib/designTokens";
-import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { GlassSurface } from "./ui/GlassSurface";
@@ -171,15 +169,23 @@ const INLINE_EDITOR_HEIGHT = 36;
 
 const AnimatedGlassSurface = Animated.createAnimatedComponent(GlassSurface);
 
+/** Continuous capsule radius shared by every floating composer. */
+const COMPOSER_SURFACE_RADIUS = 24;
+
 export function ComposerSurface(props: {
   readonly children: ReactNode;
   readonly style: ViewStyle;
   readonly animateLayout?: boolean;
 }) {
   const colors = useUniwindTheme();
-  const depthTokens = useGlimmerDepthTokens();
-  const fallback = getGlimmerDepthTokens(depthTokens.isDark ? "dark" : "light");
-  const topHighlight = depthTokens.composerTopHighlight ?? fallback.composerTopHighlight;
+  const tokens = useGlimmerDepthTokens();
+  const surfaceColor = colors["--color-composer-surface"];
+  const softShadow: ViewStyle = {
+    shadowColor: tokens.cardShadow.shadowColor,
+    shadowOpacity: tokens.isDark ? 0.36 : 0.07,
+    shadowRadius: tokens.isDark ? 18 : 14,
+    shadowOffset: { width: 0, height: tokens.isDark ? 8 : 4 },
+  };
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
   const shouldAnimate = props.animateLayout !== false && Platform.OS !== "android";
@@ -205,11 +211,11 @@ export function ComposerSurface(props: {
         style={[
           animatedShapeStyle,
           {
-            backgroundColor: colors["--color-composer-surface"],
-            borderWidth: 1,
-            borderColor: colors["--color-composer-border"],
-            elevation: 3,
-            shadowColor: colors["--color-primary-shadow"],
+            backgroundColor: surfaceColor,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: tokens.silkCardBorder,
+            elevation: tokens.isDark ? 0 : 2,
+            shadowColor: tokens.cardShadow.shadowColor,
             overflow: "hidden",
           },
         ]}
@@ -224,15 +230,13 @@ export function ComposerSurface(props: {
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
     <Animated.View
-      className="shadow-[0_4px_16px] shadow-adaptive-black-a10-a25"
       layout={layoutTransition}
-      style={[animatedShapeStyle, { backgroundColor: colors["--color-composer-surface"] }]}
+      style={[animatedShapeStyle, softShadow, { backgroundColor: surfaceColor }]}
     >
       <Animated.View layout={layoutTransition} style={[animatedShapeStyle, { overflow: "hidden" }]}>
         <AnimatedGlassSurface
           chrome="none"
-          fallbackColor={colors["--color-composer-surface"]}
-          fallbackClassName="border border-composer-border"
+          fallbackColor={surfaceColor}
           glassEffectStyle="regular"
           pointerEvents="none"
           tintColor="transparent"
@@ -243,16 +247,31 @@ export function ComposerSurface(props: {
         </AnimatedGlassSurface>
         <Animated.View
           pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: 0,
-            left: Math.max(12, targetBorderRadius * 0.55),
-            right: Math.max(12, targetBorderRadius * 0.55),
-            height: 0.5,
-            backgroundColor: topHighlight,
-            zIndex: 2,
-          }}
+          style={[
+            {
+              position: "absolute",
+              inset: 0,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: tokens.silkCardBorder,
+              zIndex: 2,
+            },
+            animatedShapeStyle,
+          ]}
         />
+        {tokens.isDark ? (
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: Math.max(14, targetBorderRadius * 0.6),
+              right: Math.max(14, targetBorderRadius * 0.6),
+              height: 0.5,
+              backgroundColor: tokens.composerTopHighlight,
+              zIndex: 3,
+            }}
+          />
+        ) : null}
         <Animated.View
           collapsable={false}
           layout={layoutTransition}
@@ -276,7 +295,7 @@ export function useComposerChrome() {
   return {
     usesLargeControls,
     controlSize: usesLargeControls ? ("large" as const) : ("regular" as const),
-    borderRadius: MOBILE_SHAPE.group,
+    borderRadius: COMPOSER_SURFACE_RADIUS,
     paddingVertical: usesLargeControls ? 8 : 4,
   };
 }

@@ -18,11 +18,11 @@ export function SettingsGroup({
       className={cn(
         "relative overflow-visible text-foreground",
         variant === "grouped"
-          ? "rounded-xl bg-muted/40 contrast-more:outline contrast-more:outline-border"
+          ? "rounded-xl border border-border/80 bg-card contrast-more:outline contrast-more:outline-border"
           : "space-y-1",
         variant === "grouped" &&
           divided &&
-          "*:not-first:border-t *:not-first:border-border/70 [&>[data-slot=settings-row]]:rounded-none",
+          "divide-y divide-border/60 [&>[data-slot=settings-row]]:rounded-none",
         className,
       )}
     />

@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { deriveDualArcQuotaMetrics, HomeGlimmerQuotaSummary } from "./HomeGlimmerQuotaCard";
+import { HomeGlimmerBentoRow } from "./HomeGlimmerBentoRow";
 import { HomeGlimmerStatusBar } from "./HomeGlimmerStatusBar";
 import { HomeAttentionCard } from "./HomeAttentionCard";
 import { HomeGlimmerHeroSection } from "./HomeGlimmerHeroSection";
@@ -33,11 +34,34 @@ vi.mock("react-native", () => ({
   StyleSheet: { hairlineWidth: 0.5 },
   LayoutAnimation: { configureNext: vi.fn(), Presets: { easeInEaseOut: {} } },
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  View: ({ children, style }: { children?: ReactNode; style?: { backgroundColor?: string } }) => (
-    <div style={style?.backgroundColor ? { backgroundColor: style.backgroundColor } : undefined}>
-      {children}
-    </div>
-  ),
+  View: ({
+    children,
+    style,
+  }: {
+    children?: ReactNode;
+    style?:
+      | {
+          backgroundColor?: string;
+          width?: number | string;
+          height?: number | string;
+          borderRadius?: number;
+        }
+      | ReadonlyArray<unknown>;
+  }) => {
+    const flat = Array.isArray(style)
+      ? Object.assign(
+          {},
+          ...style.filter((entry): entry is Record<string, unknown> => Boolean(entry)),
+        )
+      : (style ?? {});
+    const css: Record<string, string | number> = {};
+    if (flat.backgroundColor) css.backgroundColor = flat.backgroundColor as string;
+    if (typeof flat.width === "number") css.width = `${flat.width}px`;
+    else if (typeof flat.width === "string") css.width = flat.width;
+    if (typeof flat.height === "number") css.height = `${flat.height}px`;
+    if (typeof flat.borderRadius === "number") css.borderRadius = `${flat.borderRadius}px`;
+    return <div style={Object.keys(css).length > 0 ? css : undefined}>{children}</div>;
+  },
   ScrollView: ({ children }: { children?: ReactNode }) => <div data-horizontal>{children}</div>,
   TextInput: ({
     value,
@@ -175,11 +199,19 @@ vi.mock("../../custom/codexQuotaPool", async (importOriginal) => ({
 vi.mock("../../custom/customApiBalanceStore", () => ({
   useMobileCustomApiBalances: () => ({ summary: { sites: [] } }),
 }));
+vi.mock("../../custom/fileTransferManager", () => ({
+  useFileTransferManagerSnapshot: () => ({ activeTask: null, queuedCount: 0 }),
+}));
+vi.mock("../../custom/useFileTransferBadge", () => ({
+  useUnreadFileTransferCount: () => 0,
+}));
 
 const mac = EnvironmentId.make("mac");
 function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.models = [];
+  harness.requests = { approvals: [], userInputs: [] };
+  harness.children = [];
   harness.changeModel.mockClear();
   harness.quickReply.mockReset();
   const container = document.createElement("div");
@@ -511,9 +543,9 @@ describe("Home requests", () => {
   });
 });
 
-describe("HomeGlimmerStatusBar connection honesty", () => {
+describe("HomeGlimmerStatusBar single-line pulse and connection honesty", () => {
   it.each(["connecting", "reconnecting"] as const)(
-    "renders amber Reconnecting state instead of red Offline while %s",
+    "renders amber Reconnecting state with circular 7px dots and no redundant Overview heading while %s",
     (connectionState) => {
       using screen = setup();
       act(() => {
@@ -532,6 +564,7 @@ describe("HomeGlimmerStatusBar connection honesty", () => {
           />,
         );
       });
+      expect(screen.container.textContent).not.toContain("Overview");
       const statusButton = screen.container.querySelector("button")!;
       expect(statusButton.getAttribute("aria-label")).toBe("Mac Mini, Reconnecting…");
       expect(statusButton.textContent).toContain("Mac Mini");
@@ -539,16 +572,61 @@ describe("HomeGlimmerStatusBar connection honesty", () => {
       expect(statusButton.textContent).not.toContain("Offline");
       const dot = statusButton.querySelector("div") as HTMLElement | null;
       expect(dot?.style.backgroundColor).toBe("rgb(245, 158, 11)");
+      expect(dot?.style.width).toBe("7px");
+      expect(dot?.style.height).toBe("7px");
+      expect(dot?.style.borderRadius).toBe("3.5px");
     },
   );
+
+  it("renders concise live pulse counts when tasks are active and Ready when idle", () => {
+    using screen = setup();
+    const connectedEnv = {
+      environmentId: mac,
+      label: "Mac Studio",
+      connectionState: "connected",
+    } as Parameters<typeof HomeGlimmerStatusBar>[0]["environments"][number];
+
+    act(() => {
+      screen.root.render(
+        <HomeGlimmerStatusBar
+          visible
+          appearance="dark"
+          selectedEnvironmentId={mac}
+          runningCount={2}
+          attentionCount={1}
+          environments={[connectedEnv]}
+        />,
+      );
+    });
+    expect(screen.container.textContent).toContain("2 active · 1 waiting");
+    expect(screen.container.textContent).not.toContain("Overview");
+
+    act(() => {
+      screen.root.render(
+        <HomeGlimmerStatusBar
+          visible
+          appearance="light"
+          selectedEnvironmentId={mac}
+          runningCount={0}
+          attentionCount={0}
+          environments={[connectedEnv]}
+        />,
+      );
+    });
+    expect(screen.container.textContent).toContain("Ready");
+    expect(screen.container.textContent).toContain("Mac Studio");
+  });
 });
 
-describe("Liquid Obsidian hero focal and standby states", () => {
-  it("opens quick reply via the primary Quick reply action and renders standby CTA when idle", () => {
+describe("Glimmer focal command card and precision bento instruments", () => {
+  it("renders real-time running focal card with Open thread, Quick reply, subagent summary, and zero fake progress bar", () => {
     using screen = setup();
+    const onSelectThread = vi.fn();
     const onStartNewTask = vi.fn();
-    const onViewAllSessions = vi.fn();
     const thread = makeThreadShellFixture({ title: "Refactor mobile overview" });
+    const subagentSummaryByParentKey = new Map([
+      [`${thread.environmentId}:${thread.id}`, { total: 3, running: 2, failed: 0 }],
+    ]);
 
     act(() =>
       screen.root.render(
@@ -558,14 +636,23 @@ describe("Liquid Obsidian hero focal and standby states", () => {
           getModel={() => "GPT 6.3"}
           attentionThreads={[]}
           runningThreads={[thread]}
+          subagentSummaryByParentKey={subagentSummaryByParentKey}
           getProject={() => "Stardust"}
           getMachineLabel={() => "Mac Studio"}
-          onSelectThread={vi.fn()}
-          onViewAllSessions={onViewAllSessions}
+          onSelectThread={onSelectThread}
           onQuickReplyThread={harness.quickReply}
         />,
       ),
     );
+    expect(screen.container.textContent).toContain("GPT 6.3");
+    expect(screen.container.textContent).toContain("Subagents 3 · 2 running");
+    const openBtn = screen.container.querySelector(
+      'button[aria-label="Open thread"]',
+    ) as HTMLButtonElement | null;
+    expect(openBtn).not.toBeNull();
+    act(() => openBtn!.click());
+    expect(onSelectThread).toHaveBeenCalledWith(thread);
+
     const quickReplyBtn = screen.container.querySelector(
       'button[aria-label="Quick reply"]',
     ) as HTMLButtonElement | null;
@@ -573,12 +660,29 @@ describe("Liquid Obsidian hero focal and standby states", () => {
     act(() => quickReplyBtn!.click());
     expect(screen.container.querySelector('input[aria-label="Add a note"]')).not.toBeNull();
 
-    const allSessionsBtn = screen.container.querySelector(
-      'button[aria-label="All sessions"]',
-    ) as HTMLButtonElement | null;
-    expect(allSessionsBtn).not.toBeNull();
-    act(() => allSessionsBtn!.click());
-    expect(onViewAllSessions).toHaveBeenCalledOnce();
+    // Attention-only state skips the idle standby card so approvals sit immediately at top.
+    const attentionThread = makeThreadShellFixture({
+      title: "Approve migration",
+      hasPendingApprovals: true,
+    });
+    act(() =>
+      screen.root.render(
+        <HomeGlimmerHeroSection
+          nowMs={Date.parse("2026-06-01T00:04:00.000Z")}
+          appearance="light"
+          hostLabel="Mac Studio"
+          getModel={() => "GPT 6.3"}
+          attentionThreads={[attentionThread]}
+          runningThreads={[]}
+          getProject={() => "Stardust"}
+          getMachineLabel={() => "Mac Studio"}
+          onSelectThread={vi.fn()}
+          onStartNewTask={onStartNewTask}
+        />,
+      ),
+    );
+    expect(screen.container.textContent).toContain("Needs attention");
+    expect(screen.container.textContent).not.toContain("Ready for your next task");
 
     act(() =>
       screen.root.render(
@@ -603,6 +707,46 @@ describe("Liquid Obsidian hero focal and standby states", () => {
     expect(newTaskBtn).not.toBeNull();
     act(() => newTaskBtn!.click());
     expect(onStartNewTask).toHaveBeenCalledOnce();
+  });
+
+  it("renders equal-height precision bento cards with linear quota tracks and zero SVG ring", () => {
+    using screen = setup();
+    const { providers, usageLimitSources } = makeMagpieQuotaFixture();
+    harness.presentations = new Map([
+      [mac, { connection: { phase: "connected" }, serverConfig: { providers, usageLimitSources } }],
+    ]);
+    const onOpenUsage = vi.fn();
+    const onOpenFileTransfer = vi.fn();
+
+    act(() =>
+      screen.root.render(
+        <HomeGlimmerBentoRow
+          visible
+          appearance="light"
+          selectedEnvironmentId={mac}
+          environments={[
+            {
+              environmentId: mac,
+              label: "Mac Studio",
+              connectionState: "connected",
+            } as Parameters<typeof HomeGlimmerBentoRow>[0]["environments"][number],
+          ]}
+          onOpenUsage={onOpenUsage}
+          onOpenFileTransfer={onOpenFileTransfer}
+        />,
+      ),
+    );
+
+    expect(screen.container.querySelector("circle")).toBeNull();
+    expect(screen.container.textContent).toContain("Quota");
+    expect(screen.container.textContent).toContain("70%");
+    expect(screen.container.textContent).toContain("File Transfer");
+    const buttons = [...screen.container.querySelectorAll("button")];
+    expect(buttons).toHaveLength(2);
+    act(() => buttons[0]!.click());
+    expect(onOpenUsage).toHaveBeenCalledWith(mac);
+    act(() => buttons[1]!.click());
+    expect(onOpenFileTransfer).toHaveBeenCalledOnce();
   });
 
   it("extracts weekly and 5h dual-arc quota metrics with pool account summary", () => {

@@ -57,10 +57,8 @@ export const TopbarDiffPill = memo(function TopbarDiffPill({
           })}
           onClick={onToggleDiff}
           className={cn(
-            "inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-composer-control border px-2 font-mono text-2xs leading-none tabular-nums transition-[border-color,background-color] duration-120 ease-out [-webkit-app-region:no-drag] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            diffOpen
-              ? "border-primary/45 bg-primary/10 dark:bg-primary/15"
-              : "border-border bg-code hover:border-input",
+            "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 font-mono text-2xs leading-none tabular-nums transition-colors duration-120 ease-out [-webkit-app-region:no-drag] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            diffOpen ? "bg-primary/10" : "hover:bg-foreground/5",
             className,
           )}
         />

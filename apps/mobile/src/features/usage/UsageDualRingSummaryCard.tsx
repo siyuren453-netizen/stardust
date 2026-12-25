@@ -33,14 +33,14 @@ function QuotaRing(props: {
   const circumference = 2 * Math.PI * radius;
   return (
     <>
-      <Circle cx={CENTER} cy={CENTER} r={radius} stroke={track} strokeWidth={5} fill="none" />
+      <Circle cx={CENTER} cy={CENTER} r={radius} stroke={track} strokeWidth={4.5} fill="none" />
       {percent !== null && percent > 0 ? (
         <Circle
           cx={CENTER}
           cy={CENTER}
           r={radius}
           stroke={color}
-          strokeWidth={5}
+          strokeWidth={4.5}
           fill="none"
           strokeLinecap="round"
           strokeDasharray={percent < 100 ? [circumference, circumference] : undefined}
@@ -94,9 +94,12 @@ export function UsageDualRingSummaryCard(props: {
       style={{
         backgroundColor: tokens.surfaceCard,
         borderRadius: 16,
-        paddingHorizontal: 12,
-        paddingVertical: 12,
-        gap: 8,
+        borderCurve: "continuous",
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: tokens.hairline,
+        paddingHorizontal: 14,
+        paddingVertical: 14,
+        gap: 10,
       }}
     >
       <View
@@ -108,7 +111,7 @@ export function UsageDualRingSummaryCard(props: {
           gap: 4,
         }}
       >
-        <Text style={{ fontSize: 15, fontWeight: "600", color: tokens.t1 }}>
+        <Text style={{ fontSize: 15, fontWeight: "600", color: tokens.t1, letterSpacing: -0.15 }}>
           {gt("Remaining quota overview")}
         </Text>
         <Text style={{ fontSize: 12, color: tokens.t3 }}>{legend}</Text>
@@ -185,7 +188,7 @@ export function UsageDualRingSummaryCard(props: {
                   <QuotaRing
                     radius={36}
                     percent={main.remainingPercent}
-                    color={usageToneColor(tone, tokens, tokens.accentText)}
+                    color={usageToneColor(tone, tokens, tokens.quotaFill)}
                     track={tokens.trackBg}
                   />
                   {inner ? (
@@ -203,7 +206,13 @@ export function UsageDualRingSummaryCard(props: {
                   maxFontSizeMultiplier={1.1}
                   style={[
                     GLIMMER_TABULAR_NUM_STYLE,
-                    { maxWidth: 49, fontSize: 15, fontWeight: "700", color: tokens.t1 },
+                    {
+                      maxWidth: 49,
+                      fontSize: 16,
+                      fontWeight: "700",
+                      letterSpacing: -0.4,
+                      color: tokens.numColor,
+                    },
                   ]}
                 >
                   {value}

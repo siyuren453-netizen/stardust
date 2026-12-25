@@ -1,6 +1,11 @@
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArchiveIcon,
+  ListChecksIcon,
+  ReceiptIcon,
+  HammerIcon,
+  TagIcon,
+  MailsIcon,
   ArrowLeftIcon,
   CheckIcon,
   CopyIcon,
@@ -37,7 +42,7 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { Checkbox } from "../components/ui/checkbox";
-import { Input } from "../components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
 import { toastManager } from "../components/ui/toast";
 import { insertTextIntoDraftTarget, resolveTransferDraftTarget } from "./activeComposerRegistry";
 import { buildAssistantGroups } from "./assistantHub.logic";
@@ -80,6 +85,17 @@ const FOLDER_KEYS: readonly MailFolderKey[] = [
   "archive",
   "all",
 ];
+
+const folderIcons = {
+  inbox: InboxIcon,
+  todo: ListChecksIcon,
+  bills: ReceiptIcon,
+  security: ShieldAlertIcon,
+  builds: HammerIcon,
+  promo: TagIcon,
+  archive: ArchiveIcon,
+  all: MailsIcon,
+};
 
 function maskEmail(email: string): string {
   const [local, domain] = email.split("@", 2);
@@ -498,45 +514,46 @@ export function MailPage() {
     );
   }
 
+  const accountFilter = (
+    <Select
+      value={accountId}
+      onValueChange={(value) => {
+        if (value === null) return;
+        setAccountId(value);
+        void refreshMessages({ accountId: value });
+      }}
+    >
+      <SelectTrigger
+        size="xs"
+        variant="ghost"
+        aria-label={text("Account")}
+        data-testid="mail-account-filter"
+      >
+        <SelectValue>
+          {accountId
+            ? status?.accounts.find((account) => account.id === accountId)?.label ||
+              maskEmail(status?.accounts.find((account) => account.id === accountId)?.email ?? "")
+            : text("All accounts")}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectPopup>
+        <SelectItem value="">{text("All accounts")}</SelectItem>
+        {status?.accounts.map((account) => (
+          <SelectItem key={account.id} value={account.id}>
+            {account.label || maskEmail(account.email)} · {account.unreadCount}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
   return (
     <MailShell>
       <PageTopBar
-        className="border-(--glimmer-line)/55 bg-transparent"
+        className="border-border bg-(--glimmer-raise)"
         title={text("Mail")}
         tags={
           <div className="flex min-w-0 items-center gap-2 [-webkit-app-region:no-drag]">
-            <Select
-              value={accountId}
-              onValueChange={(value) => {
-                if (value === null) return;
-                setAccountId(value);
-                void refreshMessages({ accountId: value });
-              }}
-            >
-              <SelectTrigger
-                size="xs"
-                variant="ghost"
-                aria-label={text("Account")}
-                data-testid="mail-account-filter"
-              >
-                <SelectValue>
-                  {accountId
-                    ? status?.accounts.find((account) => account.id === accountId)?.label ||
-                      maskEmail(
-                        status?.accounts.find((account) => account.id === accountId)?.email ?? "",
-                      )
-                    : text("All accounts")}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="">{text("All accounts")}</SelectItem>
-                {status?.accounts.map((account) => (
-                  <SelectItem key={account.id} value={account.id}>
-                    {account.label || maskEmail(account.email)} · {account.unreadCount}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
+            <div className="min-w-0 lg:hidden">{accountFilter}</div>
             <span className="hidden truncate text-xs text-muted-foreground md:inline">
               {status?.daemonRunning ? text("Daemon running") : text("Daemon stopped")}
             </span>
@@ -544,12 +561,11 @@ export function MailPage() {
         }
         actions={
           <>
-            <div className="flex w-24 items-center gap-1 sm:w-48">
-              <SearchIcon
-                className="hidden size-4 shrink-0 text-muted-foreground sm:block"
-                aria-hidden
-              />
-              <Input
+            <InputGroup className="w-32 sm:w-52">
+              <InputGroupAddon align="inline-start">
+                <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              </InputGroupAddon>
+              <InputGroupInput
                 type="search"
                 size="compact"
                 aria-label={text("Search all mail")}
@@ -558,9 +574,9 @@ export function MailPage() {
                 placeholder={text("Search all mail")}
                 data-testid="mail-search"
               />
-            </div>
+            </InputGroup>
             <Button
-              size="sm-pill"
+              size="compact"
               variant="secondary"
               disabled={syncing}
               onClick={() => void sync()}
@@ -572,7 +588,7 @@ export function MailPage() {
           </>
         }
       />
-      <div className="flex items-center gap-2 overflow-x-auto border-b border-(--glimmer-line)/50 px-4 py-2">
+      <div className="flex items-center gap-2 overflow-x-auto border-b border-border bg-(--glimmer-raise) px-4 py-2">
         <div className="hidden items-center gap-1.5 lg:flex" data-testid="mail-desktop-filters">
           <FilterButton
             active={unreadOnly}
@@ -638,7 +654,7 @@ export function MailPage() {
       {error ? (
         <div
           role="alert"
-          className="mx-4 mt-3 rounded-xl border border-destructive/25 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          className="mx-4 mt-3 rounded-lg border border-destructive/25 bg-destructive/10 px-4 py-3 text-sm text-destructive"
         >
           {error}{" "}
           <button
@@ -653,13 +669,17 @@ export function MailPage() {
           </button>
         </div>
       ) : null}
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent lg:divide-x lg:divide-(--glimmer-line)/65">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-transparent lg:divide-x lg:divide-border">
         <aside
-          className="hidden w-52 shrink-0 flex-col overflow-y-auto bg-(--glimmer-raise)/30 lg:flex"
+          className="hidden w-48 shrink-0 flex-col overflow-y-auto bg-(--glimmer-desk) lg:flex"
           aria-label={text("Mail folders")}
           data-testid="mail-folder-sidebar"
         >
-          <div className="border-b border-(--glimmer-line)/50 px-4 py-3 text-xs font-medium text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-1 border-b border-border px-3 py-3">
+            <UserRoundIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1">{accountFilter}</div>
+          </div>
+          <div className="px-4 pt-4 text-xs font-medium text-muted-foreground">
             {text("Folders")}
           </div>
           <nav className="space-y-0.5 p-2">
@@ -679,7 +699,7 @@ export function MailPage() {
           </nav>
         </aside>
         <section
-          className={`${selectedMessageKey ? "hidden lg:flex" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent lg:w-[23rem] lg:flex-none xl:w-[25rem]`}
+          className={`${selectedMessageKey ? "hidden lg:flex" : "flex"} min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--glimmer-raise) lg:w-[clamp(18rem,30%,25rem)] lg:flex-none`}
           data-testid="mail-list"
         >
           <div className="flex items-center justify-between border-b border-(--glimmer-line)/50 px-4 py-2.5 text-xs text-muted-foreground">
@@ -719,7 +739,7 @@ export function MailPage() {
                   <div
                     className={`group relative flex items-center gap-2.5 px-4 transition-colors duration-120 ${
                       !message.isRead
-                        ? "before:pointer-events-none before:absolute before:inset-y-3 before:left-0 before:w-[2px] before:rounded-full before:bg-(--glimmer-accent)"
+                        ? "before:pointer-events-none before:absolute before:top-[18px] before:left-[5px] before:size-[6px] before:rounded-full before:bg-(--glimmer-accent)"
                         : ""
                     } ${current ? "bg-(--shell-selected-row)" : "hover:bg-(--glimmer-hover)"}`}
                     key={messageKey(message)}
@@ -737,14 +757,12 @@ export function MailPage() {
                     <button
                       type="button"
                       onClick={() => void openMessage(message)}
-                      className="flex min-h-18 min-w-0 flex-1 cursor-pointer gap-2 py-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex min-h-18 min-w-0 flex-1 cursor-pointer gap-2 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       data-testid="mail-row"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-baseline justify-between gap-2">
-                          <div
-                            className={`min-w-0 truncate text-sm ${message.isRead ? "font-normal text-foreground/85" : "font-semibold text-foreground"}`}
-                          >
+                          <div className="min-w-0 truncate text-sm font-semibold text-foreground">
                             {!message.isRead ? (
                               <span className="sr-only">{text("Unread")} </span>
                             ) : null}
@@ -754,9 +772,7 @@ export function MailPage() {
                             {formatDate(message.date)}
                           </span>
                         </div>
-                        <div
-                          className={`mt-0.5 truncate text-sm ${message.isRead ? "text-foreground/85" : "font-medium text-foreground"}`}
-                        >
+                        <div className="mt-0.5 truncate text-sm font-normal text-foreground/90">
                           {message.subject || text("No subject")}
                         </div>
                         <div className="mt-0.5 truncate text-xs text-muted-foreground">
@@ -788,7 +804,7 @@ export function MailPage() {
                         </span>
                       ) : null}
                     </button>
-                    <div className="absolute top-1.5 right-2 hidden items-center rounded-full bg-(--glimmer-elev) shadow-xs ring-1 ring-(--glimmer-line) group-focus-within:flex group-hover:flex">
+                    <div className="absolute top-1.5 right-2 hidden items-center rounded-md bg-(--glimmer-elev) shadow-xs ring-1 ring-(--glimmer-line) group-focus-within:flex group-hover:flex">
                       <MailQuickActions rows={[message]} runAction={runAction} busy={acting} />
                     </div>
                   </div>
@@ -797,7 +813,7 @@ export function MailPage() {
             )}
             {hasMore ? (
               <div className="flex justify-center border-t border-(--glimmer-line)/50 p-3">
-                <Button variant="secondary" size="sm-pill" onClick={() => void loadMore()}>
+                <Button variant="secondary" size="compact" onClick={() => void loadMore()}>
                   {text("Load more")}
                 </Button>
               </div>
@@ -805,7 +821,7 @@ export function MailPage() {
           </div>
         </section>
         <section
-          className={`${selected || loadingDetail ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both bg-(--glimmer-raise)/25`}
+          className={`${selected || loadingDetail ? "flex" : "hidden lg:flex"} min-h-0 min-w-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both bg-(--glimmer-raise)`}
           data-testid="mail-detail"
         >
           {loadingDetail ? (
@@ -961,7 +977,7 @@ function AttachmentRow({ detail, index }: { detail: MailDetail; index: number })
     setBusy(false);
   }
   return (
-    <li className="flex items-center gap-1 py-2 text-sm">
+    <li className="flex items-center gap-1.5 py-2 text-sm">
       <PaperclipIcon className="size-4" />
       <button
         type="button"
@@ -1030,7 +1046,7 @@ function FilterButton({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`shrink-0 cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${active ? "bg-(--shell-selected-row) text-(--glimmer-lamp-text)" : "bg-(--glimmer-seg) text-muted-foreground hover:text-foreground"}`}
+      className={`shrink-0 cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${active ? "bg-foreground/8 text-foreground" : "text-muted-foreground hover:bg-foreground/4 hover:text-foreground"}`}
     >
       {children}
     </button>
@@ -1073,7 +1089,7 @@ function FolderTab(props: {
       type="button"
       onClick={() => setFolder(folderKey)}
       aria-current={selected ? "page" : undefined}
-      className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${selected ? "bg-(--shell-selected-row) font-semibold text-(--glimmer-lamp-text)" : "bg-secondary text-muted-foreground"}`}
+      className={`shrink-0 rounded-md px-3 py-1.5 text-sm ${selected ? "bg-foreground/8 font-medium text-foreground" : "bg-secondary text-muted-foreground"}`}
     >
       {item?.label ?? text(folderLabelKey(folderKey))}
       <span className="ml-1 tabular-nums">
@@ -1093,16 +1109,20 @@ function FolderRow(props: {
   const { folder, setFolder, status, text, folderKey } = props;
   const item = status?.folders.find((candidate) => candidate.key === folderKey);
   const selected = folder === folderKey;
+  const Icon = folderIcons[folderKey];
   return (
     <button
       type="button"
       onClick={() => setFolder(folderKey)}
       aria-current={selected ? "page" : undefined}
-      className={`flex min-h-10 w-full cursor-pointer items-center justify-between rounded-lg px-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected ? "bg-(--shell-selected-row) font-semibold text-(--glimmer-lamp-text)" : "text-foreground/90 hover:bg-(--glimmer-hover)"}`}
+      className={`flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected ? "bg-foreground/8 font-medium text-foreground" : "text-foreground/90 hover:bg-(--glimmer-hover)"}`}
     >
-      <span>{item?.label ?? text(folderLabelKey(folderKey))}</span>
+      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 truncate">
+        {item?.label ?? text(folderLabelKey(folderKey))}
+      </span>
       <span className="tabular-nums text-xs text-muted-foreground">
-        {item?.unreadCount ?? 0}/{item?.count ?? 0}
+        {item?.unreadCount || null}
       </span>
     </button>
   );
@@ -1192,7 +1212,7 @@ function MailDetailView(props: {
         </Button>
         {warning ? (
           <div
-            className="mx-auto flex max-w-[68ch] items-start gap-2 rounded-xl bg-(--glimmer-warn-soft) px-3.5 py-2.5 text-sm text-(--glimmer-warn) ring-1 ring-inset ring-(--glimmer-warn)/25 max-lg:mt-2"
+            className="mx-auto flex max-w-[68ch] items-start gap-2 rounded-lg bg-(--glimmer-warn-soft) px-3.5 py-2.5 text-sm text-(--glimmer-warn) ring-1 ring-inset ring-(--glimmer-warn)/25 max-lg:mt-2"
             role="note"
             data-testid="claude-warning"
           >
@@ -1203,7 +1223,7 @@ function MailDetailView(props: {
           </div>
         ) : null}
       </div>
-      <div className="mx-auto w-full max-w-[68ch] px-5 py-6 md:px-9 md:py-9">
+      <div className="mx-auto w-full max-w-[76ch] px-5 py-6 md:px-8 md:py-8">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="break-words text-xl leading-snug font-semibold tracking-tight text-foreground">
@@ -1214,9 +1234,9 @@ function MailDetailView(props: {
                 {translation.subject}
               </p>
             ) : null}
-            <div className="mt-3.5 space-y-1 text-xs leading-5">
+            <div className="mt-4 space-y-0.5 text-xs leading-5 [overflow-wrap:anywhere]">
               <div className="text-sm text-foreground">
-                <span className="font-medium">{detail.fromName || text("From")}</span>{" "}
+                <span className="font-semibold">{detail.fromName || text("From")}</span>{" "}
                 <span className="text-muted-foreground">&lt;{detail.fromEmail}&gt;</span>
               </div>
               <div className="text-muted-foreground">
@@ -1247,13 +1267,13 @@ function MailDetailView(props: {
             />
           </Button>
         </div>
-        <div className="mt-5 flex flex-wrap items-center gap-2 border-y border-(--glimmer-line)/60 py-3.5">
-          <Button variant="default" size="sm-pill" onClick={() => void handToButler()}>
+        <div className="mt-4 flex flex-wrap items-center gap-1.5 border-y border-border py-2.5">
+          <Button variant="default" size="compact" onClick={() => void handToButler()}>
             {text("Give to Mail Butler")}
           </Button>
           <Button
             variant="secondary"
-            size="sm-pill"
+            size="compact"
             onClick={() => void translate()}
             disabled={translating}
             data-testid="mail-translate"
@@ -1263,7 +1283,7 @@ function MailDetailView(props: {
           </Button>
           <Button
             variant="ghost-muted"
-            size="sm-pill"
+            size="compact"
             onClick={() => void runAction(detail.isRead ? "unread" : "read")}
           >
             <CheckIcon className="size-4" />
@@ -1271,7 +1291,7 @@ function MailDetailView(props: {
           </Button>
           {translation ? (
             <div
-              className="flex items-center gap-1 rounded-full bg-(--glimmer-seg) p-1"
+              className="flex items-center gap-1 rounded-md bg-(--glimmer-seg) p-1"
               role="group"
               aria-label={text("Translation view")}
             >
@@ -1281,7 +1301,7 @@ function MailDetailView(props: {
                   type="button"
                   onClick={() => setTranslationView(view)}
                   aria-pressed={translationView === view}
-                  className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${translationView === view ? "bg-(--shell-selected-row) text-(--glimmer-lamp-text)" : "text-muted-foreground hover:text-foreground"}`}
+                  className={`cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${translationView === view ? "bg-foreground/8 text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                 >
                   {text(
                     view === "original"
@@ -1313,7 +1333,7 @@ function MailDetailView(props: {
           </Select>
           <Button
             variant="ghost-muted"
-            size="sm-pill"
+            size="compact"
             onClick={() => void runAction("archive", archiveFolder)}
             aria-label={text("Archive")}
           >
@@ -1323,14 +1343,14 @@ function MailDetailView(props: {
           {detail.folder !== "inbox" ? (
             <Button
               variant="ghost-muted"
-              size="sm-pill"
+              size="compact"
               onClick={() => void runAction("move_to_inbox")}
             >
               <InboxIcon className="size-4" />
               {text("Move to inbox")}
             </Button>
           ) : null}
-          <Button variant="ghost-muted" size="sm-pill" onClick={() => void copyReference()}>
+          <Button variant="ghost-muted" size="compact" onClick={() => void copyReference()}>
             <CopyIcon className="size-4" />
             {copied ? text("Copied") : text("Copy mail reference")}
           </Button>
@@ -1338,7 +1358,7 @@ function MailDetailView(props: {
         {detail.attachments.length ? (
           <div className="mt-5">
             <h3 className="text-xs font-medium text-muted-foreground">{text("Attachments")}</h3>
-            <ul className="mt-2 divide-y divide-(--glimmer-line)/55 rounded-xl bg-(--glimmer-raise)/55 px-3.5 ring-1 ring-inset ring-(--glimmer-line)/70">
+            <ul className="mt-2 divide-y divide-border rounded-md border border-border bg-(--glimmer-desk) px-3">
               {detail.attachments.map((attachment, index) => {
                 let duplicateCount = 0;
                 for (let prior = 0; prior < index; prior += 1) {
@@ -1365,15 +1385,15 @@ function MailDetailView(props: {
           <div className="mb-3 flex items-center justify-between">
             <h3 className="text-xs font-medium text-muted-foreground">{text("Message")}</h3>
             {detail.htmlBody ? (
-              <Button variant="ghost-muted" size="sm-pill" onClick={() => setPlainText(!plainText)}>
+              <Button variant="ghost-muted" size="compact" onClick={() => setPlainText(!plainText)}>
                 {plainText ? text("HTML view") : text("Plain text view")}
               </Button>
             ) : null}
           </div>
           {translationError ? (
-            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive ring-1 ring-inset ring-destructive/25">
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive ring-1 ring-inset ring-destructive/25">
               <span>{translationError}</span>
-              <Button variant="ghost" size="sm-pill" onClick={() => void translate()}>
+              <Button variant="ghost" size="compact" onClick={() => void translate()}>
                 {text("Retry translation")}
               </Button>
             </div>
@@ -1381,16 +1401,16 @@ function MailDetailView(props: {
           {showOriginal ? (
             detail.htmlBody && !plainText ? (
               <div
-                className="w-full overflow-x-auto break-words rounded-2xl bg-(--glimmer-elev)/75 px-5 py-4 text-stardust-section leading-7 ring-1 ring-inset ring-(--glimmer-line)/65 [&_a]:text-(--glimmer-lamp-text) [&_a]:underline [&_blockquote]:my-3.5 [&_blockquote]:border-l-2 [&_blockquote]:border-(--glimmer-line-strong) [&_blockquote]:pl-3.5 [&_code]:rounded [&_code]:bg-(--glimmer-seg) [&_code]:px-1.5 [&_code]:py-0.5 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_li]:ml-5 [&_ol]:my-3 [&_p]:my-3.5 [&_pre]:my-3.5 [&_pre]:overflow-x-auto [&_table]:my-3.5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-(--glimmer-line) [&_td]:p-2 [&_th]:border [&_th]:border-(--glimmer-line) [&_th]:bg-(--glimmer-seg) [&_th]:p-2 [&_ul]:my-3"
+                className="w-full overflow-x-auto break-words text-stardust-section leading-relaxed text-foreground/95 [&_a]:text-(--glimmer-lamp-text) [&_a]:underline [&_blockquote]:my-3.5 [&_blockquote]:border-l-2 [&_blockquote]:border-(--glimmer-line-strong) [&_blockquote]:pl-3.5 [&_code]:rounded [&_code]:bg-(--glimmer-seg) [&_code]:px-1.5 [&_code]:py-0.5 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-3 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_li]:ml-5 [&_ol]:my-3 [&_p]:my-3.5 [&_pre]:my-3.5 [&_pre]:overflow-x-auto [&_table]:my-3.5 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-(--glimmer-line) [&_td]:p-2 [&_th]:border [&_th]:border-(--glimmer-line) [&_th]:bg-(--glimmer-seg) [&_th]:p-2 [&_ul]:my-3"
                 dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
               />
             ) : (
-              <pre className="whitespace-pre-wrap break-words rounded-2xl bg-(--glimmer-raise)/55 p-5 font-sans text-stardust-section leading-7 ring-1 ring-inset ring-(--glimmer-line)/65">
+              <pre className="whitespace-pre-wrap break-words font-sans text-stardust-section leading-relaxed text-foreground/95">
                 {readableText}
               </pre>
             )
           ) : (
-            <div className="space-y-4 rounded-2xl bg-(--glimmer-elev)/75 px-5 py-4 text-stardust-section leading-7 ring-1 ring-inset ring-(--glimmer-line)/65">
+            <div className="space-y-4 text-stardust-section leading-relaxed text-foreground/95">
               {translation?.paragraphs.map((paragraph) => (
                 <div key={paragraph.id ?? paragraph.original}>
                   {translationView === "bilingual" ? (
@@ -1430,7 +1450,7 @@ function MailEmptyState({
         <div className="max-w-md rounded-group bg-card p-8 text-center">
           <UserRoundIcon className="mx-auto mb-4 size-8 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">{message}</p>
-          <Button size="sm-pill" variant="default" className="mt-5" onClick={onAction}>
+          <Button size="compact" variant="annotation-send" className="mt-5" onClick={onAction}>
             {action}
           </Button>
         </div>

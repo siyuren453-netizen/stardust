@@ -1,11 +1,12 @@
 // Keep the native drawing inset out of the visible size and edge margins.
 export const FLOATING_TABS = { edge: 16, bottom: 6, gap: 12, shadow: 8 } as const;
 
-// Honest Material 3 tonal surface tokens for floating bars (solid surface, zero fake blur).
+// Honest Material 3 Expressive tonal surface tokens for floating bars (solid surface, zero fake blur).
 export const FLOATING_TABS_SURFACE = {
   cornerRadius: 28,
   elevation: 6,
   hairlineWidth: 0.5,
+  minDarkContrast: 1.32,
 } as const;
 
 export function floatingTabsMetrics(

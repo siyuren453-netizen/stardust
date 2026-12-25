@@ -121,16 +121,14 @@ describe("native fullscreen layout", () => {
         </AppSidebarLayout>,
       );
       const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
-      const container = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
-      const floatingNavHost = wrapper.querySelector<HTMLElement>("[data-shell-floating-nav-host]")!;
+      const shellBar = wrapper.querySelector<HTMLElement>("[data-workspace-shell-bar]")!;
       const assertLayout = (top: number) => {
-        expect(container.getBoundingClientRect().top).toBe(top);
-        expect(container.getBoundingClientRect().bottom).toBe(800);
-        expect(floatingNavHost.getBoundingClientRect().top).toBe(top);
+        expect(shellBar.getBoundingClientRect().top).toBe(top);
+        expect(shellBar.getBoundingClientRect().height).toBe(46);
         expect(wrapper.querySelector(".shell-status-bar")).toBeNull();
         expect(
           wrapper.querySelector("[data-workspace-titlebar-controls]")!.getBoundingClientRect().top,
-        ).toBe(top);
+        ).toBe(top + 46);
       };
       assertLayout(0);
       expect(getComputedStyle(wrapper).getPropertyValue("--workspace-controls-left")).toBe(
@@ -252,7 +250,7 @@ describe("shared desktop shell", () => {
     expect(wrapper.querySelector(".shell-status-bar")).toBeNull();
     const sidebar = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]')!;
     const gap = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-gap"]')!;
-    const floatingNav = wrapper.querySelector<HTMLElement>('[data-shell-floating-nav="true"]')!;
+    const floatingNav = wrapper.querySelector<HTMLElement>("[data-shell-module-nav]")!;
     const router = screen.router!;
 
     await act(() => router.navigate({ to: "/" }));
@@ -266,15 +264,7 @@ describe("shared desktop shell", () => {
       floatingNav.querySelectorAll<HTMLElement>("[data-floating-nav-item]"),
       (el) => el.getAttribute("data-floating-nav-item"),
     );
-    expect(floatingItems).toEqual([
-      "chat",
-      "overview",
-      "mail",
-      "transfer",
-      "usage",
-      "more",
-      "command",
-    ]);
+    expect(floatingItems).toEqual(["chat", "overview", "mail", "transfer", "usage", "more"]);
 
     // Open floating drawer from top-left trigger: it overlays without claiming layout gap.
     await userEvent.click(
@@ -473,8 +463,11 @@ describe("shared desktop shell", () => {
     await userEvent.keyboard("l");
     await expect.element(page.getByRole("button", { name: "Refresh limits" })).toBeVisible();
     expect(router.state.location.pathname).toBe("/usage");
+    const shellBar = wrapper.querySelector<HTMLElement>("[data-workspace-shell-bar]")!;
     expect(usagePage.getBoundingClientRect().width).toBe(906);
-    expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(810);
+    expect(usagePage.getBoundingClientRect().height).toBeGreaterThanOrEqual(
+      812 - shellBar.getBoundingClientRect().height - 1,
+    );
     await act(async () => {
       await router.navigate({ to: "/metrics" as never });
     });

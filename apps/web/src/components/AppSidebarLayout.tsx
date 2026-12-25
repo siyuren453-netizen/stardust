@@ -1,3 +1,4 @@
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { platformProfile } from "~/lib/PlatformProfile";
 import { useUiText } from "~/i18n/useUiText";
@@ -57,7 +58,7 @@ import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { SidebarChromeHeader } from "./sidebar/SidebarChromeHeader";
 
 const LegacyThreadSidebar = lazy(() => import("./LegacySidebar"));
-import { ShellFloatingNav } from "./shell/ShellFloatingNav";
+import { WorkspaceShellBar } from "./shell/WorkspaceShellBar";
 import { ShellSecondaryNav, showsThreadList } from "./shell/ShellSecondaryNav";
 import { ShellStatusBar } from "./shell/ShellStatusBar";
 import { PrimaryActivityRail } from "../custom/PrimaryActivityRail";
@@ -84,6 +85,10 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+
+const DRAWER_SHORTCUT = compileResolvedKeybindingsConfig([
+  { key: "meta+\\", command: "sidebar.toggle", when: "isMac && !terminalFocus" },
+]);
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 const NARROW_SPLIT_COLLAPSE_MAX_WIDTH = 1180;
@@ -475,7 +480,8 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
-  const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
+  const drawerBindings = isMobile ? keybindings : [...DRAWER_SHORTCUT, ...keybindings];
+  const shortcutLabel = shortcutLabelForCommand(drawerBindings, "sidebar.toggle", {
     context: { usagePageOpen },
   });
 
@@ -535,7 +541,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         return;
       }
       if (
-        !isSidebarToggleShortcut(event, keybindings, {
+        !isSidebarToggleShortcut(event, drawerBindings, {
           context: {
             terminalFocus: isTerminalFocused(),
             previewFocus: isPreviewFocused(),
@@ -563,7 +569,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
     };
   }, [
     isMobile,
-    keybindings,
+    drawerBindings,
     open,
     pinned,
     router,
@@ -581,39 +587,41 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       node === null ? undefined : registerAppShellCommands(router, node),
   );
 
-  return (
-    <div
-      ref={appShellCommandsRef}
-      className={cn(
-        "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-fixed-controls-top,var(--workspace-controls-top))] z-50 ml-px flex h-[var(--workspace-topbar-height)] items-center",
-        mobileSidebarSheetMounted && "hidden",
-      )}
-      data-sidebar-control=""
-    >
-      {showSidebar ? (
-        <SharedTooltipTrigger
-          render={
-            <SidebarTrigger
-              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-              className={cn(
-                "pointer-events-auto",
-                isSidebarVisible && "min-[906px]:hidden",
-                isMobile &&
-                  isSidebarVisible &&
-                  stageBackdropVariant &&
-                  "relative top-auto translate-y-0",
-              )}
-              aria-label={gt("Toggle main sidebar")}
-            />
+  const toggle = (
+    <SharedTooltipTrigger
+      render={
+        <SidebarTrigger
+          variant={
+            isMobile && isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"
           }
-          label={
-            shortcutLabel
-              ? gt("Toggle main sidebar ({shortcut})", { shortcut: shortcutLabel })
-              : gt("Toggle main sidebar")
-          }
-          side="bottom"
+          aria-label={gt("Toggle main sidebar")}
         />
-      ) : null}
+      }
+      label={
+        shortcutLabel
+          ? gt("Toggle main sidebar ({shortcut})", { shortcut: shortcutLabel })
+          : gt("Toggle main sidebar")
+      }
+      side="bottom"
+    />
+  );
+
+  return (
+    <div ref={appShellCommandsRef} className="contents">
+      {showSidebar &&
+        (isMobile ? (
+          <div
+            data-sidebar-control=""
+            className={cn(
+              "fixed left-(--workspace-controls-left) top-[var(--workspace-fixed-controls-top,var(--workspace-controls-top))] z-50 flex h-(--workspace-topbar-height) items-center",
+              mobileSidebarSheetMounted && "hidden",
+            )}
+          >
+            {toggle}
+          </div>
+        ) : (
+          <WorkspaceShellBar sidebarControl={toggle} />
+        ))}
     </div>
   );
 }
@@ -799,6 +807,7 @@ export function AppSidebarLayout({
           data-slot="workspace-main-shell"
           className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         >
+          <SidebarControl showSidebar={showSidebar} />
           <div
             data-slot="workspace-content-slot"
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
@@ -806,10 +815,8 @@ export function AppSidebarLayout({
             {children}
           </div>
         </div>
-        {showSidebar ? <ShellFloatingNav /> : null}
         {showSidebar ? <ShellStatusBar /> : null}
         <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

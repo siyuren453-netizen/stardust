@@ -204,7 +204,14 @@ export const ChatHeader = memo(function ChatHeader({
       document.fonts.removeEventListener("loadingdone", measure);
       stopObserving();
     };
-  }, [activeProjectName, localizedThreadTitle, parentThreadLink, interfaceFont, isRenamingTitle]);
+  }, [
+    activeProjectName,
+    branch,
+    localizedThreadTitle,
+    parentThreadLink,
+    interfaceFont,
+    isRenamingTitle,
+  ]);
   const renameCommittedRef = useRef(false);
   const startRename = () => {
     if (
@@ -302,12 +309,15 @@ export const ChatHeader = memo(function ChatHeader({
     <div
       ref={breadcrumbContainerRef}
       data-liquid-chat-header=""
+      data-thread-context-header=""
       data-right-panel-open={rightPanelOpen}
       className="min-w-0 flex-1"
       onContextMenu={handleHeaderContextMenu}
     >
       <PageTopBar
-        className="@container/quota-header gap-1.5 border-(--glimmer-line)/55 bg-transparent @min-[48rem]/quota-header:gap-2.5"
+        className="@container/quota-header h-11 gap-1.5 border-border/70 bg-transparent [[data-glimmer-shell]_&]:pl-4!"
+        titleClassName="font-medium"
+        actionsClassName="gap-0.5"
         tagsClassName="shrink-0 gap-1 @min-[40rem]/quota-header:max-w-[44cqi] @min-[40rem]/quota-header:gap-1.5"
         titleLevel={isServerThread ? 1 : 2}
         title={
@@ -317,8 +327,56 @@ export const ChatHeader = memo(function ChatHeader({
             ) : (
               <WorkspaceBreadcrumb
                 ariaLabel={gt("Thread breadcrumb")}
-                className="overflow-clip [-webkit-app-region:no-drag] [overflow-clip-margin:2px] @max-[40rem]/quota-header:[&_ol]:gap-1"
+                className="overflow-clip [-webkit-app-region:no-drag] [overflow-clip-margin:2px] [&_ol]:gap-2 @max-[40rem]/quota-header:[&_ol]:gap-1"
               >
+                {activeProject && isServerThread && !activeProject.isScratch ? (
+                  <>
+                    <WorkspaceBreadcrumbItem className="max-w-[18cqi]">
+                      <SharedTooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            data-project-breadcrumb-trigger=""
+                            aria-label={gt("New thread in {project}", {
+                              project: activeProjectName,
+                            })}
+                            onClick={onNewThreadInProject}
+                            className="flex h-7 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-xs font-normal text-muted-foreground transition-colors hover:bg-(--chat-fill-strong) hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          />
+                        }
+                        label={
+                          <>
+                            <T>
+                              New thread in <Var>{activeProjectName}</Var>
+                            </T>
+                          </>
+                        }
+                      >
+                        <FolderIcon aria-hidden className="size-3 shrink-0" />
+                        <span className="min-w-0 truncate @max-[38rem]/quota-header:sr-only">
+                          {activeProjectName}
+                        </span>
+                      </SharedTooltipTrigger>
+                    </WorkspaceBreadcrumbItem>
+                    <WorkspaceBreadcrumbSeparator className="text-muted-foreground/45" />
+                  </>
+                ) : null}
+                {branch ? (
+                  <>
+                    <WorkspaceBreadcrumbItem className="max-w-[16cqi] @max-[44rem]/quota-header:hidden">
+                      <SharedTooltipTrigger
+                        label={branch}
+                        render={
+                          <span className="inline-flex h-5 min-w-0 items-center gap-1 rounded-full bg-foreground/5 px-2 font-mono text-2xs font-normal text-muted-foreground" />
+                        }
+                      >
+                        <GitBranchIcon aria-hidden className="size-3 shrink-0" />
+                        <span className="min-w-0 truncate">{branch}</span>
+                      </SharedTooltipTrigger>
+                    </WorkspaceBreadcrumbItem>
+                    <WorkspaceBreadcrumbSeparator className="text-muted-foreground/45 @max-[44rem]/quota-header:hidden" />
+                  </>
+                ) : null}
                 {parentThreadLink ? (
                   <>
                     <WorkspaceBreadcrumbItem>
@@ -359,7 +417,7 @@ export const ChatHeader = memo(function ChatHeader({
                       autoFocus
                       dir="auto"
                       aria-label={gt("Thread title")}
-                      className="min-w-0 flex-1 rounded-sm bg-transparent text-stardust-card font-semibold text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
+                      className="min-w-0 flex-1 rounded-sm bg-transparent text-sm font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
                       defaultValue={renamingTitle}
                       onBlur={(event) => {
                         if (renameCommittedRef.current) return;
@@ -392,7 +450,7 @@ export const ChatHeader = memo(function ChatHeader({
                       label={localizedThreadTitle}
                     >
                       <span className="min-w-0" dir={textDirection(activeThreadTitle)}>
-                        <WorkspaceBreadcrumbText className="text-stardust-card font-semibold text-foreground">
+                        <WorkspaceBreadcrumbText className="text-sm font-medium text-foreground">
                           {localizedThreadTitle}
                         </WorkspaceBreadcrumbText>
                       </span>
@@ -413,7 +471,7 @@ export const ChatHeader = memo(function ChatHeader({
                       }
                       label={localizedThreadTitle}
                     >
-                      <WorkspaceBreadcrumbText className="text-stardust-card font-semibold text-foreground">
+                      <WorkspaceBreadcrumbText className="text-sm font-medium text-foreground">
                         {localizedThreadTitle}
                       </WorkspaceBreadcrumbText>
                     </SharedTooltipTrigger>
@@ -439,46 +497,18 @@ export const ChatHeader = memo(function ChatHeader({
                   ) : null}
                 </WorkspaceBreadcrumbItem>
               </WorkspaceBreadcrumb>
-            )}{" "}
-            {activeProject && isServerThread && !activeProject.isScratch ? (
-              <>
-                <div className="min-w-0 [-webkit-app-region:no-drag]">
-                  <SharedTooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        data-project-breadcrumb-trigger=""
-                        aria-label={gt("New thread in {project}", { project: activeProjectName })}
-                        onClick={onNewThreadInProject}
-                        className="flex h-4 min-w-0 max-w-full cursor-pointer items-center gap-1.25 rounded-md px-0 text-xs font-normal text-muted-foreground transition-colors hover:bg-(--chat-fill-strong) hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center"
-                      />
-                    }
-                    label={
-                      <>
-                        <T>
-                          New thread in <Var>{activeProjectName}</Var>
-                        </T>
-                      </>
-                    }
-                  >
-                    <FolderIcon aria-hidden className="size-3 shrink-0" />
-                    <span className="min-w-0 truncate">{activeProjectName}</span>
-                  </SharedTooltipTrigger>
-                </div>
-              </>
-            ) : null}
+            )}
           </div>
         }
         tags={
           <>
-            {subagentsControl}
             {machineLabel ? (
               <SharedTooltipTrigger
                 label={machineTooltip ?? machineLabel}
                 render={
                   <span
                     data-chat-header-machine=""
-                    className="inline-flex h-6 min-w-0 max-w-32 items-center gap-1 rounded-md bg-(--glimmer-seg)/70 px-1.5 text-xs text-foreground ring-1 ring-inset ring-(--glimmer-line)/75 [-webkit-app-region:no-drag] @max-[48rem]/quota-header:max-w-20 @max-[32rem]/quota-header:max-w-12"
+                    className="inline-flex h-6 min-w-0 max-w-32 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground [-webkit-app-region:no-drag] @max-[48rem]/quota-header:max-w-20 @max-[32rem]/quota-header:max-w-12"
                   />
                 }
               >
@@ -497,24 +527,6 @@ export const ChatHeader = memo(function ChatHeader({
                 >
                   {machineLabel}
                 </span>
-              </SharedTooltipTrigger>
-            ) : null}
-            {branch ? (
-              <SharedTooltipTrigger
-                label={branch}
-                render={
-                  <span
-                    className={cn(
-                      "hidden h-6 min-w-0 items-center gap-1 px-1 font-mono text-xs text-muted-foreground [-webkit-app-region:no-drag]",
-                      waiting || subagentsControl
-                        ? "@min-[64rem]/quota-header:inline-flex"
-                        : "@min-[44rem]/quota-header:inline-flex",
-                    )}
-                  />
-                }
-              >
-                <GitBranchIcon aria-hidden className="size-3 shrink-0" />
-                <span className="min-w-0 max-w-24 truncate">{branch}</span>
               </SharedTooltipTrigger>
             ) : null}
             {waiting ? (
@@ -541,24 +553,10 @@ export const ChatHeader = memo(function ChatHeader({
                 <QuotaTopbar />
               </div>
             ) : null}
-            {swarmBoardControl}
-            {botHeader?.actions}
-            {actions}
             {isServerThread && (
               <div className="hidden shrink-0 items-center gap-0.5 @min-[32rem]/quota-header:flex">
-                {activeProject && onOpenFiles && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={gt("File explorer")}
-                    title={gt("File explorer")}
-                    onClick={onOpenFiles}
-                  >
-                    <FolderIcon />
-                  </Button>
-                )}
                 <Button
-                  variant="ghost"
+                  variant="ghost-muted"
                   size="icon-sm"
                   aria-label={canShareWithGuest ? gt("Share with guest") : gt("Copy thread")}
                   title={canShareWithGuest ? gt("Share with guest") : gt("Copy thread")}
@@ -577,8 +575,31 @@ export const ChatHeader = memo(function ChatHeader({
                 >
                   <ShareIcon />
                 </Button>
+              </div>
+            )}
+            {subagentsControl}
+            {swarmBoardControl}
+            {botHeader?.actions}
+            {isServerThread && (
+              <div className="hidden shrink-0 items-center gap-0.5 @min-[32rem]/quota-header:flex">
+                {activeProject && onOpenFiles && (
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-sm"
+                    aria-label={gt("File explorer")}
+                    title={gt("File explorer")}
+                    onClick={onOpenFiles}
+                  >
+                    <FolderIcon />
+                  </Button>
+                )}
+              </div>
+            )}
+            {actions}
+            {isServerThread && (
+              <div className="hidden shrink-0 items-center @min-[32rem]/quota-header:flex">
                 <Button
-                  variant="ghost"
+                  variant="ghost-muted"
                   size="icon-sm"
                   aria-haspopup="menu"
                   aria-label={text("More thread actions")}

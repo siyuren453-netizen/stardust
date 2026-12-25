@@ -25,8 +25,8 @@ export function ConversationTitleButton(props: {
       className="min-h-11 min-w-0 shrink items-center justify-center active:opacity-60"
     >
       <AppText
-        className="font-t3-medium text-center text-base text-foreground"
-        style={{ lineHeight: 22 }}
+        className="font-t3-semibold text-center text-[15px] text-foreground"
+        style={{ lineHeight: 20, letterSpacing: -0.2 }}
         numberOfLines={1}
         maxFontSizeMultiplier={1.1}
         adjustsFontSizeToFit
@@ -35,19 +35,29 @@ export function ConversationTitleButton(props: {
         {props.title}
       </AppText>
       {subtitle ? (
-        <View className="min-w-0 flex-row items-center gap-1">
+        <View className="mt-0.5 min-w-0 flex-row items-center gap-1.5">
           {!props.connected ? (
-            <SymbolView name="wifi.slash" size={11} tintColor={tokens.warn} />
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: tokens.warn,
+              }}
+            />
           ) : null}
           <AppText
             className="shrink text-xs text-foreground-secondary"
+            style={{ lineHeight: 15, color: tokens.t2 }}
             numberOfLines={1}
             maxFontSizeMultiplier={1.1}
             ellipsizeMode={status ? "head" : "tail"}
           >
             {subtitle}
           </AppText>
-          <SymbolView name="chevron.down" size={11} tintColor={tokens.t3} />
+          <SymbolView name="chevron.down" size={10} tintColor={tokens.t3} />
         </View>
       ) : null}
     </Pressable>

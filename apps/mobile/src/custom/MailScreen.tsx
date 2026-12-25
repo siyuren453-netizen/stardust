@@ -10,6 +10,7 @@ import ReanimatedSwipeable, {
 import { LegendList } from "@legendapp/list/react-native";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { useHardwareBack } from "../lib/backHandler";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { AppText, AppTextInput } from "../components/ui/AppText";
 import { SymbolView } from "../components/ui/AppSymbol";
@@ -621,6 +622,7 @@ export function MailScreen(props: MailScreenProps) {
     return (
       <MailEmptyState
         palette={palette}
+        tokens={tokens}
         copy={copy}
         message={copy("loading")}
         loading
@@ -631,6 +633,7 @@ export function MailScreen(props: MailScreenProps) {
     return (
       <MailEmptyState
         palette={palette}
+        tokens={tokens}
         copy={copy}
         message={copy("notConnected")}
         onRetry={load}
@@ -641,6 +644,7 @@ export function MailScreen(props: MailScreenProps) {
     return (
       <MailEmptyState
         palette={palette}
+        tokens={tokens}
         copy={copy}
         message={error}
         onRetry={load}
@@ -651,6 +655,7 @@ export function MailScreen(props: MailScreenProps) {
     return (
       <MailEmptyState
         palette={palette}
+        tokens={tokens}
         copy={copy}
         message={copy("notInstalled")}
         onRetry={load}
@@ -665,18 +670,26 @@ export function MailScreen(props: MailScreenProps) {
           environments={props.environments}
           selectedEnvironmentId={props.selectedEnvironmentId}
           onSelect={props.onSelectEnvironment}
-          palette={palette}
+          tokens={tokens}
         />
       ) : null}
-      <View style={[styles.search, { backgroundColor: palette.fill }]}>
-        <SymbolView name="magnifyingglass" size={18} tintColor={palette["text-muted"]} />
+      <View
+        style={[
+          styles.search,
+          {
+            backgroundColor: tokens.surfaceCard,
+            borderColor: tokens.hairline,
+          },
+        ]}
+      >
+        <SymbolView name="magnifyingglass" size={16} tintColor={tokens.t3} />
         <AppTextInput
           testID="mail-search"
           value={query}
           onChangeText={setQuery}
           placeholder={copy("search")}
           accessibilityLabel={copy("search")}
-          style={[styles.searchInput, { color: palette.text }]}
+          style={[styles.searchInput, { color: tokens.t1 }]}
         />
         {query ? (
           <Pressable
@@ -686,7 +699,7 @@ export function MailScreen(props: MailScreenProps) {
             onPress={() => setQuery("")}
             style={styles.clearButton}
           >
-            <SymbolView name="xmark.circle.fill" size={18} tintColor={palette["text-muted"]} />
+            <SymbolView name="xmark.circle.fill" size={17} tintColor={tokens.t3} />
           </Pressable>
         ) : null}
       </View>
@@ -701,7 +714,7 @@ export function MailScreen(props: MailScreenProps) {
             label={`${folderLabel(copy, key)} ${folderCount(status?.folders, key)}`}
             selected={folder === key}
             onPress={() => chooseFolder(key)}
-            palette={palette}
+            tokens={tokens}
             testID={`mail-folder-${key}`}
           />
         ))}
@@ -716,7 +729,7 @@ export function MailScreen(props: MailScreenProps) {
             label={copy("allAccounts")}
             selected={!accountId}
             onPress={() => chooseAccount("")}
-            palette={palette}
+            tokens={tokens}
             testID="mail-account-all"
           />
         ) : null}
@@ -726,7 +739,7 @@ export function MailScreen(props: MailScreenProps) {
             label={`${account.label || maskEmailAddress(account.email)} ${account.unreadCount}`}
             selected={account.id === accountId}
             onPress={() => chooseAccount(account.id)}
-            palette={palette}
+            tokens={tokens}
             testID={`mail-account-${account.id}`}
           />
         ))}
@@ -739,7 +752,7 @@ export function MailScreen(props: MailScreenProps) {
             setUnreadOnly(next);
             void loadMessages();
           }}
-          palette={palette}
+          tokens={tokens}
           testID="mail-filter-unread"
         />
         <FilterChip
@@ -751,7 +764,7 @@ export function MailScreen(props: MailScreenProps) {
             setFlaggedOnly(next);
             void loadMessages();
           }}
-          palette={palette}
+          tokens={tokens}
           testID="mail-filter-starred"
         />
       </ScrollView>
@@ -760,16 +773,14 @@ export function MailScreen(props: MailScreenProps) {
           <View
             style={[
               styles.statusDot,
-              { backgroundColor: status?.daemonRunning ? palette.done : palette.danger },
+              { backgroundColor: status?.daemonRunning ? tokens.ok : tokens.bad },
             ]}
           />
-          <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
+          <AppText style={{ color: tokens.t3, fontSize: 12, fontWeight: "500" }}>
             {status?.daemonRunning ? copy("daemonRunning") : copy("daemonOffline")}
           </AppText>
         </View>
-        <AppText
-          style={{ color: palette["text-muted"], fontSize: 13, fontVariant: ["tabular-nums"] }}
-        >
+        <AppText style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3, fontSize: 12 }]}>
           {status?.lastSyncAt ? formatDate(status.lastSyncAt, locale) : copy("notSynced")}
         </AppText>
       </View>
@@ -788,13 +799,15 @@ export function MailScreen(props: MailScreenProps) {
         style={[
           styles.listHeader,
           styles.groupTop,
-          { backgroundColor: palette.surface, borderColor: palette.border },
+          { backgroundColor: tokens.surfaceCard, borderColor: tokens.hairline },
         ]}
       >
-        <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
+        <AppText
+          style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3, fontSize: 12, fontWeight: "500" }]}
+        >
           {loadingMessages ? copy("updating") : `${messages.length}/${total} ${copy("messages")}`}
         </AppText>
-        <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
+        <AppText style={{ color: tokens.t3, fontSize: 12, fontWeight: "500" }}>
           {folderLabel(copy, folder)}
         </AppText>
       </View>
@@ -922,7 +935,7 @@ export function MailScreen(props: MailScreenProps) {
           const rowElement = (
             <MailRow
               message={message}
-              palette={palette}
+              tokens={tokens}
               locale={locale}
               showMeta={folder === "all" || Boolean(accountId)}
               selectionMode={selectionMode}
@@ -950,7 +963,7 @@ export function MailScreen(props: MailScreenProps) {
               style={[
                 styles.groupSide,
                 isLastRow && !hasMore ? styles.groupBottom : null,
-                { backgroundColor: palette.surface, borderColor: palette.border },
+                { backgroundColor: tokens.surfaceCard, borderColor: tokens.hairline },
               ]}
             >
               {selectionMode ? (
@@ -959,7 +972,7 @@ export function MailScreen(props: MailScreenProps) {
                 <SwipeableMailRow
                   message={message}
                   actionBusy={actionBusy}
-                  palette={palette}
+                  tokens={tokens}
                   onSwipeOpen={(swipeable) => {
                     if (openSwipeableRef.current && openSwipeableRef.current !== swipeable) {
                       openSwipeableRef.current.close();
@@ -1009,12 +1022,10 @@ export function MailScreen(props: MailScreenProps) {
                   onPress={() => void runListAction(selectedMessages, "archive", target)}
                   style={[
                     styles.batchChip,
-                    { backgroundColor: palette["accent-bg"], borderColor: palette.accent },
+                    { backgroundColor: tokens.inv, borderColor: tokens.inv },
                   ]}
                 >
-                  <AppText
-                    style={{ color: accentForeground(palette), fontSize: 13, fontWeight: "600" }}
-                  >
+                  <AppText style={{ color: tokens.invInk, fontSize: 13, fontWeight: "600" }}>
                     {copy(target)}
                   </AppText>
                 </Pressable>
@@ -1024,12 +1035,10 @@ export function MailScreen(props: MailScreenProps) {
                 onPress={() => setBatchArchiveOpen(false)}
                 style={[
                   styles.batchChip,
-                  { backgroundColor: palette.fill, borderColor: palette.border },
+                  { backgroundColor: tokens.surfaceSubtle, borderColor: tokens.hairline },
                 ]}
               >
-                <AppText style={{ color: palette["text-muted"], fontSize: 13 }}>
-                  {gt("Cancel")}
-                </AppText>
+                <AppText style={{ color: tokens.t2, fontSize: 13 }}>{gt("Cancel")}</AppText>
               </Pressable>
             </ScrollView>
           ) : null}
@@ -1087,12 +1096,12 @@ function EnvironmentChips({
   environments,
   selectedEnvironmentId,
   onSelect,
-  palette,
+  tokens,
 }: {
   environments: readonly MailScreenEnvironmentChoice[];
   selectedEnvironmentId: EnvironmentId | null;
   onSelect: (id: EnvironmentId) => void;
-  palette: GlimmerPaletteColors;
+  tokens: GlimmerDepthTokens;
 }) {
   return (
     <ScrollView
@@ -1106,7 +1115,7 @@ function EnvironmentChips({
           label={environment.label}
           selected={environment.environmentId === selectedEnvironmentId}
           onPress={() => onSelect(environment.environmentId)}
-          palette={palette}
+          tokens={tokens}
           testID={`mail-environment-${environment.environmentId}`}
         />
       ))}
@@ -1118,13 +1127,13 @@ function FilterChip({
   label,
   selected,
   onPress,
-  palette,
+  tokens,
   testID,
 }: {
   label: string;
   selected: boolean;
   onPress: () => void;
-  palette: GlimmerPaletteColors;
+  tokens: GlimmerDepthTokens;
   testID?: string;
 }) {
   return (
@@ -1132,23 +1141,26 @@ function FilterChip({
       testID={testID}
       accessibilityRole="button"
       accessibilityState={{ selected }}
+      hitSlop={{ top: 5, bottom: 5 }}
       onPress={onPress}
       style={({ pressed }) => [
         styles.chip,
         {
-          backgroundColor: selected ? palette["accent-bg"] : palette.fill,
-          borderColor: selected ? palette.accent : palette.border,
-          opacity: pressed ? 0.7 : 1,
+          backgroundColor: selected ? tokens.inv : tokens.surfaceCard,
+          borderColor: selected ? tokens.inv : tokens.hairline,
+          opacity: pressed ? 0.72 : 1,
         },
       ]}
     >
       <AppText
-        style={{
-          color: selected ? accentForeground(palette) : palette["text-muted"],
-          fontSize: 13,
-          fontWeight: selected ? "600" : "400",
-          fontVariant: ["tabular-nums"],
-        }}
+        style={[
+          GLIMMER_TABULAR_NUM_STYLE,
+          {
+            color: selected ? tokens.invInk : tokens.t2,
+            fontSize: 13,
+            fontWeight: selected ? "600" : "500",
+          },
+        ]}
       >
         {label}
       </AppText>
@@ -1180,7 +1192,7 @@ function BatchActionButton({
         { opacity: disabled ? 0.4 : pressed ? 0.65 : 1 },
       ]}
     >
-      <SymbolView name={icon} size={18} tintColor={accentForeground(palette)} />
+      <SymbolView name={icon} size={18} tintColor={palette.text} />
       <AppText style={{ color: palette.text, fontSize: 11, fontWeight: "500" }}>{label}</AppText>
     </Pressable>
   );
@@ -1188,7 +1200,7 @@ function BatchActionButton({
 
 function MailRow({
   message,
-  palette,
+  tokens,
   locale,
   showMeta,
   selectionMode,
@@ -1198,7 +1210,7 @@ function MailRow({
   last,
 }: {
   message: MailMessage;
-  palette: GlimmerPaletteColors;
+  tokens: GlimmerDepthTokens;
   locale: string;
   showMeta: boolean;
   selectionMode: boolean;
@@ -1216,69 +1228,88 @@ function MailRow({
       onLongPress={onLongPress}
       style={({ pressed }) => [
         styles.row,
-        !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.border },
         {
-          backgroundColor: selected ? palette["accent-bg"] : palette.surface,
+          backgroundColor: selected ? tokens.selectedBg : tokens.surfaceCard,
           opacity: pressed ? 0.72 : 1,
         },
       ]}
     >
+      {!last ? (
+        <View
+          pointerEvents="none"
+          style={[styles.rowDivider, { backgroundColor: tokens.insetDividerColor }]}
+        />
+      ) : null}
       {selectionMode ? (
         <View style={styles.selectionSlot}>
           <SymbolView
             name={selected ? "checkmark.circle.fill" : "circle"}
             size={20}
-            tintColor={selected ? accentForeground(palette) : palette["text-3"]}
+            tintColor={selected ? tokens.inv : tokens.t3}
           />
         </View>
       ) : (
         <View style={styles.unreadSlot}>
           {!message.isRead ? (
-            <View style={[styles.unreadDot, { backgroundColor: palette.accent }]} />
+            <View style={[styles.unreadDot, { backgroundColor: tokens.accent }]} />
           ) : null}
         </View>
       )}
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <View style={styles.rowTop}>
           <AppText
             numberOfLines={1}
             style={{
               flex: 1,
-              color: palette.text,
-              fontSize: 17,
-              fontWeight: message.isRead ? "400" : "700",
+              color: tokens.t1,
+              fontSize: 15,
+              lineHeight: 20,
+              letterSpacing: -0.15,
+              fontWeight: message.isRead ? "500" : "700",
             }}
           >
             {message.fromName || maskEmailAddress(message.fromEmail)}
           </AppText>
           <AppText
-            style={{ color: palette["text-muted"], fontSize: 13, fontVariant: ["tabular-nums"] }}
+            style={[
+              GLIMMER_TABULAR_NUM_STYLE,
+              {
+                color: message.isRead ? tokens.t3 : tokens.t2,
+                fontSize: 12,
+                fontWeight: message.isRead ? "400" : "500",
+              },
+            ]}
           >
             {formatDate(message.date, locale)}
           </AppText>
         </View>
         <AppText
           numberOfLines={1}
-          style={{ color: palette.text, fontSize: 15, fontWeight: message.isRead ? "400" : "600" }}
+          style={{
+            color: message.isRead ? tokens.t2 : tokens.t1,
+            fontSize: 14,
+            lineHeight: 19,
+            fontWeight: message.isRead ? "400" : "500",
+          }}
         >
           {message.subject || ""}
         </AppText>
         <View style={styles.rowBottom}>
           <AppText
             numberOfLines={1}
-            style={{ flex: 1, color: palette["text-muted"], fontSize: 13 }}
+            style={{ flex: 1, color: tokens.t3, fontSize: 13, lineHeight: 18 }}
           >
             {message.snippet}
           </AppText>
           {message.hasAttachments ? (
-            <SymbolView name="paperclip" size={15} tintColor={palette["text-muted"]} />
+            <SymbolView name="paperclip" size={13} tintColor={tokens.t3} />
           ) : null}
           {message.isFlagged ? (
-            <SymbolView name="star.fill" size={16} tintColor={palette.accent} />
+            <SymbolView name="star.fill" size={14} tintColor={tokens.warn} />
           ) : null}
         </View>
         {showMeta ? (
-          <AppText numberOfLines={1} style={{ color: palette["text-3"], fontSize: 12 }}>
+          <AppText numberOfLines={1} style={{ color: tokens.t3, fontSize: 11.5 }}>
             {message.accountLabel || maskEmailAddress(message.accountEmail)} · {message.folderLabel}
           </AppText>
         ) : null}
@@ -1290,7 +1321,7 @@ function MailRow({
 function SwipeableMailRow({
   message,
   actionBusy,
-  palette,
+  tokens,
   onSwipeOpen,
   onToggleRead,
   onQuickArchive,
@@ -1298,7 +1329,7 @@ function SwipeableMailRow({
 }: {
   message: MailMessage;
   actionBusy: boolean;
-  palette: GlimmerPaletteColors;
+  tokens: GlimmerDepthTokens;
   onSwipeOpen: (swipeable: SwipeableMethods | null) => void;
   onToggleRead: () => void;
   onQuickArchive: () => void;
@@ -1322,16 +1353,16 @@ function SwipeableMailRow({
               swipeable.close();
               onToggleRead();
             }}
-            style={[styles.swipeActionButton, { backgroundColor: palette.accent }]}
+            style={[styles.swipeActionButton, { backgroundColor: tokens.inv }]}
           >
             <SymbolView
               name={message.isRead ? "envelope.badge" : "checkmark.circle"}
-              size={18}
-              tintColor={palette["accent-text"]}
+              size={17}
+              tintColor={tokens.invInk}
             />
             <AppText
               style={{
-                color: palette["accent-text"],
+                color: tokens.invInk,
                 fontSize: 12,
                 fontWeight: "600",
               }}
@@ -1347,14 +1378,14 @@ function SwipeableMailRow({
               swipeable.close();
               onQuickArchive();
             }}
-            style={[styles.swipeActionButton, { backgroundColor: palette.warning }]}
+            style={[styles.swipeActionButton, { backgroundColor: tokens.warn }]}
           >
             <SymbolView
               name={message.folder === "inbox" ? "archivebox" : "tray.and.arrow.down"}
-              size={18}
-              tintColor="#ffffff"
+              size={17}
+              tintColor={tokens.accentFg}
             />
-            <AppText style={{ color: "#ffffff", fontSize: 12, fontWeight: "600" }}>
+            <AppText style={{ color: tokens.accentFg, fontSize: 12, fontWeight: "600" }}>
               {message.folder === "inbox" ? gt("Archive") : gt("Inbox")}
             </AppText>
           </Pressable>
@@ -1421,6 +1452,7 @@ function MailDetailLoading({
 
 function MailEmptyState({
   palette,
+  tokens,
   copy,
   message,
   loading,
@@ -1428,6 +1460,7 @@ function MailEmptyState({
   onBack,
 }: {
   palette: GlimmerPaletteColors;
+  tokens: GlimmerDepthTokens;
   copy: ReturnType<typeof mailCopy>;
   message: string;
   loading?: boolean;
@@ -1441,13 +1474,11 @@ function MailEmptyState({
         <View
           style={[
             styles.emptyCard,
-            { backgroundColor: palette.surface, borderColor: palette.border },
+            { backgroundColor: tokens.surfaceCard, borderColor: tokens.hairline },
           ]}
         >
-          <SymbolView name="envelope.badge" size={32} tintColor={palette["text-muted"]} />
-          <AppText
-            style={{ color: palette.text, fontSize: 17, lineHeight: 24, textAlign: "center" }}
-          >
+          <SymbolView name="envelope.badge" size={28} tintColor={tokens.t3} />
+          <AppText style={{ color: tokens.t1, fontSize: 16, lineHeight: 23, textAlign: "center" }}>
             {message}
           </AppText>
           {loading ? null : onRetry ? (
@@ -1456,10 +1487,10 @@ function MailEmptyState({
               onPress={() => onRetry()}
               style={({ pressed }) => [
                 styles.retry,
-                { backgroundColor: palette.accent, opacity: pressed ? 0.7 : 1 },
+                { backgroundColor: tokens.inv, opacity: pressed ? 0.72 : 1 },
               ]}
             >
-              <AppText style={{ color: palette["accent-text"], fontSize: 15, fontWeight: "600" }}>
+              <AppText style={{ color: tokens.invInk, fontSize: 14, fontWeight: "600" }}>
                 {copy("retry")}
               </AppText>
             </Pressable>
@@ -1474,7 +1505,9 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   search: {
     minHeight: 44,
-    borderRadius: 22,
+    borderRadius: 14,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
@@ -1490,30 +1523,33 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   clearButton: { minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center" },
-  chipRow: { gap: 8, paddingVertical: 2 },
+  chipRow: { gap: 6, paddingVertical: 2 },
   chip: {
-    minHeight: 44,
-    borderRadius: 22,
+    minHeight: 34,
+    borderRadius: 999,
+    borderCurve: "continuous",
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
     alignItems: "center",
     justifyContent: "center",
   },
   statusLine: {
-    minHeight: 24,
+    minHeight: 22,
+    paddingHorizontal: 2,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
   statusText: { flexDirection: "row", alignItems: "center", gap: 6 },
-  statusDot: { width: 3, height: 11, borderRadius: 1.5 },
-  listHeaderWrap: { gap: 12 },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  listHeaderWrap: { gap: 10 },
   groupTop: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderLeftWidth: StyleSheet.hairlineWidth,
     borderRightWidth: StyleSheet.hairlineWidth,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    borderCurve: "continuous",
     overflow: "hidden",
   },
   groupSide: {
@@ -1522,22 +1558,37 @@ const styles = StyleSheet.create({
   },
   groupBottom: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomLeftRadius: 20,
-    borderBottomRightRadius: 20,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    borderCurve: "continuous",
     overflow: "hidden",
   },
   listHeader: {
-    minHeight: 44,
+    minHeight: 40,
     paddingHorizontal: 16,
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-  row: { minHeight: 76, flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
-  unreadSlot: { width: 12, paddingTop: 7 },
+  row: {
+    position: "relative",
+    minHeight: 78,
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  rowDivider: {
+    position: "absolute",
+    bottom: 0,
+    left: 30,
+    right: 0,
+    height: StyleSheet.hairlineWidth,
+  },
+  unreadSlot: { width: 10, paddingTop: 7, alignItems: "center" },
   selectionSlot: { width: 24, paddingTop: 2, alignItems: "center" },
-  unreadDot: { width: 3.5, height: 14, borderRadius: 2 },
+  unreadDot: { width: 6, height: 6, borderRadius: 3 },
   swipeActionsRow: { flexDirection: "row", alignItems: "stretch" },
   swipeActionButton: {
     width: 72,
@@ -1555,7 +1606,8 @@ const styles = StyleSheet.create({
   batchArchiveRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   batchChip: {
     minHeight: 34,
-    borderRadius: 17,
+    borderRadius: 999,
+    borderCurve: "continuous",
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     alignItems: "center",
@@ -1575,7 +1627,7 @@ const styles = StyleSheet.create({
     gap: 3,
     paddingHorizontal: 6,
   },
-  rowTop: { flexDirection: "row", alignItems: "center", gap: 8 },
+  rowTop: { flexDirection: "row", alignItems: "baseline", gap: 8 },
   rowBottom: { flexDirection: "row", alignItems: "center", gap: 8 },
   loadMore: {
     minHeight: 48,
@@ -1594,7 +1646,8 @@ const styles = StyleSheet.create({
   inlineError: {
     minHeight: 48,
     borderRadius: 14,
-    borderWidth: 1,
+    borderCurve: "continuous",
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 10,
     flexDirection: "row",
@@ -1604,7 +1657,8 @@ const styles = StyleSheet.create({
   emptyScreen: { alignItems: "center", justifyContent: "center", padding: 24 },
   emptyCard: {
     maxWidth: 360,
-    borderRadius: 20,
+    borderRadius: 16,
+    borderCurve: "continuous",
     borderWidth: StyleSheet.hairlineWidth,
     padding: 24,
     alignItems: "center",
@@ -1612,7 +1666,8 @@ const styles = StyleSheet.create({
   },
   retry: {
     minHeight: 44,
-    borderRadius: 22,
+    borderRadius: 999,
+    borderCurve: "continuous",
     paddingHorizontal: 22,
     alignItems: "center",
     justifyContent: "center",

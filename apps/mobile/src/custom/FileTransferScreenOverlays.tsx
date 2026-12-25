@@ -7,10 +7,9 @@ import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
 import { Notice } from "../components/ui/Notice";
-import { GlimmerLampDot } from "../components/ui/GlimmerLampDot";
-import { cn } from "../lib/cn";
 import { GLIMMER_TABULAR_NUM_STYLE } from "../lib/glimmerDepthSurface";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { type DownloadedMobileFile, formatDownloadedFileSourceLabel } from "./downloadedFiles";
 import { formatFileTransferSize } from "./fileTransfer";
 import { useFileTransferManagerSnapshotForHost } from "./fileTransferManager";
@@ -52,7 +51,7 @@ export function DownloadedImagePreviewModal(props: {
               {file?.name ?? ""}
             </AppText>
             {file ? (
-              <AppText textRole="micro" className="tabular-nums text-white/70">
+              <AppText textRole="micro" className="text-white/70" style={GLIMMER_TABULAR_NUM_STYLE}>
                 {formatFileTransferSize(file.sizeBytes)} ·{" "}
                 {formatDownloadedFileSourceLabel(file.source)}
               </AppText>
@@ -68,7 +67,7 @@ export function DownloadedImagePreviewModal(props: {
               width: 44,
               height: 44,
               borderRadius: 22,
-              backgroundColor: "rgba(255, 255, 255, 0.22)",
+              backgroundColor: "rgba(255, 255, 255, 0.2)",
             }}
           >
             <SymbolView name="xmark" size={16} tintColor="#ffffff" />
@@ -93,7 +92,7 @@ export function DownloadedImagePreviewModal(props: {
               accessibilityLabel={gt("Open or share {name}", { name: file.name })}
               disabled={props.opening}
               onPress={() => props.onOpenOrShare(file)}
-              className="flex-row items-center gap-2 rounded-full bg-white px-5 py-2.5 active:opacity-80"
+              className="min-h-11 flex-row items-center gap-2 rounded-full bg-white px-5 py-2.5 active:opacity-80"
             >
               {props.opening ? (
                 <AppActivityIndicator size="small" color="#111111" />
@@ -120,9 +119,10 @@ export function TextContentPreviewModal(props: {
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const depthTokens = useGlimmerDepthTokens();
+  const tokens = props.surface.tokens ?? depthTokens;
   const [revealedItemId, setRevealedItemId] = useState<string | null>(null);
   const item = props.item;
-  const tokens = props.surface.tokens;
   if (item === null) return null;
 
   const sensitive = isSensitiveTransferText(item.content);
@@ -139,60 +139,46 @@ export function TextContentPreviewModal(props: {
       onRequestClose={props.onClose}
     >
       <View
-        className={cn("flex-1", !tokens && "bg-screen")}
+        className="flex-1"
         style={{
-          ...(tokens ? { backgroundColor: tokens.sheet } : null),
+          backgroundColor: tokens.bgCanvas,
           paddingTop: Math.max(insets.top, 16),
           paddingBottom: Math.max(insets.bottom, 16),
         }}
       >
         <View
-          className={cn(
-            "flex-row items-center justify-between gap-3 px-4 py-3",
-            !tokens && "border-b border-border-subtle",
-          )}
-          style={
-            tokens
-              ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: tokens.line }
-              : { borderBottomWidth: StyleSheet.hairlineWidth }
-          }
+          className="flex-row items-center justify-between gap-3 px-4 py-3"
+          style={{
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: tokens.insetDividerColor,
+          }}
         >
           <View className="min-w-0 flex-1 gap-0.5">
             <AppText
               textRole="body"
               numberOfLines={1}
-              className={cn("font-t3-semibold", !tokens && "text-foreground")}
-              style={tokens ? { color: tokens.t1 } : undefined}
+              className="font-t3-semibold"
+              style={{ color: tokens.t1 }}
             >
               {displayTitle}
             </AppText>
-            {item ? (
-              <AppText
-                textRole="micro"
-                className={cn("tabular-nums", !tokens && "text-foreground-muted")}
-                style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }] : undefined}
-              >
-                {formatFileTransferSize(item.sizeBytes)} · {item.sourceLabel}
-              </AppText>
-            ) : null}
+            <AppText textRole="micro" style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }]}>
+              {formatFileTransferSize(item.sizeBytes)} · {item.sourceLabel}
+            </AppText>
           </View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt("Close text preview")}
             onPress={props.onClose}
             hitSlop={10}
-            className={cn(
-              "h-11 w-11 items-center justify-center rounded-full active:opacity-70",
-              !tokens && "bg-subtle",
-            )}
-            style={tokens ? { backgroundColor: tokens.sheet2 } : undefined}
+            className="h-11 w-11 items-center justify-center rounded-full active:opacity-70"
+            style={{
+              backgroundColor: tokens.surfaceSubtle,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: tokens.hairline,
+            }}
           >
-            <SymbolView
-              name="xmark"
-              size={16}
-              tintColor={tokens?.t2}
-              tintColorClassName={tokens ? undefined : "accent-icon-muted"}
-            />
+            <SymbolView name="xmark" size={15} tintColor={tokens.t2} />
           </Pressable>
         </View>
 
@@ -201,95 +187,68 @@ export function TextContentPreviewModal(props: {
           contentContainerStyle={{ padding: 16, paddingBottom: 24 }}
           showsVerticalScrollIndicator
         >
-          {item ? (
-            <AppText
-              selectable={!sensitive || revealed}
-              textRole="body"
-              className={cn("leading-6", !tokens && "text-foreground")}
-              style={tokens ? { color: tokens.t1 } : undefined}
-            >
-              {displayContent}
-            </AppText>
-          ) : null}
+          <AppText
+            selectable={!sensitive || revealed}
+            textRole="body"
+            className="leading-6"
+            style={{ color: tokens.t1 }}
+          >
+            {displayContent}
+          </AppText>
         </ScrollView>
 
-        {item ? (
-          <View
-            className={cn(
-              "flex-row flex-wrap items-center justify-end gap-2.5 px-4 pt-3",
-              !tokens && "border-t border-border-subtle",
-            )}
-            style={
-              tokens
-                ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tokens.line }
-                : { borderTopWidth: StyleSheet.hairlineWidth }
-            }
-          >
-            {sensitive ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={revealed ? gt("Hide original text") : gt("Show original text")}
-                onPress={() => setRevealedItemId(revealed ? null : item.id)}
-                className={cn(
-                  "mr-auto min-h-11 flex-row items-center gap-1.5 rounded-full px-3.5 py-2 active:opacity-75",
-                  !tokens && "bg-subtle",
-                )}
-                style={tokens ? props.surface.pillStyle : undefined}
-              >
-                <SymbolView
-                  name={revealed ? "eye.slash" : "eye"}
-                  size={14}
-                  tintColor={tokens?.t2}
-                  tintColorClassName={tokens ? undefined : "accent-icon-muted"}
-                />
-                <AppText
-                  textRole="footnote"
-                  className={cn("font-t3-medium", !tokens && "text-foreground")}
-                  style={tokens ? { color: tokens.t1 } : undefined}
-                >
-                  {revealed ? gt("Hide original text") : gt("Show original text")}
-                </AppText>
-              </Pressable>
-            ) : null}
+        <View
+          className="flex-row flex-wrap items-center justify-end gap-2.5 px-4 pt-3"
+          style={{
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: tokens.insetDividerColor,
+          }}
+        >
+          {sensitive ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={props.copied ? gt("Copied full text") : gt("Copy full text")}
-              onPress={() => props.onCopy(item)}
-              className={cn(
-                "flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-80",
-                !tokens && (props.copied ? "bg-subtle-strong" : "bg-primary"),
-              )}
-              style={
-                tokens
-                  ? props.copied
-                    ? props.surface.pillStyle
-                    : props.surface.invertedButtonStyle
-                  : undefined
-              }
+              accessibilityLabel={revealed ? gt("Hide original text") : gt("Show original text")}
+              onPress={() => setRevealedItemId(revealed ? null : item.id)}
+              className="mr-auto min-h-11 flex-row items-center gap-1.5 rounded-full px-3.5 py-2 active:opacity-75"
+              style={{
+                backgroundColor: tokens.surfaceCard,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: tokens.hairline,
+                borderCurve: "continuous",
+              }}
             >
-              <SymbolView
-                name={props.copied ? "checkmark" : "doc.on.doc"}
-                size={14}
-                tintColor={tokens ? (props.copied ? tokens.lampText : tokens.invInk) : undefined}
-                tintColorClassName={
-                  tokens ? undefined : props.copied ? "accent-primary" : "accent-primary-foreground"
-                }
-              />
-              <AppText
-                textRole="footnote"
-                className={cn(
-                  "font-t3-semibold",
-                  !tokens && (props.copied ? "text-primary-text" : "text-primary-foreground"),
-                )}
-                style={
-                  tokens ? { color: props.copied ? tokens.lampText : tokens.invInk } : undefined
-                }
-              >
-                {props.copied ? gt("Copied") : gt("Copy full text")}
+              <SymbolView name={revealed ? "eye.slash" : "eye"} size={14} tintColor={tokens.t2} />
+              <AppText textRole="footnote" className="font-t3-medium" style={{ color: tokens.t1 }}>
+                {revealed ? gt("Hide original text") : gt("Show original text")}
               </AppText>
             </Pressable>
-          </View>
-        ) : null}
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={props.copied ? gt("Copied full text") : gt("Copy full text")}
+            onPress={() => props.onCopy(item)}
+            className="min-h-11 flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-80"
+            style={{
+              backgroundColor: props.copied ? tokens.surfaceSubtle : tokens.inv,
+              borderWidth: props.copied ? StyleSheet.hairlineWidth : 0,
+              borderColor: tokens.hairline,
+              borderCurve: "continuous",
+            }}
+          >
+            <SymbolView
+              name={props.copied ? "checkmark" : "doc.on.doc"}
+              size={14}
+              tintColor={props.copied ? tokens.ok : tokens.invInk}
+            />
+            <AppText
+              textRole="footnote"
+              className="font-t3-semibold"
+              style={{ color: props.copied ? tokens.t1 : tokens.invInk }}
+            >
+              {props.copied ? gt("Copied") : gt("Copy full text")}
+            </AppText>
+          </Pressable>
+        </View>
       </View>
     </Modal>
   );
@@ -303,42 +262,52 @@ export function ActiveTransferProgressCard(props: {
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
+  const depthTokens = useGlimmerDepthTokens(props.appearance);
+  const tokens = props.surface.tokens ?? depthTokens;
   const transferManager = useFileTransferManagerSnapshotForHost(props.hostKey);
   const activeTransfer = transferManager.activeTask;
   if (!activeTransfer) {
     return null;
   }
+  const hasKnownTotal = Number.isFinite(activeTransfer.totalBytes) && activeTransfer.totalBytes > 0;
   const progressPercent =
-    activeTransfer.totalBytes === 0 && activeTransfer.bytesTransferred === 0
-      ? null
-      : activeTransfer.percent;
-  const tokens = props.surface.tokens;
+    hasKnownTotal && activeTransfer.percent !== null && Number.isFinite(activeTransfer.percent)
+      ? Math.max(0, Math.min(100, Math.round(activeTransfer.percent)))
+      : null;
+  const fillPercent =
+    hasKnownTotal && activeTransfer.fraction !== null && Number.isFinite(activeTransfer.fraction)
+      ? Math.max(0, Math.min(100, activeTransfer.fraction * 100))
+      : progressPercent;
 
   return (
     <View
-      className={cn(
-        "gap-2.5 p-3.5",
-        !props.isRainyWindow && "rounded-2xl border border-border-subtle bg-card",
-      )}
-      style={tokens ? props.surface.panelStyle : { borderWidth: StyleSheet.hairlineWidth }}
+      style={{
+        borderRadius: 16,
+        borderCurve: "continuous",
+        backgroundColor: tokens.surfaceCard,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: tokens.hairline,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        gap: 9,
+      }}
     >
       <View className="flex-row items-center justify-between gap-2">
         <View className="min-w-0 flex-1 flex-row items-center gap-2">
-          {tokens ? (
-            <GlimmerLampDot appearance={props.appearance} size="sm" />
-          ) : (
-            <SymbolView
-              name={
-                activeTransfer.direction === "upload" ? "tray.and.arrow.up" : "tray.and.arrow.down"
-              }
-              size={15}
-              tintColorClassName="accent-primary"
-            />
-          )}
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 3,
+              backgroundColor: tokens.ok,
+            }}
+          />
           <AppText
             textRole="footnote"
-            className={cn("min-w-0 flex-1 font-t3-semibold", !tokens && "text-foreground")}
-            style={tokens ? { color: tokens.t1 } : undefined}
+            className="min-w-0 flex-1 font-t3-semibold"
+            style={{ color: tokens.t1 }}
           >
             {activeTransfer.direction === "upload" ? gt("Uploading") : gt("Downloading")}
             {activeTransfer.batchIndex !== undefined && activeTransfer.batchTotal !== undefined
@@ -354,17 +323,13 @@ export function ActiveTransferProgressCard(props: {
           accessibilityLabel={gt("Cancel current transfer")}
           onPress={props.onCancel}
           hitSlop={8}
-          className={cn(
-            "min-h-11 justify-center rounded-full px-2.5 py-1 active:opacity-70",
-            !tokens && "bg-subtle",
-          )}
-          style={tokens ? { backgroundColor: tokens.statusErrorBg } : undefined}
+          className="min-h-8 justify-center rounded-full px-2.5 py-1 active:opacity-70"
+          style={{
+            backgroundColor: tokens.statusErrorBg,
+            borderCurve: "continuous",
+          }}
         >
-          <AppText
-            textRole="micro"
-            className={cn("font-t3-medium", !tokens && "text-danger-foreground")}
-            style={tokens ? { color: tokens.bad } : undefined}
-          >
+          <AppText textRole="micro" className="font-t3-medium" style={{ color: tokens.bad }}>
             {gt("Cancel")}
           </AppText>
         </Pressable>
@@ -374,48 +339,47 @@ export function ActiveTransferProgressCard(props: {
         textRole="footnote"
         numberOfLines={1}
         ellipsizeMode="middle"
-        className={cn(!tokens && "text-foreground")}
-        style={tokens ? { color: tokens.t1 } : undefined}
+        style={{ color: tokens.t1 }}
       >
         {activeTransfer.fileName}
       </AppText>
 
-      {progressPercent !== null ? (
-        <View
-          accessibilityRole="progressbar"
-          accessibilityValue={{ min: 0, max: 100, now: progressPercent }}
-          className={cn("overflow-hidden rounded-full", !props.surface.trackBg && "h-2 bg-subtle")}
-          style={
-            props.surface.trackBg
-              ? { height: 6, borderRadius: 3, backgroundColor: props.surface.trackBg }
-              : undefined
-          }
-        >
+      <View
+        accessibilityRole="progressbar"
+        accessibilityValue={
+          progressPercent !== null ? { min: 0, max: 100, now: progressPercent } : undefined
+        }
+        style={{
+          height: 3.5,
+          borderRadius: 999,
+          overflow: "hidden",
+          backgroundColor: tokens.trackBg,
+        }}
+      >
+        {fillPercent !== null ? (
           <View
-            className={cn("h-full rounded-full", !tokens && "bg-primary")}
             style={{
-              width: `${(activeTransfer.fraction ?? 0) * 100}%`,
-              ...(tokens ? { backgroundColor: tokens.t1, opacity: 0.86 } : null),
+              height: "100%",
+              borderRadius: 999,
+              width: `${fillPercent}%`,
+              backgroundColor: tokens.inv,
             }}
           />
-        </View>
-      ) : null}
+        ) : null}
+      </View>
 
       <View className="flex-row flex-wrap items-center justify-between gap-x-2">
-        <AppText
-          textRole="micro"
-          className={cn("tabular-nums", !tokens && "text-foreground-muted")}
-          style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }] : undefined}
-        >
+        <AppText textRole="micro" style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }]}>
           {formatFileTransferSize(activeTransfer.bytesTransferred)}
-          {activeTransfer.totalBytes > 0
-            ? ` / ${formatFileTransferSize(activeTransfer.totalBytes)}`
-            : ""}
+          {hasKnownTotal ? ` / ${formatFileTransferSize(activeTransfer.totalBytes)}` : ""}
         </AppText>
         <AppText
           textRole="micro"
-          className={cn("font-t3-semibold tabular-nums", !tokens && "text-primary-text")}
-          style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.lampText }] : undefined}
+          className="font-t3-semibold"
+          style={[
+            GLIMMER_TABULAR_NUM_STYLE,
+            { color: progressPercent !== null ? tokens.t1 : tokens.t2 },
+          ]}
         >
           {progressPercent !== null ? `${progressPercent}%` : gt("Transferring…")}
         </AppText>
@@ -435,10 +399,11 @@ export function TransferListPaginationFooter(props: {
   readonly onLoadMore: () => void;
 }) {
   const gt = useGT();
+  const depthTokens = useGlimmerDepthTokens();
+  const tokens = props.surface.tokens ?? depthTokens;
   if (!props.hasMore && !props.loadingMore && !props.error) {
     return null;
   }
-  const tokens = props.surface.tokens;
   return (
     <View className="items-center gap-2 pt-4">
       {props.error ? (
@@ -448,16 +413,8 @@ export function TransferListPaginationFooter(props: {
       ) : null}
       {props.loadingMore ? (
         <View className="flex-row items-center gap-2 py-2">
-          <AppActivityIndicator
-            size="small"
-            color={tokens?.lampText}
-            colorClassName={tokens ? undefined : "accent-primary"}
-          />
-          <AppText
-            textRole="caption"
-            className={cn("tabular-nums", !tokens && "text-foreground-muted")}
-            style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }] : undefined}
-          >
+          <AppActivityIndicator size="small" color={tokens.t2} />
+          <AppText textRole="caption" style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }]}>
             {gt("Loading more…")}
           </AppText>
         </View>
@@ -466,26 +423,23 @@ export function TransferListPaginationFooter(props: {
           accessibilityRole="button"
           accessibilityLabel={props.error ? gt("Retry") : gt("Load more files")}
           onPress={props.onLoadMore}
-          className={cn(
-            "flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-75",
-            !props.isRainyWindow && "border border-border-subtle bg-card",
-          )}
-          style={
-            props.isRainyWindow
-              ? props.surface.pillStyle
-              : { borderWidth: StyleSheet.hairlineWidth }
-          }
+          className="min-h-10 flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-75"
+          style={{
+            backgroundColor: tokens.surfaceCard,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: tokens.hairline,
+            borderCurve: "continuous",
+          }}
         >
           <SymbolView
             name={props.error ? "arrow.clockwise" : "chevron.down"}
             size={12}
-            tintColor={tokens?.t2}
-            tintColorClassName={tokens ? undefined : "accent-primary"}
+            tintColor={tokens.t2}
           />
           <AppText
             textRole="caption"
-            className={cn("font-t3-medium tabular-nums", !tokens && "text-primary-text")}
-            style={tokens ? [GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t1 }] : undefined}
+            className="font-t3-medium"
+            style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t1 }]}
           >
             {props.error
               ? gt("Retry")

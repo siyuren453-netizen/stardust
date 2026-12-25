@@ -147,25 +147,14 @@ export function cardSurfaceClassName(
   running = false,
   column?: PanoramicColumnId,
 ): string {
-  if (column === "needs_you" || column === "error") {
-    return cn(
-      column === "needs_you"
-        ? "border-(--glimmer-warn)/35 bg-(--glimmer-raise)/84"
-        : "border-(--glimmer-bad)/30 bg-(--glimmer-raise)/84",
-      dimmed && "opacity-35",
-      highlighted && "ring-1 ring-current/20",
-    );
-  }
-  if (highlighted) {
-    return "border-(--glimmer-line-strong) bg-(--glimmer-pick-desk) ring-1 ring-(--glimmer-line-strong) shadow-sm";
-  }
-  if (dimmed) {
-    return "border-(--glimmer-line) bg-(--glimmer-raise)/42 opacity-35";
-  }
-  if (running) {
-    return "border-(--glimmer-accent)/40 bg-(--glimmer-elev) ring-1 ring-(--glimmer-accent-soft) shadow-sm hover:border-(--glimmer-accent)/65 [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-elev)/82";
-  }
-  return "border-(--glimmer-line)/80 bg-(--glimmer-raise)/76 hover:border-(--glimmer-line-strong) hover:bg-(--glimmer-raise) [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-raise)/68";
+  return cn(
+    "border-border bg-(--glimmer-raise) hover:border-(--glimmer-line-strong) [[data-stardust-wallpaper='on']_&]:bg-(--glimmer-raise)/85",
+    running && "border-s-2 border-s-(--glimmer-accent)",
+    column === "needs_you" && "border-s-2 border-s-(--glimmer-warn)",
+    column === "error" && "border-s-2 border-s-destructive",
+    dimmed && "opacity-40",
+    highlighted && "border-(--glimmer-accent)/60 ring-1 ring-(--glimmer-accent-soft)",
+  );
 }
 
 function estimateTurns(thread: EnvironmentThreadShell): number | null {
@@ -286,7 +275,7 @@ export function SessionFlowCard({
         }
       }}
       className={cn(
-        "group/flow-card relative flex min-w-0 flex-col rounded-lg border px-2.5 py-2 transition-[border-color,background-color,opacity,box-shadow] duration-150",
+        "group/flow-card relative flex min-w-0 flex-col rounded-md border px-3 py-2.5 transition-[border-color,background-color,opacity,box-shadow] duration-150",
         cardSurfaceClassName(highlighted, dimmed, isCardRunning, status.column),
       )}
     >
@@ -607,11 +596,11 @@ export function SessionGroupCard({
       onFocus={() => onHoverChange(group.nodeId)}
       onBlur={() => onHoverChange(null)}
       className={cn(
-        "flex min-w-0 items-center gap-2.5 rounded-lg border px-2.5 py-2 outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "flex min-w-0 items-center gap-2.5 rounded-md border px-3 py-2.5 outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         cardSurfaceClassName(highlighted, dimmed),
       )}
     >
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-(--glimmer-line) bg-(--glimmer-seg) text-muted-foreground">
+      <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
         {group.kind === "project" && project ? (
           <ProjectFavicon project={project} className="size-4" />
         ) : group.kind === "assistant" && group.assistantThread ? (
@@ -672,11 +661,11 @@ export function InitiatorCard({
       onFocus={() => onHoverChange(initiator.nodeId)}
       onBlur={() => onHoverChange(null)}
       className={cn(
-        "flex min-w-0 items-center gap-2.5 rounded-lg border px-2.5 py-2 outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "flex min-w-0 items-center gap-2.5 rounded-md border px-3 py-2.5 outline-none transition-[border-color,background-color,opacity,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
         cardSurfaceClassName(highlighted, dimmed),
       )}
     >
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-(--glimmer-line) bg-(--glimmer-seg) text-muted-foreground">
+      <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
         {initiator.kind === "project" && project ? (
           <ProjectFavicon project={project} className="size-4" />
         ) : (

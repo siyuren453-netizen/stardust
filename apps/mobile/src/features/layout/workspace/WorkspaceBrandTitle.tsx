@@ -11,13 +11,14 @@ export function WorkspaceBrandTitle(props: { readonly onOpenEnvironments?: () =>
   const tokens = useGlimmerDepthTokens();
   const content = (
     <>
-      <IconSunrise size={36} color={tokens.accent} strokeWidth={2} />
+      <IconSunrise size={22} color={tokens.accent} strokeWidth={2.1} />
       <AppText
         numberOfLines={1}
         adjustsFontSizeToFit
-        minimumFontScale={0.78}
-        maxFontSizeMultiplier={1.35}
-        className="shrink text-3xl font-t3-bold text-foreground"
+        minimumFontScale={0.82}
+        maxFontSizeMultiplier={1.3}
+        className="shrink text-[21px] font-t3-bold tracking-tight"
+        style={{ color: tokens.t1 }}
       >
         {gt("Glimmer", { $context: "app brand name" })}
       </AppText>
@@ -30,7 +31,7 @@ export function WorkspaceBrandTitle(props: { readonly onOpenEnvironments?: () =>
       accessibilityHint={gt("Opens computer connections")}
       onPress={props.onOpenEnvironments}
       hitSlop={8}
-      className="min-w-0 flex-row items-center gap-1 active:opacity-60"
+      className="min-w-0 flex-row items-center gap-2 active:opacity-60"
     >
       {content}
     </Pressable>
@@ -39,7 +40,7 @@ export function WorkspaceBrandTitle(props: { readonly onOpenEnvironments?: () =>
       accessible
       accessibilityRole="header"
       accessibilityLabel={gt("Glimmer, Threads")}
-      className="min-w-0 flex-row items-center gap-1"
+      className="min-w-0 flex-row items-center gap-2"
     >
       {content}
     </View>

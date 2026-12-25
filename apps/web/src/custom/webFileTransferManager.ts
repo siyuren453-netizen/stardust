@@ -40,6 +40,7 @@ export interface WebUploadQueueTask {
   readonly fileName: string;
   readonly sizeBytes: number;
   readonly loadedBytes: number;
+  readonly bytesPerSecond?: number | undefined;
   readonly percent: number;
   readonly status: "queued" | "uploading" | "error";
   readonly error?: string | undefined;
@@ -53,6 +54,7 @@ export interface WebActiveHostDownload {
   readonly name: string;
   readonly progress: HostFsDownloadProgress;
   readonly hasStreamProgress: boolean;
+  readonly bytesPerSecond?: number | undefined;
 }
 
 export interface WebHostDownloadError {
@@ -221,6 +223,11 @@ function emitNotice(notice: WebFileTransferNotice): void {
   transferNotifier?.(notice);
 }
 
+function averageRate(loaded: number, startedAt: number) {
+  const elapsedMs = performance.now() - startedAt;
+  return elapsedMs > 0 ? Math.round((loaded * 1000) / elapsedMs) : undefined;
+}
+
 function pumpDropboxUploadQueue(): void {
   const runGeneration = managerGeneration;
   while (true) {
@@ -238,6 +245,7 @@ function pumpDropboxUploadQueue(): void {
       ),
     });
 
+    const startedAt = performance.now();
     const handle = nextEntry.uploadImpl(nextEntry.file, {
       environmentId: nextEntry.environmentId,
       sourceClient: nextEntry.sourceClient,
@@ -256,6 +264,7 @@ function pumpDropboxUploadQueue(): void {
                   ? {
                       ...task,
                       loadedBytes: latest.loaded,
+                      bytesPerSecond: averageRate(latest.loaded, startedAt),
                       sizeBytes: latest.total,
                       percent: latest.percent,
                     }
@@ -351,6 +360,7 @@ function pumpHostUploadQueue(): void {
       ),
     });
 
+    const startedAt = performance.now();
     const handle = nextEntry.uploadImpl(nextEntry.file, {
       dir: nextEntry.targetDir,
       environmentId: nextEntry.environmentId,
@@ -369,6 +379,7 @@ function pumpHostUploadQueue(): void {
                   ? {
                       ...task,
                       loadedBytes: latest.loaded,
+                      bytesPerSecond: averageRate(latest.loaded, startedAt),
                       sizeBytes: latest.total,
                       percent: latest.percent,
                     }
@@ -551,7 +562,14 @@ export function retryWebDropboxUpload(taskId: string): boolean {
     ...currentSnapshot,
     dropboxUploads: currentSnapshot.dropboxUploads.map((task) =>
       task.id === taskId
-        ? { ...task, status: "queued", loadedBytes: 0, percent: 0, error: undefined }
+        ? {
+            ...task,
+            status: "queued",
+            loadedBytes: 0,
+            bytesPerSecond: undefined,
+            percent: 0,
+            error: undefined,
+          }
         : task,
     ),
   });
@@ -661,7 +679,14 @@ export function retryWebHostUpload(taskId: string): boolean {
     ...currentSnapshot,
     hostUploads: currentSnapshot.hostUploads.map((task) =>
       task.id === taskId
-        ? { ...task, status: "queued", loadedBytes: 0, percent: 0, error: undefined }
+        ? {
+            ...task,
+            status: "queued",
+            loadedBytes: 0,
+            bytesPerSecond: undefined,
+            percent: 0,
+            error: undefined,
+          }
         : task,
     ),
   });
@@ -739,6 +764,7 @@ export function startWebHostDownload(
     }),
   );
 
+  const startedAt = performance.now();
   const handle = downloadImpl(entry, {
     environmentId,
     onProgress: (progress) => {
@@ -753,7 +779,14 @@ export function startWebHostDownload(
           setSnapshot(
             withActiveHostDownloads(
               currentSnapshot.activeHostDownloads.map((item) =>
-                item.id === taskId ? { ...item, progress: latest, hasStreamProgress: true } : item,
+                item.id === taskId
+                  ? {
+                      ...item,
+                      progress: latest,
+                      hasStreamProgress: true,
+                      bytesPerSecond: averageRate(latest.loaded, startedAt),
+                    }
+                  : item,
               ),
             ),
           );

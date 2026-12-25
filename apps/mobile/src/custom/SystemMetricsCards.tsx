@@ -36,7 +36,8 @@ export function DiskItemRow({
   const measured = disk.totalBytes > 0;
   const severity = resolveDiskSeverity(disk.usagePercent);
   const color =
-    severity === "critical" ? tokens.bad : severity === "warning" ? tokens.warn : tokens.accentText;
+    severity === "critical" ? tokens.bad : severity === "warning" ? tokens.warn : tokens.quotaFill;
+  const readoutColor = severity === "normal" ? tokens.t1 : color;
   return (
     <View
       className="gap-1.5 border-border-subtle py-2.5"
@@ -50,8 +51,8 @@ export function DiskItemRow({
           ) : null}
         </View>
         <AppText
-          className="text-sm font-t3-semibold tabular-nums"
-          style={{ color: measured ? color : tokens.t3 }}
+          className="text-[15px] font-t3-semibold"
+          style={[GLIMMER_TABULAR_NUM_STYLE, { color: measured ? readoutColor : tokens.t3 }]}
         >
           {measured ? formatPercent(disk.usagePercent) : "–"}
         </AppText>
@@ -59,8 +60,8 @@ export function DiskItemRow({
       {measured ? (
         <>
           <View
-            className="h-1.5 overflow-hidden rounded-full"
-            style={{ backgroundColor: tokens.trackBg }}
+            className="overflow-hidden rounded-full"
+            style={{ height: 4, backgroundColor: tokens.trackBg }}
           >
             <View
               className="h-full rounded-full"
@@ -71,10 +72,16 @@ export function DiskItemRow({
             />
           </View>
           <View className="flex-row flex-wrap justify-between gap-x-2 gap-y-1">
-            <AppText className="max-w-full text-xs tabular-nums text-foreground-muted">
+            <AppText
+              className="max-w-full text-xs text-foreground-muted"
+              style={GLIMMER_TABULAR_NUM_STYLE}
+            >
               {gt("Available {size}", { size: formatMetricBytes(disk.freeBytes) })}
             </AppText>
-            <AppText className="max-w-full text-xs tabular-nums text-foreground-muted">
+            <AppText
+              className="max-w-full text-xs text-foreground-muted"
+              style={GLIMMER_TABULAR_NUM_STYLE}
+            >
               {formatMetricBytes(disk.usedBytes)} / {formatMetricBytes(disk.totalBytes)}
             </AppText>
           </View>

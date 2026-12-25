@@ -61,8 +61,8 @@ function ChartEndpointSvgDot({ x, y }: { readonly x: number; readonly y: number 
       data-slot="chart-endpoint-dot"
       className="pointer-events-none absolute inset-0 size-full overflow-visible"
     >
-      <circle cx={cx} cy={cy} r={6} className="fill-(--glimmer-lamp)/22" />
-      <circle cx={cx} cy={cy} r={3.25} className="fill-(--glimmer-lamp)" />
+      <circle cx={cx} cy={cy} r={6} className="fill-(--glimmer-accent)/22" />
+      <circle cx={cx} cy={cy} r={3.25} className="fill-(--glimmer-accent)" />
     </svg>
   );
 }
@@ -229,7 +229,7 @@ function ComputeHistoryChart({
       </div>
 
       {history.length === 0 ? (
-        <div className="mt-2 flex h-[124px] items-center justify-center border-b border-(--glimmer-line) text-xs text-muted-foreground">
+        <div className="mt-2 flex h-[124px] items-center justify-center border-b border-border text-xs text-muted-foreground">
           {waitingLabel}
         </div>
       ) : (
@@ -403,7 +403,7 @@ function NetworkHistoryChart({
       </div>
 
       {history.length === 0 ? (
-        <div className="mt-2 flex h-[124px] items-center justify-center border-b border-(--glimmer-line) text-xs text-muted-foreground">
+        <div className="mt-2 flex h-[124px] items-center justify-center border-b border-border text-xs text-muted-foreground">
           {waitingLabel}
         </div>
       ) : (
@@ -564,14 +564,14 @@ function TemperatureHistoryChart({
   const midY = CHART_HEIGHT / 2;
 
   return (
-    <section className="border-t border-(--glimmer-line) pt-4">
+    <section className="border-t border-border pt-4">
       <div className="flex items-baseline justify-between gap-2">
         <h2 className="text-stardust-body leading-4.5 font-medium text-foreground/75">{title}</h2>
         <span className="glimmer-num text-xs text-muted-foreground">0 – {scaleMax}°C</span>
       </div>
 
       {history.length === 0 ? (
-        <div className="mt-2 flex h-[112px] items-center justify-center border-b border-(--glimmer-line) text-xs text-muted-foreground">
+        <div className="mt-2 flex h-[112px] items-center justify-center border-b border-border text-xs text-muted-foreground">
           {waitingLabel}
         </div>
       ) : (
@@ -827,11 +827,11 @@ function SystemMetricsHost({
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-transparent tabular-nums">
         <WorkspacePageHeader
           electron={isElectron}
           showQuota={false}
-          className="relative z-20 gap-2 border-b border-(--glimmer-line) bg-transparent sm:gap-3"
+          className="relative z-20 gap-2 border-b border-border bg-transparent sm:gap-3"
         >
           <div className="flex h-full min-w-0 flex-1 items-center gap-3">
             <h1 className="truncate text-sm leading-5 font-semibold text-foreground">
@@ -889,7 +889,7 @@ function SystemMetricsHost({
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-5 px-5 py-5 sm:px-8">
             {paused ? (
-              <div className="flex items-center justify-between gap-2 border-b border-(--glimmer-line) pb-3 text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 border-b border-border pb-3 text-xs text-muted-foreground">
                 <span>{t("Paused notice")}</span>
                 <Button size="xs" variant="ghost-muted" onClick={() => setPaused(false)}>
                   <PlayIcon aria-hidden />
@@ -899,7 +899,7 @@ function SystemMetricsHost({
             ) : null}
 
             {errorMessage ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glimmer-line) pb-3 text-xs text-(--glimmer-bad)">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-xs text-(--glimmer-bad)">
                 <span>{errorMessage}</span>
                 <Button size="xs" variant="ghost-muted" onClick={() => void handleManualRefresh()}>
                   {t("Retry")}
@@ -983,7 +983,7 @@ function SystemMetricsHost({
                   </div>
 
                   {/* Memory */}
-                  <div className="min-w-0 border-l border-(--glimmer-line) pl-5 lg:px-6">
+                  <div className="min-w-0 border-l border-border pl-5 lg:px-6">
                     <span className="block text-stardust-body leading-4.5 text-foreground/75">
                       {t("Memory title")}
                     </span>
@@ -1021,7 +1021,7 @@ function SystemMetricsHost({
                   </div>
 
                   {/* GPU */}
-                  <div className="min-w-0 border-(--glimmer-line) pr-5 lg:border-l lg:px-6">
+                  <div className="min-w-0 border-border pr-5 lg:border-l lg:px-6">
                     <span className="block text-stardust-body leading-4.5 text-foreground/75">
                       {t("GPU title")}
                     </span>
@@ -1078,7 +1078,7 @@ function SystemMetricsHost({
                   </div>
 
                   {/* Live Network */}
-                  <div className="min-w-0 border-l border-(--glimmer-line) pl-5 lg:pl-6">
+                  <div className="min-w-0 border-l border-border pl-5 lg:pl-6">
                     <span className="block text-stardust-body leading-4.5 text-foreground/75">
                       {t("Network title")}
                     </span>
@@ -1112,7 +1112,7 @@ function SystemMetricsHost({
                 </section>
 
                 {/* Middle hairline-separated side-by-side 60s minimalist SVG charts */}
-                <div className="grid grid-cols-1 gap-x-11 gap-y-6 border-t border-(--glimmer-line) pt-4 lg:grid-cols-2">
+                <div className="grid grid-cols-1 gap-x-11 gap-y-6 border-t border-border pt-4 lg:grid-cols-2">
                   <ComputeHistoryChart
                     history={history}
                     hasGpu={hasGpuHistory}
@@ -1146,7 +1146,7 @@ function SystemMetricsHost({
                 ) : null}
 
                 {/* Bottom 2-column hairline-separated Disks (left) & Top Processes (right) */}
-                <div className="grid grid-cols-1 gap-x-11 gap-y-6 border-t border-(--glimmer-line) pt-4 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)]">
+                <div className="grid grid-cols-1 gap-x-11 gap-y-6 border-t border-border pt-4 lg:grid-cols-[minmax(0,0.82fr)_minmax(0,1.18fr)]">
                   {/* Local Disks */}
                   <section className="min-w-0">
                     <div className="flex items-baseline justify-between gap-2">
@@ -1190,7 +1190,7 @@ function SystemMetricsHost({
                       <p className="mt-3 text-xs text-muted-foreground">{t("Processes empty")}</p>
                     ) : (
                       <div className="mt-1.5">
-                        <div className="grid h-[26px] grid-cols-[minmax(0,1fr)_76px_52px] items-center gap-x-3 border-b border-(--glimmer-line) text-xs font-medium text-muted-foreground select-none sm:grid-cols-[minmax(0,1fr)_60px_76px_52px]">
+                        <div className="grid h-[26px] grid-cols-[minmax(0,1fr)_76px_52px] items-center gap-x-3 border-b border-border text-xs font-medium text-muted-foreground select-none sm:grid-cols-[minmax(0,1fr)_60px_76px_52px]">
                           <span>{t("Col process")}</span>
                           <span className="hidden text-right sm:block">{t("Col pid")}</span>
                           <span className="text-right">{t("Col memory")}</span>
@@ -1209,7 +1209,7 @@ function SystemMetricsHost({
                     )}
                   </section>
                 </div>
-                <div className="border-t border-(--glimmer-line) pt-4 pb-2">
+                <div className="border-t border-border pt-4 pb-2">
                   <HeavyLoadQueueMetricsCard
                     environmentId={effectiveEnvironmentId}
                     paused={paused}

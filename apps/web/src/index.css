@@ -3634,7 +3634,7 @@ html:root[data-theme-id="stardust"] [data-liquid-workspace-header] {
     > [data-slot="sidebar-inner"] {
     border: 0;
     border-radius: 0;
-    background: transparent;
+    background: var(--sidebar);
     background-image: none;
     box-shadow: none;
     -webkit-backdrop-filter: none;
@@ -3710,7 +3710,7 @@ html:root[data-theme-id="stardust"][data-stardust-wallpaper="on"]
   background-color: transparent;
 }
 html[data-stardust-wallpaper="on"]
-  [data-slot="sidebar-container"][data-app-sidebar]
+  [data-slot="sidebar-container"][data-app-sidebar]:not([data-floating-drawer])
   > [data-slot="sidebar-inner"] {
   background-color: color-mix(in srgb, var(--sidebar) 85%, transparent);
 }

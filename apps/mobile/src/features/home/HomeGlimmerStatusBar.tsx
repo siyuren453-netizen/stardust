@@ -47,20 +47,29 @@ export function HomeGlimmerStatusBar(props: {
     : isReconnecting
       ? gt("Reconnecting…")
       : gt("Offline");
-  const indicatorColor = isConnected
-    ? (tokens.ok ?? fallback.ok)
-    : isReconnecting
-      ? (tokens.warn ?? fallback.warn)
-      : (tokens.bad ?? fallback.bad);
+
+  const okColor = tokens.ok ?? fallback.ok;
+  const warnColor = tokens.warn ?? fallback.warn;
+  const badColor = tokens.bad ?? fallback.bad;
+  const accentColor = tokens.accent ?? fallback.accent;
+  const indicatorColor = isConnected ? okColor : isReconnecting ? warnColor : badColor;
   const statusTextColor = isConnected
-    ? (tokens.ok ?? fallback.ok)
+    ? okColor
     : isReconnecting
-      ? (tokens.warn ?? fallback.warn)
+      ? warnColor
       : (tokens.t2 ?? fallback.t2);
 
   const runningCount = props.runningCount ?? 0;
   const attentionCount = props.attentionCount ?? 0;
-  const subtitle =
+  const pulseDotColor = !isConnected
+    ? indicatorColor
+    : attentionCount > 0
+      ? warnColor
+      : runningCount > 0
+        ? accentColor
+        : okColor;
+
+  const summary =
     attentionCount > 0 && runningCount > 0
       ? gt("{running} active · {attention} waiting", {
           running: runningCount,
@@ -78,7 +87,7 @@ export function HomeGlimmerStatusBar(props: {
               count: runningCount,
             })
           : isConnected
-            ? gt("Command center · Ready")
+            ? gt("Ready")
             : statusLabel;
 
   const pillBg = tokens.silkPillBg ?? fallback.silkPillBg;
@@ -88,29 +97,22 @@ export function HomeGlimmerStatusBar(props: {
   const t3 = tokens.t3 ?? fallback.t3;
 
   return (
-    <View className="mx-4 mt-2 flex-row items-center justify-between gap-3">
-      <View className="min-w-0 flex-1 gap-0.5">
-        <AppText
-          accessibilityRole="header"
-          numberOfLines={1}
-          maxFontSizeMultiplier={1.3}
+    <View className="mx-4 mt-2 min-h-[38px] flex-row items-center justify-between gap-2.5">
+      <View className="min-w-0 flex-1 flex-row items-center gap-2">
+        <View
           style={{
-            fontSize: 28,
-            lineHeight: 33,
-            fontWeight: "700",
-            letterSpacing: -0.4,
-            color: t1,
-            includeFontPadding: false,
+            width: 7,
+            height: 7,
+            borderRadius: 3.5,
+            backgroundColor: pulseDotColor,
           }}
-        >
-          {gt("Overview", { $context: "home command center heading" })}
-        </AppText>
+        />
         <AppText
           numberOfLines={1}
-          className="text-xs font-t3-medium"
+          className="min-w-0 flex-1 text-[13px] font-t3-medium"
           style={[GLIMMER_TABULAR_NUM_STYLE, { color: t2 }]}
         >
-          {subtitle}
+          {summary}
         </AppText>
       </View>
 
@@ -122,13 +124,13 @@ export function HomeGlimmerStatusBar(props: {
         onPress={props.onOpenEnvironments}
         hitSlop={6}
         style={{
-          minHeight: 44,
-          maxWidth: 206,
+          minHeight: 36,
+          maxWidth: 196,
           flexDirection: "row",
           alignItems: "center",
-          gap: 7,
-          paddingHorizontal: 12,
-          paddingVertical: 8,
+          gap: 6,
+          paddingHorizontal: 11,
+          paddingVertical: 6,
           borderRadius: 999,
           borderCurve: "continuous",
           backgroundColor: pillBg,
@@ -136,10 +138,10 @@ export function HomeGlimmerStatusBar(props: {
           borderColor: pillBorder,
           ...(Platform.OS === "ios"
             ? {
-                shadowColor: "#0F172A",
-                shadowOpacity: props.appearance === "dark" ? 0.24 : 0.06,
-                shadowRadius: 10,
-                shadowOffset: { width: 0, height: 3 },
+                shadowColor: "#141413",
+                shadowOpacity: props.appearance === "dark" ? 0.2 : 0.04,
+                shadowRadius: 6,
+                shadowOffset: { width: 0, height: 2 },
               }
             : {
                 elevation: 1,
@@ -148,9 +150,9 @@ export function HomeGlimmerStatusBar(props: {
       >
         <View
           style={{
-            width: 4,
-            height: 11,
-            borderRadius: 2,
+            width: 7,
+            height: 7,
+            borderRadius: 3.5,
             backgroundColor: indicatorColor,
           }}
         />
@@ -168,7 +170,7 @@ export function HomeGlimmerStatusBar(props: {
         >
           {statusLabel}
         </AppText>
-        <SymbolView name="chevron.right" size={11} tintColor={t3} />
+        <SymbolView name="chevron.right" size={10} tintColor={t3} />
       </GlimmerPressable>
     </View>
   );

@@ -108,7 +108,7 @@ function ChatViewTopbarDiffControl(props: {
           render={
             <Button
               type="button"
-              size="icon-xs"
+              size="icon-sm"
               variant="ghost-muted"
               aria-pressed={props.diffOpen}
               aria-label={gt("Toggle code changes panel")}
@@ -379,7 +379,13 @@ export function ChatViewColumnHeader({
         waiting={waiting}
         actions={
           paneToolbarTarget === null && !rightPanelControlsAtRoot && !rightPanelControlsInPanel ? (
-            <>{overflowControls}</>
+            <>
+              <div className="hidden items-center gap-0.5 @min-[44rem]/quota-header:flex">
+                {topbarDiffControl}
+                {panelToggleControls}
+              </div>
+              <div className="@min-[44rem]/quota-header:hidden">{overflowControls}</div>
+            </>
           ) : inlineRightPanelOwnsTitleBar ? (
             <>
               {threadPanelHeaderControl}

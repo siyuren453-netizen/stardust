@@ -8,6 +8,7 @@ import {
   type MobileThemeId,
   type MobileThemeVariables,
 } from "../../../lib/mobileTheme";
+import { FLOATING_TABS_SURFACE } from "./floating-workspace-tabs";
 
 // A dark page swallows the native shadow, so the solid Material 3 fill has to lift the pill
 // cleanly off both the canvas and grouped cards without fake blur.
@@ -48,7 +49,7 @@ export function androidWorkspaceNavigationColors(
     ? rail
       ? flattenThemeColor(colors["--color-drawer"], screen)
       : floating
-        ? floatingContainerColor(colors, true, 1.32)
+        ? floatingContainerColor(colors, true, FLOATING_TABS_SURFACE.minDarkContrast)
         : glimmerDockSurface
     : rail
       ? header

@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
+import { isGlimmerPalette } from "../../../lib/glimmerPalettes";
 import { rootNavigationRef } from "../../../lib/rootNavigation";
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { androidWorkspaceNavigationColors } from "./android-workspace-navigation-colors";
@@ -116,8 +117,13 @@ export function AndroidWorkspaceNavigation(props: {
   } = useWorkspaceTabBadges(tabs);
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating, themeId);
-  const actionBgColor = colors["--color-primary"];
-  const actionInkColor = colors["--color-primary-foreground"];
+  const useInkAction = isGlimmerPalette(themeId);
+  const actionBgColor = useInkAction
+    ? colors["--color-prominent-action"]
+    : colors["--color-primary"];
+  const actionInkColor = useInkAction
+    ? colors["--color-prominent-action-foreground"]
+    : colors["--color-primary-foreground"];
   const actionBorderColor = 0;
   const selectedTab = primary.selected;
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.

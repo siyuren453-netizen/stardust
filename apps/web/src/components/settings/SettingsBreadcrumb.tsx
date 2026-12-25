@@ -16,34 +16,27 @@ const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
   "/settings/open-source-licenses": msg("Open source licenses"),
 };
 
-function settingsBreadcrumbLabel(pathname: string): string | null {
-  const normalizedPathname = pathname.replace(/\/+$/, "") || "/";
-  return SETTINGS_BREADCRUMB_LABELS[normalizedPathname] ?? null;
-}
-
-export function SettingsBreadcrumb({ pathname }: { pathname: string }) {
-  const gt = useGT();
+export function useSettingsPageTitle(pathname: string) {
   const m = useMessages();
   const text = useUiText();
-  const normalizedPathname = pathname.replace(/\/+$/, "") || "/";
-  const sectionLabel = settingsBreadcrumbLabel(normalizedPathname);
-  const currentLabel =
-    normalizedPathname === "/settings/memory"
-      ? text("Memory settings")
-      : sectionLabel
-        ? text(m(sectionLabel))
-        : text(m(SETTINGS_LABEL));
+  const section = SETTINGS_BREADCRUMB_LABELS[pathname];
+  return pathname === "/settings/memory"
+    ? text("Memory settings")
+    : text(m(section ?? SETTINGS_LABEL));
+}
 
+export function SettingsBreadcrumb({ title, heading }: { title: string; heading: boolean }) {
+  const gt = useGT();
+  const m = useMessages();
+  const Current = heading ? "h1" : "span";
   return (
-    <WorkspaceBreadcrumb ariaLabel={gt("Settings breadcrumb")}>
-      {sectionLabel ? (
-        <>
-          <WorkspaceBreadcrumbItem className="text-sm">{m(SETTINGS_LABEL)}</WorkspaceBreadcrumbItem>
-          <WorkspaceBreadcrumbSeparator />
-        </>
-      ) : null}
+    <WorkspaceBreadcrumb ariaLabel={gt("Settings breadcrumb")} className="[&_ol]:gap-2">
+      <WorkspaceBreadcrumbItem className="text-xs font-normal">
+        {m(SETTINGS_LABEL)}
+      </WorkspaceBreadcrumbItem>
+      <WorkspaceBreadcrumbSeparator className="text-muted-foreground/50" />
       <WorkspaceBreadcrumbItem current>
-        <h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{currentLabel}</h1>
+        <Current className="min-w-0 truncate text-xs font-medium text-foreground">{title}</Current>
       </WorkspaceBreadcrumbItem>
     </WorkspaceBreadcrumb>
   );

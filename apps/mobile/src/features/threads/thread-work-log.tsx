@@ -3,6 +3,7 @@ import { Button } from "../../components/ui/Button";
 import { NeutralStatusMark } from "../../components/ui/NeutralStatusMark";
 import { RunningStatusRing } from "../../components/ui/RunningStatusRing";
 import { getGlimmerDepthTokens, GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
+import { isDarkThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -829,10 +830,13 @@ function ToolCallDetailBody(props: {
   readonly isReplTool: boolean;
   readonly textColor: string;
   readonly mutedColor: string;
+  readonly codeTheme: "light" | "dark";
 }) {
-  const { call, isReplTool, textColor, mutedColor } = props;
+  const { call, isReplTool, textColor, mutedColor, codeTheme } = props;
   const entries = [
-    call.command ? <CommandCodeText key="command" command={call.command} theme="dark" /> : null,
+    call.command ? (
+      <CommandCodeText key="command" command={call.command} theme={codeTheme} />
+    ) : null,
     ...(call.args ?? []).map(([key, value]) => {
       const language =
         key === "html"
@@ -847,7 +851,7 @@ function ToolCallDetailBody(props: {
           <Text className="font-mono text-[11px] leading-normal" style={{ color: mutedColor }}>
             {key}
           </Text>
-          <ToolCodeText code={value} language={language} theme="dark" />
+          <ToolCodeText code={value} language={language} theme={codeTheme} />
         </View>
       ) : (
         `${key} ${value}`
@@ -869,7 +873,7 @@ function ToolCallDetailBody(props: {
               style={{ color: textColor }}
             >
               {isJsonToolText(line) ? (
-                <ToolCodeText code={line} language="json" theme="dark" />
+                <ToolCodeText code={line} language="json" theme={codeTheme} />
               ) : (
                 line
               )}
@@ -1101,17 +1105,38 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               : null;
   const fallbackTokens = getGlimmerDepthTokens(props.themeAppearance);
   const codeCardBg = tokens.codeCardBg ?? fallbackTokens.codeCardBg;
+  const codeCardHeaderBg = tokens.codeCardHeaderBg ?? fallbackTokens.codeCardHeaderBg;
   const codeCardBorder = tokens.codeCardBorder ?? fallbackTokens.codeCardBorder;
   const codeCardText = tokens.codeCardText ?? fallbackTokens.codeCardText;
   const codeCardMuted = tokens.codeCardMuted ?? fallbackTokens.codeCardMuted;
+  const codeCardTheme: "light" | "dark" = isDarkThemeColor(codeCardBg) ? "dark" : "light";
   const diffDelBg = tokens.diffDelBg ?? fallbackTokens.diffDelBg;
-  const diffDelText = tokens.diffDelText ?? fallbackTokens.diffDelText;
+  const diffDelText = themeColorWithContrast(
+    tokens.diffDelText ?? fallbackTokens.diffDelText,
+    codeCardBg,
+  );
   const isCodeTracePanel = !reasoning && !row.workEntry.questionAnswer;
+  const traceHeaderLabel =
+    shownItem.type === "command_execution"
+      ? "shell"
+      : shownItem.type === "dynamic_tool"
+        ? shownItem.toolName
+        : shownItem.type === "file_search"
+          ? "search"
+          : shownItem.type === "web_search"
+            ? "web"
+            : shownItem.type === "file_change"
+              ? (shownItem.fileName.replaceAll("\\", "/").split("/").pop() ?? shownItem.fileName)
+              : null;
   const exitLine =
     failedExitCode === null ? null : (
       <View
-        className="mt-2 self-start rounded-md px-2 py-0.5"
-        style={{ backgroundColor: diffDelBg }}
+        className="mt-2 self-start px-2 py-0.5"
+        style={{
+          backgroundColor: diffDelBg,
+          borderRadius: 6,
+          borderCurve: "continuous",
+        }}
       >
         <Text
           className="font-mono text-xs font-t3-semibold leading-normal"
@@ -1433,18 +1458,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           entering={WORK_LOG_DETAIL_ENTER_TRANSITION}
           exiting={WORK_LOG_DETAIL_EXIT_TRANSITION}
           layout={WORK_LOG_LAYOUT_TRANSITION}
-          className={
-            isCodeTracePanel
-              ? "my-1.5 ml-3 overflow-hidden rounded-[14px] px-3 py-2.5"
-              : "my-1 ml-3.5 py-1 pl-4"
-          }
+          className={isCodeTracePanel ? "my-1.5 ml-3 overflow-hidden" : "my-1 ml-3.5 py-1 pl-4"}
           style={
             isCodeTracePanel
               ? {
+                  borderRadius: 14,
+                  borderCurve: "continuous",
                   backgroundColor: codeCardBg,
                   borderWidth: StyleSheet.hairlineWidth,
                   borderColor: codeCardBorder,
-                  borderCurve: "continuous",
                 }
               : {
                   borderLeftWidth: StyleSheet.hairlineWidth,
@@ -1452,101 +1474,131 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 }
           }
         >
-          {row.workEntry.questionAnswer ? (
-            <QuestionAnswerHistory
-              environmentId={props.environmentId}
-              answer={row.workEntry.questionAnswer}
-            />
-          ) : null}
-          {viewedImagePath ? (
-            <View className="pb-1.5">
-              {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
-            </View>
-          ) : null}
-          <FilePreviewGallery
-            value={outputImages.map((resource) => ({
-              kind: "image",
-              environmentId: props.environmentId,
-              resource,
-            }))}
-          >
-            {outputImages.map((resource) => (
-              <View key={resource.index} className="pb-1.5">
-                <ThreadMarkdownImage
-                  environmentId={props.environmentId}
-                  resource={resource}
-                  alt={null}
-                  onPressPreview={props.onPressPreview}
-                />
-              </View>
-            ))}
-          </FilePreviewGallery>
-          <ScrollView
-            nestedScrollEnabled
-            directionalLockEnabled
-            showsVerticalScrollIndicator
-            className="max-h-60"
-            contentContainerStyle={{ paddingRight: 8 }}
-          >
-            {reasoning ? (
-              <ThoughtTranslationBlock
-                text={reasoning.text}
-                isStreaming={row.live === true || row.lifecycleStatus === "inProgress"}
-                environmentId={props.environmentId}
-                originalNode={props.renderReasoning(reasoning.text)}
-                onPressSourcePath={props.onPressSourcePath}
-              />
-            ) : call ? (
-              <ToolCallDetailBody
-                call={call}
-                isReplTool={
-                  shownItem.type === "dynamic_tool" && isJavaScriptReplTool(shownItem.toolName)
-                }
-                textColor={codeCardText}
-                mutedColor={codeCardMuted}
-              />
-            ) : fullDetail ? (
+          {isCodeTracePanel && traceHeaderLabel ? (
+            <View
+              className="flex-row items-center justify-between gap-2 px-3 py-1.5"
+              style={{
+                backgroundColor: codeCardHeaderBg,
+                borderBottomWidth: StyleSheet.hairlineWidth,
+                borderBottomColor: codeCardBorder,
+              }}
+            >
               <Text
-                selectable
-                className="font-mono text-xs leading-normal"
-                style={{ color: codeCardText }}
-              >
-                {isJsonToolText(fullDetail) ? (
-                  <ToolCodeText code={fullDetail} language="json" theme="dark" />
-                ) : (
-                  fullDetail
-                )}
-              </Text>
-            ) : null}
-            {fetchedOutput ? (
-              <Text
-                selectable
-                className={cn(
-                  "font-mono text-xs leading-normal",
-                  (!call || call.command || call.args || call.argsText) && "mt-1.5",
-                )}
+                numberOfLines={1}
+                ellipsizeMode="middle"
+                className="min-w-0 flex-1 font-mono text-[11px] font-t3-medium"
                 style={{ color: codeCardMuted }}
               >
-                {isJsonToolText(fetchedOutput) ? (
-                  <ToolCodeText code={fetchedOutput} language="json" theme="dark" />
-                ) : (
-                  fetchedOutput
-                )}
+                {traceHeaderLabel}
               </Text>
-            ) : null}
-            {streamsOutput ? null : exitLine}
-          </ScrollView>
-          {streamsOutput ? (
-            <>
-              <ThreadCommandOutput
-                environmentId={props.environmentId}
-                threadId={row.projectedItem.sourceThreadId}
-                itemId={row.projectedItem.sourceItemId}
-                themeAppearance="dark"
-              />
-              {exitLine}
-            </>
+              {failedExitCode !== null ? (
+                <Text
+                  className="font-mono text-[11px] font-t3-semibold"
+                  style={[GLIMMER_TABULAR_NUM_STYLE, { color: diffDelText }]}
+                >
+                  {`exit ${failedExitCode}`}
+                </Text>
+              ) : null}
+            </View>
           ) : null}
+          <View className={isCodeTracePanel ? "px-3 py-2.5" : undefined}>
+            {row.workEntry.questionAnswer ? (
+              <QuestionAnswerHistory
+                environmentId={props.environmentId}
+                answer={row.workEntry.questionAnswer}
+              />
+            ) : null}
+            {viewedImagePath ? (
+              <View className="pb-1.5">
+                {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
+              </View>
+            ) : null}
+            <FilePreviewGallery
+              value={outputImages.map((resource) => ({
+                kind: "image",
+                environmentId: props.environmentId,
+                resource,
+              }))}
+            >
+              {outputImages.map((resource) => (
+                <View key={resource.index} className="pb-1.5">
+                  <ThreadMarkdownImage
+                    environmentId={props.environmentId}
+                    resource={resource}
+                    alt={null}
+                    onPressPreview={props.onPressPreview}
+                  />
+                </View>
+              ))}
+            </FilePreviewGallery>
+            <ScrollView
+              nestedScrollEnabled
+              directionalLockEnabled
+              showsVerticalScrollIndicator
+              className="max-h-60"
+              contentContainerStyle={{ paddingRight: 8 }}
+            >
+              {reasoning ? (
+                <ThoughtTranslationBlock
+                  text={reasoning.text}
+                  isStreaming={row.live === true || row.lifecycleStatus === "inProgress"}
+                  environmentId={props.environmentId}
+                  originalNode={props.renderReasoning(reasoning.text)}
+                  onPressSourcePath={props.onPressSourcePath}
+                />
+              ) : call ? (
+                <ToolCallDetailBody
+                  call={call}
+                  isReplTool={
+                    shownItem.type === "dynamic_tool" && isJavaScriptReplTool(shownItem.toolName)
+                  }
+                  textColor={codeCardText}
+                  mutedColor={codeCardMuted}
+                  codeTheme={codeCardTheme}
+                />
+              ) : fullDetail ? (
+                <Text
+                  selectable
+                  className="font-mono text-xs leading-normal"
+                  style={{ color: codeCardText }}
+                >
+                  {isJsonToolText(fullDetail) ? (
+                    <ToolCodeText code={fullDetail} language="json" theme={codeCardTheme} />
+                  ) : (
+                    fullDetail
+                  )}
+                </Text>
+              ) : null}
+              {fetchedOutput ? (
+                <Text
+                  selectable
+                  className={cn(
+                    "font-mono text-xs leading-normal",
+                    (!call || call.command || call.args || call.argsText) && "mt-1.5",
+                  )}
+                  style={{ color: codeCardMuted }}
+                >
+                  {isJsonToolText(fetchedOutput) ? (
+                    <ToolCodeText code={fetchedOutput} language="json" theme={codeCardTheme} />
+                  ) : (
+                    fetchedOutput
+                  )}
+                </Text>
+              ) : null}
+              {streamsOutput || (isCodeTracePanel && traceHeaderLabel) ? null : exitLine}
+            </ScrollView>
+            {streamsOutput ? (
+              <>
+                <ThreadCommandOutput
+                  environmentId={props.environmentId}
+                  threadId={row.projectedItem.sourceThreadId}
+                  itemId={row.projectedItem.sourceItemId}
+                  themeAppearance={codeCardTheme}
+                />
+                {isCodeTracePanel && traceHeaderLabel ? null : exitLine}
+              </>
+            ) : null}
+          </View>
         </Animated.View>
       ) : null}
     </Animated.View>

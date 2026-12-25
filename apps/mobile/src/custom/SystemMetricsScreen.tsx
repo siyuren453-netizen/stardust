@@ -21,7 +21,7 @@ interface MetricsSyncState {
 export function SystemMetricsScreen(props: SystemMetricsScreenProps) {
   const isFocused = useIsFocused();
   const depthTokens = useGlimmerDepthTokens(props.appearance);
-  const colors = resolveChartColors(props.appearance, props.isRainyWindow);
+  const colors = resolveChartColors(depthTokens);
 
   const [paused, setPaused] = useState(false);
   const [manualRefreshing, setManualRefreshing] = useState(false);

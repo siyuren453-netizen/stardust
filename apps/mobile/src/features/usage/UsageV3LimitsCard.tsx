@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { createContext, use } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { maskAccountEmail } from "../../custom/guardAccountStatus";
 
 import { ProviderIcon, resolveAgentProductName } from "../../components/ProviderIcon";
@@ -16,7 +16,7 @@ import {
 } from "../../custom/codexQuotaPool";
 
 import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
-import type { GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../../lib/glimmerDepthSurface";
 
 const FIVE_HOURS_MS = 5 * 3_600_000;
 const ONE_DAY_MS = 24 * 3_600_000;
@@ -183,39 +183,49 @@ function WindowColumns({ windows }: { windows: readonly UnifiedQuotaWindowItem[]
         const exhausted = remainingPercent === 0;
         const warningColor = exhausted ? tokens.bad : overPace ? tokens.warn : null;
         return (
-          <View key={window.key} className="gap-1">
+          <View key={window.key} className="gap-1.5">
             <View className="flex-row items-center gap-2">
               <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-x-2">
-                <Text className="text-sm font-t3-medium">
+                <Text className="text-[13.5px] font-t3-medium" style={{ color: tokens.t1 }}>
                   {window.balanceLabel ? title : gt("{window} left", { window: title })}
                 </Text>
                 {reset ? (
-                  <Text className="text-xs tabular-nums text-foreground-muted">{reset}</Text>
+                  <Text
+                    className="text-xs"
+                    style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }]}
+                  >
+                    {reset}
+                  </Text>
                 ) : null}
               </View>
               <Text
-                className="text-base font-t3-semibold tabular-nums"
-                style={{ color: warningColor ?? tokens.accentText }}
+                className="text-[17px] font-t3-semibold"
+                style={[
+                  GLIMMER_TABULAR_NUM_STYLE,
+                  { color: warningColor ?? tokens.numColor, letterSpacing: -0.3 },
+                ]}
               >
                 {window.balanceLabel ?? (remainingPercent === null ? "–" : `${remainingPercent}%`)}
               </Text>
             </View>
             <View
-              className="h-1.5 overflow-hidden rounded-full"
-              style={{ backgroundColor: tokens.trackBg }}
+              className="overflow-hidden rounded-full"
+              style={{ height: 4, backgroundColor: tokens.trackBg }}
             >
               {remainingPercent !== null && remainingPercent > 0 ? (
                 <View
                   className="h-full rounded-full"
                   style={{
                     width: `${remainingPercent}%`,
-                    backgroundColor: warningColor ?? tokens.accent,
+                    backgroundColor: warningColor ?? tokens.quotaFill,
                   }}
                 />
               ) : null}
             </View>
             {window.description ? (
-              <Text className="text-xs text-foreground-muted">{window.description}</Text>
+              <Text className="text-xs" style={{ color: tokens.t3 }}>
+                {window.description}
+              </Text>
             ) : null}
           </View>
         );
@@ -348,14 +358,34 @@ export function UsageV3LimitsCard(props: {
               key={account.key}
               disabled={!detail}
               accessibilityRole={detail ? "button" : "text"}
-              className="min-h-[52px] justify-center gap-1.5 border-t-[0.5px] border-border-subtle py-2"
+              className="min-h-[52px] justify-center gap-1.5 py-2.5"
+              style={{
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: tokens.insetDividerColor,
+              }}
               onPress={() => detail && openDetail(detail)}
             >
               <View className="flex-row items-center gap-2">
+                <View
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: account.isErrorStatus
+                      ? tokens.bad
+                      : account.usable
+                        ? tokens.ok
+                        : tokens.t3,
+                  }}
+                />
                 <View className="min-w-0 flex-1">
-                  <Text className="text-base font-t3-medium">{name}</Text>
+                  <Text className="text-[15px] font-t3-medium" style={{ color: tokens.t1 }}>
+                    {name}
+                  </Text>
                   {duplicate ? (
-                    <Text className="text-xs text-foreground-muted">
+                    <Text className="text-xs" style={{ color: tokens.t3 }}>
                       {qualifier ? maskAccountEmail(qualifier) : index + 1}
                     </Text>
                   ) : null}
@@ -366,7 +396,7 @@ export function UsageV3LimitsCard(props: {
                   ) : null}
                 </View>
                 {detail ? (
-                  <SymbolView name="chevron.right" size={16} tintColorClassName="accent-chevron" />
+                  <SymbolView name="chevron.right" size={13} tintColor={tokens.t3} />
                 ) : null}
               </View>
               <WindowColumns windows={account.windows} />

@@ -24,6 +24,8 @@ export function HomeSubagentFailureCard(props: {
   const cardBg = tokens.silkCardBg ?? fallback.silkCardBg;
   const cardBorder = tokens.silkCardBorder ?? fallback.silkCardBorder;
   const errorColor = tokens.bad ?? fallback.bad;
+  const t1 = tokens.t1 ?? fallback.t1;
+  const t2 = tokens.t2 ?? fallback.t2;
 
   return (
     <GlimmerPressable
@@ -31,7 +33,7 @@ export function HomeSubagentFailureCard(props: {
       accessibilityRole="button"
       accessibilityHint={gt("View failed subagents")}
       onPress={props.onOpen}
-      className="overflow-hidden rounded-[20px]"
+      className="overflow-hidden rounded-[18px]"
       style={{
         backgroundColor: cardBg,
         borderWidth: StyleSheet.hairlineWidth,
@@ -40,27 +42,46 @@ export function HomeSubagentFailureCard(props: {
       }}
     >
       <View className="flex-row">
-        <View style={{ width: 3.5, backgroundColor: errorColor }} />
+        <View style={{ width: 3, backgroundColor: errorColor }} />
         <View className="min-w-0 flex-1 flex-row items-center gap-3 p-4">
           <View className="min-w-0 flex-1 gap-1">
-            <AppText className="text-base font-t3-medium">
+            <View className="flex-row items-center gap-1.5">
+              <View
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: 3.5,
+                  backgroundColor: errorColor,
+                }}
+              />
+              <AppText className="text-xs font-t3-semibold" style={{ color: errorColor }}>
+                {gt(
+                  "{count, plural, one {{count} subagent failed} other {{count} subagents failed}}",
+                  {
+                    count: props.failed,
+                  },
+                )}
+              </AppText>
+            </View>
+            <AppText
+              numberOfLines={2}
+              style={{
+                fontSize: 16,
+                lineHeight: 22,
+                fontWeight: "600",
+                letterSpacing: -0.15,
+                color: t1,
+              }}
+            >
               {displayThreadTitle(props.thread.title, m)}
             </AppText>
             {props.project ? (
-              <AppText className="text-sm text-foreground-secondary" numberOfLines={1}>
+              <AppText className="text-xs font-t3-medium" style={{ color: t2 }} numberOfLines={1}>
                 {formatHomeProjectMachineLabel(props.project, props.machineLabel)}
               </AppText>
             ) : null}
-            <AppText className="text-sm font-t3-medium text-danger-foreground">
-              {gt(
-                "{count, plural, one {{count} subagent failed} other {{count} subagents failed}}",
-                {
-                  count: props.failed,
-                },
-              )}
-            </AppText>
           </View>
-          <SymbolView name="chevron.right" size={13} tintColor={tokens.t3 ?? fallback.t3} />
+          <SymbolView name="chevron.right" size={12} tintColor={tokens.t3 ?? fallback.t3} />
         </View>
       </View>
     </GlimmerPressable>

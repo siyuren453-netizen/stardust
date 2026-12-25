@@ -48,21 +48,35 @@ describe("getGlimmerDepthTokens", () => {
   });
 
   it.each(["light", "dark"] as const)(
-    "keeps white on Apple blue and adjusts on pale yellow in %s",
+    "keeps readable accent foreground on Glimmer blue and adjusts on pale yellow in %s",
     (mode) => {
       const vars = getMobileThemeVariables("rainy-window", mode);
       const tokens = getGlimmerDepthTokens(mode, vars);
-      expect(tokens.accent.toUpperCase()).toBe(mode === "light" ? "#007AFF" : "#3B82F6");
-      expect(tokens.accentFg.toUpperCase()).toBe("#FFFFFF");
+      expect(tokens.accent.toUpperCase()).toBe(mode === "light" ? "#2563EB" : "#60A5FA");
+      expect(tokens.accentFg.toUpperCase()).toBe(mode === "light" ? "#FFFFFF" : "#090B10");
       const yellow = getGlimmerDepthTokens(mode, { ...vars, "--color-primary": "#FFEF88" });
       expect(themeColorContrastRatio(yellow.accent, yellow.accentFg)).toBeGreaterThanOrEqual(3);
     },
   );
 
-  it("keeps the built-in Glimmer palette when no variables are supplied", () => {
-    expect(getGlimmerDepthTokens("dark").bg).toBe("#0B0E14");
-    expect(getGlimmerDepthTokens("dark").accentFg).toBe("#FFFFFF");
-    expect(getGlimmerDepthTokens("light").accent).toBe("#007AFF");
-    expect(getGlimmerDepthTokens("light").accentFg).toBe("#FFFFFF");
+  it("keeps the built-in Warm Alabaster & Obsidian-Graphite palette when no variables are supplied", () => {
+    const dark = getGlimmerDepthTokens("dark");
+    const light = getGlimmerDepthTokens("light");
+    expect(dark.bg).toBe("#0C0C0E");
+    expect(dark.silkCardBg).toBe("#141417");
+    expect(dark.accent).toBe("#60A5FA");
+    expect(dark.accentFg).toBe("#090B10");
+    expect(dark.obsidianSurfaceStart).toBe("#1A1B20");
+    expect(dark.obsidianActionPrimaryBg).toBe("#F4F4F6");
+
+    expect(light.bg).toBe("#F7F7F5");
+    expect(light.silkCardBg).toBe("#FFFFFF");
+    expect(light.accent).toBe("#2563EB");
+    expect(light.accentFg).toBe("#FFFFFF");
+    expect(light.obsidianSurfaceStart).toBe("#FFFFFF");
+    expect(light.obsidianSurfaceEnd).toBe("#FBFBF9");
+    expect(light.obsidianText).toBe("#141413");
+    expect(light.obsidianActionPrimaryBg).toBe("#18181B");
+    expect(light.obsidianActionPrimaryFg).toBe("#FFFFFF");
   });
 });

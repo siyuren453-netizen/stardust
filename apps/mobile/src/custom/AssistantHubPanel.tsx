@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import {
   Platform,
   Pressable,
+  StyleSheet,
   useColorScheme,
   View,
   type PressableProps,
@@ -16,10 +17,8 @@ import { ProviderIcon } from "../components/ProviderIcon";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { SymbolView, type AppSymbolName } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
-import { ListSection } from "../components/ui/ListSection";
 import { Menu } from "../components/ui/Menu";
 import type { MenuProps } from "../components/ui/Menu.types";
-import { NeutralStatusMark } from "../components/ui/NeutralStatusMark";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { GLIMMER_TABULAR_NUM_STYLE, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
 import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
@@ -185,15 +184,24 @@ const ASSISTANT_STATUS_UNREAD = msg("New message", { $context: "assistant list c
 
 function renderAssistantInlineStatus(input: {
   readonly mood: AssistantMood;
-  readonly appearance: MobileThemeAppearance;
   readonly tokens: GlimmerDepthTokens;
   readonly resolve: ReturnType<typeof useMessages>;
 }) {
-  const { mood, appearance, tokens, resolve } = input;
+  const { mood, tokens, resolve } = input;
   if (mood === "unread") {
     return (
-      <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: tokens.accentSoft }}>
-        <AppText className="font-t3-semibold text-[11px]" style={{ color: tokens.accentText }}>
+      <View className="flex-row items-center gap-1.5">
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{
+            width: 6,
+            height: 6,
+            borderRadius: 3,
+            backgroundColor: tokens.accent,
+          }}
+        />
+        <AppText className="font-t3-medium text-xs" style={{ color: tokens.accentText }}>
           {resolve(ASSISTANT_STATUS_UNREAD)}
         </AppText>
       </View>
@@ -201,12 +209,18 @@ function renderAssistantInlineStatus(input: {
   }
   const waiting = mood === "waiting" || mood === "error";
   if (!waiting && mood !== "working") return null;
+  const dotColor = mood === "error" ? tokens.bad : waiting ? tokens.warn : tokens.ok;
   return (
-    <View className="max-w-[48%] flex-row items-center gap-1">
-      <NeutralStatusMark
-        kind={waiting ? "approval" : "running"}
-        appearance={appearance}
-        size={12}
+    <View className="max-w-[48%] flex-row items-center gap-1.5">
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: 3,
+          backgroundColor: dotColor,
+        }}
       />
       <AppText
         className="shrink font-t3-medium text-xs"
@@ -369,7 +383,6 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
     const time = existing && formatAssistantListTime(existing.latestActivityAt, now);
     const status = renderAssistantInlineStatus({
       mood: card.mood,
-      appearance: resolvedAppearance,
       tokens,
       resolve: m,
     });
@@ -424,8 +437,8 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               top: 0,
               start: 64,
               end: 0,
-              height: 0.5,
-              backgroundColor: tokens.line,
+              height: StyleSheet.hairlineWidth,
+              backgroundColor: tokens.insetDividerColor,
             }}
           />
         ) : null}
@@ -436,28 +449,29 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           }
           botClient={props.botClient}
           appearance={resolvedAppearance}
-          size={36}
+          size={38}
         />
-        <View className="min-w-0 flex-1 gap-1">
+        <View className="min-w-0 flex-1 gap-0.5">
           <View className="flex-row items-center gap-2">
             <AppText
               numberOfLines={2}
-              className="min-w-0 flex-1 font-t3-medium text-base text-foreground"
+              className="min-w-0 flex-1 font-t3-semibold text-[15px] text-foreground"
+              style={{ color: tokens.t1, letterSpacing: -0.15 }}
             >
               {card.name}
             </AppText>
             {status}
             {!host && time ? (
               <AppText
-                className="max-w-[35%] text-sm text-foreground-secondary"
-                style={GLIMMER_TABULAR_NUM_STYLE}
+                className="max-w-[35%] text-xs"
+                style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }]}
               >
                 {time}
               </AppText>
             ) : null}
           </View>
           {card.subtitle || card.role ? (
-            <AppText numberOfLines={1} className="text-sm text-foreground-secondary">
+            <AppText numberOfLines={1} className="text-[13px]" style={{ color: tokens.t2 }}>
               {card.subtitle || card.role}
             </AppText>
           ) : null}
@@ -466,14 +480,15 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               <AppText
                 numberOfLines={1}
                 ellipsizeMode="middle"
-                className="min-w-0 flex-1 text-xs text-foreground-secondary"
+                className="min-w-0 flex-1 text-xs"
+                style={{ color: tokens.t3 }}
               >
                 {host}
               </AppText>
               {time ? (
                 <AppText
-                  className="max-w-[48%] text-xs text-foreground-secondary"
-                  style={GLIMMER_TABULAR_NUM_STYLE}
+                  className="max-w-[48%] text-xs"
+                  style={[GLIMMER_TABULAR_NUM_STYLE, { color: tokens.t3 }]}
                 >
                   {time}
                 </AppText>
@@ -484,13 +499,28 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         </View>
         {!existing ? (
           creating ? (
-            <AppText className="max-w-[32%] text-xs text-foreground-secondary">
+            <AppText className="max-w-[32%] text-xs" style={{ color: tokens.t3 }}>
               {gt("Creating…")}
             </AppText>
           ) : (
-            <SymbolView name="plus" size={18} tintColor={tokens.t2} />
+            <View
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 15,
+                backgroundColor: tokens.surfaceSubtle,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: tokens.hairline,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <SymbolView name="plus" size={14} tintColor={tokens.t1} />
+            </View>
           )
-        ) : null}
+        ) : (
+          <SymbolView name="chevron.right" size={12} tintColor={tokens.t3} />
+        )}
       </AssistantCardTrigger>
     );
   };
@@ -506,15 +536,21 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
       {props.showSearch ? (
         <View className="px-4 pb-2 pt-1">
           <View
-            style={{
-              minHeight: 44,
-              borderRadius: 12,
-              backgroundColor: tokens.surfaceSubtle,
-              paddingHorizontal: 12,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-            }}
+            style={[
+              {
+                minHeight: 44,
+                borderRadius: 14,
+                borderCurve: "continuous",
+                backgroundColor: tokens.surfaceCard,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: tokens.hairline,
+                paddingHorizontal: 12,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+              },
+              props.inputStyle,
+            ]}
           >
             <SymbolView name="magnifyingglass" size={15} tintColor={tokens.t3} />
             <AppTextInput
@@ -525,7 +561,7 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
               placeholder={gt("Search assistants or delegated tasks")}
               style={{
                 flex: 1,
-                fontSize: 17,
+                fontSize: 15,
                 color: tokens.t1,
                 paddingVertical: 0,
               }}
@@ -543,21 +579,58 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
           onSelect={setFilter}
         />
       ) : null}
-      <View className="gap-4 px-4">
+      <View className="gap-5 px-4">
         {butlers.length > 0 ? (
-          <View className="gap-1.5">
-            <AppText className="px-1 text-xs font-t3-semibold text-foreground-muted">
+          <View className="gap-2">
+            <AppText
+              className="px-3 text-xs font-t3-semibold"
+              style={{ color: tokens.sectionTitleColor, letterSpacing: 0.25 }}
+            >
               {gt("Built-in")}
             </AppText>
-            <ListSection>{butlers.map(renderRow)}</ListSection>
+            <View
+              style={[
+                {
+                  borderRadius: 16,
+                  borderCurve: "continuous",
+                  overflow: "hidden",
+                  backgroundColor: tokens.groupCardBg,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: tokens.hairline,
+                },
+                props.cardStyle,
+              ]}
+            >
+              {butlers.map(renderRow)}
+            </View>
           </View>
         ) : null}
         {specialists.length > 0 ? (
-          <View className="gap-1.5">
-            <AppText className="px-1 text-xs font-t3-semibold text-foreground-muted">
+          <View className="gap-2">
+            <AppText
+              className="px-3 text-xs font-t3-semibold"
+              style={[
+                GLIMMER_TABULAR_NUM_STYLE,
+                { color: tokens.sectionTitleColor, letterSpacing: 0.25 },
+              ]}
+            >
               {gt("Specialists")} · {specialists.length}
             </AppText>
-            <ListSection>{specialists.map(renderRow)}</ListSection>
+            <View
+              style={[
+                {
+                  borderRadius: 16,
+                  borderCurve: "continuous",
+                  overflow: "hidden",
+                  backgroundColor: tokens.groupCardBg,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: tokens.hairline,
+                },
+                props.cardStyle,
+              ]}
+            >
+              {specialists.map(renderRow)}
+            </View>
           </View>
         ) : null}
         {showDelegatedSection ? (
@@ -573,9 +646,20 @@ export function AssistantHubPanel<T extends MobileAssistantThread = MobileAssist
         ) : null}
 
         {!butlers.length && !specialists.length && !showDelegatedSection ? (
-          <AppText style={{ paddingVertical: 20, fontSize: 15, color: tokens.t3 }}>
-            {gt("No results")}
-          </AppText>
+          <View
+            style={{
+              borderRadius: 16,
+              borderCurve: "continuous",
+              backgroundColor: tokens.groupCardBg,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: tokens.hairline,
+              paddingVertical: 28,
+              paddingHorizontal: 16,
+              alignItems: "center",
+            }}
+          >
+            <AppText style={{ fontSize: 14, color: tokens.t3 }}>{gt("No results")}</AppText>
+          </View>
         ) : null}
       </View>
     </NativeScrollView>

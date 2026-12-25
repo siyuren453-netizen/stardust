@@ -196,7 +196,7 @@ function getIconOption(
 }
 
 function getInitialWindowBackgroundColor(shouldUseDarkColors: boolean): string {
-  return shouldUseDarkColors ? "#07090E" : "#F3F5F9";
+  return shouldUseDarkColors ? "#0C0C0E" : "#F7F7F5";
 }
 
 type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;

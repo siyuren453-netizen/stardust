@@ -306,7 +306,7 @@ export function HostFsTextPreviewDialog({
               <p className="text-xs">{t("Preview loading")}</p>
             </div>
           ) : currentError ? (
-            <div className="flex min-h-40 items-center justify-center rounded-lg border border-(--glimmer-line) bg-muted/30 p-4 text-center text-xs text-(--glimmer-bad)">
+            <div className="flex min-h-40 items-center justify-center rounded-lg border border-border bg-muted/30 p-4 text-center text-xs text-(--glimmer-bad)">
               {currentError}
             </div>
           ) : currentData ? (
@@ -319,13 +319,13 @@ export function HostFsTextPreviewDialog({
                 </div>
               ) : null}
               {currentData.content.length === 0 ? (
-                <div className="flex min-h-32 items-center justify-center rounded-lg border border-(--glimmer-line) bg-muted/30 p-4 text-xs text-muted-foreground">
+                <div className="flex min-h-32 items-center justify-center rounded-lg border border-border bg-muted/30 p-4 text-xs text-muted-foreground">
                   {t("Preview empty file")}
                 </div>
               ) : (
                 <pre
                   data-slot="host-fs-text-preview"
-                  className="max-h-[55vh] overflow-auto rounded-lg border border-(--glimmer-line) bg-muted/35 p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground select-text"
+                  className="max-h-[55vh] overflow-auto rounded-lg border border-border bg-muted/35 p-3 font-mono text-xs leading-5 whitespace-pre-wrap break-words text-foreground select-text"
                 >
                   {currentData.content}
                 </pre>

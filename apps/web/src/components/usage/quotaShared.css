@@ -1,33 +1,33 @@
 /* Shared styles for QuotaTopbar, UsageSegments, and reset-credit dialogs mounted outside UsagePage. */
 :root {
   --usage-codex: var(--primary);
-  --usage-claude: #b45309;
-  --usage-grok: #475569;
-  --usage-antigravity: #0f766e;
-  --usage-other: #6d28d9;
+  --usage-claude: #9a6b3f;
+  --usage-grok: #57534e;
+  --usage-antigravity: #4d7c74;
+  --usage-other: #7c6a94;
 
   @variant dark {
     --usage-codex: var(--primary);
-    --usage-claude: #f59e0b;
-    --usage-grok: #cbd5e1;
-    --usage-antigravity: #2dd4bf;
-    --usage-other: #c084fc;
+    --usage-claude: #d6a676;
+    --usage-grok: #d6d3d1;
+    --usage-antigravity: #8fbfb6;
+    --usage-other: #b7a6cf;
   }
 }
 
 html:root [data-usage-portal] {
   --usage-codex: var(--primary);
-  --usage-claude: #b45309;
-  --usage-grok: #475569;
-  --usage-antigravity: #0f766e;
-  --usage-other: #6d28d9;
+  --usage-claude: #9a6b3f;
+  --usage-grok: #57534e;
+  --usage-antigravity: #4d7c74;
+  --usage-other: #7c6a94;
 
   @variant dark {
     --usage-codex: var(--primary);
-    --usage-claude: #f59e0b;
-    --usage-grok: #cbd5e1;
-    --usage-antigravity: #2dd4bf;
-    --usage-other: #c084fc;
+    --usage-claude: #d6a676;
+    --usage-grok: #d6d3d1;
+    --usage-antigravity: #8fbfb6;
+    --usage-other: #b7a6cf;
   }
 }
 

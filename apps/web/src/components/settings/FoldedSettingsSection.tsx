@@ -41,10 +41,10 @@ export function FoldedSettingsSection({
           <div className="space-y-2.5">
             <div
               data-settings-scroll-target
-              className="flex min-h-7 items-start justify-between gap-4 px-3 sm:px-4"
+              className="flex min-h-7 items-start justify-between gap-4 px-1"
             >
               <h2>
-                <CollapsibleTrigger className="flex min-h-7 items-center gap-2 rounded-md text-sm font-normal text-foreground/70 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                <CollapsibleTrigger className="flex min-h-7 items-center gap-2 rounded-md text-stardust-section font-semibold tracking-tight text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
                   {title}
                   <ChevronRightIcon
                     aria-hidden
@@ -92,9 +92,7 @@ export function FoldedSettingsSection({
           <div className="border-t border-border/50 empty:hidden">{collapsedContent}</div>
         ) : null}
         <CollapsiblePanel>
-          <div className="border-t border-border/50 *:not-first:border-t *:not-first:border-border/50">
-            {children}
-          </div>
+          <div className="divide-y divide-border/60 border-t border-border/60">{children}</div>
         </CollapsiblePanel>
       </Collapsible>
     </section>

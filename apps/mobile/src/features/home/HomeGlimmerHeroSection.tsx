@@ -1,14 +1,11 @@
-import IconActivity from "@tabler/icons-react-native/IconActivity";
-import IconSunrise from "@tabler/icons-react-native/IconSunrise";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { displayThreadTitle } from "@t3tools/client-runtime/operations";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
@@ -37,42 +34,14 @@ function LiveActivityLabel(props: {
   );
   return (
     <AppText
-      className="max-w-[42%] text-right text-xs font-t3-semibold"
+      numberOfLines={1}
+      className="max-w-[38%] shrink-0 text-right text-xs font-t3-medium"
       style={[GLIMMER_TABULAR_NUM_STYLE, props.color ? { color: props.color } : undefined]}
     >
       {count < 1
         ? gt("Less than a minute")
         : gt("{count, plural, one {{count} minute} other {{count} minutes}}", { count })}
     </AppText>
-  );
-}
-
-function LuminousProgressBeam(props: {
-  readonly startColor: string;
-  readonly endColor: string;
-  readonly trackColor: string;
-}) {
-  const rawId = useId().replaceAll(":", "");
-  const gradId = `obsidian-beam-${rawId}`;
-  return (
-    <View
-      accessible={false}
-      importantForAccessibility="no-hide-descendants"
-      className="h-1.5 w-full overflow-hidden rounded-full"
-      style={{ backgroundColor: props.trackColor }}
-    >
-      <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 100 6">
-        <Defs>
-          <LinearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="0%">
-            <Stop offset="0%" stopColor={props.startColor} stopOpacity={0.28} />
-            <Stop offset="58%" stopColor={props.startColor} stopOpacity={0.95} />
-            <Stop offset="92%" stopColor={props.endColor} stopOpacity={1} />
-            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0.95} />
-          </LinearGradient>
-        </Defs>
-        <Rect x="0" y="0" width="68" height="6" rx="3" fill={`url(#${gradId})`} />
-      </Svg>
-    </View>
   );
 }
 
@@ -95,16 +64,16 @@ export interface HomeGlimmerHeroSectionProps {
     | undefined;
 }
 
-function ObsidianRunningTaskItem(props: {
+function FocalRunningTaskItem(props: {
   readonly thread: EnvironmentThreadShell;
   readonly nowMs: number;
   readonly featured: boolean;
   readonly extraRunningCount: number;
-  readonly divider: boolean;
   readonly appearance: MobileThemeAppearance;
   readonly project: string;
   readonly machineLabel: string;
   readonly model: string;
+  readonly subagentSummary?: ThreadSubagentSummary | undefined;
   readonly onSelectThread: HomeGlimmerHeroSectionProps["onSelectThread"];
   readonly onViewAllSessions: HomeGlimmerHeroSectionProps["onViewAllSessions"];
   readonly onQuickReplyThread: HomeGlimmerHeroSectionProps["onQuickReplyThread"];
@@ -124,15 +93,14 @@ function ObsidianRunningTaskItem(props: {
   const obsidianTextMuted = tokens.obsidianTextMuted ?? fallback.obsidianTextMuted;
   const obsidianAccent = tokens.obsidianAccent ?? fallback.obsidianAccent;
   const obsidianBorder = tokens.obsidianBorder ?? fallback.obsidianBorder;
-  const obsidianTrack = tokens.obsidianTrack ?? fallback.obsidianTrack;
-  const obsidianBeamStart = tokens.obsidianBeamStart ?? fallback.obsidianBeamStart;
-  const obsidianBeamEnd = tokens.obsidianBeamEnd ?? fallback.obsidianBeamEnd;
   const obsidianInputBg = tokens.obsidianInputBg ?? fallback.obsidianInputBg;
   const primaryBtnBg = tokens.obsidianActionPrimaryBg ?? fallback.obsidianActionPrimaryBg;
   const primaryBtnFg = tokens.obsidianActionPrimaryFg ?? fallback.obsidianActionPrimaryFg;
   const secondaryBtnBg = tokens.obsidianActionSecondaryBg ?? fallback.obsidianActionSecondaryBg;
   const secondaryBtnBorder =
     tokens.obsidianActionSecondaryBorder ?? fallback.obsidianActionSecondaryBorder;
+  const badColor = tokens.bad ?? fallback.bad;
+  const liveHaloColor = tokens.lampGlow ?? fallback.lampGlow;
 
   const openThread = () => props.onSelectThread(thread);
   const submit = async () => {
@@ -158,8 +126,35 @@ function ObsidianRunningTaskItem(props: {
       setSubmitState("failed");
     }
   };
+
   const title = displayThreadTitle(thread.title, m);
   const metaLabel = formatHomeProjectMachineLabel(props.project, props.machineLabel);
+  const runtimeError = thread.runtime?.lastError?.trim() || null;
+  const subagentSummary = props.subagentSummary;
+  const detailNotice = runtimeError
+    ? { text: runtimeError, isError: true }
+    : subagentSummary && subagentSummary.failed > 0
+      ? {
+          text: gt(
+            "{count, plural, one {{count} subagent failed} other {{count} subagents failed}}",
+            { count: subagentSummary.failed },
+          ),
+          isError: true,
+        }
+      : subagentSummary && subagentSummary.running > 0
+        ? {
+            text: gt("Subagents {total} · {running} running", {
+              total: subagentSummary.total,
+              running: subagentSummary.running,
+            }),
+            isError: false,
+          }
+        : subagentSummary && subagentSummary.total > 0
+          ? {
+              text: gt("Subagents {total}", { total: subagentSummary.total }),
+              isError: false,
+            }
+          : null;
 
   const toggleReply = () => {
     if (submitState === "submitting") return;
@@ -189,7 +184,7 @@ function ObsidianRunningTaskItem(props: {
         accessibilityLabel={gt("Add a note")}
         returnKeyType="send"
         onSubmitEditing={() => void submit()}
-        className="min-h-[46px] min-w-0 flex-1 text-base"
+        className="min-h-[44px] min-w-0 flex-1 text-base"
         style={{ color: obsidianText }}
       />
       <GlimmerPressable
@@ -199,7 +194,7 @@ function ObsidianRunningTaskItem(props: {
         accessibilityLabel={submitState === "failed" ? gt("Try again") : gt("Send quick reply")}
         disabled={!draft.trim() || submitState === "submitting"}
         onPress={() => void submit()}
-        className="size-11 items-center justify-center rounded-full disabled:opacity-40"
+        className="size-10 items-center justify-center rounded-full disabled:opacity-40"
       >
         <View
           className="size-8 items-center justify-center rounded-full"
@@ -207,7 +202,7 @@ function ObsidianRunningTaskItem(props: {
         >
           <SymbolView
             name="arrow.up"
-            size={15}
+            size={14}
             weight="semibold"
             tintColor={draft.trim() ? primaryBtnFg : obsidianTextMuted}
           />
@@ -222,7 +217,7 @@ function ObsidianRunningTaskItem(props: {
         accessibilityRole="alert"
         accessibilityLiveRegion="polite"
         className="mt-2 text-xs font-t3-medium"
-        style={{ color: tokens.bad ?? fallback.bad }}
+        style={{ color: badColor }}
       >
         {gt("Failed to save the queued message.")}
       </AppText>
@@ -239,7 +234,7 @@ function ObsidianRunningTaskItem(props: {
       >
         <GlimmerPressable
           haptic="selection"
-          pressScale={0.98}
+          pressScale={0.985}
           accessibilityRole="button"
           onPress={openThread}
           onLongPress={props.onQuickReplyThread ? toggleReply : undefined}
@@ -249,13 +244,20 @@ function ObsidianRunningTaskItem(props: {
           onAccessibilityAction={({ nativeEvent }) => {
             if (nativeEvent.actionName === "longpress") toggleReply();
           }}
-          className="min-h-[48px] flex-row items-center gap-3"
+          className="min-h-[44px] flex-row items-center gap-2.5"
         >
           <View
-            className="size-7 items-center justify-center rounded-full"
-            style={{ backgroundColor: tokens.lampGlow ?? fallback.lampGlow }}
+            className="size-[15px] items-center justify-center rounded-full"
+            style={{ backgroundColor: liveHaloColor }}
           >
-            <IconActivity size={16} color={obsidianAccent} strokeWidth={2} />
+            <View
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 3.5,
+                backgroundColor: obsidianAccent,
+              }}
+            />
           </View>
           <View className="min-w-0 flex-1 gap-0.5">
             <AppText
@@ -280,29 +282,52 @@ function ObsidianRunningTaskItem(props: {
   return (
     <View className="p-4">
       <View className="flex-row items-center justify-between gap-2">
-        <View className="flex-row items-center gap-2">
+        <View className="min-w-0 flex-1 flex-row items-center gap-2">
           <View
-            className="size-7 items-center justify-center rounded-full"
-            style={{ backgroundColor: tokens.lampGlow ?? fallback.lampGlow }}
+            className="size-[15px] shrink-0 items-center justify-center rounded-full"
+            style={{ backgroundColor: liveHaloColor }}
           >
-            <IconActivity size={16} color={obsidianAccent} strokeWidth={2.2} />
+            <View
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 3.5,
+                backgroundColor: obsidianAccent,
+              }}
+            />
           </View>
           <AppText
             numberOfLines={1}
-            className="text-xs font-t3-semibold"
+            className="shrink-0 text-xs font-t3-semibold"
             style={{ color: obsidianAccent }}
           >
             {gt("In progress")}
           </AppText>
-          {props.extraRunningCount > 0 ? (
-            <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: secondaryBtnBg }}>
+          {props.model ? (
+            <View
+              className="min-w-0 shrink rounded-md px-1.5 py-0.5"
+              style={{
+                backgroundColor: secondaryBtnBg,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: secondaryBtnBorder,
+              }}
+            >
               <AppText
-                className="text-[11px] font-t3-semibold"
-                style={[GLIMMER_TABULAR_NUM_STYLE, { color: obsidianTextSecondary }]}
+                numberOfLines={1}
+                className="text-[11px] font-t3-medium"
+                style={{ color: obsidianTextSecondary }}
               >
-                {`+${props.extraRunningCount}`}
+                {props.model}
               </AppText>
             </View>
+          ) : null}
+          {props.extraRunningCount > 0 ? (
+            <AppText
+              className="shrink-0 text-[11px] font-t3-semibold"
+              style={[GLIMMER_TABULAR_NUM_STYLE, { color: obsidianTextMuted }]}
+            >
+              {`+${props.extraRunningCount}`}
+            </AppText>
           ) : null}
         </View>
         <LiveActivityLabel thread={thread} nowMs={props.nowMs} color={obsidianTextSecondary} />
@@ -320,55 +345,80 @@ function ObsidianRunningTaskItem(props: {
         onAccessibilityAction={({ nativeEvent }) => {
           if (nativeEvent.actionName === "longpress") toggleReply();
         }}
-        className="mt-3 gap-1.5"
+        className="mt-2.5 gap-1"
       >
         <AppText
           numberOfLines={2}
           style={{
-            fontSize: 19,
-            lineHeight: 25,
-            fontWeight: "700",
+            fontSize: 17,
+            lineHeight: 23,
+            fontWeight: "600",
             letterSpacing: -0.2,
             color: obsidianText,
           }}
         >
           {title}
         </AppText>
-        <View className="flex-row items-center gap-2">
-          <AppText
-            numberOfLines={1}
-            className="min-w-0 shrink text-xs font-t3-medium"
-            style={{ color: obsidianTextSecondary }}
-          >
-            {metaLabel}
-          </AppText>
-          {props.model ? (
-            <>
-              <View className="h-3 w-px" style={{ backgroundColor: obsidianBorder }} />
-              <AppText
-                numberOfLines={1}
-                className="min-w-0 shrink text-xs"
-                style={{ color: obsidianTextMuted }}
-              >
-                {props.model}
-              </AppText>
-            </>
-          ) : null}
-        </View>
+        <AppText
+          numberOfLines={1}
+          className="text-xs font-t3-medium"
+          style={{ color: obsidianTextSecondary }}
+        >
+          {metaLabel}
+        </AppText>
+        {detailNotice ? (
+          <View className="mt-0.5 flex-row items-center gap-1.5">
+            <View
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: detailNotice.isError ? badColor : obsidianAccent,
+              }}
+            />
+            <AppText
+              numberOfLines={1}
+              className="min-w-0 flex-1 text-xs font-t3-medium"
+              style={{ color: detailNotice.isError ? badColor : obsidianTextSecondary }}
+            >
+              {detailNotice.text}
+            </AppText>
+          </View>
+        ) : null}
       </GlimmerPressable>
-
-      <View className="mt-3.5">
-        <LuminousProgressBeam
-          startColor={obsidianBeamStart}
-          endColor={obsidianBeamEnd}
-          trackColor={obsidianTrack}
-        />
-      </View>
 
       {quickReplyTray}
       {errorBanner}
 
       <View className="mt-3.5 flex-row items-center gap-2.5">
+        <GlimmerPressable
+          haptic="selection"
+          accessibilityRole="button"
+          accessibilityLabel={gt("Open thread")}
+          onPress={openThread}
+          containerStyle={{ flex: 1 }}
+          style={{
+            minHeight: 42,
+            borderRadius: 12,
+            borderCurve: "continuous",
+            backgroundColor: primaryBtnBg,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 5,
+            paddingHorizontal: 14,
+          }}
+        >
+          <AppText
+            numberOfLines={1}
+            className="text-sm font-t3-semibold"
+            style={{ color: primaryBtnFg }}
+          >
+            {gt("Open thread")}
+          </AppText>
+          <SymbolView name="chevron.right" size={11} weight="semibold" tintColor={primaryBtnFg} />
+        </GlimmerPressable>
+
         {props.onQuickReplyThread ? (
           <GlimmerPressable
             haptic="selection"
@@ -377,10 +427,12 @@ function ObsidianRunningTaskItem(props: {
             onPress={toggleReply}
             containerStyle={{ flex: 1 }}
             style={{
-              minHeight: 44,
-              borderRadius: 14,
+              minHeight: 42,
+              borderRadius: 12,
               borderCurve: "continuous",
-              backgroundColor: primaryBtnBg,
+              backgroundColor: secondaryBtnBg,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: secondaryBtnBorder,
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
@@ -390,54 +442,55 @@ function ObsidianRunningTaskItem(props: {
           >
             <SymbolView
               name={replyOpen ? "xmark" : "text.bubble"}
-              size={14}
+              size={13}
               weight="semibold"
-              tintColor={primaryBtnFg}
+              tintColor={obsidianText}
             />
             <AppText
               numberOfLines={1}
-              className="text-sm font-t3-semibold"
-              style={{ color: primaryBtnFg }}
+              className="text-sm font-t3-medium"
+              style={{ color: obsidianText }}
             >
               {replyOpen ? gt("Cancel") : gt("Quick reply")}
             </AppText>
           </GlimmerPressable>
-        ) : null}
-        <GlimmerPressable
-          haptic="selection"
-          accessibilityRole="button"
-          accessibilityLabel={gt("All sessions")}
-          onPress={props.onViewAllSessions ?? openThread}
-          containerStyle={{ flex: 1 }}
-          style={{
-            minHeight: 44,
-            borderRadius: 14,
-            borderCurve: "continuous",
-            backgroundColor: secondaryBtnBg,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: secondaryBtnBorder,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 6,
-            paddingHorizontal: 14,
-          }}
-        >
-          <AppText
-            numberOfLines={1}
-            className="text-sm font-t3-medium"
-            style={{ color: obsidianText }}
+        ) : props.onViewAllSessions ? (
+          <GlimmerPressable
+            haptic="selection"
+            accessibilityRole="button"
+            accessibilityLabel={gt("All sessions")}
+            onPress={props.onViewAllSessions}
+            containerStyle={{ flex: 1 }}
+            style={{
+              minHeight: 42,
+              borderRadius: 12,
+              borderCurve: "continuous",
+              backgroundColor: secondaryBtnBg,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: secondaryBtnBorder,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 5,
+              paddingHorizontal: 14,
+            }}
           >
-            {gt("All sessions")}
-          </AppText>
-          <SymbolView name="chevron.right" size={11} tintColor={obsidianTextSecondary} />
-        </GlimmerPressable>
+            <AppText
+              numberOfLines={1}
+              className="text-sm font-t3-medium"
+              style={{ color: obsidianText }}
+            >
+              {gt("All sessions")}
+            </AppText>
+            <SymbolView name="chevron.right" size={11} tintColor={obsidianTextSecondary} />
+          </GlimmerPressable>
+        ) : null}
       </View>
     </View>
   );
 }
 
-function ObsidianStandbyHeroCard(props: {
+function StandbyCommandCard(props: {
   readonly appearance: MobileThemeAppearance;
   readonly hostLabel?: string | null | undefined;
   readonly onStartNewTask?: (() => void) | undefined;
@@ -448,27 +501,36 @@ function ObsidianStandbyHeroCard(props: {
   const fallback = getGlimmerDepthTokens(props.appearance);
   const obsidianText = tokens.obsidianText ?? fallback.obsidianText;
   const obsidianTextSecondary = tokens.obsidianTextSecondary ?? fallback.obsidianTextSecondary;
-  const obsidianAccent = tokens.obsidianAccent ?? fallback.obsidianAccent;
+  const okColor = tokens.ok ?? fallback.ok;
   const primaryBtnBg = tokens.obsidianActionPrimaryBg ?? fallback.obsidianActionPrimaryBg;
   const primaryBtnFg = tokens.obsidianActionPrimaryFg ?? fallback.obsidianActionPrimaryFg;
   const secondaryBtnBg = tokens.obsidianActionSecondaryBg ?? fallback.obsidianActionSecondaryBg;
   const secondaryBtnBorder =
     tokens.obsidianActionSecondaryBorder ?? fallback.obsidianActionSecondaryBorder;
+  const readyHalo =
+    props.appearance === "dark" ? "rgba(52, 211, 153, 0.16)" : "rgba(16, 185, 129, 0.14)";
 
   return (
-    <GlimmerObsidianSurface appearance={props.appearance} tokens={tokens}>
+    <GlimmerObsidianSurface appearance={props.appearance} tokens={tokens} borderRadius={20}>
       <View className="p-4">
         <View className="flex-row items-center gap-2">
           <View
-            className="size-7 items-center justify-center rounded-full"
-            style={{ backgroundColor: tokens.lampGlow ?? fallback.lampGlow }}
+            className="size-[15px] shrink-0 items-center justify-center rounded-full"
+            style={{ backgroundColor: readyHalo }}
           >
-            <IconSunrise size={16} color={obsidianAccent} strokeWidth={2} />
+            <View
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 3.5,
+                backgroundColor: okColor,
+              }}
+            />
           </View>
           <AppText
             numberOfLines={1}
             className="min-w-0 flex-1 text-xs font-t3-semibold"
-            style={{ color: obsidianAccent }}
+            style={{ color: obsidianTextSecondary }}
           >
             {props.hostLabel
               ? gt("{host} · Standing by", { host: props.hostLabel })
@@ -476,26 +538,26 @@ function ObsidianStandbyHeroCard(props: {
           </AppText>
         </View>
 
-        <View className="mt-3 gap-1">
+        <View className="mt-2.5 gap-1">
           <AppText
             numberOfLines={2}
             style={{
-              fontSize: 20,
-              lineHeight: 26,
-              fontWeight: "700",
-              letterSpacing: -0.25,
+              fontSize: 17,
+              lineHeight: 23,
+              fontWeight: "600",
+              letterSpacing: -0.2,
               color: obsidianText,
             }}
           >
             {gt("Ready for your next task")}
           </AppText>
-          <AppText numberOfLines={2} className="text-sm" style={{ color: obsidianTextSecondary }}>
+          <AppText numberOfLines={2} className="text-xs" style={{ color: obsidianTextSecondary }}>
             {gt("Dispatch a new coding task directly to this machine.")}
           </AppText>
         </View>
 
         {props.onStartNewTask || props.onViewAllSessions ? (
-          <View className="mt-4 flex-row items-center gap-2.5">
+          <View className="mt-3.5 flex-row items-center gap-2.5">
             {props.onStartNewTask ? (
               <GlimmerPressable
                 haptic="light"
@@ -504,8 +566,8 @@ function ObsidianStandbyHeroCard(props: {
                 onPress={props.onStartNewTask}
                 containerStyle={{ flex: 1.15 }}
                 style={{
-                  minHeight: 44,
-                  borderRadius: 14,
+                  minHeight: 42,
+                  borderRadius: 12,
                   borderCurve: "continuous",
                   backgroundColor: primaryBtnBg,
                   flexDirection: "row",
@@ -515,7 +577,7 @@ function ObsidianStandbyHeroCard(props: {
                   paddingHorizontal: 14,
                 }}
               >
-                <SymbolView name="plus" size={15} weight="semibold" tintColor={primaryBtnFg} />
+                <SymbolView name="plus" size={14} weight="semibold" tintColor={primaryBtnFg} />
                 <AppText
                   numberOfLines={1}
                   className="text-sm font-t3-semibold"
@@ -533,8 +595,8 @@ function ObsidianStandbyHeroCard(props: {
                 onPress={props.onViewAllSessions}
                 containerStyle={{ flex: 0.85 }}
                 style={{
-                  minHeight: 44,
-                  borderRadius: 14,
+                  minHeight: 42,
+                  borderRadius: 12,
                   borderCurve: "continuous",
                   backgroundColor: secondaryBtnBg,
                   borderWidth: StyleSheet.hairlineWidth,
@@ -567,31 +629,97 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
   const gt = useGT();
   const tokens = useGlimmerDepthTokens(props.appearance);
   const appearance = props.appearance ?? (tokens.isDark ? "dark" : "light");
+  const fallback = getGlimmerDepthTokens(appearance);
+  const hasRunning = props.runningThreads.length > 0;
+  const hasAttention = props.attentionThreads.length > 0;
+
+  const attentionSection = hasAttention ? (
+    <View className={hasRunning ? "mt-4 gap-2.5" : "gap-2.5"}>
+      <View className="flex-row items-center justify-between">
+        <View className="flex-row items-center gap-2">
+          <View
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 3.5,
+              backgroundColor: tokens.warn ?? fallback.warn,
+            }}
+          />
+          <AppText accessibilityRole="header" className="text-sm font-t3-semibold text-foreground">
+            {gt("Needs attention", { $context: "conversations waiting for you" })}
+          </AppText>
+        </View>
+        <View
+          className="rounded-full px-2 py-0.5"
+          style={{ backgroundColor: tokens.statusWarnBg ?? fallback.statusWarnBg }}
+        >
+          <AppText
+            className="text-xs font-t3-semibold"
+            style={[
+              GLIMMER_TABULAR_NUM_STYLE,
+              { color: tokens.statusWarnColor ?? fallback.statusWarnColor },
+            ]}
+          >
+            {props.attentionThreads.length}
+          </AppText>
+        </View>
+      </View>
+      {props.attentionThreads.map((thread) => {
+        const key = scopedThreadKey(thread.environmentId, thread.id);
+        const failed = props.subagentSummaryByParentKey?.get(key)?.failed ?? 0;
+        return failed > 0 && !isGlimmerAttentionThread(thread) ? (
+          <HomeSubagentFailureCard
+            key={key}
+            thread={thread}
+            failed={failed}
+            project={props.getProject(thread)}
+            machineLabel={props.getMachineLabel(thread)}
+            onOpen={() => props.onSelectThread(thread)}
+          />
+        ) : (
+          <HomeAttentionCard
+            key={key}
+            thread={thread}
+            model={props.getModel(thread)}
+            project={props.getProject(thread)}
+            machineLabel={props.getMachineLabel(thread)}
+            nowMs={props.nowMs}
+            onOpen={() => props.onSelectThread(thread)}
+          />
+        );
+      })}
+    </View>
+  ) : null;
 
   return (
-    <View className="mx-4 mt-3">
-      {props.runningThreads.length > 0 ? (
-        <GlimmerObsidianSurface appearance={appearance} tokens={tokens}>
-          {props.runningThreads.map((thread, index) => (
-            <ObsidianRunningTaskItem
-              key={scopedThreadKey(thread.environmentId, thread.id)}
-              thread={thread}
-              nowMs={props.nowMs}
-              featured={index === 0}
-              extraRunningCount={Math.max(0, props.runningThreads.length - 1)}
-              divider={index < props.runningThreads.length - 1}
-              appearance={appearance}
-              project={props.getProject(thread)}
-              machineLabel={props.getMachineLabel(thread)}
-              model={props.getModel(thread)}
-              onSelectThread={props.onSelectThread}
-              onViewAllSessions={props.onViewAllSessions}
-              onQuickReplyThread={props.onQuickReplyThread}
-            />
-          ))}
+    <View className="mx-4 mt-2.5">
+      {hasRunning ? (
+        <GlimmerObsidianSurface appearance={appearance} tokens={tokens} borderRadius={20}>
+          {props.runningThreads.map((thread, index) => {
+            const key = scopedThreadKey(thread.environmentId, thread.id);
+            return (
+              <FocalRunningTaskItem
+                key={key}
+                thread={thread}
+                nowMs={props.nowMs}
+                featured={index === 0}
+                extraRunningCount={Math.max(0, props.runningThreads.length - 1)}
+                appearance={appearance}
+                project={props.getProject(thread)}
+                machineLabel={props.getMachineLabel(thread)}
+                model={props.getModel(thread)}
+                subagentSummary={props.subagentSummaryByParentKey?.get(key)}
+                onSelectThread={props.onSelectThread}
+                onViewAllSessions={props.onViewAllSessions}
+                onQuickReplyThread={props.onQuickReplyThread}
+              />
+            );
+          })}
         </GlimmerObsidianSurface>
+      ) : hasAttention ? (
+        attentionSection
       ) : (
-        <ObsidianStandbyHeroCard
+        <StandbyCommandCard
           appearance={appearance}
           hostLabel={props.hostLabel}
           onStartNewTask={props.onStartNewTask}
@@ -601,50 +729,7 @@ export function HomeGlimmerHeroSection(props: HomeGlimmerHeroSectionProps) {
 
       {props.bentoSlot}
 
-      {props.attentionThreads.length ? (
-        <View className="mt-4 gap-2.5">
-          <View className="flex-row items-center justify-between">
-            <AppText
-              accessibilityRole="header"
-              className="text-base font-t3-semibold text-foreground"
-            >
-              {gt("Needs attention", { $context: "conversations waiting for you" })}
-            </AppText>
-            <View className="rounded-full bg-warning px-2 py-0.5">
-              <AppText
-                className="text-xs font-t3-semibold text-warning-foreground"
-                style={GLIMMER_TABULAR_NUM_STYLE}
-              >
-                {props.attentionThreads.length}
-              </AppText>
-            </View>
-          </View>
-          {props.attentionThreads.map((thread) => {
-            const key = scopedThreadKey(thread.environmentId, thread.id);
-            const failed = props.subagentSummaryByParentKey?.get(key)?.failed ?? 0;
-            return failed > 0 && !isGlimmerAttentionThread(thread) ? (
-              <HomeSubagentFailureCard
-                key={key}
-                thread={thread}
-                failed={failed}
-                project={props.getProject(thread)}
-                machineLabel={props.getMachineLabel(thread)}
-                onOpen={() => props.onSelectThread(thread)}
-              />
-            ) : (
-              <HomeAttentionCard
-                key={key}
-                thread={thread}
-                model={props.getModel(thread)}
-                project={props.getProject(thread)}
-                machineLabel={props.getMachineLabel(thread)}
-                nowMs={props.nowMs}
-                onOpen={() => props.onSelectThread(thread)}
-              />
-            );
-          })}
-        </View>
-      ) : null}
+      {hasRunning ? attentionSection : null}
     </View>
   );
 }

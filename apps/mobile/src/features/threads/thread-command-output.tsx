@@ -4,10 +4,11 @@ import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminal
 import * as Haptics from "expo-haptics";
 import type React from "react";
 import { useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useGlimmerDepthTokens } from "../../lib/useGlimmerDepthTokens";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -28,6 +29,7 @@ export function ThreadCommandOutput(props: {
   readonly themeAppearance: "light" | "dark";
 }) {
   const gt = useGT();
+  const tokens = useGlimmerDepthTokens(props.themeAppearance);
   const [wrapped, setWrapped] = useState(false);
   const { data, error } = useEnvironmentQuery(
     orchestrationEnvironment.v2.commandOutput({
@@ -51,7 +53,10 @@ export function ThreadCommandOutput(props: {
           ? null
           : gt("No output.");
     return message === null ? null : (
-      <Text className="pt-1.5 font-mono text-xs leading-normal text-foreground-secondary">
+      <Text
+        className="pt-1.5 font-mono text-xs leading-normal"
+        style={{ color: tokens.codeCardMuted }}
+      >
         {message}
       </Text>
     );
@@ -61,10 +66,7 @@ export function ThreadCommandOutput(props: {
     <Text
       selectable
       className="font-mono text-xs leading-normal"
-      style={[
-        { color: props.themeAppearance === "dark" ? "#CBD5E1" : undefined },
-        !wrapped ? { flexShrink: 0 } : undefined,
-      ]}
+      style={[{ color: tokens.codeCardText }, !wrapped ? { flexShrink: 0 } : undefined]}
     >
       {spans.map((span, index) =>
         span.style === null ? (
@@ -81,10 +83,16 @@ export function ThreadCommandOutput(props: {
   );
 
   return (
-    <View className="pt-1.5">
-      <View className="mb-1 flex-row flex-wrap items-center justify-between gap-x-2">
+    <View className="pt-2">
+      <View
+        className="mb-1.5 flex-row flex-wrap items-center justify-between gap-x-2 pb-1"
+        style={{
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: tokens.codeCardBorder,
+        }}
+      >
         {data?.output.truncated ? (
-          <Text className="shrink text-2xs text-foreground-muted">
+          <Text className="shrink font-mono text-2xs" style={{ color: tokens.codeCardMuted }}>
             <T>Earlier output not shown</T>
           </Text>
         ) : (
@@ -99,18 +107,24 @@ export function ThreadCommandOutput(props: {
             void Haptics.selectionAsync();
             setWrapped((current) => !current);
           }}
-          className="min-h-[36px] shrink flex-row items-center gap-1.5 rounded-md px-2 py-0.5 active:opacity-65"
+          className="min-h-[32px] shrink flex-row items-center gap-1.5 px-2.5 py-0.5 active:opacity-65"
+          style={{
+            borderRadius: 999,
+            borderCurve: "continuous",
+            backgroundColor: wrapped ? tokens.accentSoft : tokens.codeCardHeaderBg,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: tokens.codeCardBorder,
+          }}
         >
           <SymbolView
             name="text.alignleft"
             size={11}
-            tintColorClassName={wrapped ? "accent-primary" : "accent-icon-muted"}
+            tintColor={wrapped ? tokens.accentText : tokens.codeCardMuted}
           />
           <Text
             textRole="caption"
-            className={
-              wrapped ? "shrink font-t3-medium text-primary-text" : "shrink text-foreground-muted"
-            }
+            className={wrapped ? "shrink font-t3-medium" : "shrink"}
+            style={{ color: wrapped ? tokens.accentText : tokens.codeCardMuted }}
           >
             {wrapped ? gt("Disable line wrap") : gt("Wrap lines")}
           </Text>

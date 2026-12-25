@@ -40,7 +40,7 @@ export function GuardStatus({ c, data, state }: Controls) {
           type="button"
           aria-expanded={open}
           className={
-            "grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-4 px-4 text-left hover:bg-muted/20 @lg/guard:px-5 @xl/guard:grid-cols-[minmax(0,1fr)_auto_auto] " +
+            "grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-4 px-4 text-left transition-colors hover:bg-foreground/4 @lg/guard:px-5 @xl/guard:grid-cols-[minmax(0,1fr)_auto_auto] " +
             (multi ? "py-3" : "py-5")
           }
           onClick={() => c.expand(String(s.id))}
@@ -48,7 +48,8 @@ export function GuardStatus({ c, data, state }: Controls) {
           <span className="grid min-w-0 gap-1 text-xs wrap-anywhere">
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 font-medium">
               {multi && <span>{text("Slot {id}", { id: s.id })}</span>}
-              <span className={"inline-flex items-center font-semibold " + tone}>
+              <span className={"inline-flex items-center gap-1.5 font-semibold " + tone}>
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
                 {display.label}
               </span>
               {display.time && (
@@ -91,7 +92,8 @@ export function GuardStatus({ c, data, state }: Controls) {
                 </span>
                 <span
                   className={
-                    "mt-1 block font-semibold tabular-nums " + (multi ? "text-sm" : "text-lg")
+                    "mt-1 block font-semibold tracking-tight tabular-nums " +
+                    (multi ? "text-sm" : "text-lg")
                   }
                 >
                   {stale ? "–" : value}
@@ -106,7 +108,7 @@ export function GuardStatus({ c, data, state }: Controls) {
           />
         </button>
         {open ? (
-          <div className="space-y-4 border-t border-(--glimmer-line)/50 bg-(--glimmer-seg)/45 p-4 @lg/guard:p-5">
+          <div className="space-y-4 border-t border-border bg-foreground/[0.025] p-4 @lg/guard:p-5">
             <Pairs rows={slotDetails(s, stale)} />
             <div className="flex flex-wrap gap-2">
               <Button
@@ -165,11 +167,15 @@ export function GuardStatus({ c, data, state }: Controls) {
             {text("Refresh checks")}
           </Button>
         </div>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 bg-(--glimmer-seg)/35 px-4 py-2 text-sm @lg/guard:px-5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm @lg/guard:px-5">
           <strong
             role="status"
-            className={summary.ok ? "text-(--glimmer-ok-text)" : "text-(--glimmer-warn)"}
+            className={
+              "inline-flex items-center gap-2 font-semibold " +
+              (summary.ok ? "text-(--glimmer-ok-text)" : "text-(--glimmer-warn)")
+            }
           >
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
             {summary.text}
           </strong>
           {!state.statusStale ? (
@@ -191,7 +197,7 @@ export function GuardStatus({ c, data, state }: Controls) {
           </p>
         ) : null}
         {multi && guard?.slots[0] && !stale && (
-          <div className="flex items-center justify-between bg-(--glimmer-seg)/40 px-4 py-2 text-xs tabular-nums text-muted-foreground @lg/guard:px-5">
+          <div className="flex items-center justify-between bg-foreground/[0.025] px-4 py-2 text-xs tabular-nums text-muted-foreground @lg/guard:px-5">
             <span>
               {guard.blocked == null
                 ? text("Blocked count unknown")
@@ -210,7 +216,7 @@ export function GuardStatus({ c, data, state }: Controls) {
             type="button"
             aria-expanded={state.showStandby}
             onClick={c.toggleStandby}
-            className="flex min-h-11 w-full cursor-pointer items-center justify-between px-4 text-sm text-muted-foreground hover:bg-muted/20 @lg/guard:px-5"
+            className="flex min-h-11 w-full cursor-pointer items-center justify-between px-4 text-sm text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground @lg/guard:px-5"
           >
             {gt("Standby slots ({count})", { count: standby.length })}
             <ChevronDownIcon className={state.showStandby ? "size-4 rotate-180" : "size-4"} />
@@ -244,7 +250,7 @@ function GuardLogs({ state, c }: Pick<Controls, "state" | "c">) {
             </span>
           )}
         </div>
-        <div className="flex gap-1 rounded-lg bg-muted/60 p-0.5">
+        <div className="flex gap-0.5 rounded-md border border-border p-0.5">
           {channels.map((channel) => (
             <Button
               key={channel}
@@ -265,7 +271,7 @@ function GuardLogs({ state, c }: Pick<Controls, "state" | "c">) {
       )}
       {state.logs.length ? (
         <table className="w-full table-fixed text-left text-xs tabular-nums">
-          <thead className="border-b border-(--glimmer-line)/65 text-muted-foreground">
+          <thead className="border-b border-border text-muted-foreground">
             <tr className="[&>th]:pb-2 [&>th]:font-normal">
               <th className="w-16 @lg/guard:w-28">{text("Time")}</th>
               {showSlot && <th className="w-10">{text("Slot")}</th>}
@@ -278,7 +284,7 @@ function GuardLogs({ state, c }: Pick<Controls, "state" | "c">) {
               {showTime && <th className="w-16 text-right @lg/guard:w-24">{text("Duration")}</th>}
             </tr>
           </thead>
-          <tbody className="divide-y divide-(--glimmer-line)/45">
+          <tbody className="divide-y divide-border/70">
             {state.logs.map((log, index) => {
               const blocked =
                 state.channel === "blocked" || log.result === "block" || log.result === "blocked";
@@ -290,7 +296,7 @@ function GuardLogs({ state, c }: Pick<Controls, "state" | "c">) {
               return (
                 <tr
                   key={[log.at, log.slot, log.target, log.result, index].join(":")}
-                  className="hover:bg-muted/30 [&>td]:py-2.5"
+                  className="hover:bg-foreground/[0.03] [&>td]:py-2.5"
                 >
                   <td className="pr-1 text-muted-foreground">{guardLogTime(log.at)}</td>
                   {showSlot && <td>{log.slot ?? "–"}</td>}

@@ -71,38 +71,49 @@ export function HomePhoneLocalQuickBar(props: {
 
   const startChat = hasConfiguredModels ? props.onStartLocalChat : undefined;
   const canStartLocalChat = startChat !== undefined;
+  const accentSoft = tokens.accentSoft ?? fallback.accentSoft;
+  const accentText = tokens.accentText ?? fallback.accentText;
+  const cardBorder = tokens.silkCardBorder ?? fallback.silkCardBorder;
 
   return (
     <View
-      className="mt-3 rounded-[20px] px-4 py-3"
+      className="mt-3 w-full self-stretch rounded-[18px] px-4 py-3"
       style={{
         backgroundColor: tokens.silkCardBg ?? fallback.silkCardBg,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: tokens.silkCardBorder ?? fallback.silkCardBorder,
+        borderColor: cardBorder,
         borderCurve: "continuous",
       }}
     >
-      <View className="flex-row flex-wrap items-center gap-2.5">
+      <View className="flex-row items-center gap-2.5">
         <GlimmerPressable
           haptic="selection"
           accessibilityRole="button"
           accessibilityLabel={gt("On-Device & Phone Control")}
           accessibilityValue={{ text: subtitle }}
           onPress={props.onOpenSetup}
-          containerStyle={{ flexGrow: 1, flexShrink: 1, flexBasis: 192 }}
-          className="min-h-[48px] flex-row items-center gap-2.5"
+          containerStyle={{ flex: 1, minWidth: 0 }}
+          className="min-h-[46px] flex-row items-center gap-2.5"
         >
-          <SymbolView name="iphone" size={20} tintColor={iconTint} />
+          <SymbolView name="iphone" size={19} tintColor={iconTint} />
           <View className="min-w-0 flex-1 gap-0.5">
-            <AppText className="min-w-0 shrink text-sm font-t3-medium text-foreground">
+            <AppText
+              numberOfLines={1}
+              className="min-w-0 shrink text-sm font-t3-medium"
+              style={{ color: tokens.t1 ?? fallback.t1 }}
+            >
               {gt("On-Device & Phone Control")}
             </AppText>
-            <AppText textRole="caption" className="text-foreground-muted">
+            <AppText
+              numberOfLines={1}
+              textRole="caption"
+              style={{ color: tokens.t2 ?? fallback.t2 }}
+            >
               {subtitle}
             </AppText>
           </View>
           {!canStartLocalChat ? (
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+            <SymbolView name="chevron.right" size={12} tintColor={tokens.t3 ?? fallback.t3} />
           ) : null}
         </GlimmerPressable>
 
@@ -112,9 +123,20 @@ export function HomePhoneLocalQuickBar(props: {
             accessibilityRole="button"
             accessibilityLabel={gt("Chat locally")}
             onPress={() => props.onStartLocalChat?.()}
-            className="min-h-[44px] max-w-full items-center justify-center rounded-full bg-primary/12 px-3.5 py-1.5"
+            style={{
+              minHeight: 40,
+              borderRadius: 999,
+              borderCurve: "continuous",
+              backgroundColor: accentSoft,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: cardBorder,
+              paddingHorizontal: 14,
+              paddingVertical: 6,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
           >
-            <AppText className="text-center text-sm font-t3-medium text-primary-text">
+            <AppText className="text-center text-sm font-t3-medium" style={{ color: accentText }}>
               {gt("Chat locally")}
             </AppText>
           </GlimmerPressable>

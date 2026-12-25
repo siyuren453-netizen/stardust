@@ -6,6 +6,7 @@ import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { GLIMMER_TABULAR_NUM_STYLE } from "../../lib/glimmerDepthSurface";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useAppearanceCodeSurface } from "../settings/appearance/useAppearanceCodeSurface";
@@ -131,19 +132,30 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
 
   return (
     <View
-      className="w-full overflow-hidden rounded-[16px] border border-continuous"
+      className="w-full overflow-hidden rounded-[16px] border-continuous"
       style={{
         backgroundColor: props.colors.background,
         borderColor: props.colors.border,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderCurve: "continuous",
       }}
     >
       <View
-        className="flex-row items-center gap-2 border-b px-3 py-2"
-        style={{ borderColor: props.colors.border }}
+        className="flex-row items-center gap-2.5 px-3 py-2.5"
+        style={{
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderColor: props.colors.border,
+          backgroundColor: props.colors.mutedBackground,
+        }}
       >
         <View
           className="size-6 items-center justify-center rounded-[7px] border-continuous"
-          style={{ backgroundColor: props.colors.mutedBackground }}
+          style={{
+            backgroundColor: props.colors.background,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: props.colors.border,
+            borderCurve: "continuous",
+          }}
         >
           <SymbolView
             name="doc.text"
@@ -154,13 +166,16 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
         </View>
         <View className="min-w-0 flex-1">
           <Text
-            className="font-mono text-xs"
+            className="font-mono text-xs font-t3-medium"
             numberOfLines={1}
             style={{ color: props.colors.text }}
           >
             {props.comment.filePath}
           </Text>
-          <Text className="text-xs" style={{ color: props.colors.mutedText }}>
+          <Text
+            className="text-xs"
+            style={[GLIMMER_TABULAR_NUM_STYLE, { color: props.colors.mutedText }]}
+          >
             {props.comment.sectionTitle} · {props.comment.rangeLabel}
           </Text>
         </View>
@@ -175,10 +190,10 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
       ) : null}
       {shouldRenderNativeDiff ? (
         <View
-          className="border-t"
           collapsable={false}
           style={{
             backgroundColor: nativeReviewDiffTheme.background,
+            borderTopWidth: StyleSheet.hairlineWidth,
             borderColor: props.colors.border,
             height: nativeDiffHeight,
           }}
@@ -202,8 +217,11 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
           directionalLockEnabled
           showsHorizontalScrollIndicator={false}
           bounces={false}
-          className="border-t"
-          style={{ backgroundColor: props.colors.codeBackground, borderColor: props.colors.border }}
+          style={{
+            backgroundColor: props.colors.codeBackground,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderColor: props.colors.border,
+          }}
           contentContainerStyle={{ padding: 10 }}
         >
           <NativeText

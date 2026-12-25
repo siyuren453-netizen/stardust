@@ -78,18 +78,18 @@ describe("mobile themes", () => {
   it("applies the native palette to the default rainy-window theme in light and dark", () => {
     for (const platform of ["ios", "android"] as const) {
       const light = getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, "light", platform);
-      expect(light["--color-screen"]).toBe("#f2f4f7");
-      expect(light["--color-drawer"]).toBe("#f2f4f7");
+      expect(light["--color-screen"]).toBe("#f7f7f5");
+      expect(light["--color-drawer"]).toBe("#f1f1ee");
       expect(light["--color-card"]).toBe("#ffffff");
-      expect(light["--color-primary"]).toBe("#007aff");
-      expect(light["--color-switch-active-track"]).toBe("#007aff");
+      expect(light["--color-primary"]).toBe("#2563eb");
+      expect(light["--color-switch-active-track"]).toBe("#2563eb");
 
       const dark = getMobileThemeRuntimeVariables(DEFAULT_MOBILE_THEME_ID, "dark", platform);
-      expect(dark["--color-screen"]).toBe("#0b0e14");
-      expect(dark["--color-drawer"]).toBe("#0b0e14");
-      expect(dark["--color-card"]).toBe("#161b24");
-      expect(dark["--color-primary"]).toBe("#3b82f6");
-      expect(dark["--color-switch-active-track"]).toBe("#3b82f6");
+      expect(dark["--color-screen"]).toBe("#0c0c0e");
+      expect(dark["--color-drawer"]).toBe("#101013");
+      expect(dark["--color-card"]).toBe("#141417");
+      expect(dark["--color-primary"]).toBe("#60a5fa");
+      expect(dark["--color-switch-active-track"]).toBe("#60a5fa");
     }
   });
   it("declares every runtime theme variable in the static stylesheet", () => {

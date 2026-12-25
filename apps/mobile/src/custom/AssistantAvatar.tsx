@@ -9,6 +9,7 @@ import Svg, { G, Path, Rect } from "react-native-svg";
 
 import { AppText } from "../components/ui/AppText";
 import { getGlimmerDepthTokens, type GlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import type { MobileThemeAppearance } from "../lib/mobileTheme";
 import {
   ASSISTANT_BOT_SHAPES,
@@ -79,8 +80,9 @@ export function resolveGlimmerAvatarVisual(input: {
   readonly slotIndex?: number | undefined;
   readonly appearance: MobileThemeAppearance;
   readonly eyeColor?: string | undefined;
+  readonly tokens?: GlimmerDepthTokens | undefined;
 }): GlimmerAvatarVisual {
-  const tokens = getGlimmerDepthTokens(input.appearance);
+  const tokens = input.tokens ?? getGlimmerDepthTokens(input.appearance);
   const eyeColor = input.eyeColor ?? tokens.bg;
 
   if (input.preset !== undefined) {
@@ -185,13 +187,14 @@ const AssistantAvatarFallback = memo(function AssistantAvatarFallback({
 }: AssistantAvatarSvgProps) {
   const systemScheme = useColorScheme() === "dark" ? "dark" : "light";
   const resolvedAppearance = appearance ?? systemScheme;
-  const tokens = getGlimmerDepthTokens(resolvedAppearance);
+  const tokens = useGlimmerDepthTokens(resolvedAppearance);
   const visual = resolveGlimmerAvatarVisual({
     preset,
     seed,
     slotIndex,
     appearance: resolvedAppearance,
     eyeColor: eyeColor ?? tokens.avatarEye,
+    tokens,
   });
 
   const cy = 20 + visual.shape.eyeShiftY;
@@ -301,14 +304,14 @@ const AssistantAvatarFallback = memo(function AssistantAvatarFallback({
         <View
           style={{
             position: "absolute",
-            right: -2,
+            right: -1,
             bottom: -1,
-            width: 12,
-            height: 7,
-            borderRadius: 3.5,
+            width: 9,
+            height: 9,
+            borderRadius: 4.5,
             backgroundColor: dotColor,
             borderWidth: 1.5,
-            borderColor: visual.eyeColor,
+            borderColor: tokens.surfaceCard,
           }}
         />
       ) : null}

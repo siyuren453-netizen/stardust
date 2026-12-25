@@ -5,10 +5,6 @@ import { cn } from "~/lib/utils";
 import { KeepAliveHiddenContext } from "../chat/backgroundThread";
 import { SettingsTopBarContext } from "../settings/SettingsTopBarContext";
 
-/**
- * The 46px bar every workspace page starts with: title and small tags on the left, the page's own
- * actions on the right, and room for the Windows caption buttons after them.
- */
 export function PageTopBar(props: {
   readonly title: ReactNode;
   readonly titleClassName?: string;
@@ -26,7 +22,7 @@ export function PageTopBar(props: {
     <header
       data-page-top-bar=""
       className={cn(
-        "flex h-11.5 shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-4.5",
+        "flex h-(--workspace-topbar-height) shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-4.5",
         !keepAliveHidden && "drag-region",
         COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         props.className,

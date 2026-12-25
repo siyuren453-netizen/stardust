@@ -97,7 +97,7 @@ vi.mock("react-native-reanimated", () => ({
   default: { View: () => null, createAnimatedComponent: (component: unknown) => component },
   useAnimatedStyle: (factory: () => Record<string, unknown>) => factory(),
   ReduceMotion: { System: 0 },
-  Easing: { inOut: (value: unknown) => value, cubic: 0 },
+  Easing: { inOut: (value: unknown) => value, out: (value: unknown) => value, cubic: 0 },
   withTiming: (value: unknown) => value,
   FadeIn: { duration: () => ({}) },
 }));
@@ -158,9 +158,6 @@ vi.mock("../../components/ui/Chip", () => ({
 vi.mock("../../components/ui/Dialog", () => ({
   alert: vi.fn(),
   confirm: vi.fn(),
-}));
-vi.mock("../../components/ui/GlimmerLampDot", () => ({
-  GlimmerLampDot: () => null,
 }));
 vi.mock("../../components/ui/Sheet", () => ({
   Sheet: () => null,

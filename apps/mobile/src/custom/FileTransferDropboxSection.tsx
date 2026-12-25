@@ -1,13 +1,13 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText, AppTextInput } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { Notice } from "../components/ui/Notice";
-import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
-import { GLIMMER_TABULAR_NUM_STYLE, getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { GLIMMER_TABULAR_NUM_STYLE } from "../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import type { useFileTransferScreenHeaderContent } from "./FileTransferScreenHeader";
 import type { useFileTransferScreenData } from "./useFileTransferScreenData";
 import type { createFileTransferScreenActions } from "./createFileTransferScreenActions";
@@ -23,8 +23,7 @@ function InboxEmpty({
   onResetFilters: () => void;
 }) {
   const gt = useGT();
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const tokens = useGlimmerDepthTokens();
 
   if (loading) {
     return (
@@ -41,8 +40,11 @@ function InboxEmpty({
       <View
         style={{
           marginTop: 4,
-          borderRadius: 18,
+          borderRadius: 16,
+          borderCurve: "continuous",
           backgroundColor: tokens.surfaceCard,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: tokens.hairline,
           paddingHorizontal: 22,
           paddingVertical: 24,
           alignItems: "center",
@@ -50,7 +52,7 @@ function InboxEmpty({
         }}
       >
         <SymbolView name="magnifyingglass" size={20} tintColor={tokens.t2} type="monochrome" />
-        <AppText style={{ fontSize: 16, fontWeight: "600", color: tokens.t1, textAlign: "center" }}>
+        <AppText style={{ fontSize: 15, fontWeight: "600", color: tokens.t1, textAlign: "center" }}>
           {gt("No matching inbox items")}
         </AppText>
         <Button
@@ -67,8 +69,11 @@ function InboxEmpty({
     <View
       style={{
         marginTop: 4,
-        borderRadius: 18,
+        borderRadius: 16,
+        borderCurve: "continuous",
         backgroundColor: tokens.surfaceCard,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: tokens.hairline,
         paddingHorizontal: 22,
         paddingVertical: 28,
         alignItems: "center",
@@ -79,8 +84,11 @@ function InboxEmpty({
         style={{
           width: 42,
           height: 42,
-          borderRadius: 13,
+          borderRadius: 12,
+          borderCurve: "continuous",
           backgroundColor: tokens.surfaceSubtle,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: tokens.hairline,
           alignItems: "center",
           justifyContent: "center",
           marginBottom: 2,
@@ -93,7 +101,7 @@ function InboxEmpty({
           type="monochrome"
         />
       </View>
-      <AppText style={{ fontSize: 17, fontWeight: "600", color: tokens.t1, textAlign: "center" }}>
+      <AppText style={{ fontSize: 16, fontWeight: "600", color: tokens.t1, textAlign: "center" }}>
         {gt("No transfers yet")}
       </AppText>
       <AppText
@@ -128,8 +136,7 @@ function DropboxFilterToolbar(props: {
   readonly onBatchDelete: () => void;
 }) {
   const gt = useGT();
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
-  const tokens = getGlimmerDepthTokens(themeAppearance, themeVariables);
+  const tokens = useGlimmerDepthTokens();
   if (props.itemsCount === 0) return null;
 
   const categories: ReadonlyArray<{ readonly id: DropboxFilterCategory; readonly label: string }> =
@@ -154,8 +161,11 @@ function DropboxFilterToolbar(props: {
         <View
           style={{
             flex: 1,
-            minHeight: 40,
-            borderRadius: 12,
+            minHeight: 42,
+            borderRadius: 13,
+            borderCurve: "continuous",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: tokens.hairline,
             paddingHorizontal: 11,
             flexDirection: "row",
             alignItems: "center",
@@ -171,13 +181,14 @@ function DropboxFilterToolbar(props: {
             placeholder={gt("Search inbox files or text…")}
             accessibilityLabel={gt("Search inbox")}
             className="min-h-0 flex-1 border-0 bg-transparent px-0 py-0 text-sm"
-            style={{ color: tokens.t1, minHeight: 38 }}
+            style={{ color: tokens.t1, minHeight: 40 }}
           />
           {props.searchDraft.length > 0 ? (
             <Pressable
               testID="dropbox-search-clear"
               accessibilityRole="button"
               accessibilityLabel={gt("Clear search")}
+              hitSlop={6}
               onPress={() => props.onChangeSearch("")}
               style={{
                 minWidth: 30,
@@ -197,10 +208,13 @@ function DropboxFilterToolbar(props: {
           accessibilityLabel={props.selectionMode ? gt("Done selecting") : gt("Select items")}
           onPress={props.selectionMode ? props.onExitSelectionMode : props.onEnterSelectionMode}
           style={({ pressed }) => ({
-            minHeight: 40,
-            paddingHorizontal: 12,
-            borderRadius: 12,
-            backgroundColor: props.selectionMode ? tokens.accentSoft : tokens.surfaceCard,
+            minHeight: 42,
+            paddingHorizontal: 13,
+            borderRadius: 13,
+            borderCurve: "continuous",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: props.selectionMode ? tokens.inv : tokens.hairline,
+            backgroundColor: props.selectionMode ? tokens.inv : tokens.surfaceCard,
             alignItems: "center",
             justifyContent: "center",
             opacity: pressed ? 0.72 : 1,
@@ -210,7 +224,7 @@ function DropboxFilterToolbar(props: {
             style={{
               fontSize: 13,
               fontWeight: "600",
-              color: props.selectionMode ? tokens.accentText : tokens.t2,
+              color: props.selectionMode ? tokens.invInk : tokens.t2,
             }}
           >
             {props.selectionMode ? gt("Done") : gt("Select")}
@@ -233,6 +247,7 @@ function DropboxFilterToolbar(props: {
               testID={`dropbox-filter-${entry.id}`}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
+              hitSlop={{ top: 5, bottom: 5 }}
               onPress={() => {
                 void Haptics.selectionAsync().catch(() => undefined);
                 props.onChangeCategory(entry.id);
@@ -241,7 +256,10 @@ function DropboxFilterToolbar(props: {
                 minHeight: 34,
                 paddingHorizontal: 12,
                 borderRadius: 999,
-                backgroundColor: active ? tokens.accentSoft : tokens.surfaceSubtle,
+                borderCurve: "continuous",
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: active ? tokens.inv : tokens.hairline,
+                backgroundColor: active ? tokens.inv : tokens.surfaceCard,
                 alignItems: "center",
                 justifyContent: "center",
                 opacity: pressed ? 0.72 : 1,
@@ -251,9 +269,9 @@ function DropboxFilterToolbar(props: {
                 style={[
                   GLIMMER_TABULAR_NUM_STYLE,
                   {
-                    fontSize: 12,
+                    fontSize: 12.5,
                     fontWeight: active ? "600" : "500",
-                    color: active ? tokens.accentText : tokens.t2,
+                    color: active ? tokens.invInk : tokens.t2,
                   },
                 ]}
               >
@@ -269,6 +287,9 @@ function DropboxFilterToolbar(props: {
           testID="dropbox-batch-bar"
           style={{
             borderRadius: 14,
+            borderCurve: "continuous",
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: tokens.hairline,
             backgroundColor: tokens.surfaceCard,
             paddingHorizontal: 12,
             paddingVertical: 8,
@@ -280,10 +301,11 @@ function DropboxFilterToolbar(props: {
         >
           <Pressable
             accessibilityRole="button"
+            hitSlop={4}
             onPress={props.onToggleSelectAll}
             style={{ minHeight: 36, justifyContent: "center" }}
           >
-            <AppText style={{ fontSize: 13, fontWeight: "600", color: tokens.accentText }}>
+            <AppText style={{ fontSize: 13, fontWeight: "600", color: tokens.t1 }}>
               {allSelected ? gt("Clear selection") : gt("Select all")}
             </AppText>
           </Pressable>
@@ -294,11 +316,13 @@ function DropboxFilterToolbar(props: {
             testID="dropbox-batch-delete"
             accessibilityRole="button"
             disabled={props.selectedCount === 0 || props.batchDeleting}
+            hitSlop={4}
             onPress={props.onBatchDelete}
             style={({ pressed }) => ({
               minHeight: 36,
               paddingHorizontal: 12,
               borderRadius: 999,
+              borderCurve: "continuous",
               backgroundColor: tokens.statusErrorBg,
               alignItems: "center",
               justifyContent: "center",

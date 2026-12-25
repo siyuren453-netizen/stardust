@@ -70,7 +70,7 @@ export function CommandPaletteContent({
   return (
     <div className="contents" data-testid={testId}>
       <Command {...commandProps}>
-        <div className="relative">
+        <div className="relative" data-command-palette-search="">
           <CommandInput
             autoFocus={false}
             {...inputProps}

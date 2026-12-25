@@ -304,7 +304,7 @@ export const listen: Effect.Effect<
           show: false,
           title: m(msg("Stardust could not start")),
           autoHideMenuBar: true,
-          backgroundColor: shouldUseDarkColors ? "#07090E" : "#F3F5F9",
+          backgroundColor: shouldUseDarkColors ? "#0C0C0E" : "#F7F7F5",
           webPreferences: {
             contextIsolation: true,
             nodeIntegration: false,

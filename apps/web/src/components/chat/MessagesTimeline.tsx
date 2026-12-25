@@ -2266,7 +2266,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   );
 
   return (
-    <div className="group/timeline-row mb-2 rounded-lg border border-border">
+    <div className="group/timeline-row mb-2 rounded-lg border border-border/70 bg-card/35">
       <div className="relative flex items-center gap-1">
         <button
           type="button"
@@ -2295,7 +2295,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
       {!row.expanded && row.preview && !mentionsInternalBrand(row.preview) ? (
         <div
           data-turn-fold-preview=""
-          className="border-t border-border/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+          className="border-t border-border/60 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
         >
           <p className="line-clamp-2 break-words">{row.preview}</p>
         </div>

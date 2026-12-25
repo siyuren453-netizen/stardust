@@ -66,11 +66,3 @@ export function SidebarStageBackdrop({ variant }: { variant: SidebarStageBackdro
     </div>
   );
 }
-
-export function StageBackdropButtonArt({ variant }: { variant: SidebarStageBackdropVariant }) {
-  return (
-    <Suspense fallback={null}>
-      <LazyStageBackdropArt variant={variant} compact />
-    </Suspense>
-  );
-}

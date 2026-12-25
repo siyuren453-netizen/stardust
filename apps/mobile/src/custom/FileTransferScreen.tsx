@@ -1,5 +1,4 @@
 import { useGT } from "gt-react-native";
-import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 
 import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
@@ -8,14 +7,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AppBarMenu } from "../components/ui/AppBar.types";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { AppText } from "../components/ui/AppText";
-import { Button } from "../components/ui/Button";
 import { FilePreviewModal, type FilePreviewSource } from "../components/ui/FilePreviewModal";
 import { Notice } from "../components/ui/Notice";
 import { ScreenScrollView } from "../components/ui/ScreenScrollView";
 import { useWorkspaceScrollInsets } from "../features/layout/workspace/useWorkspaceScrollInsets";
 import { WorkspacePageBar } from "../features/layout/workspace/WorkspacePageBar";
 import { cn } from "../lib/cn";
-import { getGlimmerDepthTokens } from "../lib/glimmerDepthSurface";
+import { useGlimmerDepthTokens } from "../lib/useGlimmerDepthTokens";
 import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { BuildProgressBanner } from "./BuildProgressBanner";
 import { clearFileTransferNotice } from "./fileTransferManager";
@@ -51,8 +49,7 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
   const data = useFileTransferScreenData(props);
   const connectionStatus = resolveFileTransferConnectionStatus(props);
   const actions = createFileTransferScreenActions(data);
-  const { themeVariables } = useAppearancePreferences();
-  const depthTokens = getGlimmerDepthTokens(props.appearance, themeVariables);
+  const depthTokens = useGlimmerDepthTokens(props.appearance);
   const { sharedTopHeader, computerSelector } = useFileTransferScreenHeaderContent({
     ...data,
     ...actions,
@@ -89,7 +86,6 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
     previewingItemId,
   } = data;
   const {
-    tokens,
     refreshDownloadedFilesNow,
     filteredDownloadedFiles,
     hostRootsLoading,
@@ -264,22 +260,38 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
         >
           {scrollHeader}
           <View
-            className={cn(
-              "items-center gap-3 px-5 py-10",
-              !tokens && "rounded-2xl border border-border-subtle bg-card",
-            )}
-            style={!tokens ? { borderWidth: StyleSheet.hairlineWidth } : undefined}
+            className="items-center gap-3 px-5 py-10"
+            style={{
+              borderRadius: 16,
+              borderCurve: "continuous",
+              backgroundColor: depthTokens.surfaceCard,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: depthTokens.hairline,
+            }}
           >
-            <SymbolView
-              name={connectionStatus === "offline" ? "wifi.slash" : "desktopcomputer"}
-              size={26}
-              tintColor={tokens?.t3}
-              tintColorClassName={tokens ? undefined : "accent-icon-muted"}
-            />
+            <View
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 13,
+                borderCurve: "continuous",
+                backgroundColor: depthTokens.surfaceSubtle,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: depthTokens.hairline,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <SymbolView
+                name={connectionStatus === "offline" ? "wifi.slash" : "desktopcomputer"}
+                size={22}
+                tintColor={depthTokens.t2}
+              />
+            </View>
             <AppText
               textRole="body"
-              className={cn("font-t3-semibold text-base", !tokens && "text-foreground")}
-              style={tokens ? { color: tokens.t1 } : undefined}
+              className="font-t3-semibold text-base"
+              style={{ color: depthTokens.t1 }}
             >
               {connectionStatus === "select-computer"
                 ? gt("Select a computer first")
@@ -293,34 +305,27 @@ export function FileTransferScreen(props: FileTransferScreenProps) {
             !props.environments?.some((environment) => environment.connected) ? (
               <AppText
                 textRole="caption"
-                className={cn("text-center leading-5", !tokens && "text-foreground-muted")}
-                style={tokens ? { color: tokens.t3 } : undefined}
+                className="text-center leading-5"
+                style={{ color: depthTokens.t3 }}
               >
                 {gt("Connect a computer to transfer files. Downloads are available offline.")}
               </AppText>
             ) : null}
             {computerSelector ? <View className="self-stretch">{computerSelector}</View> : null}
-            {tokens ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={openDownloads}
-                className="flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-75"
-                style={surface.invertedButtonStyle}
-              >
-                <SymbolView name="tray.and.arrow.down" size={14} tintColor={tokens.invInk} />
-                <AppText style={{ fontSize: 13, fontWeight: "600", color: tokens.invInk }}>
-                  {downloadsLabel}
-                </AppText>
-              </Pressable>
-            ) : (
-              <Button
-                label={downloadsLabel}
-                icon="tray.and.arrow.down"
-                tone="secondary"
-                size="compact"
-                onPress={openDownloads}
-              />
-            )}
+            <Pressable
+              accessibilityRole="button"
+              onPress={openDownloads}
+              className="min-h-11 flex-row items-center gap-1.5 rounded-full px-4 py-2 active:opacity-75"
+              style={{
+                backgroundColor: depthTokens.inv,
+                borderCurve: "continuous",
+              }}
+            >
+              <SymbolView name="tray.and.arrow.down" size={14} tintColor={depthTokens.invInk} />
+              <AppText style={{ fontSize: 13, fontWeight: "600", color: depthTokens.invInk }}>
+                {downloadsLabel}
+              </AppText>
+            </Pressable>
           </View>
         </ScreenScrollView>
       ) : activeTab === "host-fs" ? (

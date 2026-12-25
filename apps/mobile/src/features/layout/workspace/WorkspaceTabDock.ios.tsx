@@ -44,7 +44,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const selectTab = useSelectWorkspaceTab();
   const { colors, colorScheme } = useControlTheme();
   const selectedColor = colors["--color-primary-text"];
-  const unselectedColor = colorScheme === "dark" ? colors["--color-icon-muted"] : undefined;
+  const unselectedColor = colors["--color-icon-muted"];
   const selectionBackgroundColor = colors["--color-thread-selected"];
   const compose = useWorkspaceCompose();
   // Floating tabs carry compose beside them, and keep its room when it's gone so the tabs hold still.

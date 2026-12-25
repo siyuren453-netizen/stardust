@@ -10,6 +10,7 @@ import { ScreenContent as SettingsScreenContent } from "../../../components/ui/S
 import { useSelectWorkspaceTab } from "../../layout/workspace/useSelectWorkspaceTab";
 import { useDeviceType } from "../../../native/native-layout-metrics";
 import { useCompactWorkspaceTabs } from "../../layout/workspace/useSystemWorkspaceTabBar";
+import { useGlimmerDepthTokens } from "../../../lib/useGlimmerDepthTokens";
 import { RainyWindowBackground } from "../../threads/RainyWindowBackground";
 import { useAppearancePreferences } from "../appearance/AppearancePreferencesProvider";
 import { useSettingsPageBack } from "../useSettingsPageBack";
@@ -43,8 +44,8 @@ export function SettingsScreen(
   const compactTabs = useCompactWorkspaceTabs();
   const back = useSettingsPageBack();
   const { themeId, themeAppearance } = useAppearancePreferences();
+  const tokens = useGlimmerDepthTokens(themeAppearance);
   const isSidebar = usePaneRole() === "sidebar";
-  const cover = deviceType === "duo-folded";
   const workspaceRoot =
     props.workspaceRoot === true || (Platform.OS === "ios" && route.name === "Settings");
   const isRainyWindow = !isSidebar && themeId === "rainy-window";
@@ -53,14 +54,14 @@ export function SettingsScreen(
     <GlimmerHeaderTitle title={props.title} appearance={themeAppearance} fit />
   ) : undefined;
 
-  const surfaceClassName = isRainyWindow
-    ? "bg-transparent"
-    : workspaceRoot || cover
-      ? "bg-screen"
-      : "bg-sheet";
+  const surfaceClassName = isRainyWindow ? "bg-transparent" : "bg-screen";
 
   return (
-    <View collapsable={false} className={`flex-1 ${surfaceClassName}`}>
+    <View
+      collapsable={false}
+      className={`flex-1 ${surfaceClassName}`}
+      style={!isRainyWindow ? { backgroundColor: tokens.bgCanvas } : undefined}
+    >
       {isRainyWindow ? <RainyWindowBackground appearance={themeAppearance} /> : null}
       <AppBar
         title={props.title}
